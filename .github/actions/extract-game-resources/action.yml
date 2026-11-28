@@ -36,5 +36,7 @@ runs:
     - name: Prepare current EU client resources
       id: extract
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      run: bash "$GITHUB_ACTION_PATH"/../../scripts/prepare-game-resources.sh
+      env:
+        SERVER_WORKSPACE: ${{ inputs.working-directory }}
+      working-directory: ${{ github.workspace }}
+      run: cargo +stable e2e --workspace "$SERVER_WORKSPACE" prepare --cache-root "$WOT_CI_CACHE"

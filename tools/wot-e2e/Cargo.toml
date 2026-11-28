@@ -1,0 +1,16 @@
+[package]
+name = "wot-e2e"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+hex = "0.4.3"
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["process"] }
