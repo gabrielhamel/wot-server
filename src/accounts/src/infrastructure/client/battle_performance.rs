@@ -484,6 +484,10 @@ mod tests {
 
         let amx30 = performance("france:F72_AMX_30");
         assert!(amx30.turret_pivot.unwrap().y > 0.0);
+        let bounds = amx30.turret_bounds.expect("equipped turret bounds");
+        let turret_mesh = &amx30.armor[2].as_ref().expect("equipped turret armor").mesh;
+        assert_eq!(bounds, turret_mesh.bounds);
+        assert!(bounds[0].cmplt(bounds[1]).all() && bounds[1].y > 0.0);
         assert!(amx30.gun.shot_position.unwrap().length() > 0.0);
 
         let hwk40 = performance("germany:G195_HWK_40");

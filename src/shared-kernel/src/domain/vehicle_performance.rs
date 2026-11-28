@@ -8,6 +8,7 @@ pub struct VehiclePerformance {
     pub hull_traverse: f32,
     pub mobility: Mobility,
     pub turret_pivot: Option<Vec3>,
+    pub turret_bounds: Option<[Vec3; 2]>,
     pub gun: GunPerformance,
     pub armor: [Option<MountedArmor>; 4],
     pub device_health: BTreeMap<Device, DeviceHealth>,

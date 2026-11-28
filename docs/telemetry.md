@@ -377,12 +377,19 @@ also parents the driver's `hull_aim` update and any changed `engine_mode`,
 `wheels_scroll` and `steering_angles` deliveries to battle peers.
 
 `battles.hull_physics` times the shared arena step and records the requested simulation interval, participating hulls
-and fixed step count. A pending or held drive parents the shared step. Each hull's
+and fixed step count. A drive or aim command can parent the shared step. Each hull's
 `battles.world_motion` follows its own command or the available command of a
 tank that pushed it. It records support, contact, displacement, pitch, roll
 and fracture before pose and scenery delivery. For a dynamic hull, the same
-span reports its final sideways and vertical speeds. These can be read alongside
+span reports its final sideways and vertical speeds, how many tracks have
+support, whether the suspension constrains tilt and whether the turret touched
+a surface during the tick. These can be read alongside
 the fracture count to check for a kick when an obstacle gives way.
+Successful upright placement records `output.outcome=recovered`. Its pose
+delivery follows the world-motion span. The driver's `battles.overturn_recovery`
+span records countdown start, cancellation, blocked placement, recovery or
+synchronization on entry. It carries the HUD state, countdown duration when
+applicable, enqueue count and delivery outcome.
 
 `battles.scenery` follows the world-motion or shot span for each nonempty batch
 of newly broken fragments. It counts fragments with native identities, changed

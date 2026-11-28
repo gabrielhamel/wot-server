@@ -463,6 +463,18 @@ impl Peer {
                                 };
                                 assert_eq!(properties["arenaBonusType"], Value::UInt8(2));
                                 assert_eq!(properties["arenaGuiType"], Value::UInt8(2));
+                                let Value::Python(
+                                    wot_platform::mercury::script::PythonValue::Decoded(
+                                        pickle::Value::Dict(extra),
+                                    ),
+                                ) = &properties["arenaExtraData"]
+                                else {
+                                    panic!("Avatar arena extra data");
+                                };
+                                assert_eq!(
+                                    extra.get(&"bonusCapsOverrides".into()),
+                                    Some(&wot_platform::pickle!({2: {"add": {"LIFT_OVER"}}})),
+                                );
                                 self.entered_arena = Some((arena, map));
                                 continue;
                             }

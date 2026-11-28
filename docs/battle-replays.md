@@ -72,6 +72,26 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Westfield Training rollover from 2026-11-28
+
+The installed client's `replay_last_battle.wotreplay` recorded a Skorpion
+on `WoT Server Public` at 19:56 Paris time. The client label is
+`v.2.4.2.0 #1007`, map `23_westfeld`, entity `962917940`, SHA-256
+`a08eb7cf86517f982b80368e2a4a28aefe888afde8a51d982b214f4553d9215a`.
+A local working copy is `.local/replays/westfield-training-2026-11-28-1956.wotreplay`.
+The 45-byte type-`0x0a` records give 635 distinct world-space timestamps for
+the recorder. The server build and battle tuning are unknown.
+
+| Replay clock | Inflated offset | Observation |
+| ---: | ---: | --- |
+| 53.01 s | 285548 | The hull rolled 24.8° left with a pitch of −0.24°. Centred horizontal displacement gave about 41 m/s along its heading. |
+| 54.01 s | 288818 | Roll reached 89.7° left. The hull origin had risen from 42.60 m to 44.43 m. |
+| 63.01 s | 318289 | The vehicle was almost stationary with 86.1° of left roll. The recording ends 0.4 s later. |
+
+This capture grounds the speed and attitude used in the high-speed handling
+regression. The replay ends too early to measure a recovery countdown. It
+does not identify which wheels carried load or the collision that started the roll.
+
 ## El Halluf Training capture from 2026-11-27
 
 The development server's El Halluf Training battle at 12:20:36 Paris time
@@ -183,6 +203,12 @@ count and these three payloads.
 | 36.04 | 479184 | 67.257, 5.041, −414.699 | −0.9790, 0.0132, −0.0025 |
 | 37.04 | 493645 | 56.337, 5.020, −410.146 | −1.3354, −0.0045, 0.0011 |
 | 38.04 | 508379 | 43.647, 5.488, −407.109 | −1.3363, −0.0739, −0.0058 |
+
+Taking the 11 distinct type-`0x0a` positions from 36.04 through 37.04 s,
+the LT-432 changed heading by 20.42° and covered 11.83 m in the map plane.
+The largest absolute hull roll was 0.903° at 36.34 s (stream offset 483511).
+This provides a reference for a powered turn at road speed. Suspension loads
+and individual track contacts are absent from these position records.
 
 To reproduce this window:
 

@@ -17,13 +17,16 @@ use std::collections::{BTreeMap, HashMap};
 
 mod contacts;
 mod tracks;
+mod turret;
 
 const MAX_STEPS_PER_TICK: u32 = 12;
 
 pub(super) struct ArenaPhysics {
     world: PhysicsWorld,
+    ground_frame: RigidBodyHandle,
     scenery: SceneryColliders,
     chassis: BTreeMap<u64, Chassis>,
+    turret_shapes: turret::ShapeCache,
     parameters: BattleParameters,
     remainder: f64,
     scenery_regions: Vec<(Vec3, Vec3)>,
@@ -32,6 +35,7 @@ pub(super) struct ArenaPhysics {
 struct Chassis {
     body: RigidBodyHandle,
     collider: ColliderHandle,
+    turret: Option<turret::Turret>,
     contact_hull: RoundCuboid,
     hull_center: Vector,
     track_half_width: f32,
@@ -40,11 +44,18 @@ struct Chassis {
     yaw_inertia_per_kg: f32,
     query_radius: f32,
     supported_by: [Option<ColliderHandle>; tracks::SUPPORT_POINTS],
+    support_joint: rapier3d::prelude::ImpulseJointHandle,
 }
 
 pub(super) struct PhysicsMotion {
     pub client: ParticipantId,
     pub grounded: bool,
+    pub recovered: bool,
+    pub aiming: bool,
+    pub body_contact: bool,
+    pub turret_contact: bool,
+    pub supported_tracks: u8,
+    pub planted: bool,
     pub scenery_support: bool,
     pub contact_peers: Vec<ParticipantId>,
     pub vehicle_contacts: u32,
@@ -119,10 +130,13 @@ impl ArenaPhysics {
                 .insert(ColliderBuilder::halfspace(normal).translation(axis * distance));
         }
         world.detect_collisions(&(), &());
+        let ground_frame = world.insert_body(RigidBodyBuilder::fixed());
         Ok(Self {
+            ground_frame,
             world,
             scenery,
             chassis: BTreeMap::new(),
+            turret_shapes: Default::default(),
             parameters,
             remainder: 0.0,
             scenery_regions: Vec::new(),
@@ -143,7 +157,11 @@ impl ArenaPhysics {
                     .map(|player| {
                         let (half, center) = Chassis::bounds(&player.tank);
                         let travel = self.parameters.suspension_travel_metres.min(half.y);
-                        let radius = Vec3::splat(Chassis::query_radius(half, center, travel));
+                        let query_radius = Chassis::query_radius(half, center, travel);
+                        let turret = self.turret_shapes.mounted(&player.tank);
+                        let radius = Vec3::splat(turret.map_or(query_radius, |geometry| {
+                            query_radius.max(geometry.reach(center + Vector::Y * (travel * 0.5)))
+                        }));
                         let pose = physics_pose(player.tank.position, player.vehicle.direction);
                         let origin = game_vec(pose * (center + Vector::Y * (travel * 0.5)));
                         (origin - radius, origin + radius)
@@ -159,11 +177,13 @@ impl ArenaPhysics {
     pub(super) fn advance(
         &mut self,
         seconds: f32,
+        arena_time: f64,
         ground: &Terrain,
         scenery: &mut Scenery,
         players: &mut HashMap<ParticipantId, Participant>,
-        can_damage: bool,
+        phase: super::RoundPhase,
     ) -> Vec<PhysicsMotion> {
+        let battle_active = phase == super::RoundPhase::Battle;
         self.sync_participants(players);
         let seconds = if seconds.is_finite() {
             seconds.max(0.0)
@@ -184,7 +204,8 @@ impl ArenaPhysics {
             })
             .collect();
         let mut rejected_track_impulse = false;
-        for _ in 0..substeps {
+        for substep in 0..substeps {
+            let step_time = (arena_time - f64::from(substeps - substep - 1) * dt).max(0.0);
             self.scenery_regions.clear();
             self.scenery_regions
                 .extend(self.chassis.values().filter_map(|chassis| {
@@ -209,10 +230,17 @@ impl ArenaPhysics {
                 else {
                     continue;
                 };
+                if phase != super::RoundPhase::Finished
+                    && player.entry.is_some()
+                    && player.tank.health > 0
+                {
+                    state.motion.aiming =
+                        turret::advance_aim(&mut self.world, chassis, &mut player.tank);
+                }
                 state.press = player.tank.scenery_push_direction()
                     * player.tank.scenery_push_load(seconds, false);
                 state.pivot_press = player.tank.scenery_push_load(seconds, true);
-                if can_damage && player.entry.is_some() && player.tank.health > 0 {
+                if battle_active && player.entry.is_some() && player.tank.health > 0 {
                     state.break_approaching_scenery(
                         &mut self.world,
                         &mut self.scenery,
@@ -230,6 +258,8 @@ impl ArenaPhysics {
                 );
                 rejected_track_impulse |= supported.rejected_impulse;
                 state.motion.grounded = supported.grounded;
+                state.motion.supported_tracks = supported.tracks;
+                state.motion.planted = supported.planted;
                 state.motion.scenery_support = supported.scenery;
                 if let Some(body) = self.world.bodies.get_mut(chassis.body) {
                     bound_solver_velocity(body);
@@ -262,7 +292,7 @@ impl ArenaPhysics {
                     (f64::from(self.parameters.scenery_push_force_scale) * f64::from(seconds)
                         / f64::from(STEP_SECONDS))
                     .min(f64::from(f32::MAX)) as f32,
-                    can_damage && player.entry.is_some() && player.tank.health > 0,
+                    battle_active && player.entry.is_some() && player.tank.health > 0,
                 );
                 let Some(body) = self.world.bodies.get_mut(chassis.body) else {
                     continue;
@@ -285,15 +315,22 @@ impl ArenaPhysics {
                 );
                 player.vehicle.position = position;
                 player.vehicle.direction = direction;
-                let settled = player.tank.is_tipped()
+                let settled = battle_active
+                    && player.tank.is_tipped()
                     && stationary
                     && has_recovery_support(
                         &self.world,
                         chassis,
                         self.parameters.tip_terrain_roll_radians,
                     );
-                if player.tank.physical_recovery_due(settled, STEP_SECONDS) {
-                    recover_upright(&mut self.world, chassis, player);
+                if player
+                    .tank
+                    .recovery
+                    .placement_due(settled, step_time, &player.tank.parameters)
+                {
+                    let recovered = recover_upright(&mut self.world, chassis, player);
+                    player.tank.recovery.placement_result(recovered, step_time);
+                    state.motion.recovered |= recovered;
                 }
             }
         }
@@ -349,6 +386,7 @@ impl ArenaPhysics {
                 RigidBodyType::Dynamic
             };
             if kind == RigidBodyType::Fixed {
+                player.tank.recovery = Default::default();
                 player.tank.stop_motion();
             }
             if let Some(chassis) = self.chassis.get(&id.0) {
@@ -359,13 +397,17 @@ impl ArenaPhysics {
                 }
                 continue;
             }
-            let chassis = Chassis::insert(
+            let mut chassis = Chassis::insert(
                 &mut self.world,
+                self.ground_frame,
                 id,
                 &player.tank,
                 player.vehicle.direction,
                 kind,
             );
+            if let Some(geometry) = self.turret_shapes.mounted(&player.tank) {
+                geometry.attach(&mut self.world, &mut chassis, &player.tank, id);
+            }
             self.chassis.insert(id.0, chassis);
         }
     }
@@ -395,6 +437,23 @@ fn bound_solver_velocity(body: &mut RigidBody) {
 }
 
 impl Chassis {
+    fn colliders(&self) -> impl Iterator<Item = ColliderHandle> {
+        std::iter::once(self.collider).chain(self.turret.as_ref().map(|turret| turret.collider))
+    }
+
+    fn active_contacts<'a>(
+        &'a self,
+        world: &'a PhysicsWorld,
+    ) -> impl Iterator<Item = (ColliderHandle, &'a rapier3d::prelude::ContactPair)> {
+        self.colliders().flat_map(move |own| {
+            world
+                .narrow_phase
+                .contact_pairs_with(own)
+                .filter(|pair| pair.has_any_active_contact())
+                .map(move |pair| (own, pair))
+        })
+    }
+
     fn query_radius(half: Vec3, center: Vector, travel: f32) -> f32 {
         (center.length() + half.z * 2.0).max(half.length() + travel * 2.0)
     }
@@ -416,6 +475,7 @@ impl Chassis {
 
     fn insert(
         world: &mut PhysicsWorld,
+        ground_frame: RigidBodyHandle,
         id: ParticipantId,
         tank: &Tank,
         direction: Vec3,
@@ -442,16 +502,28 @@ impl Chassis {
                 .unwrap_or(extent)
                 .min(extent)
         };
+        let track_half_width = track_extent(track_width, half.x);
+        let track_half_length = track_extent(track_length, half.z);
+        let support_joint = tracks::add_support_joint(
+            world,
+            ground_frame,
+            body,
+            travel,
+            track_half_width,
+            track_half_length,
+        );
         Self {
+            support_joint,
             body,
             collider,
+            turret: None,
             contact_hull: RoundCuboid {
                 inner_shape: Cuboid::new(physics_vec(half)),
                 border_radius: tank.parameters.contact_skin_metres,
             },
             hull_center: center,
-            track_half_width: track_extent(track_width, half.x),
-            track_half_length: track_extent(track_length, half.z),
+            track_half_width,
+            track_half_length,
             suspension_travel: travel,
             supported_by: [None; tracks::SUPPORT_POINTS],
             query_radius: Self::query_radius(half, center, travel),
@@ -467,6 +539,12 @@ impl StepState {
             motion: PhysicsMotion {
                 client,
                 grounded: false,
+                recovered: false,
+                aiming: false,
+                body_contact: false,
+                turret_contact: false,
+                supported_tracks: 0,
+                planted: false,
                 scenery_support: false,
                 contact_peers: Vec::new(),
                 vehicle_contacts: 0,
@@ -491,39 +569,36 @@ impl StepState {
 
 fn has_recovery_support(world: &PhysicsWorld, chassis: &Chassis, tip_threshold: f32) -> bool {
     let required_normal_y = (tip_threshold * 0.5).cos();
-    world
-        .narrow_phase
-        .contact_pairs_with(chassis.collider)
-        .any(|pair| {
-            let first = pair.collider1 == chassis.collider;
-            let other = if first {
-                pair.collider2
-            } else {
-                pair.collider1
-            };
-            pair.has_any_active_contact()
-                && world
-                    .colliders
-                    .get(other)
-                    .is_some_and(|c| c.parent().is_none())
-                && pair.manifolds().iter().any(|manifold| {
-                    let normal = if first {
-                        -manifold.data.normal
-                    } else {
-                        manifold.data.normal
-                    };
-                    normal.y >= required_normal_y
-                })
-        })
+    chassis.active_contacts(world).any(|(own, pair)| {
+        let first = pair.collider1 == own;
+        let other = if first {
+            pair.collider2
+        } else {
+            pair.collider1
+        };
+        pair.has_any_active_contact()
+            && world
+                .colliders
+                .get(other)
+                .is_some_and(|c| c.parent().is_none())
+            && pair.manifolds().iter().any(|manifold| {
+                let normal = if first {
+                    -manifold.data.normal
+                } else {
+                    manifold.data.normal
+                };
+                normal.y >= required_normal_y
+            })
+    })
 }
 
-fn recover_upright(world: &mut PhysicsWorld, chassis: &Chassis, player: &mut Participant) {
+fn recover_upright(world: &mut PhysicsWorld, chassis: &Chassis, player: &mut Participant) -> bool {
     let Some(pose) = upright_pose(
         world,
         chassis,
         player.tank.parameters.tip_terrain_roll_radians,
     ) else {
-        return;
+        return false;
     };
     if let Some(body) = world.bodies.get_mut(chassis.body) {
         body.set_position(pose, true);
@@ -536,7 +611,9 @@ fn recover_upright(world: &mut PhysicsWorld, chassis: &Chassis, player: &mut Par
             .sync_physics(position, direction, 0.0, 0.0, true);
         player.vehicle.position = position;
         player.vehicle.direction = direction;
+        return true;
     }
+    false
 }
 
 fn upright_pose(world: &PhysicsWorld, chassis: &Chassis, tip_threshold: f32) -> Option<Pose> {
@@ -568,12 +645,18 @@ fn upright_pose(world: &PhysicsWorld, chassis: &Chassis, tip_threshold: f32) -> 
     let mut origin = center - rotation * body.local_center_of_mass();
     origin.y -= (origin - ray.point_at(hit.time_of_impact)).dot(hit.normal) / hit.normal.y;
     let pose = Pose::from_parts(origin, rotation);
-    let collider = world.colliders.get(chassis.collider)?;
-    let relative = collider.position_wrt_parent()?;
-    let clear = world
-        .intersect_shape(pose * *relative, collider.shape(), filter)
-        .next()
-        .is_none();
+    let enabled = |_: ColliderHandle, collider: &rapier3d::prelude::Collider| collider.is_enabled();
+    let filter = filter.predicate(&enabled);
+    let clear = chassis.colliders().all(|handle| {
+        world.colliders.get(handle).is_some_and(|collider| {
+            collider.position_wrt_parent().is_some_and(|relative| {
+                world
+                    .intersect_shape(pose * *relative, collider.shape(), filter)
+                    .next()
+                    .is_none()
+            })
+        })
+    });
     clear.then_some(pose)
 }
 

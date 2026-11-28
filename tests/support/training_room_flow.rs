@@ -2456,6 +2456,12 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                     && child_of(step, drive)
                     && has(step, "output.physics.substeps", "6")
             })
+            && traces.iter().any(|motion| {
+                motion.name == "battles.world_motion"
+                    && child_of(motion, drive)
+                    && has(motion, "output.world.supported_tracks", "2")
+                    && has(motion, "output.world.planted", "true")
+            })
             && traces.iter().any(|update| {
                 follows_world_motion(update, drive)
                     && has(update, "input.replication.kind", "engine_mode")

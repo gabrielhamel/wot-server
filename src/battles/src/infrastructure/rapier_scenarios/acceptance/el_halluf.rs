@@ -78,7 +78,7 @@ fn drive_approach(
     let mut samples = Vec::new();
     let mut impact = None;
     for tick in 0..240 {
-        for update in battle.advance_world(1.0 / 60.0) {
+        for update in battle.advance_world(1.0 / 60.0, (tick + 1) as f64 / 60.0) {
             if update
                 .broken
                 .iter()

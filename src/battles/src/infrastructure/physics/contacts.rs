@@ -1,7 +1,7 @@
 use super::*;
 use crate::infrastructure::obstacles::Fragment;
 use rapier3d::parry::query::{NonlinearRigidMotion, ShapeCastHit, ShapeCastOptions};
-use rapier3d::prelude::{Aabb, Collider};
+use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
 pub(super) struct TrackContact {
     handle: ColliderHandle,
@@ -26,7 +26,7 @@ fn apply_fracture_slowdown(body: &mut RigidBody, speed_scale: f32) {
 fn sweep(
     world: &PhysicsWorld,
     motion: &NonlinearRigidMotion,
-    shape: &RoundCuboid,
+    shape: &dyn Shape,
     stop_at_penetration: bool,
     filter: QueryFilter<'_>,
 ) -> Option<(ColliderHandle, ShapeCastHit)> {
@@ -46,6 +46,24 @@ fn sweep(
         stop_at_penetration,
         filter,
     )
+}
+
+fn vehicle_sweep(
+    world: &PhysicsWorld,
+    hull_motion: &NonlinearRigidMotion,
+    hull: &RoundCuboid,
+    turret: Option<&(NonlinearRigidMotion, SharedShape)>,
+    stop_at_penetration: bool,
+    filter: QueryFilter<'_>,
+) -> Option<(ColliderHandle, ShapeCastHit)> {
+    let hull_hit = sweep(world, hull_motion, hull, stop_at_penetration, filter);
+    let turret_hit = turret.and_then(|(motion, shape)| {
+        sweep(world, motion, shape.as_ref(), stop_at_penetration, filter)
+    });
+    hull_hit
+        .into_iter()
+        .chain(turret_hit)
+        .min_by(|a, b| a.1.time_of_impact.total_cmp(&b.1.time_of_impact))
 }
 
 impl StepState {
@@ -74,11 +92,11 @@ impl StepState {
         let pose = *body.position() * Pose::from_translation(tank.hull_center);
         let mass_center = body.center_of_mass();
         let local_com = pose.inverse_transform_point(mass_center);
-        let radius = Vector::splat(
+        let radius = Vector::splat(tank.query_radius.max(
             tank.contact_hull.inner_shape.half_extents.length()
                 + tank.contact_hull.border_radius
                 + local_com.length(),
-        );
+        ));
         let end = mass_center + velocity * STEP_SECONDS;
         let bounds = Aabb::new(mass_center.min(end) - radius, mass_center.max(end) + radius);
         let breakable = |handle, _: &Collider| geometry.fragment(handle).is_some();
@@ -108,15 +126,29 @@ impl StepState {
             velocity,
             angular,
         );
+        let mut turret_motion = tank.turret.as_ref().and_then(|turret| {
+            let collider = world.colliders.get(turret.collider)?;
+            let pose = *body.position() * *collider.position_wrt_parent()?;
+            Some((
+                NonlinearRigidMotion::new(
+                    pose,
+                    pose.inverse_transform_point(mass_center),
+                    velocity,
+                    angular,
+                ),
+                collider.shared_shape().clone(),
+            ))
+        });
         let mut motion = NonlinearRigidMotion::new(pose, local_com, velocity, angular);
         for _ in 0..self.damage.remaining_contact_budget() {
             let breakable = |handle, collider: &Collider| {
                 collider.is_enabled() && geometry.fragment(handle).is_some()
             };
-            let Some((handle, hit)) = sweep(
+            let Some((handle, hit)) = vehicle_sweep(
                 world,
                 &motion,
                 &tank.contact_hull,
+                turret_motion.as_ref(),
                 true,
                 QueryFilter::default().predicate(&breakable),
             ) else {
@@ -131,8 +163,15 @@ impl StepState {
             let filter = QueryFilter::default()
                 .exclude_rigid_body(tank.body)
                 .predicate(&solid);
-            if sweep(world, &hull_motion, &blocker, false, filter)
-                .is_some_and(|(_, b)| b.time_of_impact <= hit.time_of_impact)
+            if vehicle_sweep(
+                world,
+                &hull_motion,
+                &blocker,
+                turret_motion.as_ref(),
+                false,
+                filter,
+            )
+            .is_some_and(|(_, b)| b.time_of_impact <= hit.time_of_impact)
             {
                 return;
             }
@@ -167,6 +206,9 @@ impl StepState {
                 apply_fracture_slowdown(body, self.damage.speed_scale / before);
                 motion.linvel = body.linvel();
                 hull_motion.linvel = body.linvel();
+                if let Some((motion, _)) = &mut turret_motion {
+                    motion.linvel = body.linvel();
+                }
             }
         }
     }
@@ -181,12 +223,10 @@ impl StepState {
         can_damage: bool,
     ) {
         let mut broken_contacts = Vec::new();
-        let received_push = world
-            .narrow_phase
-            .contact_pairs_with(tank.collider)
-            .filter(|pair| pair.has_any_active_contact())
-            .filter_map(|pair| {
-                let first = pair.collider1 == tank.collider;
+        let received_push = tank
+            .active_contacts(world)
+            .filter_map(|(own, pair)| {
+                let first = pair.collider1 == own;
                 let other = if first {
                     pair.collider2
                 } else {
@@ -200,12 +240,10 @@ impl StepState {
                 })
             })
             .sum::<Vector>();
-        for pair in world
-            .narrow_phase
-            .contact_pairs_with(tank.collider)
-            .filter(|pair| pair.has_any_active_contact())
-        {
-            let first = pair.collider1 == tank.collider;
+        for (own, pair) in tank.active_contacts(world) {
+            let first = pair.collider1 == own;
+            self.motion.body_contact = true;
+            self.motion.turret_contact |= own != tank.collider;
             let other = if first {
                 pair.collider2
             } else {
@@ -249,10 +287,10 @@ impl StepState {
             } else {
                 contact.local_p2
             };
-            let Some(hull) = world.colliders.get(tank.collider) else {
+            let Some(part) = world.colliders.get(own) else {
                 continue;
             };
-            let point = hull.position().transform_point(local);
+            let point = part.position().transform_point(local);
             let velocity = self.velocity + self.angular_velocity.cross(point - self.mass_center);
             let speed = (-velocity.dot(incoming_normal)).clamp(0.0, 25.0);
             let normal = game_vec(incoming_normal).xz().normalize_or_zero();
@@ -261,9 +299,10 @@ impl StepState {
                 .max(-game_vec(received_push).xz().dot(normal) * pressure_per_impulse)
                 .max(0.0);
             let before = self.damage.speed_scale;
-            if self
-                .damage
-                .damage_contact(scenery, fragment, normal, speed, press)
+            if scenery.remaining_health(fragment) == 0
+                || self
+                    .damage
+                    .damage_contact(scenery, fragment, normal, speed, press)
             {
                 let mut impulse = Vector::ZERO;
                 let mut torque = Vector::ZERO;

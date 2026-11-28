@@ -35,6 +35,7 @@ impl Fixture {
         let tank = Tank::new(parameters, position, Vec3::ZERO, 100, Vec::new(), profile);
         let chassis = Chassis::insert(
             &mut physics.world,
+            physics.ground_frame,
             ParticipantId(1),
             &tank,
             Vec3::ZERO,
@@ -170,6 +171,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     );
     let mut second = Chassis::insert(
         &mut fixture.physics.world,
+        fixture.physics.ground_frame,
         ParticipantId(2),
         &parked,
         Vec3::ZERO,
@@ -179,7 +181,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     let mut second_tank = parked;
     let mut shared_contact = false;
     for _ in 0..90 {
-        tracks::drive(
+        let parked_support = tracks::drive(
             &mut fixture.physics.world,
             &fixture.physics.scenery,
             &mut second,
@@ -187,7 +189,8 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
             &mut second_tank,
             &fixture.physics.parameters,
         );
-        fixture.step();
+        let moving_support = fixture.step();
+        assert!(parked_support.planted && moving_support.planted);
         shared_contact |= fixture
             .physics
             .world
@@ -329,7 +332,7 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
     let mut stationary_steps = 0;
-    for _ in 0..240 {
+    for tick in 0..240 {
         scene.step();
         let stationary =
             scene.body().is_sleeping() || scene.body().activation().time_since_can_sleep > 0.0;
@@ -344,7 +347,11 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
         } else {
             stationary_steps = 0;
         }
-        if scene.tank.physical_recovery_due(stable, STEP_SECONDS) {
+        if scene.tank.recovery.placement_due(
+            stable && scene.tank.is_tipped(),
+            f64::from(tick) / f64::from(PHYSICS_HZ),
+            &scene.tank.parameters,
+        ) {
             assert!(stationary_steps >= 30);
             assert!(
                 upright_pose(
@@ -362,3 +369,6 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
 
 mod fractures;
 mod grip;
+mod turret_collision;
+
+mod westfield;

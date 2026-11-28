@@ -330,19 +330,28 @@ another hull needs to regain contact with map geometry before its tracks
 can propel it. The suspension treats support entirely on scenery as hard
 ground.
 
-During a turn, the tracks supply the sideways force needed to follow the
-hull's heading. On a bank they also oppose gravity along the surface.
-Neutral and braked tracks can hold a parked hull across, along or diagonally
-to the slope. The available grip depends on surface material and the load on
-each track contact. Once gravity exceeds that grip the hull slides downhill.
-Track-lock steering keeps its own skid response.
+The six probes measure support across the two tracks and along the wheelbase.
+While that footprint is supported, a Rapier joint limits pitch and roll
+relative to the local ground plane. Its angular travel comes from suspension
+travel and track dimensions. Braking or a wall impact can compress the front
+suspension. When the footprint runs off a ledge or a crest, the joint releases
+and Rapier carries the vehicle's momentum and rotation through the fall.
 
-| Rapier setting | Default | Range |
-| --- | --- | --- |
-| Suspension travel | 0.30 m | 0.05–0.8 m |
-| Suspension frequency | 3 Hz | 1–5 Hz |
-| Suspension damping ratio | 0.8 | 0.1–1.5 |
-| Lateral grip response | 0.08 s | 0.05–2 s |
+On supported ground, steering turns the forward component of velocity in the
+ground plane at the vehicle's yaw rate. This correction acts at the centre of
+mass. Material grip and contact load govern the response to an external push
+and to gravity on a bank. A steep bank can still produce downhill sliding.
+Track lock retains its steering and braking response.
+
+| Rapier setting | Default |
+| --- | ---: |
+| Suspension travel | 0.30 m |
+| Suspension frequency | 3 Hz |
+| Suspension damping ratio | 0.8 |
+| Lateral grip response | 0.08 s |
+
+The [battle parameter schema](../src/battles/src/domain/parameters.rs)
+publishes the supported ranges for the admin dashboard.
 
 These are server tuning values. The [El Halluf playtest](battle-replays.md#el-halluf-training-capture-from-2026-11-27)
 informed the handling changes. Retail grip limits and suspension response
@@ -476,14 +485,26 @@ Rapier resolves contact between live tanks, immovable wrecks and arena
 boundaries. Installed mass determines the response to an impact. Forces from
 a moving tank can reach a breakable through an unattended tank it pushes.
 
-On steep surfaces, gravity can overcome material-dependent grip. The vehicle
-then slides downhill even without a drive command. Side slopes, hard turns
-and lateral contacts can tip a hull onto its side. A tipped vehicle cannot
-drive or fire. A push from the appropriate side can right it on stable
-ground. Training also uses a three-second settling period and a 15-second
-automatic recovery countdown on stable ground. Movement restarts the wait.
-This is Training server policy modeled on Wargaming's published recovery
-rules, which introduced auto-flipping in Random Battles. [EU recovery notes][eu-recovery]
+The equipped turret housing is a second collider on the same body. Its
+local transform follows the mounted turret pivot and solved traverse angle.
+The server builds a convex shape from the equipped turret mesh, with its
+collision bounds as a fallback. The hull retains the loadout's full mass.
+A roof-down tank can rest on the turret. The suspension applies drive effort
+only at track probes. See the [turret collider](../src/battles/src/infrastructure/physics/turret.rs)
+and the [client roof calculation](references/wot-src/sources/res/scripts/common/physics_shared.py#L499).
+The installed client exposes a turret `physicsShape` float tuple. Its mapping
+to native collision geometry remains unverified.
+
+A tipped vehicle cannot drive or fire. When it rests on a stable surface for
+three seconds, Training starts a 15-second recovery countdown. Both times are
+per-battle settings. The driver receives the start and deadline on its
+`OwnVehicle.overturnLevel` property. Training adds `LIFT_OVER` to the arena's
+bonus capabilities for the native recovery text and icon. Movement cancels the
+countdown. At expiry, Battles checks the upright hull and traversed turret for
+clearance and retries blocked placement. A successful recovery places the tank
+on its tracks, clears its velocity, and publishes its new pose. See the
+[client timer reader](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L381)
+and [Wargaming's auto-flip notes][eu-recovery].
 
 The resource-backed driving scenarios verify that a pushed tank breaks
 one numbered wall fragment while an adjacent fragment remains intact.
@@ -503,7 +524,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | --- | --- |
 | Scenery and ground contact fidelity | The convex hull and six suspension probes approximate the full track footprint and chassis shape. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees, authoritative debris motion, exact shell damage, shell continuation through broken cover and splash destruction remain open. |
-| Rollover fidelity and feedback | Rigid bodies can tip and roll onto the roof. Rollover destruction rules and native recovery HUD messages remain open. Ramming damage is outside this work. |
+| Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Landing and fall damage, water volumes and depth, drowning warnings and timers, and their battle outcomes remain open. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
 | Full modifier fidelity | Situational perks, crew directive effects beyond the implemented equipment directives, progression slot overrides and field modifications, special equipment/vehicle overrides, and exact crew and perk stacking need further work. |

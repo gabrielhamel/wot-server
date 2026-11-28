@@ -1,12 +1,18 @@
 use super::*;
 use crate::domain::{movement::GroundContact, parameters::MAX_GRAVITY};
 use glam::DVec2;
+use rapier3d::prelude::{
+    GenericJoint, ImpulseJointHandle, ImpulseJointSet, JointAxesMask, JointAxis,
+};
 use std::f32::consts::TAU;
 
 const CONTACTS_PER_TRACK: usize = 3;
 pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 
+#[derive(Default)]
 pub(super) struct Support {
+    pub tracks: u8,
+    pub planted: bool,
     pub grounded: bool,
     pub scenery: bool,
     pub rejected_impulse: bool,
@@ -22,6 +28,78 @@ struct Contact {
     side: f32,
 }
 
+pub(super) fn add_support_joint(
+    world: &mut PhysicsWorld,
+    ground_frame: RigidBodyHandle,
+    body: RigidBodyHandle,
+    travel: f32,
+    half_width: f32,
+    half_length: f32,
+) -> ImpulseJointHandle {
+    let mut joint = GenericJoint::new(JointAxesMask::empty());
+    // Each tilt axis can use half the suspension travel at its furthest station.
+    let pitch = (travel * 0.5).atan2(half_length);
+    let roll = (travel * 0.5).atan2(half_width);
+    joint.set_limits(JointAxis::AngX, [-pitch, pitch]);
+    joint.set_limits(JointAxis::AngZ, [-roll, roll]);
+    joint.set_enabled(false);
+    world.insert_impulse_joint(ground_frame, body, joint)
+}
+
+fn support_frame(
+    contacts: &[Option<Contact>; SUPPORT_POINTS],
+    rotation: Rotation,
+) -> Option<Rotation> {
+    let [
+        left_rear,
+        left_middle,
+        left_front,
+        right_rear,
+        right_middle,
+        right_front,
+    ] = *contacts;
+    let chord = |pairs: &[(Option<Contact>, Option<Contact>)]| {
+        pairs
+            .iter()
+            .filter_map(|(a, b)| Some(b.as_ref()?.position - a.as_ref()?.position))
+            .sum::<Vector>()
+    };
+    let across = chord(&[
+        (left_rear, right_rear),
+        (left_middle, right_middle),
+        (left_front, right_front),
+    ]);
+    let along = chord(&[(left_rear, left_front), (right_rear, right_front)]);
+    let normal = along.cross(across).try_normalize()?;
+    let up = rotation * Vector::Y;
+    (normal.y > 0.0 && normal.dot(up) > 0.0)
+        .then(|| Rotation::from_rotation_arc(up, normal) * rotation)
+}
+
+fn set_support_frame(
+    joints: &mut ImpulseJointSet,
+    handle: ImpulseJointHandle,
+    frame: Option<Rotation>,
+) {
+    if let Some(joint) = joints.get(handle)
+        && (joint.data.is_enabled() != frame.is_some()
+            || frame.is_some_and(|rotation| rotation != joint.data.local_frame1.rotation))
+        && let Some(joint) = joints.get_mut(handle, false)
+    {
+        joint.data.set_enabled(frame.is_some());
+        if let Some(rotation) = frame {
+            joint.data.set_local_frame1(Pose::from_rotation(rotation));
+        }
+    }
+}
+
+fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
+    surfaces
+        .chunks_exact(CONTACTS_PER_TRACK)
+        .filter(|track| track.iter().any(Option::is_some))
+        .count() as u8
+}
+
 pub(super) fn drive(
     world: &mut PhysicsWorld,
     scenery: &SceneryColliders,
@@ -30,17 +108,18 @@ pub(super) fn drive(
     tank: &mut Tank,
     parameters: &BattleParameters,
 ) -> Support {
-    let mut supported = Support {
-        grounded: false,
-        scenery: false,
-        rejected_impulse: false,
-    };
+    let mut supported = Support::default();
     let Some(body) = world.bodies.get(chassis.body) else {
         return supported;
     };
     if !body.is_dynamic() || !body.is_enabled() {
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         return supported;
     }
+    let was_planted = world
+        .impulse_joints
+        .get(chassis.support_joint)
+        .is_some_and(|joint| joint.data.is_enabled());
     let support_lost = body.is_sleeping()
         && chassis.supported_by.iter().flatten().any(|&handle| {
             !world
@@ -49,7 +128,9 @@ pub(super) fn drive(
                 .is_some_and(|collider| collider.is_enabled())
         });
     if body.is_sleeping() && !tank.is_driving() && !support_lost {
-        supported.grounded = chassis.supported_by.iter().any(Option::is_some);
+        supported.tracks = supported_tracks(&chassis.supported_by);
+        supported.grounded = supported.tracks > 0;
+        supported.planted = was_planted;
         supported.scenery = chassis
             .supported_by
             .iter()
@@ -62,6 +143,7 @@ pub(super) fn drive(
     let up = rotation * Vector::Y;
     if up.y <= 0.0 {
         chassis.supported_by.fill(None);
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         return supported;
     }
     let travel = chassis.suspension_travel;
@@ -72,6 +154,7 @@ pub(super) fn drive(
     let reach = travel
         + (f64::from(gravity_load) / stiffness.max(f64::MIN_POSITIVE)).min(f64::from(travel))
             as f32;
+    let probe_reach = if was_planted { travel * 2.0 } else { reach };
     let geometry_only = |_: ColliderHandle, collider: &rapier3d::prelude::Collider| {
         collider.is_enabled() && collider.parent().is_none()
     };
@@ -89,7 +172,8 @@ pub(super) fn drive(
         );
         let origin = body.position().transform_point(local);
         let ray = Ray::new(origin, -up);
-        if let Some((collider, hit)) = world.cast_ray_and_get_normal(&ray, reach, false, filter)
+        if let Some((collider, hit)) =
+            world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
             && hit.normal.y > 0.0
             && hit.normal.dot(up) > 0.0
         {
@@ -102,12 +186,14 @@ pub(super) fn drive(
                 on_scenery,
                 side,
             });
-            supported.grounded = true;
+            supported.grounded |= hit.time_of_impact <= reach;
             supported.scenery |= on_scenery;
         }
     }
-    chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     if !supported.grounded {
+        chassis.supported_by.fill(None);
+        supported.scenery = false;
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         if body.is_sleeping()
             && let Some(body) = world.bodies.get_mut(chassis.body)
         {
@@ -115,6 +201,11 @@ pub(super) fn drive(
         }
         return supported;
     }
+    chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
+    supported.tracks = supported_tracks(&chassis.supported_by);
+    let frame = support_frame(&contacts, rotation);
+    set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
+    supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
     let linear = body.linvel();
     let angular = body.angvel();
@@ -169,6 +260,22 @@ pub(super) fn drive(
     } else {
         f64::from(parameters.lateral_grip_response_seconds).recip()
     };
+    if let Some(frame) = frame
+        && average_load > 0.0
+        && grip > 0.0
+    {
+        let normal = frame * Vector::Y;
+        let tangent = frame * Vector::Z;
+        let heading_change =
+            (angular.dot(normal) + driven.yaw_acceleration * STEP_SECONDS) * STEP_SECONDS;
+        let turned = Rotation::from_axis_angle(normal, heading_change) * tangent;
+        let cornering = (turned - tangent) * (linear.dot(tangent) * mass);
+        if cornering.is_finite() {
+            body.apply_impulse(cornering, false);
+        } else {
+            supported.rejected_impulse = true;
+        }
+    }
     let hold_grade = !driven.requests_travel && !driven.track_locked;
     for (contact, normal_acceleration) in loads.into_iter().flatten() {
         let normal = contact.terrain_normal;
@@ -177,7 +284,7 @@ pub(super) fn drive(
         let gravity = Vec2::new(world.gravity.dot(right), world.gravity.dot(tangent));
         let normal_gravity = -world.gravity.dot(normal);
         let load_share = normal_acceleration / average_load.max(normal_gravity).max(f32::EPSILON);
-        let cornering = if driven.track_locked {
+        let cornering = if supported.planted || driven.track_locked {
             0.0
         } else {
             angular.dot(normal) * linear.dot(tangent)
