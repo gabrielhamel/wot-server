@@ -5,6 +5,7 @@ use super::{
     devices::{Condition, Criticals, DeviceStrike},
     movement::{Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
+    recovery::OverturnRecovery,
     spotting::{Combatant, SightGeometry, local_checkpoints},
 };
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
@@ -17,7 +18,7 @@ pub(crate) struct Tank {
     hull_tilt: Vec2,
     physics_grounded: bool,
     physics_tipped: bool,
-    physics_settled_seconds: f64,
+    pub(crate) recovery: OverturnRecovery,
     pub health: i16,
     pub max_health: i16,
     pub performance: Option<VehiclePerformance>,
@@ -85,7 +86,7 @@ impl Tank {
             hull_tilt: direction.xy(),
             physics_grounded: true,
             physics_tipped: false,
-            physics_settled_seconds: 0.0,
+            recovery: OverturnRecovery::default(),
             health,
             performance,
             max_health: health,
@@ -299,26 +300,19 @@ impl Tank {
             direction.x.cos() * direction.y.cos() <= self.parameters.tip_terrain_roll_radians.cos();
     }
 
-    pub fn physical_recovery_due(
-        &mut self,
-        stationary_on_stable_ground: bool,
-        seconds: f32,
-    ) -> bool {
-        if !self.physics_tipped || self.health <= 0 || !stationary_on_stable_ground {
-            self.physics_settled_seconds = 0.0;
-            return false;
-        }
-        self.physics_settled_seconds += f64::from(seconds);
-        self.physics_settled_seconds
-            >= f64::from(self.parameters.settle_time_seconds)
-                + f64::from(self.parameters.recovery_time_seconds)
-    }
-
     pub fn set_stun_traverse(&mut self, factor: Option<f32>) {
         self.stun_traverse = factor;
     }
 
     pub fn advance_gun(&mut self, seconds: f32) -> bool {
+        self.advance_gun_with_clearance(seconds, |_, yaw| yaw)
+    }
+
+    pub fn advance_gun_with_clearance(
+        &mut self,
+        seconds: f32,
+        clear_yaw: impl FnOnce(f32, f32) -> f32,
+    ) -> bool {
         let seconds = seconds * self.stun_traverse.unwrap_or(1.0);
         let Some(gun) = self.performance.as_ref().map(|vehicle| &vehicle.gun) else {
             return false;
@@ -357,7 +351,7 @@ impl Tank {
         } else {
             self.gun_yaw + angle(desired_yaw - self.gun_yaw)
         };
-        self.gun_yaw = approach(self.gun_yaw, desired_yaw, yaw_step);
+        self.gun_yaw = clear_yaw(self.gun_yaw, approach(self.gun_yaw, desired_yaw, yaw_step));
         let yaw_pending = yaw_step > 0.0 && self.gun_yaw != desired_yaw;
         if gun.yaw_limits.is_none() {
             self.gun_yaw = angle(self.gun_yaw);
@@ -606,6 +600,14 @@ impl Tank {
         (previous, self.health)
     }
 
+    pub fn turret_pivot(&self) -> Vec3 {
+        self.gun_mount().0
+    }
+
+    pub fn turret_yaw(&self) -> f32 {
+        self.gun_yaw
+    }
+
     pub fn armor_pose(&self, part: usize, offset: Vec3) -> (Vec3, Quat) {
         let hull = self.hull_rotation();
         let turret = hull * Quat::from_rotation_y(self.gun_yaw);
@@ -681,6 +683,7 @@ mod tests {
                 reverse_speed: 4.0,
                 hull_traverse: 0.8,
                 mobility: Default::default(),
+                turret_bounds: None,
                 turret_pivot: None,
                 armor: Default::default(),
                 spotting: None,
@@ -943,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn overturned_physical_body_gates_drive_fire_and_restarts_recovery_after_motion() {
+    fn overturned_physical_body_gates_drive_and_fire_until_upright() {
         let mut tank = tank(vec![]);
         tank.drive(FORWARD);
         let roof_down = Vec3::X * std::f32::consts::PI;
@@ -955,13 +958,8 @@ mod tests {
             0.0
         );
         assert_eq!(tank.fire(Instant::now()).err(), Some("vehicle_overturned"));
-        assert!(!tank.physical_recovery_due(true, 10.0));
-        assert!(!tank.physical_recovery_due(false, 1.0));
-        assert!(!tank.physical_recovery_due(true, 17.0));
-        assert!(tank.physical_recovery_due(true, 1.0));
         tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
         assert!(!tank.is_tipped());
-        assert!(!tank.physical_recovery_due(true, 1.0));
         assert!(
             tank.drive_demand(0.1, HARD, 0.0, 0.0)
                 .longitudinal_acceleration

@@ -156,7 +156,10 @@ impl ArenaWire {
                 ("arenaGuiType", WireValue::UInt8(gui_type)),
                 (
                     "arenaExtraData",
-                    python(wot_platform::pickle!({"bonusCapsOverrides": {}, "battleLevel": 1})),
+                    python(wot_platform::pickle!({
+                        "bonusCapsOverrides": {(i32::from(bonus_type)): {"add": {"LIFT_OVER"}}},
+                        "battleLevel": 1
+                    })),
                 ),
                 (
                     "playLimits",

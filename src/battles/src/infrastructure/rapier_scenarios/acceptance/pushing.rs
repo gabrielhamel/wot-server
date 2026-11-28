@@ -53,8 +53,8 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
         battle.parameters,
     )
     .unwrap();
-    for _ in 0..10 {
-        battle.advance_world(0.1);
+    for tick in 1..=10 {
+        battle.advance_world(0.1, f64::from(tick) / 10.0);
     }
     let wall_present = |battle: &Battle, x| {
         battle

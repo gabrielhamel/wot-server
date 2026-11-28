@@ -35,6 +35,7 @@ impl Fixture {
         let tank = Tank::new(parameters, position, Vec3::ZERO, 100, Vec::new(), profile);
         let chassis = Chassis::insert(
             &mut physics.world,
+            physics.ground_frame,
             ParticipantId(1),
             &tank,
             Vec3::ZERO,
@@ -170,6 +171,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     );
     let mut second = Chassis::insert(
         &mut fixture.physics.world,
+        fixture.physics.ground_frame,
         ParticipantId(2),
         &parked,
         Vec3::ZERO,
@@ -179,7 +181,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     let mut second_tank = parked;
     let mut shared_contact = false;
     for _ in 0..90 {
-        tracks::drive(
+        let parked_support = tracks::drive(
             &mut fixture.physics.world,
             &fixture.physics.scenery,
             &mut second,
@@ -187,7 +189,8 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
             &mut second_tank,
             &fixture.physics.parameters,
         );
-        fixture.step();
+        let moving_support = fixture.step();
+        assert!(parked_support.planted && moving_support.planted);
         shared_contact |= fixture
             .physics
             .world
@@ -230,10 +233,40 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
     let mut steering = bridge();
     let mut takeoff = None;
     let mut airborne_steps = 0;
+    let mut front_overhang = false;
+    let mut center_overhang = false;
     let mut landed = false;
     assert!(accelerating.step().grounded && steering.step().grounded);
     for _ in 0..450 {
-        let supported = accelerating.step().grounded;
+        let support = accelerating.step();
+        let supported = support.grounded;
+        if takeoff.is_none() {
+            let [
+                left_rear,
+                left_mid,
+                left_front,
+                right_rear,
+                right_mid,
+                right_front,
+            ] = accelerating
+                .chassis
+                .supported_by
+                .map(|surface| surface.is_some());
+            if left_rear && right_rear && left_mid && right_mid && !left_front && !right_front {
+                front_overhang = true;
+                assert!(
+                    support.planted,
+                    "track centres and rears still span the hull"
+                );
+            }
+            if left_rear && right_rear && !left_mid && !right_mid && !left_front && !right_front {
+                center_overhang = true;
+                assert!(
+                    !support.planted,
+                    "only the rear stations remain over the deck"
+                );
+            }
+        }
         assert_eq!(steering.step().grounded, supported);
         if supported {
             if takeoff.is_some() && accelerating.tank.position.y < 2.0 {
@@ -258,6 +291,7 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
         );
     }
     let at = takeoff.expect("tracks left the deck");
+    assert!(front_overhang && center_overhang);
     assert!(
         landed && airborne_steps > 6,
         "airborne steps={airborne_steps}, pose={:?}",
@@ -329,7 +363,7 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
     let mut stationary_steps = 0;
-    for _ in 0..240 {
+    for tick in 0..240 {
         scene.step();
         let stationary =
             scene.body().is_sleeping() || scene.body().activation().time_since_can_sleep > 0.0;
@@ -344,7 +378,11 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
         } else {
             stationary_steps = 0;
         }
-        if scene.tank.physical_recovery_due(stable, STEP_SECONDS) {
+        if scene.tank.recovery.placement_due(
+            stable && scene.tank.is_tipped(),
+            f64::from(tick) / f64::from(PHYSICS_HZ),
+            &scene.tank.parameters,
+        ) {
             assert!(stationary_steps >= 30);
             assert!(
                 upright_pose(
@@ -362,3 +400,20 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
 
 mod fractures;
 mod grip;
+mod impact_support;
+mod turret_collision;
+
+impl ArenaPhysics {
+    pub(in crate::infrastructure) fn seed_vehicle_velocity(
+        &mut self,
+        players: &mut HashMap<ParticipantId, Participant>,
+        driver: ParticipantId,
+        velocity: Vec3,
+        yaw_rate: f32,
+    ) {
+        self.sync_participants(players);
+        let handle = self.chassis[&driver.0].body;
+        self.world.bodies[handle].set_linvel(physics_vec(velocity), true);
+        self.world.bodies[handle].set_angvel(Vector::Y * yaw_rate, true);
+    }
+}

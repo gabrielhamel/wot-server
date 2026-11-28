@@ -6,6 +6,7 @@ use super::{
     },
     domain::{
         parameters::BattleParameters,
+        recovery::OverturnStatus,
         round::{Round, RoundPhase},
         vehicle::Tank,
     },
@@ -171,6 +172,9 @@ struct Participant {
     tank: Tank,
     observer: bool,
     customization_display_type: u8,
+    last_overturn_status: OverturnStatus,
+    overturn_parent: Option<tracing::Span>,
+    pending_recovery_completion: bool,
     last_engine_mode: [u8; 2],
     last_wheels: [Vec<u8>; 2],
     last_gun_angles: u16,
@@ -584,6 +588,9 @@ impl BattleRuntime {
                         tank: player.tank(),
                         observer: player.observer,
                         customization_display_type: player.customization_display_type,
+                        last_overturn_status: OverturnStatus::Safe,
+                        overturn_parent: None,
+                        pending_recovery_completion: false,
                         last_engine_mode: [0; 2],
                         last_wheels: Default::default(),
                         last_gun_angles: player.initial_gun_angles(),
@@ -717,6 +724,16 @@ impl BattleSimulation {
             )?;
             span.record("output.avatar_control", "server");
             if let Some(wire) = &self.wire {
+                if player.tank.recovery.status != OverturnStatus::Safe && !player.observer {
+                    wire.publish_overturn(
+                        delivery,
+                        client,
+                        player.vehicle.entity_id,
+                        player.tank.recovery.status,
+                        battle.started_at.elapsed().as_secs_f64(),
+                        "synchronized",
+                    )?;
+                }
                 let scenery_chunks = battle.areas.snapshot(delivery, wire, client)?;
                 span.record("output.scenery.snapshot_chunks.count", scenery_chunks);
                 for (&other_peer, other) in battle.players.iter().filter(|(id, _)| **id == client) {
@@ -770,6 +787,7 @@ impl BattleSimulation {
             Ok(()) => {
                 if let Some(player) = battle.players.get_mut(&client) {
                     player.entered = true;
+                    player.last_overturn_status = player.tank.recovery.status;
                     player.visible_vehicles.insert(player.vehicle.entity_id);
                     player.fire_roots = fire_roots;
                     span.record("output.fire.snapshot_count", fires);

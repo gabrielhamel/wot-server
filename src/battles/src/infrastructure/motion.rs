@@ -14,6 +14,8 @@ pub(in crate::infrastructure) struct MotionUpdate {
     pub drive: Option<Span>,
     pub parent: Option<Span>,
     pub changed: bool,
+    pub recovered: bool,
+    pub aiming: bool,
     pub broken: Vec<Breakage>,
     pub cause: BreakageCause,
 }
@@ -26,7 +28,11 @@ struct PreviousMotion {
 }
 
 impl Battle {
-    pub(in crate::infrastructure) fn advance_world(&mut self, seconds: f32) -> Vec<MotionUpdate> {
+    pub(in crate::infrastructure) fn advance_world(
+        &mut self,
+        seconds: f32,
+        arena_time: f64,
+    ) -> Vec<MotionUpdate> {
         let mut previous = HashMap::new();
         let mut parents = HashMap::new();
         for (&id, player) in self
@@ -43,7 +49,11 @@ impl Battle {
             } else if drive.is_some() {
                 player.held_drive.clone_from(&drive);
             }
-            if let Some(parent) = drive.as_ref().or(player.held_drive.as_ref()) {
+            if let Some(parent) = drive
+                .as_ref()
+                .or(player.held_drive.as_ref())
+                .or(player.pending_aim.as_ref())
+            {
                 parents.insert(id, parent.clone());
             }
             previous.insert(
@@ -73,10 +83,11 @@ impl Battle {
         let motions = step.in_scope(|| {
             self.physics.advance(
                 seconds,
+                arena_time,
                 &self.ground,
                 &mut self.obstacles,
                 &mut self.players,
-                self.round.phase == RoundPhase::Battle,
+                self.round.phase,
             )
         });
         step.record(
@@ -115,10 +126,22 @@ impl Battle {
                 .finish_span
                 .clone()
                 .or_else(|| parents.remove(&motion.client));
-            if changed || parent.is_some() || !motion.broken.is_empty() {
-                let outcome = if !motion.broken.is_empty() {
+            if motion.recovered && player.overturn_parent.is_some() {
+                parent.clone_from(&player.overturn_parent);
+            }
+            if changed
+                || parent.is_some()
+                || !motion.broken.is_empty()
+                || player.tank.recovery.status != player.last_overturn_status
+            {
+                let outcome = if motion.recovered {
+                    "recovered"
+                } else if !motion.broken.is_empty() {
                     "scenery_destroyed"
-                } else if motion.vehicle_contacts > 0 || motion.scenery_contact {
+                } else if motion.vehicle_contacts > 0
+                    || motion.scenery_contact
+                    || motion.body_contact && !motion.grounded
+                {
                     "contact"
                 } else if motion.grounded {
                     "supported"
@@ -134,6 +157,7 @@ impl Battle {
                     "output.drive.speed_mps" = speed,
                     "output.drive.yaw_rate_rad_per_second" = yaw_rate,
                     "output.world.scenery_contact" = motion.scenery_contact,
+                    "output.world.turret_contact" = motion.turret_contact,
                     "output.world.vehicle_contacts" = motion.vehicle_contacts,
                     "output.world.displacement_metres" = previous.position.xz().distance(player.vehicle.position.xz()),
                     "output.world.roll_radians" = player.vehicle.direction.x,
@@ -142,6 +166,8 @@ impl Battle {
                     "output.world.vertical_speed_mps" = motion.vertical_speed_mps,
                     "output.world.scenery_support" = motion.scenery_support,
                     "output.world.grounded" = motion.grounded,
+                    "output.world.supported_tracks" = motion.supported_tracks,
+                    "output.world.planted" = motion.planted,
                     "output.world.fragments_destroyed" = motion.broken.len(),
                     "output.world.scenery_speed_scale" = motion.scenery_speed_scale,
                     "output.outcome" = outcome,
@@ -155,6 +181,8 @@ impl Battle {
                 drive: previous.drive,
                 parent,
                 changed,
+                recovered: motion.recovered,
+                aiming: motion.aiming,
                 broken: motion.broken,
                 cause: motion.fall,
             });

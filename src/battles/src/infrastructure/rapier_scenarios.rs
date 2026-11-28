@@ -105,6 +105,7 @@ mod acceptance {
     mod breakage;
     mod el_halluf;
     mod pushing;
+    mod westfield;
     use super::*;
     use opentelemetry::trace::TracerProvider;
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
@@ -133,22 +134,22 @@ mod acceptance {
             entrant.vehicle.performance = Some(profile());
             driver.tank = entrant.tank();
             place(driver, Vec3::ZERO, 0.0);
-            for _ in 0..10 {
-                battle.advance_world(0.1);
+            for tick in 1..=10 {
+                battle.advance_world(0.1, f64::from(tick) / 10.0);
             }
             battle.players.get_mut(&id).unwrap().tank.drive(1);
-            for _ in 0..20 {
-                battle.advance_world(0.1);
+            for tick in 11..=30 {
+                battle.advance_world(0.1, f64::from(tick) / 10.0);
             }
             let at_speed = battle.players[&id].vehicle.position.z;
             battle.players.get_mut(&id).unwrap().tank.drive(64);
-            for _ in 0..10 {
-                battle.advance_world(0.1);
+            for tick in 31..=40 {
+                battle.advance_world(0.1, f64::from(tick) / 10.0);
             }
             let stopped = battle.players[&id].vehicle.position;
             battle.players.get_mut(&id).unwrap().tank.drive(8);
-            for _ in 0..10 {
-                battle.advance_world(0.1);
+            for tick in 41..=50 {
+                battle.advance_world(0.1, f64::from(tick) / 10.0);
             }
             let player = &battle.players[&id];
             let braking = stopped.z - at_speed;
@@ -330,6 +331,10 @@ fn measure_thirty_dispersed_driver_arena_ticks() {
 
 fn benchmark_arena_ticks(dispersed: bool) {
     let (id, mut simulation) = prepare(30);
+    for player in simulation.active.get_mut(&id).unwrap().players.values_mut() {
+        let vehicle = player.tank.performance.as_mut().unwrap();
+        vehicle.turret_bounds = Some([Vec3::new(-1.0, 0.0, -1.25), Vec3::new(1.0, 1.0, 1.5)]);
+    }
     if dispersed {
         let battle = simulation.active.get_mut(&id).unwrap();
         for i in 0..30 {
@@ -361,6 +366,19 @@ fn benchmark_arena_ticks(dispersed: bool) {
     for tick in 1..=320 {
         if tick % 50 == 0 {
             for id in 1..=30 {
+                simulation.vehicle_control_with_delivery(
+                    &mut delivery,
+                    VehicleControl {
+                        participant: ParticipantId(u64::from(id)),
+                        entity_id: id * 10 + 1,
+                        method: "vehicle_stopTrackingWithGun".into(),
+                        argument_count: 2,
+                        command: VehicleCommand::AimAngles {
+                            yaw: if tick % 100 == 0 { 1.5 } else { -1.5 },
+                            pitch: 0.0,
+                        },
+                    },
+                );
                 drive(
                     &mut simulation,
                     &mut delivery,

@@ -196,9 +196,10 @@ impl Battle {
             }
         }
         let mut movement = Vec::new();
-        let time = now.saturating_duration_since(self.started_at).as_secs_f32();
+        let arena_time = now.saturating_duration_since(self.started_at);
+        let time = arena_time.as_secs_f32();
         let seconds = TICK.as_secs_f32();
-        let motions = self.advance_world(seconds);
+        let motions = self.advance_world(seconds, arena_time.as_secs_f64());
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {
@@ -216,6 +217,16 @@ impl Battle {
                 continue;
             }
             let movement_parent = motion.parent.as_ref();
+            if player.entered {
+                player.publish_overturn_if_changed(
+                    delivery,
+                    wire,
+                    client,
+                    arena_time.as_secs_f64(),
+                    motion.recovered,
+                    movement_parent,
+                );
+            }
             if motion.changed
                 && let Some(parent) = movement_parent
             {
@@ -253,10 +264,9 @@ impl Battle {
             if player.tank.health <= 0 || self.round.phase == RoundPhase::Finished {
                 continue;
             }
-            let aiming = player.tank.advance_gun(seconds);
             let gun = player.tank.packed_gun_angles();
             let entity_id = player.vehicle.entity_id;
-            let aim = if aiming {
+            let aim = if motion.aiming {
                 player.pending_aim.clone()
             } else {
                 player.pending_aim.take()
@@ -289,6 +299,54 @@ impl Battle {
 }
 
 impl Participant {
+    pub(super) fn publish_overturn_if_changed(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        client: ParticipantId,
+        arena_time: f64,
+        recovered: bool,
+        movement_parent: Option<&tracing::Span>,
+    ) {
+        if self.tank.is_tipped() && self.overturn_parent.is_none() {
+            self.overturn_parent = movement_parent.cloned();
+        }
+        let status = self.tank.recovery.status;
+        self.pending_recovery_completion =
+            status == OverturnStatus::Safe && (recovered || self.pending_recovery_completion);
+        if self.last_overturn_status != status {
+            let outcome = match status {
+                OverturnStatus::Safe if self.pending_recovery_completion => "recovered",
+                OverturnStatus::Safe => "cancelled",
+                OverturnStatus::Countdown { .. } => "started",
+                OverturnStatus::Blocked => "blocked",
+            };
+            let mut publish = || {
+                wire.publish_overturn(
+                    delivery,
+                    client,
+                    self.vehicle.entity_id,
+                    status,
+                    arena_time,
+                    outcome,
+                )
+            };
+            let result = match self.overturn_parent.as_ref().or(movement_parent) {
+                Some(parent) => parent.in_scope(publish),
+                None => publish(),
+            };
+            if result.is_ok() {
+                self.last_overturn_status = status;
+            }
+        }
+        if self.last_overturn_status == status {
+            self.pending_recovery_completion = false;
+            if !self.tank.is_tipped() || self.tank.health <= 0 {
+                self.overturn_parent = None;
+            }
+        }
+    }
+
     pub(super) fn advance_ammunition(
         &mut self,
         delivery: &mut impl ArenaDelivery,

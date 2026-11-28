@@ -10,7 +10,7 @@ pub(crate) const PHYSICS_HZ: u32 = 60;
 pub(crate) const PHYSICS_STEP_SECONDS: f32 = 1.0 / PHYSICS_HZ as f32;
 pub(crate) const MIN_COLLIDER_HALF_EXTENT: f32 = 0.001;
 // Preserve the minimum collider scale in a single-precision coordinate.
-const MAX_PHYSICS_DISTANCE: f32 = MIN_COLLIDER_HALF_EXTENT / f32::EPSILON;
+pub(crate) const MAX_PHYSICS_DISTANCE: f32 = MIN_COLLIDER_HALF_EXTENT / f32::EPSILON;
 pub(crate) const MAX_LINEAR_SPEED: f32 = MAX_PHYSICS_DISTANCE / PHYSICS_STEP_SECONDS;
 pub(crate) const MAX_ANGULAR_SPEED: f32 = PI / PHYSICS_STEP_SECONDS;
 pub(crate) const MAX_GRAVITY: f32 = MAX_LINEAR_SPEED / PHYSICS_STEP_SECONDS;
