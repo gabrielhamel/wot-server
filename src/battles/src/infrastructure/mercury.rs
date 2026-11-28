@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use std::{collections::HashMap, io};
 use wot_platform::mercury::{
     app::{
-        base::{self, ArenaSnapshot, ClientKey},
-        client::element::arena::VehiclePosition,
+        base::{self, ClientKey},
+        client::element::arena::{AvatarPosition, VehiclePosition},
         entity::MethodDecodeError,
     },
     net::element::{Element, SimpleElement},
@@ -54,11 +54,12 @@ impl<'a> MercuryArena<'a> {
     pub(super) fn deliver_positions(
         &mut self,
         participant: ParticipantId,
-        snapshot: &mut ArenaSnapshot,
-        own_vehicle: Option<VehiclePosition>,
+        tick: u8,
+        avatar: AvatarPosition,
+        vehicles: impl Iterator<Item = VehiclePosition>,
     ) -> io::Result<()> {
         let client = self.client(participant)?;
-        self.base.arena_tick(client, snapshot, own_vehicle)
+        self.base.arena_tick(client, tick, avatar, vehicles)
     }
 
     pub fn avatar_command(&self, event: &base::BaseMethodEvent) -> Option<AvatarCommand> {

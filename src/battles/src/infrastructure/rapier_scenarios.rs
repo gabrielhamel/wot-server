@@ -208,11 +208,9 @@ mod acceptance {
         }
         let start = battle.started_at;
         let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
-        let drops = std::sync::atomic::AtomicU64::new(0);
         let mut delivery = QueuedDelivery {
             address: "127.0.0.1:0".parse().unwrap(),
             outbox,
-            snapshot_queue_drops: &drops,
         };
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
@@ -347,11 +345,9 @@ fn benchmark_arena_ticks(dispersed: bool) {
     }
     let start = simulation.active[&id].started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(2048);
-    let drops = std::sync::atomic::AtomicU64::new(0);
     let mut delivery = QueuedDelivery {
         address: "127.0.0.1:0".parse().unwrap(),
         outbox,
-        snapshot_queue_drops: &drops,
     };
     for id in 1..=30 {
         drive(&mut simulation, &mut delivery, id, 1);
@@ -382,7 +378,6 @@ fn benchmark_arena_ticks(dispersed: bool) {
         }
     }
     assert_eq!(snapshots, 320);
-    assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 0);
     samples.sort_unstable();
     eprintln!(
         "30 drivers, dispersed={dispersed}, {} arena ticks: p50 {:?}, p95 {:?}, max {:?}",

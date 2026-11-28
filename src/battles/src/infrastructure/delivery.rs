@@ -3,20 +3,11 @@
 use super::{
     AvatarUpdate, ParticipantId, ScriptValue, mercury::MercuryArena, worker::BattleOutput,
 };
-use std::{
-    collections::HashSet,
-    io,
-    net::SocketAddrV4,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, io, net::SocketAddrV4};
 use tokio::sync::mpsc;
 use tracing::{Span, error};
 use wot_platform::mercury::{
-    app::{
-        base::ArenaSnapshot,
-        client::element::arena::{AvatarPosition, VehiclePosition},
-    },
+    app::client::element::arena::{AvatarPosition, VehiclePosition},
     net::element::{Element, SimpleElement},
 };
 
@@ -81,14 +72,13 @@ impl BattleDelivery {
 pub struct BattlePositions {
     pub(super) battle_id: u32,
     pub(super) tick: u8,
-    pub(super) queued_at: Instant,
-    pub(super) recipients: Vec<(ParticipantId, Option<VehiclePosition>, HashSet<u32>)>,
+    pub(super) recipients: Vec<(ParticipantId, HashSet<u32>)>,
     pub(super) vehicles: Vec<VehiclePosition>,
     pub(super) spans: Vec<Span>,
 }
 
 impl BattlePositions {
-    pub fn deliver(self, adapter: &mut MercuryArena<'_>) -> Option<Duration> {
+    pub fn deliver(self, adapter: &mut MercuryArena<'_>) {
         let avatar = AvatarPosition {
             reference: 0,
             // The Avatar rides its Vehicle, so its pose is relative to the hull.
@@ -102,22 +92,21 @@ impl BattlePositions {
             .unwrap_or_else(tracing::Span::none);
         let mut delivered = 0;
         let mut attempted = 0;
-        for (participant, own_vehicle, visible) in &self.recipients {
+        for (participant, visible) in &self.recipients {
             if !adapter.has_client(*participant) {
                 continue;
             }
             attempted += 1;
             let result = replication.in_scope(|| {
-                let mut snapshot = ArenaSnapshot::encode(
+                adapter.deliver_positions(
+                    *participant,
                     self.tick,
                     avatar.clone(),
                     self.vehicles
                         .iter()
                         .filter(|pose| visible.contains(&pose.entity_id))
                         .cloned(),
-                    self.queued_at,
-                )?;
-                adapter.deliver_positions(*participant, &mut snapshot, own_vehicle.clone())
+                )
             });
             match result {
                 Ok(()) => delivered += 1,
@@ -131,7 +120,6 @@ impl BattlePositions {
                 }
             }
         }
-        let age = (attempted > 0).then(|| self.queued_at.elapsed());
         if delivered == attempted {
             self.finish(attempted, delivered, None);
         } else {
@@ -141,7 +129,6 @@ impl BattlePositions {
                 Some("Arena pose snapshot delivery failed"),
             );
         }
-        age
     }
 
     fn finish(self, recipients: usize, delivered: usize, error: Option<&str>) {
@@ -156,13 +143,12 @@ impl BattlePositions {
     }
 }
 
-pub(super) struct QueuedDelivery<'a> {
+pub(super) struct QueuedDelivery {
     pub(super) address: SocketAddrV4,
     pub(super) outbox: mpsc::Sender<BattleOutput>,
-    pub(super) snapshot_queue_drops: &'a AtomicU64,
 }
 
-impl QueuedDelivery<'_> {
+impl QueuedDelivery {
     fn send(
         &self,
         participant: ParticipantId,
@@ -178,7 +164,7 @@ impl QueuedDelivery<'_> {
     }
 }
 
-impl ArenaDelivery for QueuedDelivery<'_> {
+impl ArenaDelivery for QueuedDelivery {
     fn geometry_address(&self) -> io::Result<SocketAddrV4> {
         Ok(self.address)
     }
@@ -248,12 +234,10 @@ impl ArenaDelivery for QueuedDelivery<'_> {
         })
     }
 
-    fn publish_positions(&mut self, mut positions: BattlePositions) {
-        positions.queued_at = Instant::now();
+    fn publish_positions(&mut self, positions: BattlePositions) {
         if let Err(mpsc::error::TrySendError::Full(BattleOutput::Positions(positions))) =
             self.outbox.try_send(BattleOutput::Positions(positions))
         {
-            self.snapshot_queue_drops.fetch_add(1, Ordering::Relaxed);
             let recipients = positions.recipients.len();
             positions.finish(recipients, 0, Some("arena output queue full"));
         }
@@ -270,21 +254,18 @@ mod tests {
         let mut delivery = QueuedDelivery {
             address: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
             outbox,
-            snapshot_queue_drops: &std::sync::atomic::AtomicU64::new(0),
         };
         let participant = ParticipantId(3);
         delivery.disconnect(participant);
         let snapshot = || BattlePositions {
             battle_id: 1,
             tick: 7,
-            queued_at: Instant::now(),
-            recipients: vec![(participant, None, Default::default())],
+            recipients: vec![(participant, Default::default())],
             vehicles: Vec::new(),
             spans: Vec::new(),
         };
 
         delivery.publish_positions(snapshot());
-        assert_eq!(delivery.snapshot_queue_drops.load(Ordering::Relaxed), 1);
         let BattleOutput::Deliver(disconnect) = outputs.try_recv().unwrap() else {
             panic!("disconnect should keep its slot");
         };

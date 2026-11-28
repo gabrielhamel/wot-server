@@ -146,7 +146,6 @@ struct Battle {
     players: HashMap<ParticipantId, Participant>,
     started_at: Instant,
     last_snapshot_tick: Option<u32>,
-    full_snapshot_pending: bool,
     round: Round,
     launch: Option<tracing::Span>,
     shot_sequence: i32,
@@ -158,7 +157,6 @@ struct Battle {
 
 struct Participant {
     vehicle: CreateArenaEntity,
-    pose_cadence: PoseCadence,
     visible_vehicles: HashSet<u32>,
     minimap_positions: HashMap<u32, spotting::MinimapContact>,
     last_spotting_pose: Option<(Vec3, Vec3)>,
@@ -188,31 +186,6 @@ struct Participant {
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
     damage_stickers: DamageStickers,
-}
-
-#[derive(Default)]
-struct PoseCadence {
-    previous: Option<(Vec3, Vec3)>,
-    changed_at: u32,
-}
-
-impl PoseCadence {
-    fn refresh(&mut self, tick: u32) {
-        self.changed_at = tick;
-    }
-
-    fn includes(&mut self, pose: (Vec3, Vec3), entity_id: u32, tick: u32, interval: u32) -> bool {
-        if interval <= 1 {
-            return true;
-        }
-        if self.previous != Some(pose) {
-            self.previous = Some(pose);
-            self.refresh(tick);
-        }
-        const FULL_RATE_REFRESH_TICKS: u32 = 5;
-        tick.saturating_sub(self.changed_at) < interval.min(FULL_RATE_REFRESH_TICKS)
-            || tick % interval == entity_id % interval
-    }
 }
 
 impl Battle {
@@ -567,7 +540,6 @@ impl BattleRuntime {
                     *client,
                     Participant {
                         vehicle: wire.vehicle(player)?,
-                        pose_cadence: PoseCadence::default(),
                         visible_vehicles: HashSet::new(),
                         minimap_positions: HashMap::new(),
                         last_spotting_pose: None,
@@ -632,7 +604,6 @@ impl BattleRuntime {
                 players,
                 started_at: now,
                 last_snapshot_tick: None,
-                full_snapshot_pending: false,
                 round: Round::new(now, launch.duration, &launch.parameters),
                 launch: Some(tracing::Span::current()),
                 shot_sequence: 0,
@@ -773,7 +744,6 @@ impl BattleSimulation {
                     player.visible_vehicles.insert(player.vehicle.entity_id);
                     player.fire_roots = fire_roots;
                     span.record("output.fire.snapshot_count", fires);
-                    battle.full_snapshot_pending = true;
                 }
                 if battle
                     .players
@@ -912,40 +882,27 @@ impl BattleSimulation {
                         "otel.status_code" = tracing::field::Empty)
                 })
                 .collect();
-            let interval = battle.parameters.parked_vehicle_pose_interval_ticks;
-            let full = std::mem::take(&mut battle.full_snapshot_pending);
             let mut recipients = Vec::new();
             let mut vehicles = Vec::new();
-            for (&id, player) in &mut battle.players {
-                let entity_id = player.vehicle.entity_id;
-                let pose = (player.vehicle.position, player.vehicle.direction);
-                let include = player
-                    .pose_cadence
-                    .includes(pose, entity_id, tick, interval)
-                    || full;
-                let position = VehiclePosition {
+            for (&id, player) in &battle.players {
+                vehicles.push(VehiclePosition {
                     reference: 0,
-                    entity_id,
-                    position: pose.0,
-                    direction: pose.1,
-                };
+                    entity_id: player.vehicle.entity_id,
+                    position: player.vehicle.position,
+                    direction: player.vehicle.direction,
+                });
                 if player.entered {
-                    let own_vehicle = (!include && !player.observer).then(|| position.clone());
-                    recipients.push((id, own_vehicle, player.visible_vehicles.clone()));
+                    recipients.push((id, player.visible_vehicles.clone()));
                 } else if player.entry.is_some()
                     && now >= battle.started_at + battle.round.load_timeout
                 {
                     delivery.disconnect(id);
-                }
-                if include {
-                    vehicles.push(position);
                 }
             }
             if !recipients.is_empty() {
                 delivery.publish_positions(delivery::BattlePositions {
                     battle_id,
                     tick: tick as u8,
-                    queued_at: now,
                     recipients,
                     vehicles,
                     spans: movement,
@@ -1006,38 +963,5 @@ impl BattleSimulation {
         } else {
             ParticipantDeparture::Loading
         })
-    }
-}
-
-#[cfg(test)]
-mod pose_cadence_tests {
-    use super::*;
-
-    #[test]
-    fn parked_poses_are_staggered_and_motion_resumes_immediately() {
-        let mut cadence = PoseCadence::default();
-        let parked = (Vec3::ZERO, Vec3::ZERO);
-        let turning = (Vec3::ZERO, Vec3::Z);
-        let entity = 12;
-
-        assert!(cadence.includes(parked, entity, 1, 5));
-        assert!((2..=5).all(|tick| cadence.includes(parked, entity, tick, 5)));
-        assert!(!cadence.includes(parked, entity, 6, 5));
-        assert!(cadence.includes(parked, entity, 7, 5));
-        assert!(cadence.includes(turning, entity, 8, 5));
-        assert!((9..=12).all(|tick| cadence.includes(turning, entity, tick, 5)));
-        assert!(!cadence.includes(turning, entity, 13, 5));
-        assert!(cadence.includes(turning, entity, 14, 1));
-    }
-
-    #[test]
-    fn long_parked_intervals_keep_the_motion_refresh_burst_bounded() {
-        let mut cadence = PoseCadence::default();
-        let parked = (Vec3::ZERO, Vec3::ZERO);
-
-        assert!((1..=5).all(|tick| cadence.includes(parked, 12, tick, u32::MAX)));
-        assert!(!cadence.includes(parked, 12, 6, u32::MAX));
-        assert!(cadence.includes(parked, 12, 12, u32::MAX));
-        assert!(cadence.includes((Vec3::Z, Vec3::ZERO), 12, 13, u32::MAX));
     }
 }

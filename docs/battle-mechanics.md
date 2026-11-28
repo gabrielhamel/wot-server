@@ -199,10 +199,11 @@ safety ceilings remain implementation details.
 
 Battles owns the defaults and ranges in
 [parameters.rs](../src/battles/src/domain/parameters.rs). The admin dashboard
-can override round timing, parked position refresh, gravity and drive
-response, hull contacts and rollover, ballistic integration, armor and device
-damage, track repair, fire and tracer visibility. The validated values travel with the battle launch and are shared
-by simulation and replication for that arena. Native Training Rooms use the same defaults.
+can override round timing, spotting, gravity and drive response, hull contacts
+and rollover, ballistic integration, armor and device damage, track repair,
+fire, and tracer visibility. The validated values travel with the battle launch
+and are shared by simulation and replication for that arena. Native Training
+Rooms use the same defaults.
 
 The dashboard takes the field limits from the server. Use only technical
 constraints for per-battle minimum and maximum values. These include numeric
@@ -210,8 +211,8 @@ representation, protocol fields, required invariants, and bounded server
 work. Settings may produce unrealistic gameplay or a broken simulation as
 long as the server handles them safely and continues serving other battles.
 
-Integer intervals use their Rust storage limits. Spotting and parked pose intervals accept up to
-4,294,967,295 ticks and fire accepts up to 255 ticks. Loading, countdown,
+Integer intervals use their Rust storage limits. Spotting intervals accept up
+to 4,294,967,295 ticks and fire accepts up to 255 ticks. Loading, countdown,
 active play and results share the arena's 429,496,729-second clock budget.
 Spotting distances must remain strictly ordered from proximity through
 maximum range. Distance checks use the largest `f32` value that can be
@@ -258,21 +259,13 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Weight multiplier | 1 | Scales mass for Rapier contacts and the drive power-to-weight calculation. Accepts positive finite `f32` values. Effective mass is clamped to the solver's mass range described above. |
 | Combat RNG | On | Turning it off uses nominal shell penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
 
-### Parked vehicle positions
+### Vehicle position snapshots
 
-Training sends `TickSync`, the hull-relative Avatar pose and pending Mercury
-ACKs every 100 ms. Each driver also receives their own hull pose every tick.
-For other vehicles, the server compares position, yaw, pitch and roll with
-the previous tick. A changed pose is sent immediately and remains
-at the full tick rate for up to five ticks starting with that change. A client
-entering the arena also triggers a full snapshot. Unchanged poses then use
-refresh slots staggered by entity ID. Turret angle properties have their own
+Every 100 ms, Training sends each recipient a snapshot with `TickSync`, the
+hull-relative Avatar pose, and detailed poses for their own vehicle and every
+other vehicle visible to them, including parked vehicles. Mercury includes
+pending ACKs on outgoing traffic. Turret angle properties have their own
 delivery path.
-
-Under **Admin → Battles → Battle parameters → Network replication**,
-**Other parked vehicle pose interval (100 ms ticks)** accepts 1–4,294,967,295 and defaults to 5.
-It applies to other vehicles. Set it to 1 to include every pose on every tick. Native Training Rooms use the
-default. See the [native replay evidence](battle-replays.md#widepark-parked-vehicle-cadence-from-2026-11-26).
 
 ### Training movement coverage
 

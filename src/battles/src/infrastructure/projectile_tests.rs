@@ -665,7 +665,6 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
     let mut delivery = QueuedDelivery {
         address: "127.0.0.1:20010".parse().unwrap(),
         outbox,
-        snapshot_queue_drops: &std::sync::atomic::AtomicU64::new(0),
     };
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
@@ -1818,9 +1817,6 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
         target.tank.advance_gun(1.0);
         target.last_engine_mode = [3, 1];
         let gun_angles = target.tank.packed_gun_angles();
-        let pose = (target.vehicle.position, target.vehicle.direction);
-        assert!(target.pose_cadence.includes(pose, enemy, 0, 5));
-        assert!(!target.pose_cadence.includes(pose, enemy, 10, 5));
         let (_, own_vehicle) = wire.dispatch.entity_from_name("OwnVehicle").unwrap();
         let method = own_vehicle
             .client_methods
@@ -1872,14 +1868,7 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
             state["engineMode"],
             ScriptValue::Seq(vec![ScriptValue::UInt8(3), ScriptValue::UInt8(1)])
         );
-        assert!(
-            battle
-                .players
-                .get_mut(&VICTIM)
-                .unwrap()
-                .pose_cadence
-                .includes(pose, enemy, 10, 5)
-        );
+        assert!(battle.players[&SHOOTER].visible_vehicles.contains(&enemy));
         assert!(!delivery.track_updates.iter().any(is_alert));
         battle.advance_spotting(
             &mut delivery,

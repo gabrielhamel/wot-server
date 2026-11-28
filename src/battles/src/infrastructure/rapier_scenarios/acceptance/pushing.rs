@@ -65,11 +65,9 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
     assert!(wall_present(battle, 0.0) && wall_present(battle, 10.0));
     let start = battle.started_at;
     let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
-    let drops = std::sync::atomic::AtomicU64::new(0);
     let mut delivery = QueuedDelivery {
         address: "127.0.0.1:0".parse().unwrap(),
         outbox,
-        snapshot_queue_drops: &drops,
     };
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
