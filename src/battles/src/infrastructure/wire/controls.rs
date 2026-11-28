@@ -428,6 +428,14 @@ impl ArenaWire {
         let own = dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
+        overturn_value(
+            own,
+            OverturnStatus::Countdown {
+                start: 0.0,
+                deadline: 1.0,
+            },
+            0.0,
+        )?;
         for (name, fields) in [
             (
                 "vehicleDamageInfoList",
@@ -575,6 +583,49 @@ impl ArenaWire {
             OWN_ENTITY_NODE,
             fields,
         )
+    }
+
+    #[tracing::instrument(name = "battles.overturn_recovery", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.entity_id = entity_id, input.participant.id = client.0,
+        input.recovery.state = status.name(), input.recovery.duration_seconds = tracing::field::Empty,
+        output.outcome = tracing::field::Empty, output.delivered.count = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
+    ))]
+    pub(in super::super) fn publish_overturn(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        entity_id: u32,
+        status: OverturnStatus,
+        arena_time: f64,
+        outcome: &'static str,
+    ) -> Result<()> {
+        let span = tracing::Span::current();
+        if let OverturnStatus::Countdown { start, deadline } = status {
+            span.record("input.recovery.duration_seconds", deadline - start);
+        }
+        let result = (|| {
+            let component = self
+                .dispatch
+                .entity_from_id(self.own_vehicle_type)
+                .context("Missing OwnVehicle")?;
+            let value = overturn_value(component, status, arena_time)?;
+            self.publish_own_properties(
+                delivery,
+                client,
+                component,
+                BTreeMap::from([("overturnLevel", value)]),
+            )
+        })();
+        if let Err(error) = &result {
+            span.record("output.outcome", "delivery_failed");
+            span.record("otel.status_code", "ERROR");
+            error!(%error, "Could not publish overturned vehicle state");
+        } else {
+            span.record("output.outcome", outcome);
+        }
+        span.record("output.delivered.count", u32::from(result.is_ok()));
+        result
     }
 
     pub(in super::super) fn publish_own_health(
@@ -920,6 +971,30 @@ fn rows(ty: &Ty) -> Result<&Ty> {
         TyKind::Array(array) => Ok(&array.ty),
         _ => anyhow::bail!("Expected array for {}", ty.name()),
     }
+}
+
+fn overturn_value(
+    component: &EntityDispatch,
+    status: OverturnStatus,
+    arena_time: f64,
+) -> Result<WireValue> {
+    let (level, start, end) = match status {
+        OverturnStatus::Safe => (0, arena_time, arena_time),
+        OverturnStatus::Countdown { start, deadline } => {
+            (2, start.max(arena_time).min(deadline), deadline)
+        }
+        OverturnStatus::Blocked => (3, arena_time, arena_time),
+    };
+    dict(
+        property_type(component, "overturnLevel")?,
+        [
+            ("level", WireValue::UInt8(level)),
+            (
+                "times",
+                WireValue::Seq(vec![WireValue::Float64(start), WireValue::Float64(end)]),
+            ),
+        ],
+    )
 }
 
 fn own_state(

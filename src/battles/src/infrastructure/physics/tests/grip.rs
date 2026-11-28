@@ -124,7 +124,7 @@ fn twenty_six_degree_bank_holds_on_hard_ground_and_slips_on_soft_ground() {
 }
 
 #[test]
-fn track_lock_skids_more_than_powered_steering_and_preserves_driver_control() {
+fn track_lock_keeps_its_tight_turn_without_an_outward_skid() {
     fn slide(flags: u8) -> (f32, f32) {
         let mut profile = profile();
         profile.mobility.track_lock = true;
@@ -149,7 +149,8 @@ fn track_lock_skids_more_than_powered_steering_and_preserves_driver_control() {
         "flat steering and track lock (heading, lateral speed) normal {turn:?}, right {right:?}, left {left:?}"
     );
     assert!(turn.0 > 0.10 && right.0 > 0.15 && left.0 < -0.15);
-    assert!(right.1 < -turn.1.abs() - 0.25 && left.1 > turn.1.abs() + 0.25);
+    assert!(right.0 > turn.0 && -left.0 > turn.0);
+    assert!(right.1.abs() < 0.15 && left.1.abs() < 0.15);
 }
 
 #[test]
@@ -257,4 +258,180 @@ fn powered_traverse_holds_a_modest_sidehill_and_loses_height_beyond_grip() {
             assert!(path.x.abs() < 0.4 && path.y.abs() < 0.10);
         }
     }
+}
+
+fn at_speed(speed: f32, direction: f32) -> Fixture {
+    let mut vehicle = profile();
+    vehicle.forward_speed = speed.abs();
+    vehicle.reverse_speed = speed.abs();
+    vehicle.mobility.track_lock = true;
+    let mut scene = Fixture::with_profile(Vec3::ZERO, Some(vehicle));
+    scene.terrain = Terrain::flat_with_material(0);
+    let body = &mut scene.physics.world.bodies[scene.chassis.body];
+    body.set_rotation(Rotation::from_rotation_y(direction), true);
+    body.set_linvel(*body.rotation() * Vector::Z * speed, true);
+    scene
+}
+
+#[test]
+fn full_speed_turns_hold_both_tracks_in_forward_and_reverse() {
+    for speed in [-41.0, -18.0, 18.0, 41.0] {
+        for steering in [4, 8] {
+            let mut scene = at_speed(speed, 0.0);
+            scene.physics.world.bodies[scene.chassis.body]
+                .set_translation(Vector::Z * (-12.0 * speed.signum()), true);
+            scene.tank.drive(if speed > 0.0 { 1 } else { 2 } | steering);
+            let mut peak_slip = 0.0_f32;
+            let mut peak_roll = 0.0_f32;
+            for step in 0..90 {
+                let support = scene.step();
+                let body = scene.body();
+                let rotation = *body.rotation();
+                let slip = body.linvel().dot(rotation * Vector::X).abs();
+                peak_slip = peak_slip.max(slip);
+                peak_roll = peak_roll.max(game_direction(body).x.abs());
+                assert!(
+                    support.planted && support.tracks == 2,
+                    "speed {speed}, step {step}, roll {peak_roll}"
+                );
+            }
+            eprintln!(
+                "turn {speed} m/s, steer {steering}: peak slip {peak_slip:.3} m/s, peak roll {peak_roll:.3} rad"
+            );
+            assert!(game_direction(scene.body()).z.abs() > 0.9);
+            assert!(
+                peak_slip < 0.10,
+                "speed {speed}, steering {steering}, peak slip {peak_slip}"
+            );
+            assert!(
+                peak_roll < 0.04,
+                "speed {speed}, steering {steering}, peak roll {peak_roll}"
+            );
+        }
+    }
+}
+
+#[test]
+fn service_and_parking_brakes_keep_both_tracks_on_flat_ground() {
+    for flags in [0, 64, 64 | 8] {
+        let mut scene = at_speed(18.0, 0.0);
+        scene.tank.drive(flags);
+        let mut peak_pitch = 0.0_f32;
+        for step in 0..220 {
+            let support = scene.step();
+            let body = scene.body();
+            peak_pitch = peak_pitch.max(game_direction(body).y.abs());
+            assert!(
+                support.planted && support.tracks == 2,
+                "brake {flags}, step {step}, pitch {peak_pitch}"
+            );
+        }
+        eprintln!("brake {flags} at 18 m/s: peak pitch {peak_pitch:.3} rad");
+        assert!(scene.body().linvel().length() < 0.1, "brake {flags}");
+        assert!(
+            (0.001..0.08).contains(&peak_pitch),
+            "brake {flags}, peak pitch {peak_pitch}"
+        );
+    }
+}
+
+#[test]
+fn head_on_and_glancing_wall_impacts_keep_both_tracks_on_the_ground() {
+    for (yaw, height) in [(0.0, 3.0), (0.35, 3.0), (0.0, 0.6), (0.35, 0.6)] {
+        let mut scene = at_speed(18.0, yaw);
+        let wall = scene.physics.world.colliders.insert(
+            ColliderBuilder::cuboid(40.0, height * 0.5, 0.5).translation(Vector::new(
+                0.0,
+                height * 0.5,
+                6.0,
+            )),
+        );
+        scene.physics.world.detect_collisions(&(), &());
+        scene.tank.drive(1);
+        let mut collided = false;
+        for step in 0..90 {
+            let support = scene.step();
+            let body = scene.body();
+            let attitude = game_direction(body);
+            assert!(
+                support.planted && support.tracks == 2,
+                "wall height {height}, yaw {yaw}, step {step}, pose {:?}, velocity {:?}",
+                body.position(),
+                body.linvel()
+            );
+            assert!(
+                attitude.y.abs() < 0.20 && attitude.x.abs() < 0.30,
+                "yaw {yaw}, attitude {attitude:?}"
+            );
+            assert!(body.translation().z < 6.0);
+            collided |= scene
+                .physics
+                .world
+                .narrow_phase
+                .contact_pairs_with(wall)
+                .any(|pair| pair.has_any_active_contact());
+        }
+        assert!(collided);
+    }
+}
+
+#[test]
+fn crossing_a_side_ledge_releases_roll_as_soon_as_a_track_loses_support() {
+    let mut scene = at_speed(4.0, 0.20);
+    scene
+        .physics
+        .world
+        .colliders
+        .insert(ColliderBuilder::cuboid(5.0, 0.25, 22.0).translation(Vector::new(0.0, 7.75, 0.0)));
+    scene.physics.world.bodies[scene.chassis.body]
+        .set_translation(Vector::new(3.6, 8.0, -10.0), true);
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.drive(1);
+    assert!(scene.step().planted);
+    let mut lost_contact = false;
+    let mut peak_roll = 0.0_f32;
+    for _ in 0..240 {
+        let support = scene.step();
+        if support.tracks == 1 {
+            lost_contact = true;
+            assert!(!support.planted);
+        }
+        peak_roll = peak_roll.max(game_direction(scene.body()).x.abs());
+    }
+    eprintln!("side ledge: peak roll {peak_roll:.3} rad");
+    assert!(lost_contact && peak_roll > 2.8, "peak roll {peak_roll}");
+}
+
+#[test]
+fn climbing_off_a_ramp_carries_upward_velocity_past_the_lip() {
+    let mut scene = at_speed(18.0, 0.0);
+    let slope = Rotation::from_rotation_x(-0.30);
+    let lip = Vector::Y * 8.0;
+    let deck_center = lip + slope * Vector::new(0.0, -0.25, -10.0);
+    scene.physics.world.colliders.insert(
+        ColliderBuilder::cuboid(3.0, 0.25, 10.0).position(Pose::from_parts(deck_center, slope)),
+    );
+    let body = &mut scene.physics.world.bodies[scene.chassis.body];
+    body.set_position(Pose::from_parts(lip - slope * Vector::Z * 7.0, slope), true);
+    body.set_linvel(slope * Vector::Z * 18.0, true);
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.drive(1);
+    assert!(scene.step().planted);
+    for _ in 0..90 {
+        if !scene.step().grounded {
+            let body = scene.body();
+            let takeoff = body.translation();
+            assert!(
+                takeoff.z > 0.0 && body.linvel().y > 1.5,
+                "takeoff {takeoff:?}, velocity {:?}",
+                body.linvel()
+            );
+            for _ in 0..6 {
+                assert!(!scene.step().grounded);
+            }
+            assert!(scene.body().translation().y > takeoff.y + 0.08);
+            return;
+        }
+    }
+    panic!("hull did not leave the ramp");
 }

@@ -387,12 +387,23 @@ impl Peer {
     }
 
     #[track_caller]
-    pub fn until(&mut self, dispatch: &ScriptDispatch, mut condition: impl FnMut(&Self) -> bool) {
+    pub fn until(&mut self, dispatch: &ScriptDispatch, condition: impl FnMut(&Self) -> bool) {
+        self.until_with_diagnostics(dispatch, condition, |_| String::new());
+    }
+
+    #[track_caller]
+    pub fn until_with_diagnostics(
+        &mut self,
+        dispatch: &ScriptDispatch,
+        mut condition: impl FnMut(&Self) -> bool,
+        diagnostics: impl Fn(&Self) -> String,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(15);
         while !condition(self) {
             assert!(
                 Instant::now() < deadline,
-                "Timed out waiting for garage protocol"
+                "Timed out waiting for garage protocol{}",
+                diagnostics(self)
             );
             self.socket
                 .set_recv_timeout(Some(Duration::from_millis(500)))
@@ -463,6 +474,18 @@ impl Peer {
                                 };
                                 assert_eq!(properties["arenaBonusType"], Value::UInt8(2));
                                 assert_eq!(properties["arenaGuiType"], Value::UInt8(2));
+                                let Value::Python(
+                                    wot_platform::mercury::script::PythonValue::Decoded(
+                                        pickle::Value::Dict(extra),
+                                    ),
+                                ) = &properties["arenaExtraData"]
+                                else {
+                                    panic!("Avatar arena extra data");
+                                };
+                                assert_eq!(
+                                    extra.get(&"bonusCapsOverrides".into()),
+                                    Some(&wot_platform::pickle!({2: {"add": {"LIFT_OVER"}}})),
+                                );
                                 self.entered_arena = Some((arena, map));
                                 continue;
                             }

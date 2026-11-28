@@ -1,12 +1,19 @@
 use super::*;
 use crate::domain::{movement::GroundContact, parameters::MAX_GRAVITY};
 use glam::DVec2;
+use rapier3d::parry::bounding_volume::BoundingVolume;
+use rapier3d::prelude::{
+    GenericJoint, ImpulseJointHandle, ImpulseJointSet, JointAxesMask, JointAxis,
+};
 use std::f32::consts::TAU;
 
 const CONTACTS_PER_TRACK: usize = 3;
 pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 
+#[derive(Default)]
 pub(super) struct Support {
+    pub tracks: u8,
+    pub planted: bool,
     pub grounded: bool,
     pub scenery: bool,
     pub rejected_impulse: bool,
@@ -20,6 +27,131 @@ struct Contact {
     distance: f32,
     on_scenery: bool,
     side: f32,
+    longitudinal: f32,
+}
+
+pub(super) fn add_support_joint(
+    world: &mut PhysicsWorld,
+    ground_frame: RigidBodyHandle,
+    body: RigidBodyHandle,
+    travel: f32,
+    half_width: f32,
+    half_length: f32,
+) -> ImpulseJointHandle {
+    let mut joint = GenericJoint::new(JointAxesMask::empty());
+    // Each tilt axis can use half the suspension travel at its furthest station.
+    let pitch = (travel * 0.5).atan2(half_length);
+    let roll = (travel * 0.5).atan2(half_width);
+    joint.set_limits(JointAxis::LinY, [-f32::MAX, 0.0]);
+    if let Some(body) = world.bodies.get(body) {
+        joint.set_local_anchor2(body.local_center_of_mass());
+    }
+    joint.set_limits(JointAxis::AngX, [-pitch, pitch]);
+    joint.set_limits(JointAxis::AngZ, [-roll, roll]);
+    joint.set_enabled(false);
+    world.insert_impulse_joint(ground_frame, body, joint)
+}
+
+fn support_frame(
+    contacts: &[Option<Contact>; SUPPORT_POINTS],
+    body: &RigidBody,
+    half_width: f32,
+) -> Option<Pose> {
+    let track_ends = |stations: &[Option<Contact>]| {
+        let mut supported = stations.iter().flatten();
+        let rear = supported.next()?;
+        Some((*rear, *supported.next_back().unwrap_or(rear)))
+    };
+    let (left, right) = contacts.split_at(CONTACTS_PER_TRACK);
+    let (left_rear, left_front) = track_ends(left)?;
+    let (right_rear, right_front) = track_ends(right)?;
+    // Each track contributes a line segment. Their convex hull contains the
+    // mass centre exactly when it is between the interpolated rear and front edges.
+    let local_center = body.local_center_of_mass();
+    let right_share = 0.5 + 0.5 * local_center.x / half_width;
+    let rear =
+        left_rear.longitudinal + (right_rear.longitudinal - left_rear.longitudinal) * right_share;
+    let front = left_front.longitudinal
+        + (right_front.longitudinal - left_front.longitudinal) * right_share;
+    if !(0.0..=1.0).contains(&right_share) || !(rear..=front).contains(&local_center.z) {
+        return None;
+    }
+    let left_mid = (left_rear.position + left_front.position) * 0.5;
+    let right_mid = (right_rear.position + right_front.position) * 0.5;
+    let along =
+        (left_front.position - left_rear.position) + (right_front.position - right_rear.position);
+    let normal = along.cross(right_mid - left_mid).try_normalize()?;
+    let rotation = *body.rotation();
+    let up = rotation * Vector::Y;
+    if normal.y <= 0.0 || normal.dot(up) <= 0.0 {
+        return None;
+    }
+    // A compressed suspension may rebound up to ride height.
+    let center = body.center_of_mass();
+    let ride_height = (rotation * local_center).dot(normal);
+    let height = (center - left_mid).dot(normal);
+    let rebound = (ride_height - height).max(0.0);
+    let ceiling = center + normal * rebound;
+    Some(Pose::from_parts(
+        ceiling,
+        Rotation::from_rotation_arc(up, normal) * rotation,
+    ))
+}
+
+fn set_support_frame(
+    joints: &mut ImpulseJointSet,
+    handle: ImpulseJointHandle,
+    frame: Option<Pose>,
+) {
+    if let Some(joint) = joints.get(handle)
+        && (joint.data.is_enabled() != frame.is_some()
+            || frame.is_some_and(|pose| pose != joint.data.local_frame1))
+        && let Some(joint) = joints.get_mut(handle, false)
+    {
+        joint.data.set_enabled(frame.is_some());
+        if let Some(pose) = frame {
+            joint.data.set_local_frame1(pose);
+        }
+    }
+}
+
+fn approaching_solid_contact(world: &PhysicsWorld, chassis: &Chassis, body: &RigidBody) -> bool {
+    let Some(hull) = world.colliders.get(chassis.collider) else {
+        return false;
+    };
+    let Some(hull_pose) = hull.position_wrt_parent() else {
+        return false;
+    };
+    let mut bounds = hull.shape().compute_local_aabb().transform_by(hull_pose);
+    if let Some(turret) = chassis.turret.as_ref()
+        && let Some(collider) = world.colliders.get(turret.collider)
+        && let Some(pose) = collider.position_wrt_parent()
+    {
+        bounds = bounds.merged(&turret.bounds.transform_by(pose));
+    }
+    let displacement = body.rotation().inverse() * body.linvel() * STEP_SECONDS;
+    let angular_travel = (body.angvel().length() * STEP_SECONDS).min(2.0) * chassis.query_radius;
+    let skin = Vector::splat(hull.contact_skin() + angular_travel);
+    let sweep = Cuboid::new(bounds.half_extents() + displacement.abs() * 0.5 + skin);
+    let center = bounds.center() + displacement * 0.5;
+    let pose = *body.position() * Pose::from_translation(center);
+    world
+        .intersect_shape(
+            pose,
+            &sweep,
+            QueryFilter::default().exclude_rigid_body(chassis.body),
+        )
+        .next()
+        .is_some()
+}
+
+fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
+    surfaces
+        .as_chunks::<CONTACTS_PER_TRACK>()
+        .0
+        .iter()
+        .filter(|track| track.iter().any(Option::is_some))
+        .count() as u8
 }
 
 pub(super) fn drive(
@@ -30,17 +162,20 @@ pub(super) fn drive(
     tank: &mut Tank,
     parameters: &BattleParameters,
 ) -> Support {
-    let mut supported = Support {
-        grounded: false,
-        scenery: false,
-        rejected_impulse: false,
-    };
+    let mut supported = Support::default();
     let Some(body) = world.bodies.get(chassis.body) else {
         return supported;
     };
     if !body.is_dynamic() || !body.is_enabled() {
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         return supported;
     }
+    let planted_frame = world
+        .impulse_joints
+        .get(chassis.support_joint)
+        .filter(|joint| joint.data.is_enabled())
+        .map(|joint| joint.data.local_frame1);
+    let was_planted = planted_frame.is_some();
     let support_lost = body.is_sleeping()
         && chassis.supported_by.iter().flatten().any(|&handle| {
             !world
@@ -49,7 +184,19 @@ pub(super) fn drive(
                 .is_some_and(|collider| collider.is_enabled())
         });
     if body.is_sleeping() && !tank.is_driving() && !support_lost {
-        supported.grounded = chassis.supported_by.iter().any(Option::is_some);
+        if let Some(frame) = planted_frame {
+            // Sleeping springs have no rebound velocity. A peer can strike the
+            // parked body before its next drive step.
+            let resting = Pose::from_parts(body.center_of_mass(), frame.rotation);
+            set_support_frame(
+                &mut world.impulse_joints,
+                chassis.support_joint,
+                Some(resting),
+            );
+        }
+        supported.tracks = supported_tracks(&chassis.supported_by);
+        supported.grounded = supported.tracks > 0;
+        supported.planted = was_planted;
         supported.scenery = chassis
             .supported_by
             .iter()
@@ -62,6 +209,7 @@ pub(super) fn drive(
     let up = rotation * Vector::Y;
     if up.y <= 0.0 {
         chassis.supported_by.fill(None);
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         return supported;
     }
     let travel = chassis.suspension_travel;
@@ -72,6 +220,7 @@ pub(super) fn drive(
     let reach = travel
         + (f64::from(gravity_load) / stiffness.max(f64::MIN_POSITIVE)).min(f64::from(travel))
             as f32;
+    let probe_reach = if was_planted { travel * 2.0 } else { reach };
     let geometry_only = |_: ColliderHandle, collider: &rapier3d::prelude::Collider| {
         collider.is_enabled() && collider.parent().is_none()
     };
@@ -89,7 +238,8 @@ pub(super) fn drive(
         );
         let origin = body.position().transform_point(local);
         let ray = Ray::new(origin, -up);
-        if let Some((collider, hit)) = world.cast_ray_and_get_normal(&ray, reach, false, filter)
+        if let Some((collider, hit)) =
+            world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
             && hit.normal.y > 0.0
             && hit.normal.dot(up) > 0.0
         {
@@ -101,13 +251,16 @@ pub(super) fn drive(
                 distance: hit.time_of_impact,
                 on_scenery,
                 side,
+                longitudinal: local.z,
             });
-            supported.grounded = true;
+            supported.grounded |= hit.time_of_impact <= reach;
             supported.scenery |= on_scenery;
         }
     }
-    chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     if !supported.grounded {
+        chassis.supported_by.fill(None);
+        supported.scenery = false;
+        set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         if body.is_sleeping()
             && let Some(body) = world.bodies.get_mut(chassis.body)
         {
@@ -115,6 +268,11 @@ pub(super) fn drive(
         }
         return supported;
     }
+    chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
+    supported.tracks = supported_tracks(&chassis.supported_by);
+    let frame = support_frame(&contacts, body, chassis.track_half_width);
+    let approaching_contact = frame.is_some() && approaching_solid_contact(world, chassis, body);
+    supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
     let linear = body.linvel();
     let angular = body.angvel();
@@ -147,6 +305,7 @@ pub(super) fn drive(
         if !support_lost
             && driven.longitudinal_acceleration.abs() + driven.yaw_acceleration.abs() == 0.0
         {
+            set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
             return supported;
         }
         body.wake_up(true);
@@ -169,6 +328,22 @@ pub(super) fn drive(
     } else {
         f64::from(parameters.lateral_grip_response_seconds).recip()
     };
+    if let Some(frame) = frame
+        && average_load > 0.0
+        && grip > 0.0
+    {
+        let normal = frame.rotation * Vector::Y;
+        let tangent = frame.rotation * Vector::Z;
+        let heading_change =
+            (angular.dot(normal) + driven.yaw_acceleration * STEP_SECONDS) * STEP_SECONDS;
+        let turned = Rotation::from_axis_angle(normal, heading_change) * tangent;
+        let cornering = (turned - tangent) * (linear.dot(tangent) * mass);
+        if cornering.is_finite() {
+            body.apply_impulse(cornering, false);
+        } else {
+            supported.rejected_impulse = true;
+        }
+    }
     let hold_grade = !driven.requests_travel && !driven.track_locked;
     for (contact, normal_acceleration) in loads.into_iter().flatten() {
         let normal = contact.terrain_normal;
@@ -177,7 +352,7 @@ pub(super) fn drive(
         let gravity = Vec2::new(world.gravity.dot(right), world.gravity.dot(tangent));
         let normal_gravity = -world.gravity.dot(normal);
         let load_share = normal_acceleration / average_load.max(normal_gravity).max(f32::EPSILON);
-        let cornering = if driven.track_locked {
+        let cornering = if supported.planted || driven.track_locked {
             0.0
         } else {
             angular.dot(normal) * linear.dot(tangent)
@@ -212,5 +387,21 @@ pub(super) fn drive(
             supported.rejected_impulse = true;
         }
     }
+    // In free suspension, Rapier consumes the spring impulse as gravity advances
+    // through its solver iterations. At an impending solid impact, engage the
+    // stop immediately so the collision cannot use that clearance to launch the hull.
+    let frame = frame.map(|mut frame| {
+        let normal = frame.rotation * Vector::Y;
+        let incoming = if approaching_contact {
+            linear
+        } else {
+            body.linvel()
+        };
+        let departure = incoming.dot(normal).max(0.0) * STEP_SECONDS;
+        let rebound = (frame.translation - center).dot(normal);
+        frame.translation += normal * (departure - rebound).max(0.0);
+        frame
+    });
+    set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
     supported
 }

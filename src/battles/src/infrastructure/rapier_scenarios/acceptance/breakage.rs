@@ -43,9 +43,9 @@ fn fracturing_tall_and_low_props_preserves_flat_ground_pitch_and_vertical_speed(
         let mut broken = 0;
         let mut samples = Vec::new();
         let mut prev_y = 0.0;
-        for _ in 0..260 {
+        for tick in 1..=260 {
             broken += battle
-                .advance_world(dt)
+                .advance_world(dt, f64::from(tick) * f64::from(dt))
                 .iter()
                 .map(|u| u.broken.len())
                 .sum::<usize>();

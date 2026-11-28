@@ -1,4 +1,6 @@
 use super::*;
+
+mod overturn;
 use crate::{
     application::BattleParticipant,
     infrastructure::{
@@ -109,11 +111,16 @@ struct ImpactDelivery {
     shot_results: Vec<(ParticipantId, ShotResult)>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
     impacts: Vec<(ParticipantId, Vec<ScriptValue>)>,
+    reject_nrl_node: Option<[u8; 2]>,
+    positions: Option<BattlePositions>,
 }
 
 impl ArenaDelivery for ImpactDelivery {
     fn geometry_address(&self) -> std::io::Result<std::net::SocketAddrV4> {
-        unreachable!()
+        Ok(std::net::SocketAddrV4::new(
+            std::net::Ipv4Addr::LOCALHOST,
+            0,
+        ))
     }
 
     fn disconnect(&mut self, participant: ParticipantId) {
@@ -121,11 +128,11 @@ impl ArenaDelivery for ImpactDelivery {
     }
 
     fn create_avatar(&mut self, _: ParticipantId, _: u32, _: ScriptValue) -> std::io::Result<()> {
-        unreachable!()
+        Ok(())
     }
 
     fn enable_arena_cell(&mut self, _: ParticipantId, _: u32) -> std::io::Result<()> {
-        unreachable!()
+        Ok(())
     }
 
     fn send_avatar(
@@ -181,6 +188,13 @@ impl ArenaDelivery for ImpactDelivery {
             let mut payload = Vec::new();
             element.write(&mut payload, &())?;
             let _delivery = tracing::info_span!("test.track_delivery").entered();
+            if E::ID == NrlData::ID
+                && self
+                    .reject_nrl_node
+                    .is_some_and(|node| payload.starts_with(&node))
+            {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
             self.track_updates.push((recipient, E::ID, payload));
         }
         Ok(())
@@ -224,8 +238,8 @@ impl ArenaDelivery for ImpactDelivery {
         Ok(())
     }
 
-    fn publish_positions(&mut self, _: BattlePositions) {
-        unreachable!()
+    fn publish_positions(&mut self, positions: BattlePositions) {
+        self.positions = Some(positions);
     }
 }
 
@@ -766,6 +780,7 @@ pub(super) fn profile() -> VehiclePerformance {
         reverse_speed: 5.0,
         hull_traverse: 1.0,
         mobility: Default::default(),
+        turret_bounds: None,
         turret_pivot: None,
         armor: [
             None,

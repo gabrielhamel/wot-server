@@ -43,6 +43,7 @@ pub(super) struct VehicleModules {
     hull_armor: Option<Arc<ArmorMesh>>,
     chassis_armor: BTreeMap<i32, Arc<ArmorMesh>>,
     turret_armor: BTreeMap<i32, Arc<ArmorMesh>>,
+    turret_bounds: BTreeMap<i32, [Vec3; 2]>,
     gun_armor: BTreeMap<(i32, i32), MountedArmor>,
     pub(super) training_health: BTreeMap<i32, i16>,
     hull_bounds: Option<[Vec3; 2]>,
@@ -141,6 +142,7 @@ impl VehicleModules {
                 .copied()
                 .zip(self.turret_position)
                 .map(|(hull, turret)| hull + turret),
+            turret_bounds: self.turret_bounds.get(&turret).copied(),
             gun,
             armor,
             device_health,
@@ -318,6 +320,7 @@ impl VehicleModules {
         let mut hull_positions = BTreeMap::new();
         let mut chassis_armor = BTreeMap::new();
         let mut turret_armor = BTreeMap::new();
+        let mut turret_bounds = BTreeMap::new();
         let mut gun_armor = BTreeMap::new();
         let hull_armor = match vehicle.get_child_element("hull") {
             Some(hull) => armor.mesh(fs, None, hull)?,
@@ -469,11 +472,15 @@ impl VehicleModules {
                     if let Some(mesh) = armor.mesh(fs, local, base)? {
                         turret_armor.insert(id, mesh);
                     }
+                    let bounds = battle_performance::collision_bounds(fs, local, base)?;
+                    if let Some(bounds) = bounds {
+                        turret_bounds.insert(id, bounds);
+                    }
                     let gun_position = battle_performance::vector(local, base, "gunPosition");
                     if let (Some(range), Some([_, top]), Some(mount)) = (
                         number("circularVisionRadius")
                             .filter(|range| range.is_finite() && *range >= 0.0),
-                        battle_performance::collision_bounds(fs, local, base)?,
+                        bounds,
                         gun_position,
                     ) {
                         turret_vision.insert(id, (range, top.y, mount));
@@ -759,6 +766,7 @@ impl VehicleModules {
             hull_armor,
             chassis_armor,
             turret_armor,
+            turret_bounds,
             gun_armor,
             speed_limits,
             hull_traverse,
