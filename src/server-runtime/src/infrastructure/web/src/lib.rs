@@ -13,13 +13,22 @@ use std::{
 };
 
 const WORKSPACE: &str = "wot-server-web";
+const WEB_DIRECTORY: &str = "src/server-runtime/src/infrastructure/web";
 
 pub fn build(embedded_output: Option<&Path>) -> Result<PathBuf> {
-    let web = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = web
-        .ancestors()
-        .find(|path| path.join("package-lock.json").is_file())
-        .context("Locate the npm workspace root")?;
+    let manifest_dir = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let working_dir = env::current_dir()?;
+    let root = manifest_dir
+        .as_deref()
+        .into_iter()
+        .chain([working_dir.as_path(), Path::new(env!("CARGO_MANIFEST_DIR"))])
+        .flat_map(Path::ancestors)
+        .find(|path| {
+            path.join("package-lock.json").is_file()
+                && path.join(WEB_DIRECTORY).join("package.json").is_file()
+        })
+        .context("Locate the server's npm workspace")?;
+    let web = root.join(WEB_DIRECTORY);
     let local = root.join(".local");
     fs::create_dir_all(&local)?;
     let lock = fs::OpenOptions::new()
