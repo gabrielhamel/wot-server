@@ -53,10 +53,6 @@ jobs:
       - uses: ./.github/actions/setup-native-e2e
       - uses: ./.github/actions/extract-game-resources
         id: extract
-      - name: Measure 30 moving vehicles with turret traversal
-        env:
-          WOT_RESOURCE_DIR: ${{ steps.extract.outputs.resources }}
-        run: cargo +stable test --locked --release -p wot-battles --lib measure_thirty -- --ignored --nocapture --test-threads=1
       - uses: ./.github/actions/run-e2e
         with:
           resources: ${{ steps.extract.outputs.resources }}

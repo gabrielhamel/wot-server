@@ -336,8 +336,8 @@ limits pitch and roll relative to the local ground plane. Its angular travel
 comes from suspension travel and track dimensions. An upper limit on suspension
 extension prevents an angled impact from launching a supported tank. Braking
 or a wall impact can compress the front suspension. When the footprint runs
-off a ledge or a crest, the joint releases
-and Rapier carries the vehicle's momentum and rotation through the fall.
+off a ledge or a crest, the joint releases and Rapier carries the vehicle's
+momentum and rotation through the fall.
 
 On supported ground, steering turns the forward component of velocity in the
 ground plane at the vehicle's yaw rate. This correction acts at the centre of
@@ -409,6 +409,26 @@ separate measurements. To reproduce, set `WOT_RESOURCE_DIR` and run
 `cargo test --release -p wot-battles measure_thirty -- --ignored --nocapture --test-threads=1`.
 The [scenario fixtures](../src/battles/src/infrastructure/rapier_scenarios.rs)
 use 20 warm-up ticks and check the queued snapshots for every recipient.
+
+##### Validation on 2026-11-28
+
+On flat hard ground, full left and right turns from 41 m/s in forward and
+reverse kept both tracks planted, with at most 0.009 m/s of lateral slip.
+From 18 m/s, the service and parking brake tests reached 0.011 and 0.060 rad
+of pitch. A tank striking physical faces inclined at 35°, 55° and 65° kept
+both tracks planted and rose at most 0.020 m. A 60-tonne vehicle with a 55°
+face pushed a parked tank more than 3 m while its tracks stayed supported.
+Separate ramp and side-ledge tests preserved upward takeoff and a full roll.
+The [Westfield scenario](battle-replays.md#westfield-training-rollover-from-2026-11-28)
+checks the handling on the same road as the recorded rollover.
+
+On the Linux x86-64 E2E runner, a release build simulated 30 driving tanks
+on Serene Coast with repeated steering and turret traversal. Over 300 timed
+arena ticks, dispersed vehicles measured 13.6 ms median, 24.5 ms at p95 and
+34.4 ms maximum. Grouped vehicles measured 9.6, 13.9 and 19.4 ms. Both runs
+queued all 320 snapshots, including warm-up, for all 30 participants without
+a drop. These timings cover the simulation and its outgoing queue. See the
+[benchmark run](https://github.com/gabrielhamel/wot-server/actions/runs/46194235458/job/141131713970).
 
 #### Scenery contact, pushing and recovery
 
@@ -492,7 +512,9 @@ local transform follows the mounted turret pivot and solved traverse angle.
 The server builds a convex shape from the equipped turret mesh, with its
 collision bounds as a fallback for missing or degenerate geometry, incomplete
 roof coverage, or a mesh above the 4,096-triangle build limit. The hull retains
-the loadout's full mass.
+the loadout's full mass. During traverse, the server checks the swept volume
+and stops the turret at the last angle with verified clearance. A turret
+touching a surface can turn parallel to it or away from it.
 A roof-down tank can rest on the turret. The suspension applies drive effort
 only at track probes. See the [turret collider](../src/battles/src/infrastructure/physics/turret.rs)
 and the [client roof calculation](references/wot-src/sources/res/scripts/common/physics_shared.py#L499).
