@@ -1640,11 +1640,13 @@ pub fn exercise_battle(
         (&mut *host, first, second, initial_host),
         (&mut *guest, second, first, initial_guest),
     ] {
-        let first_tick = peer.arena_tick.unwrap();
-        peer.until(script, |p| {
-            p.arena_tick
-                .is_some_and(|tick| (3..=127).contains(&tick.wrapping_sub(first_tick)))
-        });
+        let pose_frames = peer.observe_consecutive_arena_ticks(script, 5);
+        assert_eq!(peer.avatar_position_frames - pose_frames.avatar, 5);
+        assert_eq!(
+            peer.vehicle_position_frames[&own] - pose_frames.vehicles[&own],
+            5
+        );
+        assert!(!peer.vehicle_position_frames.contains_key(&enemy));
         // The suspension can settle during countdown while the enemy remains hidden.
         assert!(peer.positions[&own].distance(spawn) < 0.10);
         assert!(!peer.positions.contains_key(&enemy));
@@ -2798,10 +2800,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             && span.attributes.iter().any(|attribute| {
                 attribute.key.as_str() == "output.packet.sequence"
                     && matches!(attribute.value, opentelemetry::Value::I64(0..=0x0fff_ffff))
-            })
-            && span.attributes.iter().any(|attribute| {
-                attribute.key.as_str() == "output.snapshot.age_ms"
-                    && matches!(attribute.value, opentelemetry::Value::F64(ms) if ms.is_finite() && ms >= 0.0)
             })
     }));
     let host_id = host.to_string();

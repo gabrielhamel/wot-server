@@ -217,9 +217,6 @@ battle_parameters! {
         spotting_crown_base_fraction: f32 = 0.4, 0.0, 1.0, false, "High tree crown base (fraction of height)";
         spotting_draw_metres: f32 = 565.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Vehicle draw range (metres)";
     }
-    "Network replication" {
-        parked_vehicle_pose_interval_ticks: u32 = 5, 1, u32::MAX, true, "Other parked vehicle pose interval (100 ms ticks)";
-    }
     "Vehicle movement" {
         gravity_mps2: f32 = 9.81, -MAX_GRAVITY, MAX_GRAVITY, false, "Gravity (m/s²)";
         coast_deceleration_mps2: f32 = 14.0, 0.0, f32::MAX, false, "Coast deceleration (m/s²)";
@@ -314,10 +311,6 @@ mod tests {
     fn user_settings_accept_widened_bounds_and_reject_overflow() {
         let mut overrides = BTreeMap::from([
             ("spotting_retention_ticks".to_owned(), f64::from(u32::MAX)),
-            (
-                "parked_vehicle_pose_interval_ticks".to_owned(),
-                f64::from(u32::MAX),
-            ),
             ("fire_ticks".to_owned(), f64::from(u8::MAX)),
             (
                 "normal_roll_standard_deviation".to_owned(),

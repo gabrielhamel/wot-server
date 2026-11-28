@@ -277,7 +277,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         for parameters in [
             json!({"unknown_setting": 1}),
             json!({"countdown_seconds": 1.5}),
-            json!({"parked_vehicle_pose_interval_ticks": u64::from(u32::MAX) + 1}),
+            json!({"parked_vehicle_pose_interval_ticks": 1}),
             json!({"countdown_seconds": 429_496_729}),
             json!({"suspension_frequency_hz": -1}),
             json!({"max_flight_segments": 10000}),
@@ -305,7 +305,6 @@ async fn dashboard_launches_player_and_stationary_dummies() {
             "weight_multiplier": 1.25,
             "combat_rng": 0,
             "gravity_mps2": 31.0,
-            "parked_vehicle_pose_interval_ticks": 5,
             "track_repair_time_scale": 12.125,
             "spotting_retention_ticks": u32::MAX,
         });
@@ -420,7 +419,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         assert!(peer.snapshot_ack_through.is_some_and(|ack| ack.wrapping_cmp(ready_ack).is_ge()));
         for (id, position) in dummies {
             assert!(peer.positions[&id].distance(position) < 0.01);
-            assert_eq!(peer.vehicle_position_frames[&id] - pose_frames.vehicles[&id], 3);
+            assert_eq!(peer.vehicle_position_frames[&id] - pose_frames.vehicles[&id], 15);
         }
         let own_position = peer.positions[&own];
         peer.cell_command(&script, "vehicle_moveWith", vec![Value::UInt8(1)]);
@@ -457,7 +456,6 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         let mut invalid = battle.clone();
         invalid["players"][0]["owned_overrides"]["vehicle"] = json!(custom_tank);
         assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
-        battle["parameters"]["parked_vehicle_pose_interval_ticks"] = json!(1);
         battle["parameters"].as_object_mut().unwrap().remove("spotting_system");
         let (status, owned_battle) = request("POST", "/battles", &cookie, battle);
         assert_eq!(status, 200, "{owned_battle}");
@@ -619,16 +617,13 @@ async fn dashboard_launches_player_and_stationary_dummies() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("12")
+            Some("11")
         );
     }
     assert!(spans.iter().any(|span| {
         span.name == "mercury.arena_snapshot"
-            && get(span, "input.vehicles.count").as_deref() == Some("1")
-            && get(span, "output.snapshot.datagrams").as_deref() == Some("1")
-            && get(span, "output.snapshot.udp_payload_bytes")
-                .and_then(|bytes| bytes.parse::<u64>().ok())
-                .is_some_and(|bytes| bytes > 0)
+            && get(span, "input.arena.tick").is_some()
+            && get(span, "output.packet.sequence").is_some()
             && get(span, "output.delivery").as_deref() == Some("sent")
     }));
     for name in [

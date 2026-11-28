@@ -247,8 +247,8 @@ Both EU replays show 100 ms as the usual recorder cadence, with more gaps
 in the other vehicles' position streams. The reason for individual gaps
 cannot be determined from playback records. The
 [battle simulation](../src/battles/src/infrastructure/mod.rs) produces a
-snapshot for each 100 ms tick. It sends each driver's own pose and each visible
-moving pose every tick. Other visible parked poses use the configured interval.
+snapshot for each 100 ms tick. Each recipient receives their own pose and every
+visible vehicle pose, including parked vehicles.
 [Mercury](../src/shared-infrastructure/src/mercury/app/base/mod.rs) packs
 the clock, Avatar pose and selected vehicle poses into one unreliable bundle.
 The gateway encodes each recipient's positions and applies channel sequencing,
@@ -259,7 +259,7 @@ frequency. A bidirectional wire capture is needed to compare datagram
 counts, bytes, ACK timing and retransmissions.
 [Archived Battle Mechanics](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics#Rate_of_Visibility_Checks)
 
-## Widepark parked vehicle cadence from 2026-11-26
+## Historical parked vehicle cadence experiments from 2026-11-26
 
 An initial native client experiment on WoT Server Mac LAN used a 500 ms
 parked refresh for all recipients, including their own hull, with one player
@@ -279,7 +279,8 @@ place, and four identical samples per two seconds from 52 through 64 s after
 stopping. The corresponding server log has 100 consecutive snapshots and 60
 vehicle pose records at arena ticks 600–699. A full refresh of three tanks
 would include 300 records. At 30 bytes per Mercury VehiclePosition element,
-that removes 720 bytes/s of pose elements per recipient before UDP framing.
+the experimental build sent 720 fewer bytes/s of pose elements per recipient
+before UDP framing.
 
 A second native experiment on Prokhorovka reproduced the sparse own-hull
 cadence. The driver reported about a second of movement response delay when
@@ -292,13 +293,6 @@ respectively. Historical
 [BigWorld interpolation](references/BigWorld-Engine-14.4.1/programming/bigworld/lib/connection/avatar_filter_helper.cpp)
 uses a buffer measured in recent input intervals. This is a possible
 explanation for the delay in the current client.
-
-The server now appends a driver's own parked pose on ticks that skip its
-shared refresh. The encrypted dashboard E2E checks that each tick includes
-the driver's own hull, the Avatar pose and pending ACKs, that other parked
-vehicles refresh every fifth tick, and that motion resumes full-rate poses.
-The native replay records client poses. The encrypted E2E inspects the
-Mercury ACK footer.
 
 ## Vehicle movement and chassis animation
 

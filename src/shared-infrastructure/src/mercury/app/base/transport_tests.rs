@@ -32,7 +32,8 @@ fn arena_snapshot_depends_on_reliable_vehicle_creation() {
         },
     )
     .unwrap();
-    let mut snapshot = ArenaSnapshot::encode(
+    app.arena_tick(
+        client,
         1,
         AvatarPosition {
             reference: 0,
@@ -45,10 +46,8 @@ fn arena_snapshot_depends_on_reliable_vehicle_creation() {
             position: Vec3::X,
             direction: Vec3::ZERO,
         }),
-        Instant::now(),
     )
     .unwrap();
-    app.arena_tick(client, &mut snapshot, None).unwrap();
 
     let (creation, _) = peer.recv().unwrap();
     let (pose, _) = peer.recv().unwrap();
@@ -323,88 +322,4 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
     assert_eq!(attrs["input.idle.timeout_ms"], &Value::I64(120_000));
     assert!(matches!(attrs["input.idle.elapsed_ms"], Value::I64(elapsed) if *elapsed >= 120_000));
     assert_eq!(attrs["output.outcome"].as_str(), "disconnected");
-}
-
-#[test]
-fn shared_snapshot_can_be_framed_for_two_clients() {
-    use crate::mercury::{
-        app::client::element::arena::{AvatarPosition, VehiclePosition},
-        net::{packet::PacketConfig, seq::Seq},
-    };
-    use glam::Vec3;
-
-    let encode = || {
-        ArenaSnapshot::encode(
-            42,
-            AvatarPosition {
-                reference: 0,
-                position: Vec3::ZERO,
-                direction: Vec3::ZERO,
-            },
-            (1..=46).map(|entity_id| VehiclePosition {
-                reference: 0,
-                entity_id,
-                position: Vec3::X * entity_id as f32,
-                direction: Vec3::Y,
-            }),
-            Instant::now(),
-        )
-        .unwrap()
-    };
-    let config = |sequence, ack| {
-        let mut config = PacketConfig::new();
-        config.set_on_channel(true);
-        config.set_sequence_num(Seq::ZERO + sequence);
-        config.set_cumulative_ack(Seq::ZERO + ack);
-        config
-    };
-
-    let mut shared = encode();
-    assert_eq!(shared.bundle.len(), 1);
-    let mut first = config(3, 8);
-    first.single_acks_mut().push_back(Seq::ZERO + 12);
-    let own_pose = VehiclePosition {
-        reference: 0,
-        entity_id: 12345,
-        position: Vec3::X,
-        direction: Vec3::ZERO,
-    };
-    shared
-        .bundle
-        .with_appended_simple(own_pose, |bundle| {
-            assert_eq!(bundle.len(), 2);
-            bundle.write_config(&mut first);
-            bundle.update_prefix(0);
-            let mut expected = encode();
-            expected
-                .bundle
-                .element_writer()
-                .write_simple(VehiclePosition {
-                    reference: 0,
-                    entity_id: 12345,
-                    position: Vec3::X,
-                    direction: Vec3::ZERO,
-                })?;
-            let mut fresh_config = config(3, 8);
-            fresh_config.single_acks_mut().push_back(Seq::ZERO + 12);
-            expected.bundle.write_config(&mut fresh_config);
-            expected.bundle.update_prefix(0);
-            assert_eq!(bundle.len(), expected.bundle.len());
-            for (reused, fresh) in bundle.iter().zip(expected.bundle.iter()) {
-                assert_eq!(reused.slice(), fresh.slice());
-            }
-            Ok(())
-        })
-        .unwrap();
-
-    shared.bundle.clear_packet_config();
-    shared.bundle.write_config(&mut config(20, 2));
-    shared.bundle.update_prefix(0);
-    let mut fresh = encode();
-    fresh.bundle.write_config(&mut config(20, 2));
-    fresh.bundle.update_prefix(0);
-
-    for (reused, fresh) in shared.bundle.iter().zip(fresh.bundle.iter()) {
-        assert_eq!(reused.slice(), fresh.slice());
-    }
 }

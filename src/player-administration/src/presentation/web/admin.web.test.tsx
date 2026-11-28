@@ -1594,7 +1594,10 @@ it("restores the last battle, resets the whole form and replaces the save only a
     parameters: { countdown: 2 },
     dummies: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 999], hit_points: 650 } }],
   };
-  const stored = JSON.stringify(previous);
+  const stored = JSON.stringify({
+    ...previous,
+    parameters: { ...previous.parameters, parked_vehicle_pose_interval_ticks: 5 },
+  });
   localStorage.setItem(lastBattleKey, stored);
   let reject = true;
   const posts: unknown[] = [];
@@ -1765,6 +1768,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
     };
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
+    expect(posts[1]).not.toHaveProperty("parameters.parked_vehicle_pose_interval_ticks");
     second.unmount();
     const restored = await open();
     const restoredToggle = screen.getByRole("button", { name: "Battle parameters" });

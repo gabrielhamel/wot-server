@@ -111,9 +111,9 @@ the overridden countdown in a decoded native period update, the garage
 return, and the exported HTTP-to-arena trace for rejected loadouts, rejected
 Gameplay settings, and the effective settings after launch.
 
-Pose cadence assertions count frames across consecutive received arena ticks.
-If an unreliable snapshot is skipped, the peer restarts the window within its
-receive deadline and still checks the exact frame counts.
+Pose cadence assertions count one frame per visible vehicle per received tick,
+including each parked dummy. If an unreliable snapshot is skipped, the peer
+restarts its consecutive-tick window within the receive deadline.
 
 The default suite does not require PostgreSQL or game resources. To run
 E2E locally, extract an installed client and let the tool start and clean up

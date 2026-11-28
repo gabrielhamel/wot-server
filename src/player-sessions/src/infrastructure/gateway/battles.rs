@@ -62,11 +62,7 @@ impl Gateway {
                 }
                 BattleOutput::Positions(positions) => {
                     let mut adapter = MercuryArena::new(&mut self.base, &self.battle_clients);
-                    if let Some(age) = positions.deliver(&mut adapter)
-                        && let Some(metrics) = &self.metrics
-                    {
-                        metrics.record_snapshot_age(age);
-                    }
+                    positions.deliver(&mut adapter);
                 }
                 BattleOutput::Return {
                     participant,
