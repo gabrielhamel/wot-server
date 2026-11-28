@@ -101,7 +101,7 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                         poses
                             .recipients
                             .iter()
-                            .any(|(peer, _, visible)| *peer == SHOOTER
+                            .any(|(peer, visible)| *peer == SHOOTER
                                 && visible.contains(&owner.vehicle.entity_id))
                     );
                     assert!(!owner.tank.is_tipped());
