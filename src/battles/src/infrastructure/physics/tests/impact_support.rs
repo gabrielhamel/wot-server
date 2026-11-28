@@ -42,3 +42,41 @@ fn striking_an_inclined_vehicle_face_above_level_ground_keeps_both_tracks_suppor
         );
     }
 }
+
+#[test]
+fn a_parked_vehicle_keeps_ground_contact_when_an_inclined_vehicle_face_pushes_it() {
+    let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile()));
+    let angle = 55_f32.to_radians();
+    let (moving, bumper) = scene.physics.world.insert(
+        RigidBodyBuilder::dynamic()
+            .translation(Vector::new(0.0, 2.0 * angle.cos() - 0.2, 7.0))
+            .enabled_translations(false, false, true)
+            .lock_rotations(),
+        ColliderBuilder::cuboid(2.0, 2.0, 0.15)
+            .rotation(Vector::X * angle)
+            .mass(60_000.0)
+            .user_data(3),
+    );
+    for _ in 0..180 {
+        scene.step();
+    }
+    assert!(scene.body().is_sleeping());
+    scene.physics.world.bodies[moving].set_linvel(Vector::NEG_Z * 18.0, true);
+    let mut hit = false;
+    for step in 0..60 {
+        let support = scene.step();
+        hit |= scene
+            .physics
+            .world
+            .narrow_phase
+            .contact_pairs_with(bumper)
+            .any(|pair| pair.has_any_active_contact());
+        assert!(
+            support.planted && support.tracks == 2,
+            "incoming impact at step {step}, height {}, velocity {:?}",
+            scene.body().translation().y,
+            scene.body().linvel()
+        );
+    }
+    assert!(hit && scene.body().translation().z < -3.0);
+}

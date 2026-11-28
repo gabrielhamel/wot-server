@@ -1671,38 +1671,36 @@ pub fn exercise_battle(
             .is_some_and(|aux| (aux >> 40) as u8 > 85 && (aux >> 48) as u8 > 85)
     });
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(64)]);
+    let host_brake_ack = host.last_sent_reliable + 1;
     guest.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(64)]);
+    let guest_brake_ack = guest.last_sent_reliable + 1;
     host.vehicle_command(
         script,
         second,
         "trackRelativePointWithGun",
         vec![Value::Vector3(glam::Vec3::Y)],
     );
-    let brake_tick = guest.arena_tick.unwrap();
-    guest.until(script, |p| {
-        p.arena_tick
-            .is_some_and(|tick| (8..=127).contains(&tick.wrapping_sub(brake_tick)))
-    });
+    for (peer, brake_ack) in [(&mut *host, host_brake_ack), (&mut *guest, guest_brake_ack)] {
+        let brake_tick = peer.arena_tick.unwrap();
+        peer.until(script, |p| {
+            p.snapshot_ack_through
+                .is_some_and(|ack| ack.wrapping_cmp(brake_ack).is_ge())
+                && p.arena_tick
+                    .is_some_and(|tick| (8..=127).contains(&tick.wrapping_sub(brake_tick)))
+        });
+    }
     let centered = guest.positions[&second] + glam::Vec3::Y * 1.35;
     let across = (centered - host.positions[&first])
         .cross(glam::Vec3::Y)
         .normalize();
     let target = centered + across * 0.25;
-    let offset = target - host.positions[&first];
     host.cell_command(script, "setServerMarker", vec![Value::UInt8(1)]);
-    host.vehicle_command(
+    host.cell_command(
         script,
-        first,
-        "trackRelativePointWithGun",
-        vec![Value::Vector3(offset)],
+        "vehicle_trackWorldPointWithGun",
+        vec![Value::Vector3(target)],
     );
-    host.until(script, |peer| {
-        gun_markers(peer, script)
-            .last()
-            .is_some_and(|(origin, velocity, _)| {
-                (target - *origin).cross(velocity.normalize()).length() < 0.06
-            })
-    });
+    wait_for_gun_marker_at(host, script, first, target, 0.06);
     host.cell_command(script, "setServerMarker", vec![Value::UInt8(0)]);
     host.cell_command(
         script,
@@ -1998,15 +1996,7 @@ pub fn exercise_battle(
                 "trackRelativePointWithGun",
                 vec![Value::Vector3(offset)],
             );
-            host.until(script, |peer| {
-                gun_markers(peer, script)
-                    .last()
-                    .is_some_and(|(origin, velocity, _)| {
-                        let target = stone_wall - *origin;
-                        let direction = velocity.normalize();
-                        target.dot(direction) > 0.0 && target.cross(direction).length() < 0.15
-                    })
-            });
+            wait_for_gun_marker_at(host, script, first, stone_wall, 0.15);
             drop(aiming);
         });
         assert_scene_impact(host, guest, script, 2, 20.0..80.0);
@@ -2295,6 +2285,44 @@ fn assert_gun_marker(
     let reached = aim(host, -yaw);
     host.until(script, reached);
     assert_eq!(markers(host).len(), marker_count);
+}
+
+fn wait_for_gun_marker_at(
+    peer: &mut Peer,
+    script: &ScriptDispatch,
+    vehicle: u32,
+    target: glam::Vec3,
+    tolerance: f32,
+) {
+    let distances = |origin: glam::Vec3, velocity: glam::Vec3| {
+        let offset = target - origin;
+        let direction = velocity.normalize();
+        (offset.dot(direction), offset.cross(direction).length())
+    };
+    peer.until_with_diagnostics(
+        script,
+        |p| {
+            gun_markers(p, script).last().is_some_and(|&(origin, velocity, _)| {
+                let (along, miss) = distances(origin, velocity);
+                along > 0.0 && miss < tolerance
+            })
+        },
+        |p| {
+            let markers = gun_markers(p, script);
+            let latest = markers.last().map(|&(origin, velocity, _)| {
+                let (along, miss) = distances(origin, velocity);
+                (origin, velocity, along, miss)
+            });
+            format!(
+                " aiming vehicle {vehicle} at {target:?} within {tolerance} m, tick {:?}, hull {:?}, orientation {:?}, packed gun angles {:?}, {} markers, last (origin, velocity, distance along ray, ray miss) {latest:?}",
+                p.arena_tick,
+                p.positions.get(&vehicle),
+                p.vehicle_directions.get(&vehicle),
+                p.gun_angles.get(&vehicle),
+                markers.len(),
+            )
+        },
+    );
 }
 
 fn gun_markers(peer: &Peer, script: &ScriptDispatch) -> Vec<(glam::Vec3, glam::Vec3, f32)> {

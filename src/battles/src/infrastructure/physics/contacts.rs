@@ -1,5 +1,6 @@
 use super::*;
 use crate::infrastructure::obstacles::Fragment;
+use rapier3d::parry::bounding_volume::BoundingVolume;
 use rapier3d::parry::query::{NonlinearRigidMotion, ShapeCastHit, ShapeCastOptions};
 use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
@@ -92,13 +93,28 @@ impl StepState {
         let pose = *body.position() * Pose::from_translation(tank.hull_center);
         let mass_center = body.center_of_mass();
         let local_com = pose.inverse_transform_point(mass_center);
-        let radius = Vector::splat(tank.query_radius.max(
+        let mut bounds = tank.contact_hull.compute_aabb(&pose);
+        if let Some(turret) = &tank.turret
+            && let Some(local) = world
+                .colliders
+                .get(turret.collider)
+                .and_then(Collider::position_wrt_parent)
+        {
+            bounds.merge(&turret.bounds.transform_by(&(*body.position() * *local)));
+        }
+        // Translation sweeps the current footprint. Each point can also move at
+        // most this arc length about the hull's centre of mass in one substep.
+        let radius = tank.query_radius.max(
             tank.contact_hull.inner_shape.half_extents.length()
                 + tank.contact_hull.border_radius
                 + local_com.length(),
-        ));
-        let end = mass_center + velocity * STEP_SECONDS;
-        let bounds = Aabb::new(mass_center.min(end) - radius, mass_center.max(end) + radius);
+        );
+        let rotation_travel = Vector::splat((angular.length() * STEP_SECONDS).min(2.0) * radius);
+        let travel = velocity * STEP_SECONDS;
+        let bounds = Aabb::new(
+            bounds.mins + travel.min(Vector::ZERO) - rotation_travel,
+            bounds.maxs + travel.max(Vector::ZERO) + rotation_travel,
+        );
         let breakable = |handle, _: &Collider| geometry.fragment(handle).is_some();
         if world
             .intersect_aabb_conservative(bounds, QueryFilter::default().predicate(&breakable))

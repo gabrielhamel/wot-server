@@ -387,12 +387,23 @@ impl Peer {
     }
 
     #[track_caller]
-    pub fn until(&mut self, dispatch: &ScriptDispatch, mut condition: impl FnMut(&Self) -> bool) {
+    pub fn until(&mut self, dispatch: &ScriptDispatch, condition: impl FnMut(&Self) -> bool) {
+        self.until_with_diagnostics(dispatch, condition, |_| String::new());
+    }
+
+    #[track_caller]
+    pub fn until_with_diagnostics(
+        &mut self,
+        dispatch: &ScriptDispatch,
+        mut condition: impl FnMut(&Self) -> bool,
+        diagnostics: impl Fn(&Self) -> String,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(15);
         while !condition(self) {
             assert!(
                 Instant::now() < deadline,
-                "Timed out waiting for garage protocol"
+                "Timed out waiting for garage protocol{}",
+                diagnostics(self)
             );
             self.socket
                 .set_recv_timeout(Some(Duration::from_millis(500)))

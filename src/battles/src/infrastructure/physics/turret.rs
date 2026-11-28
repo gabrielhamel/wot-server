@@ -2,7 +2,7 @@ use super::*;
 use crate::domain::parameters::MAX_PHYSICS_DISTANCE;
 use rapier3d::parry::bounding_volume::BoundingVolume;
 use rapier3d::parry::query::details::intersection_test_aabb_triangle;
-use rapier3d::parry::query::{NonlinearRigidMotion, cast_shapes_nonlinear, intersection_test};
+use rapier3d::parry::query::{Contact, NonlinearRigidMotion, contact, distance};
 use rapier3d::parry::shape::Triangle;
 use rapier3d::prelude::{Aabb, Shape, SharedShape};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ pub(super) struct Geometry {
 
 pub(super) struct Turret {
     pub(super) collider: ColliderHandle,
-    bounds: Aabb,
+    pub(super) bounds: Aabb,
     rotation_radius: f32,
     pivot: Vector,
     offset: Vector,
@@ -166,33 +166,98 @@ struct TraverseSweep<'a> {
     motion: NonlinearRigidMotion,
     shape: &'a dyn Shape,
     bounds: Aabb,
-    skin_fraction: f32,
+    skin: f32,
+    surface_travel: f32,
     fraction: f32,
 }
 
 impl TraverseSweep<'_> {
     fn test_part(&mut self, shape: &dyn Shape, stationary: &NonlinearRigidMotion) {
-        if self.fraction == 0.0 {
-            return;
+        let mut safe = 0.0;
+        // Separation can shrink by at most the distance travelled by the outermost
+        // point. If the bounded search exhausts its budget, keep the last proven pose.
+        for _ in 0..24 {
+            if safe >= self.fraction {
+                return;
+            }
+            let pose = self.motion.position_at_time(safe);
+            let Ok(gap) = distance(&pose, self.shape, &stationary.start, shape) else {
+                break;
+            };
+            if !gap.distance.is_finite() {
+                break;
+            }
+            let clear = gap.distance - self.skin;
+            if clear <= MIN_COLLIDER_HALF_EXTENT {
+                if safe == 0.0
+                    && let Ok(Some(touch)) = contact(
+                        &pose,
+                        self.shape,
+                        &stationary.start,
+                        shape,
+                        self.skin + MIN_COLLIDER_HALF_EXTENT,
+                    )
+                {
+                    self.clip_against_contact_plane(touch);
+                    return;
+                }
+                break;
+            }
+            safe += clear / self.surface_travel;
         }
-        if let Ok(Some(hit)) = cast_shapes_nonlinear(
-            &self.motion,
-            self.shape,
-            stationary,
-            shape,
-            0.0,
-            self.fraction,
-            false,
-        ) {
-            self.fraction = self
-                .fraction
-                .min((hit.time_of_impact - self.skin_fraction).max(0.0));
-        }
-        let end = self.motion.position_at_time(self.fraction);
-        if intersection_test(&end, self.shape, &stationary.start, shape)
-            .is_ok_and(|hit| hit.intersecting)
-        {
-            self.fraction = 0.0;
+        self.fraction = self.fraction.min(safe);
+    }
+
+    fn clip_against_contact_plane(&mut self, touch: Contact) {
+        // At rest the separation can be zero. The convex part may still turn
+        // parallel to, or away from, its existing contact plane.
+        let corners;
+        let vertices = if let Some(polyhedron) = self.shape.as_convex_polyhedron() {
+            polyhedron.points()
+        } else {
+            corners = self.shape.compute_local_aabb().vertices();
+            &corners
+        };
+        let inverse = self.motion.start.rotation.inverse();
+        let normal = inverse * touch.normal1;
+        let angle = self.motion.angvel.length();
+        let axis = inverse * self.motion.angvel.normalize_or_zero();
+        let pivot = self.motion.local_center;
+        let start = vertices
+            .iter()
+            .map(|&p| (p - pivot).dot(normal))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let limit =
+            start + (touch.dist - self.skin).max(0.0) + (start.abs() + 1.0) * (4.0 * f32::EPSILON);
+        let clears = |fraction: f32| {
+            let turn = angle * fraction;
+            let (sin, cos) = turn.sin_cos();
+            vertices.iter().all(|&point| {
+                let arm = point - pivot;
+                let parallel = axis * axis.dot(arm);
+                let a = (arm - parallel).dot(normal);
+                let b = axis.cross(arm).dot(normal);
+                let peak_angle = b.atan2(a).rem_euclid(std::f32::consts::TAU);
+                let peak = if peak_angle <= turn {
+                    a.hypot(b)
+                } else {
+                    a.max(a * cos + b * sin)
+                };
+                parallel.dot(normal) + peak <= limit
+            })
+        };
+        if !clears(self.fraction) {
+            let mut safe = 0.0;
+            let mut blocked = self.fraction;
+            for _ in 0..12 {
+                let mid = (safe + blocked) * 0.5;
+                if clears(mid) {
+                    safe = mid;
+                } else {
+                    blocked = mid;
+                }
+            }
+            self.fraction = safe;
         }
     }
 
@@ -277,8 +342,8 @@ pub(super) fn advance_aim(
             motion,
             shape: collider.shape(),
             bounds,
-            skin_fraction: collider.contact_skin()
-                / (turret.rotation_radius * delta.abs()).max(f32::EPSILON),
+            skin: collider.contact_skin(),
+            surface_travel: (turret.rotation_radius * delta.abs()).max(f32::EPSILON),
             fraction: 1.0,
         };
         // The broad phase still indexes earlier turrets at the start of this substep.

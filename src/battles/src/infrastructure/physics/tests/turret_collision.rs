@@ -369,3 +369,27 @@ fn fast_traverse_finds_placed_scenery_triangles_and_raised_terrain_cells() {
         assert!((0.2..0.5).contains(&yaw), "blocked at {yaw}");
     }
 }
+
+#[test]
+fn a_turret_touching_ground_can_traverse_away_from_the_contact() {
+    let mut scene = fixture(
+        Vec3::new(0.0, 0.35, 0.0),
+        [Vec3::new(-0.35, 0.0, 0.4), Vec3::new(0.35, 1.0, 2.4)],
+        None,
+    );
+    scene.physics.world.bodies[scene.chassis.body]
+        .set_rotation(Rotation::from_rotation_z(-FRAC_PI_2), true);
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.performance.as_mut().unwrap().gun.turret_traverse = FRAC_PI_2 / STEP_SECONDS;
+    scene.tank.aim_at(Aim::HullAngles {
+        yaw: -FRAC_PI_2,
+        pitch: 0.0,
+    });
+    turret::advance_aim(
+        &mut scene.physics.world,
+        &scene.chassis,
+        &mut scene.tank,
+        &mut 0.0,
+    );
+    assert!((scene.tank.turret_yaw() + FRAC_PI_2).abs() < 1e-5);
+}
