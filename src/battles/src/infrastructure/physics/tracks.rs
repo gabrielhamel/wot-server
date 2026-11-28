@@ -1,6 +1,7 @@
 use super::*;
 use crate::domain::{movement::GroundContact, parameters::MAX_GRAVITY};
 use glam::DVec2;
+use rapier3d::parry::bounding_volume::BoundingVolume;
 use rapier3d::prelude::{
     GenericJoint, ImpulseJointHandle, ImpulseJointSet, JointAxesMask, JointAxis,
 };
@@ -114,6 +115,36 @@ fn set_support_frame(
     }
 }
 
+fn approaching_solid_contact(world: &PhysicsWorld, chassis: &Chassis, body: &RigidBody) -> bool {
+    let Some(hull) = world.colliders.get(chassis.collider) else {
+        return false;
+    };
+    let Some(hull_pose) = hull.position_wrt_parent() else {
+        return false;
+    };
+    let mut bounds = hull.shape().compute_local_aabb().transform_by(hull_pose);
+    if let Some(turret) = chassis.turret.as_ref()
+        && let Some(collider) = world.colliders.get(turret.collider)
+        && let Some(pose) = collider.position_wrt_parent()
+    {
+        bounds = bounds.merged(&turret.bounds.transform_by(pose));
+    }
+    let displacement = body.rotation().inverse() * body.linvel() * STEP_SECONDS;
+    let angular_travel = (body.angvel().length() * STEP_SECONDS).min(2.0) * chassis.query_radius;
+    let skin = Vector::splat(hull.contact_skin() + angular_travel);
+    let sweep = Cuboid::new(bounds.half_extents() + displacement.abs() * 0.5 + skin);
+    let center = bounds.center() + displacement * 0.5;
+    let pose = *body.position() * Pose::from_translation(center);
+    world
+        .intersect_shape(
+            pose,
+            &sweep,
+            QueryFilter::default().exclude_rigid_body(chassis.body),
+        )
+        .next()
+        .is_some()
+}
+
 fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
     surfaces
         .as_chunks::<CONTACTS_PER_TRACK>()
@@ -139,10 +170,12 @@ pub(super) fn drive(
         set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         return supported;
     }
-    let was_planted = world
+    let planted_frame = world
         .impulse_joints
         .get(chassis.support_joint)
-        .is_some_and(|joint| joint.data.is_enabled());
+        .filter(|joint| joint.data.is_enabled())
+        .map(|joint| joint.data.local_frame1);
+    let was_planted = planted_frame.is_some();
     let support_lost = body.is_sleeping()
         && chassis.supported_by.iter().flatten().any(|&handle| {
             !world
@@ -151,6 +184,16 @@ pub(super) fn drive(
                 .is_some_and(|collider| collider.is_enabled())
         });
     if body.is_sleeping() && !tank.is_driving() && !support_lost {
+        if let Some(frame) = planted_frame {
+            // Sleeping springs have no rebound velocity. A peer can strike the
+            // parked body before its next drive step.
+            let resting = Pose::from_parts(body.center_of_mass(), frame.rotation);
+            set_support_frame(
+                &mut world.impulse_joints,
+                chassis.support_joint,
+                Some(resting),
+            );
+        }
         supported.tracks = supported_tracks(&chassis.supported_by);
         supported.grounded = supported.tracks > 0;
         supported.planted = was_planted;
@@ -228,6 +271,7 @@ pub(super) fn drive(
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);
     let frame = support_frame(&contacts, body, chassis.track_half_width);
+    let approaching_contact = frame.is_some() && approaching_solid_contact(world, chassis, body);
     supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
     let linear = body.linvel();
@@ -343,12 +387,17 @@ pub(super) fn drive(
             supported.rejected_impulse = true;
         }
     }
-    // The springs supply their whole substep impulse here, while Rapier applies
-    // gravity across solver iterations. Allow that incoming normal momentum
-    // before the stop opposes any additional lift from an obstacle.
+    // In free suspension, Rapier consumes the spring impulse as gravity advances
+    // through its solver iterations. At an impending solid impact, engage the
+    // stop immediately so the collision cannot use that clearance to launch the hull.
     let frame = frame.map(|mut frame| {
         let normal = frame.rotation * Vector::Y;
-        let departure = body.linvel().dot(normal).max(0.0) * STEP_SECONDS;
+        let incoming = if approaching_contact {
+            linear
+        } else {
+            body.linvel()
+        };
+        let departure = incoming.dot(normal).max(0.0) * STEP_SECONDS;
         let rebound = (frame.translation - center).dot(normal);
         frame.translation += normal * (departure - rebound).max(0.0);
         frame

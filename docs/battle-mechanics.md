@@ -506,11 +506,19 @@ per-battle settings. The driver receives the start and deadline on its
 bonus capabilities for the native recovery text and icon. Attaching a client to
 a retained vehicle during the countdown restores the remaining time. A full
 logout still removes the battle participant. Movement cancels the countdown.
-At expiry, Battles checks the upright hull and traversed turret for clearance
-and retries blocked placement. A successful recovery places the tank
+At expiry, Battles checks the upright hull and traversed turret for clearance.
+If another object blocks the placement, the countdown closes and the server
+retries while the tank stays settled. A successful recovery places the tank
 on its tracks, clears its velocity, and publishes its new pose. See the
 [client timer reader](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L381)
 and [Wargaming's auto-flip notes][eu-recovery].
+
+On 2026-11-28 the EU `#1007` client’s packed `OwnVehicleBase` bytecode
+confirmed that the timer subtracts the supplied start from the deadline. On
+attachment it uses `BigWorld.serverTime()` as the start. The packed `Avatar`
+handler closes the timer for the blocked state. The two-participant regression
+decodes these updates using the installed resource definitions and checks the
+upright pose at expiry.
 
 The resource-backed driving scenarios verify that a pushed tank breaks
 one numbered wall fragment while an adjacent fragment remains intact.

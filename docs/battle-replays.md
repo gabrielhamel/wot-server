@@ -92,6 +92,13 @@ This capture grounds the speed and attitude used in the high-speed handling
 regression. The replay ends too early to measure a recovery countdown. It
 does not identify which wheels carried load or the collision that started the roll.
 
+The [Westfield regression](../src/battles/src/infrastructure/rapier_scenarios/acceptance/westfield.rs)
+starts a test chassis at the recorded 52.01 s map position and heading,
+settles its suspension, then seeds the measured velocity. With an approximate
+steering input, it kept both tracks planted for all 120 physics steps through
+54.01 s and ended within 10 m of the recorded horizontal position. The test
+checks handling on this stretch of road using a synthetic loadout.
+
 ## El Halluf Training capture from 2026-11-27
 
 The development server's El Halluf Training battle at 12:20:36 Paris time
