@@ -86,6 +86,10 @@ impl LocalShape {
             return None;
         }
         let shape = SharedShape::convex_hull(&points)?;
+        // Some projectile meshes omit a roof component present in the model bounds.
+        if mesh.bounds[1].y - shape.compute_local_aabb().maxs.y > MIN_COLLIDER_HALF_EXTENT {
+            return None;
+        }
         let mass = shape.mass_properties(1.0).mass();
         (mass > 0.0 && mass.is_finite()).then_some(Self {
             shape,
@@ -155,7 +159,12 @@ fn local_pose(pivot: Vector, offset: Vector, yaw: f32) -> Pose {
     Pose::from_parts(pivot + rotation * offset, rotation)
 }
 
-pub(super) fn advance_aim(world: &mut PhysicsWorld, chassis: &Chassis, tank: &mut Tank) -> bool {
+pub(super) fn advance_aim(
+    world: &mut PhysicsWorld,
+    chassis: &Chassis,
+    tank: &mut Tank,
+    earlier_turret_travel: &mut f32,
+) -> bool {
     let Some(turret) = chassis.turret.as_ref() else {
         return tank.advance_gun(STEP_SECONDS);
     };
@@ -182,7 +191,9 @@ pub(super) fn advance_aim(world: &mut PhysicsWorld, chassis: &Chassis, tank: &mu
         let filter = QueryFilter::default().exclude_rigid_body(chassis.body);
         let delta = to - from;
         let bounds = turret.bounds.transform_by(&start);
-        let travel = Vector::splat(turret.rotation_radius * delta.abs().min(2.0));
+        // The broad phase still indexes earlier turrets at the start of this substep.
+        let travel =
+            Vector::splat(turret.rotation_radius * delta.abs().min(2.0) + *earlier_turret_travel);
         let swept = Aabb::new(bounds.mins - travel, bounds.maxs + travel);
         let skin_fraction =
             collider.contact_skin() / (turret.rotation_radius * delta.abs()).max(f32::EPSILON);
@@ -191,7 +202,12 @@ pub(super) fn advance_aim(world: &mut PhysicsWorld, chassis: &Chassis, tank: &mu
             .intersect_aabb_conservative(swept, filter)
             .filter(|(_, collider)| collider.is_enabled())
         {
-            let stationary = NonlinearRigidMotion::constant_position(*other.position());
+            let other_pose = other
+                .parent()
+                .and_then(|parent| world.bodies.get(parent))
+                .zip(other.position_wrt_parent())
+                .map_or(*other.position(), |(body, local)| *body.position() * *local);
+            let stationary = NonlinearRigidMotion::constant_position(other_pose);
             if let Ok(Some(hit)) = cast_shapes_nonlinear(
                 &motion,
                 shape,
@@ -204,7 +220,7 @@ pub(super) fn advance_aim(world: &mut PhysicsWorld, chassis: &Chassis, tank: &mu
                 fraction = fraction.min((hit.time_of_impact - skin_fraction).max(0.0));
             }
             let end = motion.position_at_time(fraction);
-            if intersection_test(&end, shape, other.position(), other.shape())
+            if intersection_test(&end, shape, &other_pose, other.shape())
                 .is_ok_and(|hit| hit.intersecting)
             {
                 return from;
@@ -217,6 +233,8 @@ pub(super) fn advance_aim(world: &mut PhysicsWorld, chassis: &Chassis, tank: &mu
         && let Some(collider) = world.colliders.get_mut(turret.collider)
     {
         collider.set_position_wrt_parent(local_pose(turret.pivot, turret.offset, yaw));
+        *earlier_turret_travel =
+            earlier_turret_travel.max(turret.rotation_radius * (yaw - old).abs().min(2.0));
         if let Some(body) = world.bodies.get_mut(chassis.body) {
             body.wake_up(true);
         }

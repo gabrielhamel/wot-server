@@ -233,10 +233,40 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
     let mut steering = bridge();
     let mut takeoff = None;
     let mut airborne_steps = 0;
+    let mut front_overhang = false;
+    let mut center_overhang = false;
     let mut landed = false;
     assert!(accelerating.step().grounded && steering.step().grounded);
     for _ in 0..450 {
-        let supported = accelerating.step().grounded;
+        let support = accelerating.step();
+        let supported = support.grounded;
+        if takeoff.is_none() {
+            let [
+                left_rear,
+                left_mid,
+                left_front,
+                right_rear,
+                right_mid,
+                right_front,
+            ] = accelerating
+                .chassis
+                .supported_by
+                .map(|surface| surface.is_some());
+            if left_rear && right_rear && left_mid && right_mid && !left_front && !right_front {
+                front_overhang = true;
+                assert!(
+                    support.planted,
+                    "track centres and rears still span the hull"
+                );
+            }
+            if left_rear && right_rear && !left_mid && !right_mid && !left_front && !right_front {
+                center_overhang = true;
+                assert!(
+                    !support.planted,
+                    "only the rear stations remain over the deck"
+                );
+            }
+        }
         assert_eq!(steering.step().grounded, supported);
         if supported {
             if takeoff.is_some() && accelerating.tank.position.y < 2.0 {
@@ -261,6 +291,7 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
         );
     }
     let at = takeoff.expect("tracks left the deck");
+    assert!(front_overhang && center_overhang);
     assert!(
         landed && airborne_steps > 6,
         "airborne steps={airborne_steps}, pose={:?}",
@@ -369,6 +400,20 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
 
 mod fractures;
 mod grip;
+mod impact_support;
 mod turret_collision;
 
-mod westfield;
+impl ArenaPhysics {
+    pub(in crate::infrastructure) fn seed_vehicle_velocity(
+        &mut self,
+        players: &mut HashMap<ParticipantId, Participant>,
+        driver: ParticipantId,
+        velocity: Vec3,
+        yaw_rate: f32,
+    ) {
+        self.sync_participants(players);
+        let handle = self.chassis[&driver.0].body;
+        self.world.bodies[handle].set_linvel(physics_vec(velocity), true);
+        self.world.bodies[handle].set_angvel(Vector::Y * yaw_rate, true);
+    }
+}

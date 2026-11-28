@@ -8,7 +8,7 @@ fn prepare(count: u32) -> (u32, BattleSimulation) {
     prepare_on("47_canada_a", count)
 }
 
-pub(super) fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
+fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
     let resources = ResourceBundle::open(std::path::Path::new(
         &std::env::var_os("WOT_RESOURCE_DIR").expect("extracted resources"),
     ))
@@ -105,6 +105,7 @@ mod acceptance {
     mod breakage;
     mod el_halluf;
     mod pushing;
+    mod westfield;
     use super::*;
     use opentelemetry::trace::TracerProvider;
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};

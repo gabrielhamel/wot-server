@@ -26,6 +26,7 @@ struct Contact {
     distance: f32,
     on_scenery: bool,
     side: f32,
+    longitudinal: f32,
 }
 
 pub(super) fn add_support_joint(
@@ -40,6 +41,10 @@ pub(super) fn add_support_joint(
     // Each tilt axis can use half the suspension travel at its furthest station.
     let pitch = (travel * 0.5).atan2(half_length);
     let roll = (travel * 0.5).atan2(half_width);
+    joint.set_limits(JointAxis::LinY, [-f32::MAX, 0.0]);
+    if let Some(body) = world.bodies.get(body) {
+        joint.set_local_anchor2(body.local_center_of_mass());
+    }
     joint.set_limits(JointAxis::AngX, [-pitch, pitch]);
     joint.set_limits(JointAxis::AngZ, [-roll, roll]);
     joint.set_enabled(false);
@@ -48,54 +53,74 @@ pub(super) fn add_support_joint(
 
 fn support_frame(
     contacts: &[Option<Contact>; SUPPORT_POINTS],
-    rotation: Rotation,
-) -> Option<Rotation> {
-    let [
-        left_rear,
-        left_middle,
-        left_front,
-        right_rear,
-        right_middle,
-        right_front,
-    ] = *contacts;
-    let chord = |pairs: &[(Option<Contact>, Option<Contact>)]| {
-        pairs
-            .iter()
-            .filter_map(|(a, b)| Some(b.as_ref()?.position - a.as_ref()?.position))
-            .sum::<Vector>()
+    body: &RigidBody,
+    half_width: f32,
+) -> Option<Pose> {
+    let track_ends = |stations: &[Option<Contact>]| {
+        let mut supported = stations.iter().flatten();
+        let rear = supported.next()?;
+        Some((*rear, *supported.next_back().unwrap_or(rear)))
     };
-    let across = chord(&[
-        (left_rear, right_rear),
-        (left_middle, right_middle),
-        (left_front, right_front),
-    ]);
-    let along = chord(&[(left_rear, left_front), (right_rear, right_front)]);
-    let normal = along.cross(across).try_normalize()?;
+    let (left, right) = contacts.split_at(CONTACTS_PER_TRACK);
+    let (left_rear, left_front) = track_ends(left)?;
+    let (right_rear, right_front) = track_ends(right)?;
+    // Each track contributes a line segment. Their convex hull contains the
+    // mass centre exactly when it is between the interpolated rear and front edges.
+    let local_center = body.local_center_of_mass();
+    let right_share = 0.5 + 0.5 * local_center.x / half_width;
+    let rear =
+        left_rear.longitudinal + (right_rear.longitudinal - left_rear.longitudinal) * right_share;
+    let front = left_front.longitudinal
+        + (right_front.longitudinal - left_front.longitudinal) * right_share;
+    if !(0.0..=1.0).contains(&right_share) || !(rear..=front).contains(&local_center.z) {
+        return None;
+    }
+    let left_mid = (left_rear.position + left_front.position) * 0.5;
+    let right_mid = (right_rear.position + right_front.position) * 0.5;
+    let along =
+        (left_front.position - left_rear.position) + (right_front.position - right_rear.position);
+    let normal = along.cross(right_mid - left_mid).try_normalize()?;
+    let rotation = *body.rotation();
     let up = rotation * Vector::Y;
-    (normal.y > 0.0 && normal.dot(up) > 0.0)
-        .then(|| Rotation::from_rotation_arc(up, normal) * rotation)
+    if normal.y <= 0.0 || normal.dot(up) <= 0.0 {
+        return None;
+    }
+    // The upper stop allows suspension rebound up to ride height and preserves
+    // incoming takeoff velocity. Contact impulses cannot launch a planted body.
+    let center = body.center_of_mass();
+    let ride_height = (rotation * local_center).dot(normal);
+    let height = (center - left_mid).dot(normal);
+    let rebound = (ride_height - height).max(0.0);
+    let departure = body.linvel().dot(normal).max(0.0) * STEP_SECONDS;
+    let ceiling = center + normal * rebound.max(departure);
+    Some(Pose::from_parts(
+        ceiling,
+        Rotation::from_rotation_arc(up, normal) * rotation,
+    ))
 }
 
 fn set_support_frame(
     joints: &mut ImpulseJointSet,
     handle: ImpulseJointHandle,
-    frame: Option<Rotation>,
+    frame: Option<Pose>,
 ) {
     if let Some(joint) = joints.get(handle)
         && (joint.data.is_enabled() != frame.is_some()
-            || frame.is_some_and(|rotation| rotation != joint.data.local_frame1.rotation))
+            || frame.is_some_and(|pose| pose != joint.data.local_frame1))
         && let Some(joint) = joints.get_mut(handle, false)
     {
         joint.data.set_enabled(frame.is_some());
-        if let Some(rotation) = frame {
-            joint.data.set_local_frame1(Pose::from_rotation(rotation));
+        if let Some(pose) = frame {
+            joint.data.set_local_frame1(pose);
         }
     }
 }
 
 fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
     surfaces
-        .chunks_exact(CONTACTS_PER_TRACK)
+        .as_chunks::<CONTACTS_PER_TRACK>()
+        .0
+        .iter()
         .filter(|track| track.iter().any(Option::is_some))
         .count() as u8
 }
@@ -185,6 +210,7 @@ pub(super) fn drive(
                 distance: hit.time_of_impact,
                 on_scenery,
                 side,
+                longitudinal: local.z,
             });
             supported.grounded |= hit.time_of_impact <= reach;
             supported.scenery |= on_scenery;
@@ -203,7 +229,7 @@ pub(super) fn drive(
     }
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);
-    let frame = support_frame(&contacts, rotation);
+    let frame = support_frame(&contacts, body, chassis.track_half_width);
     set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
     supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
@@ -264,8 +290,8 @@ pub(super) fn drive(
         && average_load > 0.0
         && grip > 0.0
     {
-        let normal = frame * Vector::Y;
-        let tangent = frame * Vector::Z;
+        let normal = frame.rotation * Vector::Y;
+        let tangent = frame.rotation * Vector::Z;
         let heading_change =
             (angular.dot(normal) + driven.yaw_acceleration * STEP_SECONDS) * STEP_SECONDS;
         let turned = Rotation::from_axis_angle(normal, heading_change) * tangent;

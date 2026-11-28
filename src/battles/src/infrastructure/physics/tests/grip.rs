@@ -401,3 +401,37 @@ fn crossing_a_side_ledge_releases_roll_as_soon_as_a_track_loses_support() {
     eprintln!("side ledge: peak roll {peak_roll:.3} rad");
     assert!(lost_contact && peak_roll > 2.8, "peak roll {peak_roll}");
 }
+
+#[test]
+fn climbing_off_a_ramp_carries_upward_velocity_past_the_lip() {
+    let mut scene = at_speed(18.0, 0.0);
+    let slope = Rotation::from_rotation_x(-0.30);
+    let lip = Vector::Y * 8.0;
+    let deck_center = lip + slope * Vector::new(0.0, -0.25, -10.0);
+    scene.physics.world.colliders.insert(
+        ColliderBuilder::cuboid(3.0, 0.25, 10.0).position(Pose::from_parts(deck_center, slope)),
+    );
+    let body = &mut scene.physics.world.bodies[scene.chassis.body];
+    body.set_position(Pose::from_parts(lip - slope * Vector::Z * 7.0, slope), true);
+    body.set_linvel(slope * Vector::Z * 18.0, true);
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.drive(1);
+    assert!(scene.step().planted);
+    for _ in 0..90 {
+        if !scene.step().grounded {
+            let body = scene.body();
+            let takeoff = body.translation();
+            assert!(
+                takeoff.z > 0.0 && body.linvel().y > 1.5,
+                "takeoff {takeoff:?}, velocity {:?}",
+                body.linvel()
+            );
+            for _ in 0..6 {
+                assert!(!scene.step().grounded);
+            }
+            assert!(scene.body().translation().y > takeoff.y + 0.08);
+            return;
+        }
+    }
+    panic!("hull did not leave the ramp");
+}

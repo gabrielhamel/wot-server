@@ -136,6 +136,7 @@ impl BattleMobility {
         output.vehicle.health_factor = tracing::field::Empty,
         output.tracks.repair_speed_factor = tracing::field::Empty,
         output.mobility.collision_bounds_available = performance.mobility.collision_bounds.is_some(),
+        output.mobility.turret_bounds_available = performance.turret_bounds.is_some(),
         output.mobility.equipment_mass_kg = tracing::field::Empty,
         output.mobility.power_watts_per_kg = tracing::field::Empty,
         output.mobility.forward_speed_mps = tracing::field::Empty,

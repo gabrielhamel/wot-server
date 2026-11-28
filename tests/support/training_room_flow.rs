@@ -2415,6 +2415,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         mobility.name == "accounts.battle_mobility"
             && has(mobility, "ddd.bounded_context.name", "accounts")
             && attribute(mobility, "input.inventory_id").is_some()
+            && has(mobility, "output.mobility.turret_bounds_available", "true")
             && (!fixture.has_vehicle_bounds
                 || has(
                     mobility,

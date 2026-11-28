@@ -223,6 +223,7 @@ impl ArenaPhysics {
                 self.scenery_regions.iter().copied(),
             );
             self.scenery.sync(scenery, &mut self.world.colliders);
+            let mut earlier_turret_travel = 0.0;
             for state in &mut states {
                 let id = state.motion.client;
                 let (Some(player), Some(chassis)) =
@@ -234,8 +235,12 @@ impl ArenaPhysics {
                     && player.entry.is_some()
                     && player.tank.health > 0
                 {
-                    state.motion.aiming =
-                        turret::advance_aim(&mut self.world, chassis, &mut player.tank);
+                    state.motion.aiming = turret::advance_aim(
+                        &mut self.world,
+                        chassis,
+                        &mut player.tank,
+                        &mut earlier_turret_travel,
+                    );
                 }
                 state.press = player.tank.scenery_push_direction()
                     * player.tank.scenery_push_load(seconds, false);

@@ -1,11 +1,12 @@
 use super::*;
-use crate::infrastructure::rapier_scenarios::prepare_on;
+use crate::domain::parameters::PHYSICS_STEP_SECONDS as STEP_SECONDS;
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Westfield terrain and collision data"]
 fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
-    let (arena_id, mut simulation) = prepare_on("23_westfeld", 1);
+    let (arena_id, mut simulation) = prepare_on("23_westfeld", 2);
     let battle = simulation.active.get_mut(&arena_id).unwrap();
+    battle.players.get_mut(&ParticipantId(2)).unwrap().observer = true;
     let driver = ParticipantId(1);
     let player = battle.players.get_mut(&driver).unwrap();
 
@@ -22,11 +23,12 @@ fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
     performance.forward_speed = 41.0;
     performance.hull_traverse = 0.4;
     player.tank.drive(1 | 4);
-    battle.physics.sync_participants(&mut battle.players);
-    let chassis = &battle.physics.chassis[&driver.0];
-    let body = &mut battle.physics.world.bodies[chassis.body];
-    body.set_linvel(Vector::new(23.95, 0.11, 27.52), true);
-    body.set_angvel(Vector::Y * -0.346, true);
+    battle.physics.seed_vehicle_velocity(
+        &mut battle.players,
+        driver,
+        Vec3::new(23.95, 0.11, 27.52),
+        -0.346,
+    );
 
     let mut both_supported = 0;
     let mut airborne = 0;

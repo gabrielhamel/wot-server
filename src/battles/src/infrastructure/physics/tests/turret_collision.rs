@@ -17,9 +17,11 @@ fn fixture(position: Vec3, bounds: [Vec3; 2], vertices: Option<Vec<Vec3>>) -> Fi
             mesh: Arc::new(ArmorMesh {
                 bounds,
                 triangles: points
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|v| wot_shared_kernel::ArmorTriangle {
-                        vertices: [v[0], v[1], v[2]],
+                        vertices: *v,
                         ..sample
                     })
                     .collect(),
@@ -122,7 +124,12 @@ fn turret_traverses_about_its_mount_and_stops_at_an_obstacle_above_the_hull() {
         pitch: 0.0
     }));
     for _ in 0..150 {
-        turret::advance_aim(&mut scene.physics.world, &scene.chassis, &mut scene.tank);
+        turret::advance_aim(
+            &mut scene.physics.world,
+            &scene.chassis,
+            &mut scene.tank,
+            &mut 0.0,
+        );
     }
     let blocked = scene.tank.turret_yaw();
     assert!((0.2..0.5).contains(&blocked), "blocked at {blocked}");
@@ -136,7 +143,12 @@ fn turret_traverses_about_its_mount_and_stops_at_an_obstacle_above_the_hull() {
     scene.physics.world.remove_collider(wall);
     scene.physics.world.detect_collisions(&(), &());
     for _ in 0..150 {
-        turret::advance_aim(&mut scene.physics.world, &scene.chassis, &mut scene.tank);
+        turret::advance_aim(
+            &mut scene.physics.world,
+            &scene.chassis,
+            &mut scene.tank,
+            &mut 0.0,
+        );
     }
     assert!((scene.tank.turret_yaw() - FRAC_PI_2).abs() < 1e-5);
 }
@@ -206,7 +218,12 @@ fn traverse_cannot_pass_an_obstacle_between_two_clear_angles() {
         yaw: FRAC_PI_2,
         pitch: 0.0,
     });
-    turret::advance_aim(&mut scene.physics.world, &scene.chassis, &mut scene.tank);
+    turret::advance_aim(
+        &mut scene.physics.world,
+        &scene.chassis,
+        &mut scene.tank,
+        &mut 0.0,
+    );
     assert!(
         (0.4..std::f32::consts::FRAC_PI_4).contains(&scene.tank.turret_yaw()),
         "traversed to {}",
@@ -217,7 +234,94 @@ fn traverse_cannot_pass_an_obstacle_between_two_clear_angles() {
         pitch: 0.0,
     });
     for _ in 0..3 {
-        turret::advance_aim(&mut scene.physics.world, &scene.chassis, &mut scene.tank);
+        turret::advance_aim(
+            &mut scene.physics.world,
+            &scene.chassis,
+            &mut scene.tank,
+            &mut 0.0,
+        );
     }
     assert!((scene.tank.turret_yaw() + FRAC_PI_2).abs() < 1e-5);
+}
+
+#[test]
+fn two_turrets_approaching_the_same_gap_in_one_substep_see_each_others_traverse() {
+    let mut scene = fixture(
+        Vec3::new(-2.0, 0.0, 0.0),
+        [Vec3::new(-0.15, 0.0, 0.0), Vec3::new(0.15, 1.0, 2.4)],
+        None,
+    );
+    scene.tank.performance.as_mut().unwrap().gun.turret_traverse = FRAC_PI_2 / STEP_SECONDS;
+    let mut other = Tank::new(
+        scene.tank.parameters,
+        Vec3::new(1.8, 0.0, -1.7),
+        Vec3::ZERO,
+        100,
+        Vec::new(),
+        scene.tank.performance.clone(),
+    );
+    let mut chassis = Chassis::insert(
+        &mut scene.physics.world,
+        scene.physics.ground_frame,
+        ParticipantId(2),
+        &other,
+        Vec3::ZERO,
+        RigidBodyType::Dynamic,
+    );
+    let geometry = scene.physics.turret_shapes.mounted(&other).unwrap();
+    geometry.attach(
+        &mut scene.physics.world,
+        &mut chassis,
+        &other,
+        ParticipantId(2),
+    );
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.aim_at(Aim::HullAngles {
+        yaw: FRAC_PI_2,
+        pitch: 0.0,
+    });
+    other.aim_at(Aim::HullAngles {
+        yaw: -std::f32::consts::FRAC_PI_4,
+        pitch: 0.0,
+    });
+    let mut earlier_travel = 0.0;
+    turret::advance_aim(
+        &mut scene.physics.world,
+        &scene.chassis,
+        &mut scene.tank,
+        &mut earlier_travel,
+    );
+    turret::advance_aim(
+        &mut scene.physics.world,
+        &chassis,
+        &mut other,
+        &mut earlier_travel,
+    );
+    assert!((scene.tank.turret_yaw() - FRAC_PI_2).abs() < 1e-5);
+    assert!(
+        other.turret_yaw() > -std::f32::consts::FRAC_PI_4 + 0.01,
+        "second yaw {}",
+        other.turret_yaw()
+    );
+}
+
+#[test]
+fn model_bounds_supply_the_roof_when_projectile_triangles_omit_it() {
+    let bounds = [Vec3::ZERO, Vec3::ONE];
+    let scene = fixture(
+        Vec3::ZERO,
+        bounds,
+        Some(vec![
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::ZERO,
+            Vec3::Z,
+            Vec3::Y * 0.6,
+        ]),
+    );
+    let handle = scene.chassis.turret.as_ref().unwrap().collider;
+    let collider = &scene.physics.world.colliders[handle];
+    assert!(collider.shape().as_cuboid().is_some());
+    assert!((collider.compute_aabb().maxs.y - 3.0).abs() < 1e-5);
 }

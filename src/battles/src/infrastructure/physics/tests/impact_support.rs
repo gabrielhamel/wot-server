@@ -19,12 +19,17 @@ fn striking_an_inclined_vehicle_face_above_level_ground_keeps_both_tracks_suppor
     let mut reached_armor = false;
     for step in 0..90 {
         let support = scene.step();
-        reached_armor |= scene.physics.world.narrow_phase
-            .contact_pairs_with(armor).any(|pair| pair.has_any_active_contact());
+        reached_armor |= scene
+            .physics
+            .world
+            .narrow_phase
+            .contact_pairs_with(armor)
+            .any(|pair| pair.has_any_active_contact());
         assert!(
             support.tracks == 2 && support.planted,
             "tracks lost on level ground at step {step}, armor contact {reached_armor}, origin {:?}, velocity {:?}",
-            scene.body().translation(), scene.body().linvel()
+            scene.body().translation(),
+            scene.body().linvel()
         );
     }
     assert!(reached_armor);
