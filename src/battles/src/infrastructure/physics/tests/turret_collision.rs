@@ -325,3 +325,47 @@ fn model_bounds_supply_the_roof_when_projectile_triangles_omit_it() {
     assert!(collider.shape().as_cuboid().is_some());
     assert!((collider.compute_aabb().maxs.y - 3.0).abs() < 1e-5);
 }
+
+#[test]
+fn fast_traverse_finds_placed_scenery_triangles_and_raised_terrain_cells() {
+    let wall = ColliderBuilder::trimesh(
+        vec![
+            Vector::new(-3.0, -0.3, 0.0),
+            Vector::new(3.0, -0.3, 0.0),
+            Vector::new(3.0, 0.3, 0.0),
+            Vector::new(-3.0, 0.3, 0.0),
+        ],
+        vec![[0, 1, 2], [2, 3, 0]],
+    )
+    .unwrap()
+    .rotation(Vector::Y * FRAC_PI_2)
+    .translation(Vector::new(1.2, 2.5, 0.0));
+    let deck = ColliderBuilder::heightfield(
+        rapier3d::prelude::Array2::from_fn(2, 2, |_, _| 0.0),
+        Vector::new(0.5, 1.0, 6.0),
+    )
+    .translation(Vector::new(1.45, 2.5, 0.0));
+
+    for obstacle in [wall, deck] {
+        let mut scene = fixture(
+            Vec3::ZERO,
+            [Vec3::new(-0.35, 0.0, -0.4), Vec3::new(0.35, 1.0, 2.4)],
+            None,
+        );
+        scene.tank.performance.as_mut().unwrap().gun.turret_traverse = FRAC_PI_2 / STEP_SECONDS;
+        scene.physics.world.colliders.insert(obstacle);
+        scene.physics.world.detect_collisions(&(), &());
+        scene.tank.aim_at(Aim::HullAngles {
+            yaw: FRAC_PI_2,
+            pitch: 0.0,
+        });
+        turret::advance_aim(
+            &mut scene.physics.world,
+            &scene.chassis,
+            &mut scene.tank,
+            &mut 0.0,
+        );
+        let yaw = scene.tank.turret_yaw();
+        assert!((0.2..0.5).contains(&yaw), "blocked at {yaw}");
+    }
+}

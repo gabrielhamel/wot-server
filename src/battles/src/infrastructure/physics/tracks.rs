@@ -85,14 +85,12 @@ fn support_frame(
     if normal.y <= 0.0 || normal.dot(up) <= 0.0 {
         return None;
     }
-    // The upper stop allows suspension rebound up to ride height and preserves
-    // incoming takeoff velocity. Contact impulses cannot launch a planted body.
+    // A compressed suspension may rebound up to ride height.
     let center = body.center_of_mass();
     let ride_height = (rotation * local_center).dot(normal);
     let height = (center - left_mid).dot(normal);
     let rebound = (ride_height - height).max(0.0);
-    let departure = body.linvel().dot(normal).max(0.0) * STEP_SECONDS;
-    let ceiling = center + normal * rebound.max(departure);
+    let ceiling = center + normal * rebound;
     Some(Pose::from_parts(
         ceiling,
         Rotation::from_rotation_arc(up, normal) * rotation,
@@ -230,7 +228,6 @@ pub(super) fn drive(
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);
     let frame = support_frame(&contacts, body, chassis.track_half_width);
-    set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
     supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
     let linear = body.linvel();
@@ -264,6 +261,7 @@ pub(super) fn drive(
         if !support_lost
             && driven.longitudinal_acceleration.abs() + driven.yaw_acceleration.abs() == 0.0
         {
+            set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
             return supported;
         }
         body.wake_up(true);
@@ -345,5 +343,16 @@ pub(super) fn drive(
             supported.rejected_impulse = true;
         }
     }
+    // The springs supply their whole substep impulse here, while Rapier applies
+    // gravity across solver iterations. Allow that incoming normal momentum
+    // before the stop opposes any additional lift from an obstacle.
+    let frame = frame.map(|mut frame| {
+        let normal = frame.rotation * Vector::Y;
+        let departure = body.linvel().dot(normal).max(0.0) * STEP_SECONDS;
+        let rebound = (frame.translation - center).dot(normal);
+        frame.translation += normal * (departure - rebound).max(0.0);
+        frame
+    });
+    set_support_frame(&mut world.impulse_joints, chassis.support_joint, frame);
     supported
 }

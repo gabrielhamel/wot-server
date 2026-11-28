@@ -331,10 +331,12 @@ can propel it. The suspension treats support entirely on scenery as hard
 ground.
 
 The six probes measure support across the two tracks and along the wheelbase.
-While that footprint is supported, a Rapier joint limits pitch and roll
-relative to the local ground plane. Its angular travel comes from suspension
-travel and track dimensions. Braking or a wall impact can compress the front
-suspension. When the footprint runs off a ledge or a crest, the joint releases
+While the contact footprint supports the centre of mass, a Rapier joint
+limits pitch and roll relative to the local ground plane. Its angular travel
+comes from suspension travel and track dimensions. An upper limit on suspension
+extension prevents an angled impact from launching a supported tank. Braking
+or a wall impact can compress the front suspension. When the footprint runs
+off a ledge or a crest, the joint releases
 and Rapier carries the vehicle's momentum and rotation through the fall.
 
 On supported ground, steering turns the forward component of velocity in the
@@ -488,7 +490,9 @@ a moving tank can reach a breakable through an unattended tank it pushes.
 The equipped turret housing is a second collider on the same body. Its
 local transform follows the mounted turret pivot and solved traverse angle.
 The server builds a convex shape from the equipped turret mesh, with its
-collision bounds as a fallback. The hull retains the loadout's full mass.
+collision bounds as a fallback for missing or degenerate geometry, incomplete
+roof coverage, or a mesh above the 4,096-triangle build limit. The hull retains
+the loadout's full mass.
 A roof-down tank can rest on the turret. The suspension applies drive effort
 only at track probes. See the [turret collider](../src/battles/src/infrastructure/physics/turret.rs)
 and the [client roof calculation](references/wot-src/sources/res/scripts/common/physics_shared.py#L499).
@@ -499,9 +503,11 @@ A tipped vehicle cannot drive or fire. When it rests on a stable surface for
 three seconds, Training starts a 15-second recovery countdown. Both times are
 per-battle settings. The driver receives the start and deadline on its
 `OwnVehicle.overturnLevel` property. Training adds `LIFT_OVER` to the arena's
-bonus capabilities for the native recovery text and icon. Movement cancels the
-countdown. At expiry, Battles checks the upright hull and traversed turret for
-clearance and retries blocked placement. A successful recovery places the tank
+bonus capabilities for the native recovery text and icon. Attaching a client to
+a retained vehicle during the countdown restores the remaining time. A full
+logout still removes the battle participant. Movement cancels the countdown.
+At expiry, Battles checks the upright hull and traversed turret for clearance
+and retries blocked placement. A successful recovery places the tank
 on its tracks, clears its velocity, and publishes its new pose. See the
 [client timer reader](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L381)
 and [Wargaming's auto-flip notes][eu-recovery].

@@ -10,19 +10,37 @@ fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
     let driver = ParticipantId(1);
     let player = battle.players.get_mut(&driver).unwrap();
 
-    // Westfield replay 52.01 s. The pose and centred velocity are observed;
-    // the fixture's drive input and loadout approximate the following two seconds.
-    let position = Vec3::new(381.4437, 42.462368, -322.82867);
-    let direction = Vec3::new(0.04290474, -0.007094756, 0.7241396);
+    // Use the recorded 52.01 s position and heading. Settle the fixture's
+    // suspension on its own footprint before supplying the recorded velocity.
+    let start = Vec2::new(381.4437, -322.82867);
+    let height = |point| battle.ground.height_at(point).unwrap();
+    let (position, direction) = terrain::pose_from_samples(
+        start,
+        0.7241396,
+        player.tank.collision_extents().0.xz(),
+        height(start),
+        height,
+    );
     player
         .tank
-        .sync_physics(position, direction, 36.5, -0.346, true);
+        .sync_physics(position, direction, 0.0, 0.0, true);
     player.vehicle.position = position;
     player.vehicle.direction = direction;
     let performance = player.tank.performance.as_mut().unwrap();
     performance.forward_speed = 41.0;
     performance.hull_traverse = 0.4;
-    player.tank.drive(1 | 4);
+    for tick in 1..=10 {
+        battle.advance_world(0.1, 51.01 + f64::from(tick) * 0.1);
+    }
+    assert!(
+        battle.players[&driver]
+            .vehicle
+            .position
+            .xz()
+            .distance(start)
+            < 0.1
+    );
+    battle.players.get_mut(&driver).unwrap().tank.drive(1 | 4);
     battle.physics.seed_vehicle_velocity(
         &mut battle.players,
         driver,

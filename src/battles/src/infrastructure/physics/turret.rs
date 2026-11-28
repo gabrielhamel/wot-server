@@ -1,7 +1,10 @@
 use super::*;
 use crate::domain::parameters::MAX_PHYSICS_DISTANCE;
+use rapier3d::parry::bounding_volume::BoundingVolume;
+use rapier3d::parry::query::details::intersection_test_aabb_triangle;
 use rapier3d::parry::query::{NonlinearRigidMotion, cast_shapes_nonlinear, intersection_test};
-use rapier3d::prelude::{Aabb, SharedShape};
+use rapier3d::parry::shape::Triangle;
+use rapier3d::prelude::{Aabb, Shape, SharedShape};
 use std::sync::Arc;
 use wot_shared_kernel::ArmorMesh;
 
@@ -159,6 +162,76 @@ fn local_pose(pivot: Vector, offset: Vector, yaw: f32) -> Pose {
     Pose::from_parts(pivot + rotation * offset, rotation)
 }
 
+struct TraverseSweep<'a> {
+    motion: NonlinearRigidMotion,
+    shape: &'a dyn Shape,
+    bounds: Aabb,
+    skin_fraction: f32,
+    fraction: f32,
+}
+
+impl TraverseSweep<'_> {
+    fn test_part(&mut self, shape: &dyn Shape, stationary: &NonlinearRigidMotion) {
+        if self.fraction == 0.0 {
+            return;
+        }
+        if let Ok(Some(hit)) = cast_shapes_nonlinear(
+            &self.motion,
+            self.shape,
+            stationary,
+            shape,
+            0.0,
+            self.fraction,
+            false,
+        ) {
+            self.fraction = self
+                .fraction
+                .min((hit.time_of_impact - self.skin_fraction).max(0.0));
+        }
+        let end = self.motion.position_at_time(self.fraction);
+        if intersection_test(&end, self.shape, &stationary.start, shape)
+            .is_ok_and(|hit| hit.intersecting)
+        {
+            self.fraction = 0.0;
+        }
+    }
+
+    fn test_triangle(
+        &mut self,
+        triangle: &Triangle,
+        bounds: &Aabb,
+        stationary: &NonlinearRigidMotion,
+    ) {
+        if intersection_test_aabb_triangle(bounds, triangle) {
+            self.test_part(triangle, stationary);
+        }
+    }
+
+    fn test_obstacle(&mut self, shape: &dyn Shape, pose: Pose) {
+        let bounds = self.bounds.transform_by(&pose.inverse());
+        let stationary = NonlinearRigidMotion::constant_position(pose);
+        if let Some(mesh) = shape.as_trimesh() {
+            for index in mesh.bvh().leaves(|node| node.aabb().intersects(&bounds)) {
+                self.test_triangle(&mesh.triangle(index), &bounds, &stationary);
+                if self.fraction == 0.0 {
+                    break;
+                }
+            }
+        } else if let Some(field) = shape.as_heightfield() {
+            field.map_elements_in_local_aabb(&bounds, &mut |_, triangle| {
+                self.test_triangle(triangle, &bounds, &stationary)
+            });
+        } else if let Some(plane) = shape.as_halfspace() {
+            let n = plane.normal;
+            if bounds.center().dot(n) <= bounds.half_extents().dot(n.abs()) {
+                self.test_part(shape, &stationary);
+            }
+        } else if shape.compute_local_aabb().intersects(&bounds) {
+            self.test_part(shape, &stationary);
+        }
+    }
+}
+
 pub(super) fn advance_aim(
     world: &mut PhysicsWorld,
     chassis: &Chassis,
@@ -181,52 +254,51 @@ pub(super) fn advance_aim(
         };
         let start = *body.position() * local_pose(turret.pivot, turret.offset, from);
         let pivot = body.position().transform_point(turret.pivot);
+        let delta = to - from;
         let motion = NonlinearRigidMotion::new(
             start,
             start.inverse_transform_point(pivot),
             Vector::ZERO,
-            *body.rotation() * Vector::Y * (to - from),
+            *body.rotation() * Vector::Y * delta,
         );
-        let shape = collider.shape();
-        let filter = QueryFilter::default().exclude_rigid_body(chassis.body);
-        let delta = to - from;
-        let bounds = turret.bounds.transform_by(&start);
+        let end = *body.position() * local_pose(turret.pivot, turret.offset, to);
+        // Every vertex stays within this arc sagitta of the chord joining its endpoints.
+        let sagitta = 2.0
+            * turret.rotation_radius
+            * (delta.abs().min(std::f32::consts::TAU) * 0.25)
+                .sin()
+                .powi(2);
+        let bounds = turret
+            .bounds
+            .transform_by(&start)
+            .merged(&turret.bounds.transform_by(&end))
+            .loosened(sagitta);
+        let mut sweep = TraverseSweep {
+            motion,
+            shape: collider.shape(),
+            bounds,
+            skin_fraction: collider.contact_skin()
+                / (turret.rotation_radius * delta.abs()).max(f32::EPSILON),
+            fraction: 1.0,
+        };
         // The broad phase still indexes earlier turrets at the start of this substep.
-        let travel =
-            Vector::splat(turret.rotation_radius * delta.abs().min(2.0) + *earlier_turret_travel);
-        let swept = Aabb::new(bounds.mins - travel, bounds.maxs + travel);
-        let skin_fraction =
-            collider.contact_skin() / (turret.rotation_radius * delta.abs()).max(f32::EPSILON);
-        let mut fraction = 1.0;
+        let search = bounds.loosened(*earlier_turret_travel);
+        let filter = QueryFilter::default().exclude_rigid_body(chassis.body);
         for (_, other) in world
-            .intersect_aabb_conservative(swept, filter)
-            .filter(|(_, collider)| collider.is_enabled())
+            .intersect_aabb_conservative(search, filter)
+            .filter(|(_, c)| c.is_enabled())
         {
             let other_pose = other
                 .parent()
                 .and_then(|parent| world.bodies.get(parent))
                 .zip(other.position_wrt_parent())
                 .map_or(*other.position(), |(body, local)| *body.position() * *local);
-            let stationary = NonlinearRigidMotion::constant_position(other_pose);
-            if let Ok(Some(hit)) = cast_shapes_nonlinear(
-                &motion,
-                shape,
-                &stationary,
-                other.shape(),
-                0.0,
-                fraction,
-                false,
-            ) {
-                fraction = fraction.min((hit.time_of_impact - skin_fraction).max(0.0));
-            }
-            let end = motion.position_at_time(fraction);
-            if intersection_test(&end, shape, &other_pose, other.shape())
-                .is_ok_and(|hit| hit.intersecting)
-            {
-                return from;
+            sweep.test_obstacle(other.shape(), other_pose);
+            if sweep.fraction == 0.0 {
+                break;
             }
         }
-        from + delta * fraction
+        from + delta * sweep.fraction
     });
     let yaw = tank.turret_yaw();
     if yaw != old
