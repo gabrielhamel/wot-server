@@ -25,9 +25,8 @@ daily E2E run, it selects the highest numeric server release tag and checks
 GHCR for that release paired with the current client version. If the image
 tag exists, the run skips publication. Otherwise the publisher runs native
 E2E from the release checkout with fresh PostgreSQL, stages the tested
-resource bundle, and builds the final image. CI scripts come from the workflow
-revision so this path can test release tags created before the scripts were
-introduced.
+resource bundle, and builds the final image. The workflow revision supplies
+the E2E tool, and the release checkout supplies the extractor and tests.
 
 The final image packages the browser bundle produced by the server build. The
 publisher verifies the game version in the packaged manifest as the image's

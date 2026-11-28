@@ -7,7 +7,7 @@ runs:
     - name: Configure native build paths
       shell: bash
       run: |
-        for command in cc pkg-config python3 jq flock docker; do
+        for command in cc pkg-config jq docker; do
           command -v "$command" >/dev/null || {
             echo "::error::The E2E runner must provide $command."
             exit 1

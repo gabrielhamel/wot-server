@@ -3795,6 +3795,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "wot-e2e"
+version = "0.33.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "hex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "wot-extract"
 version = "0.33.0"
 dependencies = [

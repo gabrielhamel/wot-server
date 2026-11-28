@@ -73,7 +73,9 @@ The [PR E2E job](../.github/workflows/ci.yml), the
 Cargo suite. Each run uses a fresh PostgreSQL container bound to a dynamic
 loopback port on the runner. The suite includes projectile checks, Rapier
 acceptance scenarios, context storage initialization, admin trace contracts,
-and garage workflows.
+and garage workflows. The `wot-e2e` tool owns both resource preparation
+and the test suite. The release workflow builds the tool from the workflow
+revision and passes the tagged server checkout with `--workspace`.
 
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
@@ -113,24 +115,17 @@ Pose cadence assertions count frames across consecutive received arena ticks.
 If an unreliable snapshot is skipped, the peer restarts the window within its
 receive deadline and still checks the exact frame counts.
 
-The database-dependent tests are opt-in when running Cargo locally.
-
-The default suite does not require PostgreSQL or proprietary resources. To exercise
-embedded migrations, dashboard provisioning, Argon2 credentials, concurrent preference
-writes, restart persistence and two isolated encrypted UDP clients:
+The default suite does not require PostgreSQL or game resources. To run
+E2E locally, extract an installed client and let the tool start and clean up
+PostgreSQL:
 
 ```sh
-docker compose up -d --wait
-export WOT_TEST_DATABASE_URL='postgresql://wot_server:local-development@127.0.0.1:54329/wot_server'
-cargo run -p wot-extract -- /path/to/game --output /path/to/resources
-export WOT_RESOURCE_DIR='/path/to/resources'
-cargo test --locked -p wot-battles projectile_tests -- --ignored
-cargo test --locked -p wot-battles rapier_scenarios::acceptance -- --ignored --test-threads=1
-cargo test --locked -p wot-server-runtime --lib initializes_context_storage -- --ignored
-cargo test --locked --features integration-test-support --test admin_traces exports_admin_http_request_inputs -- --ignored
-cargo test --locked --features integration-test-support --test admin_traces exports_admin_http_access_lifecycle -- --ignored
-cargo test --locked -p wot-server --features integration-test-support --test garage -- --ignored
+cargo run --locked -p wot-extract -- /path/to/game --output /path/to/resources
+cargo e2e test --resources /path/to/resources
 ```
+
+With `wg-launcher` on `PATH`, `cargo e2e prepare --cache-root /path/to/cache`
+manages an EU SD client and prints the bundle path to pass to `test`.
 
 Run the admin HTTP tests in separate processes because the access lifecycle
 test installs a process-wide tracing subscriber. These tests send requests

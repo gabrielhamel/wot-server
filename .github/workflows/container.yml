@@ -56,12 +56,11 @@ jobs:
           echo "ref=$release_ref" >> "$GITHUB_OUTPUT"
           echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
 
-      - name: Check out the CI workflow scripts
+      - name: Check out the CI workflow and tools
         uses: actions/checkout@v6
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: .github
 
       - name: Check out the server release
         uses: actions/checkout@v6
