@@ -140,6 +140,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.grounded`](../src/battles/src/infrastructure/motion.rs) | Whether a suspension probe found support on the last Rapier step for this hull. |
 | [`output.world.supported_tracks`](../src/battles/src/infrastructure/physics/tracks.rs) | Number of tracks with suspension support on the last simulated step, from zero to two. |
 | [`output.world.planted`](../src/battles/src/infrastructure/physics/tracks.rs) | True when the support footprint constrains the hull's attitude on the last simulated step. |
+| [`output.world.recovery_eligible`](../src/battles/src/infrastructure/motion.rs) | Whether a tipped hull in an active round can settle for recovery on the last simulated step, based on its world contact and linear and angular speeds. Omitted for upright hulls and inactive rounds. |
 | [`output.world.scenery_contact`](../src/battles/src/infrastructure/motion.rs) | Whether scenery constrained this vehicle's movement or rotation on a world-motion event. |
 | [`output.world.turret_contact`](../src/battles/src/infrastructure/physics/contacts.rs) | True when the equipped turret collider has an active Rapier contact during any substep in this tick, including contact with the ground or another vehicle. |
 | [`output.world.scenery_support`](../src/battles/src/infrastructure/motion.rs) | Whether the hull's destination support comes from scenery geometry on a world-motion event. |

@@ -253,6 +253,8 @@ battle_parameters! {
         medium_surface_grip: f32 = 0.50, 0.0, f32::MAX, false, "Medium surface grip";
         soft_surface_grip: f32 = 0.42, 0.0, f32::MAX, false, "Soft surface grip";
         tip_terrain_roll_radians: f32 = 1.0, 0.0, std::f32::consts::PI, false, "Tip roll threshold (radians)";
+        recovery_max_linear_speed_mps: f32 = 1.0, 0.0, MAX_LINEAR_SPEED, false, "Overturned recovery maximum sliding speed (m/s)";
+        recovery_max_angular_speed_rad_per_second: f32 = 0.35, 0.0, MAX_ANGULAR_SPEED, false, "Overturned recovery maximum rotation speed (rad/s)";
         settle_time_seconds: f32 = 3.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned settling time (seconds)";
         recovery_time_seconds: f32 = 15.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned recovery time (seconds)";
     }

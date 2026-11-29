@@ -62,7 +62,7 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         player
             .tank
             .sync_physics(position, direction, 0.0, 0.0, false);
-        player.tank.parameters.settle_time_seconds = 0.2;
+        player.tank.parameters.settle_time_seconds = 1.0;
         player.tank.parameters.recovery_time_seconds = 1.0;
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
@@ -82,8 +82,21 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                 wire: Some(wire.clone()),
             };
             for tick in 1..=100 {
+                // A parked overturned hull can creep, repeatedly waking the solver.
+                if tick >= 11 {
+                    let battle = simulation.active.get_mut(&id).unwrap();
+                    battle.physics.seed_vehicle_velocity(
+                        &mut battle.players,
+                        VICTIM,
+                        Vec3::Z * 0.65,
+                        0.0,
+                    );
+                }
                 simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
                 let status = decoded_overturn(&delivery, &wire);
+                if tick <= 10 {
+                    assert!(status.is_empty());
+                }
                 if let [(_, _, deadline), (0, _, _)] = status.as_slice() {
                     let now = f64::from(tick) * TICK.as_secs_f64();
                     assert!(now >= *deadline && now < deadline + TICK.as_secs_f64() + 0.001);
@@ -140,6 +153,13 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                 && s.parent_span_id == placement.span_context.span_id()
                 && s.attributes.iter().any(|a| {
                     a.key.as_str() == "input.replication.kind" && a.value.to_string() == "position"
+                })
+        }));
+        assert!(spans.iter().any(|span| {
+            span.name == "battles.world_motion"
+                && span.attributes.iter().any(|field| {
+                    field.key.as_str() == "output.world.recovery_eligible"
+                        && field.value.to_string() == "true"
                 })
         }));
         for outcome in ["started", "recovered"] {

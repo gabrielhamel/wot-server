@@ -356,34 +356,31 @@ fn touching_the_floor_without_any_suspension_load_cannot_power_the_tracks() {
 }
 
 #[test]
-fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
+fn overturned_recovery_timer_starts_only_after_slowing_on_ground() {
     let mut scene = Fixture::new(Vec3::Y * 4.0);
     scene.tank.parameters.settle_time_seconds = 0.2;
     scene.tank.parameters.recovery_time_seconds = 0.3;
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
-    let mut stationary_steps = 0;
+    let mut supported_steps = 0;
     for tick in 0..240 {
         scene.step();
-        let stationary =
-            scene.body().is_sleeping() || scene.body().activation().time_since_can_sleep > 0.0;
-        let stable = stationary
-            && has_recovery_support(
-                &scene.physics.world,
-                &scene.chassis,
-                scene.tank.parameters.tip_terrain_roll_radians,
-            );
+        let stable =
+            can_settle_overturned(&scene.physics.world, &scene.chassis, &scene.tank.parameters);
+        if tick == 0 {
+            assert!(!stable);
+        }
         if stable {
-            stationary_steps += 1;
+            supported_steps += 1;
         } else {
-            stationary_steps = 0;
+            supported_steps = 0;
         }
         if scene.tank.recovery.placement_due(
             stable && scene.tank.is_tipped(),
             f64::from(tick) / f64::from(PHYSICS_HZ),
             &scene.tank.parameters,
         ) {
-            assert!(stationary_steps >= 30);
+            assert!(supported_steps >= 30);
             assert!(
                 upright_pose(
                     &scene.physics.world,
@@ -396,6 +393,28 @@ fn overturned_recovery_timer_starts_only_after_resting_on_ground() {
         }
     }
     panic!("the resting upside-down hull did not recover");
+}
+
+#[test]
+fn supported_overturn_allows_creep_but_rejects_fast_sliding_or_rolling() {
+    let mut scene = Fixture::new(Vec3::Y * 4.0);
+    let handle = scene.chassis.body;
+    scene.physics.world.bodies[handle]
+        .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
+    for _ in 0..180 {
+        scene.step();
+    }
+    let parameters = scene.tank.parameters;
+    for (speed, rotation, eligible) in [(0.4, 0.12, true), (1.1, 0.0, false), (0.0, 0.4, false)] {
+        let body = &mut scene.physics.world.bodies[handle];
+        body.set_linvel(Vector::Z * speed, true);
+        body.set_angvel(Vector::Z * rotation, true);
+        assert!(!body.is_sleeping());
+        assert_eq!(
+            can_settle_overturned(&scene.physics.world, &scene.chassis, &parameters),
+            eligible
+        );
+    }
 }
 
 mod fractures;

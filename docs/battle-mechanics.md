@@ -338,6 +338,12 @@ mass. Material grip and contact load govern the response to an external push
 and to gravity on a bank. A steep bank can still produce downhill sliding.
 Track lock retains its steering and braking response.
 
+Forward or reverse throttle first spends the time needed to stop motion in
+the opposite direction, then applies power in the remainder of the same
+physics step. This lets a tank start on a grade even when gravity or
+suspension motion causes a small opposite drift at the start of each step.
+See the [Malinovka capture](battle-replays.md#malinovka-training-capture-from-2026-11-29).
+
 | Rapier setting | Default |
 | --- | ---: |
 | Suspension travel | 0.30 m |
@@ -514,13 +520,17 @@ and the [client roof calculation](references/wot-src/sources/res/scripts/common/
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
 
-A tipped vehicle cannot drive or fire. When it rests on a stable surface for
-three seconds, Training starts a 15-second recovery countdown. Both times are
-per-battle settings. The driver receives the start and deadline on its
+A tipped vehicle cannot drive or fire. When its hull or turret has upward
+support from terrain or scenery, it can settle for recovery while sliding
+or rocking slowly. By default, the total speed must be at most 1.0 m/s and
+the rotation speed at most 0.35 rad/s for three seconds before Training
+starts a 15-second recovery countdown. Both durations and both speed
+limits are per-battle settings. The driver receives the start and deadline on its
 `OwnVehicle.overturnLevel` property. Training adds `LIFT_OVER` to the arena's
 bonus capabilities for the native recovery text and icon. Attaching a client to
 a retained vehicle during the countdown restores the remaining time. A full
-logout still removes the battle participant. Movement cancels the countdown.
+logout still removes the battle participant. Losing the ground contact,
+exceeding either speed limit, or righting the hull cancels the countdown.
 At expiry, Battles checks the upright hull and traversed turret for clearance.
 If another object blocks the placement, the countdown closes and the server
 retries while the tank stays settled. A successful recovery places the tank

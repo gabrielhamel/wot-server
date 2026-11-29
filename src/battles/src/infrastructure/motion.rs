@@ -168,6 +168,7 @@ impl Battle {
                     "output.world.grounded" = motion.grounded,
                     "output.world.supported_tracks" = motion.supported_tracks,
                     "output.world.planted" = motion.planted,
+                    "output.world.recovery_eligible" = motion.recovery_eligible,
                     "output.world.fragments_destroyed" = motion.broken.len(),
                     "output.world.scenery_speed_scale" = motion.scenery_speed_scale,
                     "output.outcome" = outcome,

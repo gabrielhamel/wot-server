@@ -830,6 +830,24 @@ mod tests {
     }
 
     #[test]
+    fn throttle_can_cross_zero_in_the_same_step_after_rolling_the_other_way() {
+        let mut tank = tank(vec![]);
+        let step = crate::domain::parameters::PHYSICS_STEP_SECONDS;
+        for (flags, sign) in [(FORWARD, 1.0), (REVERSE, -1.0)] {
+            tank.drive(flags);
+            let speed_after = |tank: &mut Tank, speed| {
+                speed
+                    + tank
+                        .drive_demand(step, HARD, speed, 0.0)
+                        .longitudinal_acceleration
+                        * step
+            };
+            assert!(speed_after(&mut tank, -0.003 * sign) * sign > 0.01);
+            assert!(speed_after(&mut tank, -3.0 * sign) * sign < 0.0);
+        }
+    }
+
+    #[test]
     fn unlimited_life_preserves_normal_damage_until_one_hit_point() {
         let mut tank = tank(vec![]);
         tank.parameters.unlimited_life = true;
