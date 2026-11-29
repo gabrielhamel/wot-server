@@ -412,10 +412,15 @@ or a wall impact can compress the front suspension. When the footprint runs
 off a ledge or a crest, the joint releases and Rapier carries the vehicle's
 momentum and rotation through the fall.
 
-On supported ground, steering turns the forward component of velocity in the
-ground plane at the vehicle's yaw rate. This correction acts at the centre of
-mass. Material grip and contact load govern the response to an external push
-and to gravity on a bank. A steep bank can still produce downhill sliding.
+On supported ground, tracked steering turns the forward component of velocity
+in the ground plane at the hull's yaw rate. This correction acts at the centre
+of mass. On vehicles that steer through wheels, each loaded tyre opposes
+sideways slip at its contact point. Slip includes the hull's sideways movement
+and the difference between its yaw rate and the steering target. Loaded tyres
+use available grip to correct yaw before the remaining grip counters sideways
+movement. A collision can turn the hull while its momentum carries it along
+the original path. Contact load and material grip limit the tyre force, so
+recovering from a spin or crossing a bank can still involve sliding.
 Hold Space while turning to allow brief sideslip. At the track-lock minimum
 speed or above, braking with steering input or existing hull rotation reduces
 both the sideways grip response and the correction that follows the hull's

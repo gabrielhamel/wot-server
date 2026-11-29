@@ -17,6 +17,7 @@ pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 pub(super) struct Support {
     pub climbing: bool,
     pub brake_drift: bool,
+    pub wheel_lateral_grip: bool,
     pub tracks: u8,
     pub planted: bool,
     pub grounded: bool,
@@ -334,6 +335,10 @@ pub(super) fn drive(
         )
     };
     let driven = tank.drive_demand(STEP_SECONDS, ground, linear.dot(forward), angular.dot(up));
+    let wheel_steering = tank
+        .performance
+        .as_ref()
+        .is_some_and(|profile| !profile.mobility.turns_in_place);
     let grip = ground.average([
         parameters.hard_surface_grip,
         parameters.medium_surface_grip,
@@ -380,6 +385,7 @@ pub(super) fn drive(
         f64::from(parameters.lateral_grip_response_seconds).recip()
     };
     if let Some(frame) = frame
+        && !wheel_steering
         && average_load > 0.0
         && grip > 0.0
     {
@@ -403,7 +409,7 @@ pub(super) fn drive(
         let gravity = Vec2::new(world.gravity.dot(right), world.gravity.dot(tangent));
         let normal_gravity = -world.gravity.dot(normal);
         let load_share = normal_acceleration / average_load.max(normal_gravity).max(f32::EPSILON);
-        let cornering = if supported.planted || driven.track_locked {
+        let cornering = if wheel_steering || supported.planted || driven.track_locked {
             0.0
         } else {
             angular.dot(normal) * linear.dot(tangent)
@@ -428,13 +434,27 @@ pub(super) fn drive(
         }
         let friction_limit =
             (f64::from(grip) * f64::from(normal_acceleration)).min(f64::from(MAX_GRAVITY));
-        let friction = requested_grip.clamp_length_max(friction_limit).as_vec2();
+        let yaw_grip = if wheel_steering {
+            // Reserve grip to counter excess yaw before sideways motion saturates
+            // the tyres in the same direction and leaves little braking torque.
+            let excess_yaw = (angular - up * driven.target_yaw_rate).dot(normal);
+            let yaw_slip = normal.cross(contact.position - center).dot(right) * excess_yaw;
+            (-f64::from(yaw_slip * load_share * lateral_scale) * lateral_response)
+                .clamp(-friction_limit, friction_limit)
+        } else {
+            0.0
+        };
+        let friction = requested_grip
+            .clamp_length_max(friction_limit - yaw_grip.abs())
+            .as_vec2();
+        let lateral_grip = friction.x + yaw_grip as f32;
         let impulse = (normal * normal_acceleration
-            + right * friction.x
+            + right * lateral_grip
             + tangent * (friction.y + drive_acceleration + steering))
             * (STEP_SECONDS * mass_per_point);
         if impulse.is_finite() {
             body.apply_impulse_at_point(impulse, contact.position, false);
+            supported.wheel_lateral_grip |= wheel_steering && lateral_grip != 0.0;
         } else {
             supported.rejected_impulse = true;
         }

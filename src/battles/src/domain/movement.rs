@@ -31,6 +31,7 @@ impl GroundContact {
 pub(crate) struct DriveDemand {
     pub longitudinal_acceleration: f32,
     pub yaw_acceleration: f32,
+    pub target_yaw_rate: f32,
     pub track_locked: bool,
     pub brake_drift: bool,
     pub requests_travel: bool,
@@ -39,6 +40,7 @@ pub(crate) struct DriveDemand {
 struct DriveResponse {
     speed: f32,
     yaw_rate: f32,
+    target_yaw_rate: f32,
     track_locked: bool,
     single_track_pivot: bool,
 }
@@ -229,6 +231,7 @@ impl Drive {
         DriveResponse {
             speed,
             yaw_rate,
+            target_yaw_rate: turn_target,
             track_locked: track_lock,
             single_track_pivot: mobility.turns_in_place
                 && !mobility.rotation_around_center
@@ -290,6 +293,7 @@ impl Drive {
         DriveDemand {
             longitudinal_acceleration: (next_speed - speed) / seconds,
             yaw_acceleration: (response.yaw_rate - yaw_rate) / seconds,
+            target_yaw_rate: response.target_yaw_rate,
             track_locked: response.track_locked,
             brake_drift: power_per_kg > 0.0
                 && self.flags & BRAKE != 0

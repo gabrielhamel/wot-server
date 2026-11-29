@@ -93,6 +93,34 @@ to one suspension stroke ahead gives the leading tracks enough support to start
 ascending. The final fixture verifies forward and upward progress at both stops.
 The replay records poses, and the fixture supplies controlled input.
 
+## Munich EBR spin from 2026-11-29
+
+The latest Mac LAN recording at 21:57:45 shows a Panhard EBR 105 on
+`17_munchen`. The working copy is
+`.local/replays/ebr-obstacle-2026-11-29.wotreplay`, SHA-256
+`5b78f7182d9de3f86ed9c9cc0635faafb86fff272b758dc191e40dfaa5d70428`.
+The replay reports EU `v.2.4.2.0 #1007`. The installed executable identity
+matches the Munich obstacle capture above.
+
+At 130.200 s a type `0x06` AreaDestructibles update adds one fallen tree
+(inflated offset 463956). Vehicle `1472661595` yaws from −0.61 to −1.16 rad
+between 130.300 and 130.400 s, when it is travelling horizontally at about
+17.1 m/s (type `0x0A`, offsets 464167 and 464569). Unwrapping the yaw from
+130.200 to 132.800 s gives 9.11 rad of rotation, about 522°. The last pose
+in that interval is at offset 473658. The replay establishes the timing
+of the tree fall and the hull motion. It does not identify the impulses or
+the player's exact inputs.
+
+The [wheel grip regression](../src/battles/src/infrastructure/rapier_scenarios/acceptance/wheel_grip.rs)
+uses an eight-wheel fixture seeded with the post-impact forward speed and
+yaw rate on flat ground. It applies forward drive and checks that the outgoing
+poses show the yaw settling while momentum carries the vehicle along its
+original path. Over 1.4 s, the earlier solver rotated 2.15 rad and moved
+4.94 m backwards along that path. With tyre slip, the fixture rotates 1.44 rad,
+advances 21.30 m and responds to a subsequent steering command. See
+[Rapier hull physics](battle-mechanics.md#rapier-hull-physics) for the
+contact model.
+
 ## Munich Carro rubble recovery from 2026-11-29
 
 The Mac LAN client recorded the Carro 45 t on `17_munchen` at 21:13:06.
