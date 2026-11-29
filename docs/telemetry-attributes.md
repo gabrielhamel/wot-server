@@ -178,7 +178,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.shell.caliber_mm`](../src/battles/src/infrastructure/projectiles.rs) | Effect caliber in millimetres on the shot span, or physical shell caliber on the armor resolution span. |
 | [`input.shell.damage`](../src/battles/src/infrastructure/projectiles.rs) | Nominal hit points for the fired shell before capping by the target's remaining health. Omitted on rejected shots. |
 | [`input.aim.kind`](../src/battles/src/infrastructure/controls.rs) | Aim representation on an aim command, `world_point` or `hull_angles`. |
-| [`input.aim.locked`](../src/battles/src/infrastructure/wire/controls.rs) | True when the driver receives fixed turret and gun angles for an overturned hull. False when the server clears the fixed angles. |
+| [`input.aim.locked`](../src/battles/src/infrastructure/wire/controls.rs) | True for a request to fix the turret and gun angles of a roof-down hull. False for a request to clear the fixed angles. |
 | [`input.aim.server_marker`](../src/battles/src/infrastructure/controls.rs) | Boolean supplied by the Avatar's server reticle setting command. |
 | [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation and track motion), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
 | [`input.arena.tick`](../src/battles/src/infrastructure/mod.rs) | Full arena tick count for a drive replication, spotting pass or Sixth Sense alert. One unit is 100 ms. |

@@ -72,6 +72,10 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         )
         .unwrap();
         let player = battle.players.get_mut(&VICTIM).unwrap();
+        if roll != PI {
+            let profile = player.tank.performance.as_mut().unwrap();
+            profile.turret_bounds = Some([Vec3::new(-0.6, 0.0, -0.6), Vec3::splat(0.6)]);
+        }
         let position = Vec3::new(10.0, 4.0, 0.0);
         let direction = Vec3::X * roll;
         player.tank.aim_at(Aim::HullAngles {
@@ -86,7 +90,9 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
             .sync_physics(position, direction, 0.0, 0.0, false);
         player.tank.parameters.settle_time_seconds = 1.0;
         player.tank.parameters.recovery_time_seconds = 1.0;
-        let [yaw, pitch] = player.tank.fixed_aim().unwrap();
+        let roof_down = roll == PI;
+        let initial_lock = player.tank.fixed_aim();
+        assert_eq!(initial_lock.is_some(), roof_down);
         let frozen_angles = player.tank.packed_gun_angles();
         let avatar_id = player.avatar_id;
         let exporter = InMemorySpanExporter::default();
@@ -102,7 +108,7 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
             .iter()
             .position(|prop| prop.name.as_ref() == "fixAngles")
             .unwrap();
-        delivery.reject_nrl_node = Some((1026 + fixed_aim_index as u16).to_be_bytes());
+        delivery.reject_nrl_node = roof_down.then(|| (1026 + fixed_aim_index as u16).to_be_bytes());
         let start = battle.started_at;
         battle.round.deadline = start + Duration::from_secs(90);
         tracing::subscriber::with_default(sub, || {
@@ -142,12 +148,10 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                     assert!(own_property_updates(&delivery, &wire, "fixAngles").is_empty());
                     delivery.reject_nrl_node = None;
                 }
-                assert_eq!(
-                    simulation.active[&id].players[&VICTIM]
-                        .tank
-                        .packed_gun_angles(),
-                    frozen_angles
-                );
+                let owner = &simulation.active[&id].players[&VICTIM];
+                if roof_down {
+                    assert_eq!(owner.tank.packed_gun_angles(), frozen_angles);
+                }
                 let status = decoded_overturn(&delivery, &wire);
                 if tick <= 10 {
                     assert!(status.is_empty());
@@ -156,6 +160,9 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                     let owner = &simulation.active[&id].players[&VICTIM];
                     assert!(owner.tank.is_tipped());
                     assert!((owner.vehicle.direction.x.abs() - roll.abs()).abs() < 0.2);
+                    if !roof_down {
+                        assert_ne!(owner.tank.packed_gun_angles(), frozen_angles);
+                    }
                 }
                 if let [(_, _, deadline), (0, _, _)] = status.as_slice() {
                     let now = f64::from(tick) * TICK.as_secs_f64();
@@ -191,11 +198,15 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         assert_eq!(updates[0].0, 2);
         assert!(updates[0].2 > updates[0].1 && updates[0].2 - updates[0].1 <= 1.0);
         let fixed_aim = own_property_updates(&delivery, &wire, "fixAngles");
-        let [ScriptValue::Dict(angles), ScriptValue::None] = fixed_aim.as_slice() else {
-            panic!("expected a single native aim lock and release: {fixed_aim:?}");
-        };
-        assert_eq!(angles["turretYaw"], ScriptValue::Float32(yaw));
-        assert_eq!(angles["gunPitch"], ScriptValue::Float32(pitch));
+        if let Some([yaw, pitch]) = initial_lock {
+            let [ScriptValue::Dict(angles), ScriptValue::None] = fixed_aim.as_slice() else {
+                panic!("expected a single native aim lock and release: {fixed_aim:?}");
+            };
+            assert_eq!(angles["turretYaw"], ScriptValue::Float32(yaw));
+            assert_eq!(angles["gunPitch"], ScriptValue::Float32(pitch));
+        } else {
+            assert!(fixed_aim.is_empty());
+        }
         let spans = exporter.get_finished_spans().unwrap();
         let command = spans
             .iter()
@@ -228,51 +239,61 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                         && field.value.to_string() == "true"
                 })
         }));
+        let aim_outcome = if roof_down {
+            "vehicle_overturned"
+        } else {
+            "accepted"
+        };
         assert!(spans.iter().any(|span| {
             span.name == "battles.control"
                 && span.attributes.iter().any(|a| {
-                    a.key.as_str() == "output.outcome"
-                        && a.value.to_string() == "vehicle_overturned"
+                    a.key.as_str() == "output.outcome" && a.value.to_string() == aim_outcome
                 })
         }));
-        for locked in ["true", "false"] {
-            let transition = spans
+        if roof_down {
+            for locked in ["true", "false"] {
+                let transition = spans
+                    .iter()
+                    .find(|span| {
+                        span.name == "battles.fixed_aim"
+                            && span.attributes.iter().any(|a| {
+                                a.key.as_str() == "input.aim.locked"
+                                    && a.value.to_string() == locked
+                            })
+                            && span.attributes.iter().any(|a| {
+                                a.key.as_str() == "output.delivered.count"
+                                    && a.value.to_string() == "1"
+                            })
+                    })
+                    .unwrap();
+                assert_eq!(
+                    transition.span_context.trace_id(),
+                    command.span_context.trace_id()
+                );
+                assert!(spans.iter().any(|span| span.name == "test.track_delivery"
+                    && span.parent_span_id == transition.span_context.span_id()));
+            }
+            let failed_lock = spans
                 .iter()
                 .find(|span| {
                     span.name == "battles.fixed_aim"
                         && span.attributes.iter().any(|a| {
-                            a.key.as_str() == "input.aim.locked" && a.value.to_string() == locked
-                        })
-                        && span.attributes.iter().any(|a| {
-                            a.key.as_str() == "output.delivered.count" && a.value.to_string() == "1"
+                            a.key.as_str() == "output.outcome"
+                                && a.value.to_string() == "delivery_failed"
                         })
                 })
                 .unwrap();
             assert_eq!(
-                transition.span_context.trace_id(),
+                failed_lock.span_context.trace_id(),
                 command.span_context.trace_id()
             );
-            assert!(spans.iter().any(|span| span.name == "test.track_delivery"
-                && span.parent_span_id == transition.span_context.span_id()));
+            assert!(matches!(
+                failed_lock.status,
+                opentelemetry::trace::Status::Error { .. }
+            ));
+        } else {
+            assert!(!spans.iter().any(|span| span.name == "battles.fixed_aim"));
         }
-        let failed_lock = spans
-            .iter()
-            .find(|span| {
-                span.name == "battles.fixed_aim"
-                    && span.attributes.iter().any(|a| {
-                        a.key.as_str() == "output.outcome"
-                            && a.value.to_string() == "delivery_failed"
-                    })
-            })
-            .unwrap();
-        assert_eq!(
-            failed_lock.span_context.trace_id(),
-            command.span_context.trace_id()
-        );
-        assert!(matches!(
-            failed_lock.status,
-            opentelemetry::trace::Status::Error { .. }
-        ));
         for outcome in ["started", "recovered"] {
             let transition = spans
                 .iter()

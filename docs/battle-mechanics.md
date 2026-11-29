@@ -520,11 +520,13 @@ and the [client roof calculation](references/wot-src/sources/res/scripts/common/
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
 
-A tipped vehicle cannot drive or fire. Its turret and gun hold their last
-hull-relative angles as soon as it tips. Battles sends those angles to the
-owner through `OwnVehicle.fixAngles` so the client holds the same aim. An
-upright hull clears the property and accepts fresh aim input. The lock also
-applies during reattachment to a retained tipped vehicle. The installed EU
+A tipped vehicle cannot drive or fire. While it lies on either side, the
+turret can still traverse within its collision clearance. The turret and
+gun hold their last hull-relative angles once the roof faces more toward
+the ground than sideways. Battles sends those angles to the owner through
+`OwnVehicle.fixAngles` so the client holds the same aim. Leaving the roof-down
+position clears the property and accepts fresh aim input. The lock also
+applies during reattachment to a retained roof-down vehicle. The installed EU
 `#1007` client (`WorldOfTanks.exe` SHA-256
 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
 contains the setter and both aim handlers in `OwnVehicleBase.pyc`. The

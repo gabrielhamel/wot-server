@@ -18,6 +18,7 @@ pub(crate) struct Tank {
     hull_tilt: Vec2,
     physics_grounded: bool,
     physics_tipped: bool,
+    physics_roof_down: bool,
     pub(crate) recovery: OverturnRecovery,
     pub health: i16,
     pub max_health: i16,
@@ -86,6 +87,7 @@ impl Tank {
             hull_tilt: direction.xy(),
             physics_grounded: true,
             physics_tipped: false,
+            physics_roof_down: false,
             recovery: OverturnRecovery::default(),
             health,
             performance,
@@ -138,6 +140,10 @@ impl Tank {
 
     pub fn is_tipped(&self) -> bool {
         self.physics_tipped
+    }
+
+    pub fn is_roof_down(&self) -> bool {
+        self.physics_roof_down
     }
 
     fn base_mass_kg(&self) -> f32 {
@@ -234,7 +240,7 @@ impl Tank {
     }
 
     pub fn aim_at(&mut self, aim: Aim) -> bool {
-        if self.is_tipped() {
+        if self.is_roof_down() {
             return false;
         }
         let valid = match aim {
@@ -299,15 +305,17 @@ impl Tank {
         self.drive.speed = forward_speed;
         self.drive.yaw_rate = yaw_rate;
         self.physics_grounded = grounded;
-        let tipped =
-            direction.x.cos() * direction.y.cos() <= self.parameters.tip_terrain_roll_radians.cos();
-        if tipped && !self.physics_tipped {
+        let up_y = direction.x.cos() * direction.y.cos();
+        // Classify the roof as down once it faces more toward the ground than sideways.
+        let roof_down = up_y <= -std::f32::consts::FRAC_1_SQRT_2;
+        if roof_down && !self.physics_roof_down {
             self.aim = Some(Aim::HullAngles {
                 yaw: self.gun_yaw,
                 pitch: self.gun_pitch,
             });
         }
-        self.physics_tipped = tipped;
+        self.physics_roof_down = roof_down;
+        self.physics_tipped = up_y <= self.parameters.tip_terrain_roll_radians.cos();
     }
 
     pub fn set_stun_traverse(&mut self, factor: Option<f32>) {
@@ -323,7 +331,7 @@ impl Tank {
         seconds: f32,
         clear_yaw: impl FnOnce(f32, f32) -> f32,
     ) -> bool {
-        if self.is_tipped() {
+        if self.is_roof_down() {
             return false;
         }
         let seconds = seconds * self.stun_traverse.unwrap_or(1.0);
@@ -622,7 +630,7 @@ impl Tank {
     }
 
     pub fn fixed_aim(&self) -> Option<[f32; 2]> {
-        (self.is_tipped() && self.health > 0 && self.performance.is_some())
+        (self.is_roof_down() && self.health > 0 && self.performance.is_some())
             .then_some([self.gun_yaw, self.gun_pitch])
     }
 
@@ -982,8 +990,20 @@ mod tests {
     }
 
     #[test]
-    fn overturn_holds_the_current_aim_until_a_new_upright_command() {
+    fn only_the_roof_down_pose_holds_aim_and_leaving_it_releases_the_lock() {
         let mut tank = tank(vec![]);
+        for roll in [-100.0_f32, 100.0] {
+            tank.sync_physics(Vec3::Y, Vec3::X * roll.to_radians(), 0.0, 0.0, false);
+            assert!(tank.is_tipped());
+            assert_eq!(tank.fixed_aim(), None);
+            let previous = tank.turret_yaw();
+            assert!(tank.aim_at(Aim::HullAngles {
+                yaw: roll.signum(),
+                pitch: 0.0
+            }));
+            tank.advance_gun(1.0);
+            assert_ne!(tank.turret_yaw(), previous);
+        }
         assert!(tank.aim_at(Aim::HullAngles {
             yaw: 1.0,
             pitch: -0.2
@@ -991,14 +1011,19 @@ mod tests {
         tank.advance_gun(0.2);
         let packed = tank.packed_gun_angles();
         let angles = [tank.gun_yaw, tank.gun_pitch];
-        for roll in [std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
-            tank.sync_physics(Vec3::Y, Vec3::X * roll, 0.0, 0.0, false);
-            assert_eq!(tank.fixed_aim(), Some(angles));
-            assert!(!tank.aim_at(Aim::WorldPoint(Vec3::Z * 20.0)));
-            assert!(!tank.advance_gun(1.0));
-            assert_eq!(tank.packed_gun_angles(), packed);
-        }
-        tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
+        tank.sync_physics(Vec3::Y, Vec3::X * std::f32::consts::PI, 0.0, 0.0, false);
+        assert_eq!(tank.fixed_aim(), Some(angles));
+        assert!(!tank.aim_at(Aim::WorldPoint(Vec3::Z * 20.0)));
+        assert!(!tank.advance_gun(1.0));
+        assert_eq!(tank.packed_gun_angles(), packed);
+        tank.sync_physics(
+            Vec3::Y,
+            Vec3::X * std::f32::consts::FRAC_PI_2,
+            0.0,
+            0.0,
+            false,
+        );
+        assert!(tank.is_tipped());
         assert_eq!(tank.fixed_aim(), None);
         tank.advance_gun(1.0);
         assert_eq!(tank.packed_gun_angles(), packed);

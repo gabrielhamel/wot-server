@@ -399,7 +399,7 @@ impl Participant {
                 Aim::HullAngles { .. } => "hull_angles",
             },
         );
-        if self.tank.is_tipped() {
+        if self.tank.is_roof_down() {
             "vehicle_overturned"
         } else if self.tank.aim_at(aim) {
             self.pending_aim = Some(span.clone());
