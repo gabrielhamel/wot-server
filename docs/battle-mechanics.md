@@ -315,14 +315,14 @@ nearby terrain triangles and fixed scenery. A track end or tyre shoulder
 resting on the side of a ditch can transmit drive force even with daylight
 under the wheelbase. A hull balanced on its belly has no drive traction.
 Gravity, external pushes, attitude and landing velocity come from the
-[rigid-body world](../src/battles/src/infrastructure/physics.rs). The hull collider uses the loaded chassis and hull bounds and
-preserves the native vehicle origin. Vehicles with equipped chassis geometry use beveled lower
-corners at both ends. The bevel rises by up to one suspension stroke. Its run
-defaults to three metres per metre of rise and is capped at half the hull
-length. **Lower hull bevel length per metre of rise** under **Hull physics**
-accepts zero through the largest finite `f32`. Zero gives the hull square
-corners. The bevel helps the hull ride over low steps and lets it turn away
-from rubble while a track bears on the slope. See the
+[rigid-body world](../src/battles/src/infrastructure/physics.rs). A Rapier compound uses the
+equipped client collision geometry, with one convex piece for the hull and
+one for each track or wheel. The mounted hull keeps its authored offset.
+Track collision pieces leave room for the virtual suspension stroke while
+grip checks the full track surface. Wheels use the authored radius and width.
+Turrets use a separate convex shape from the client collision mesh and rotate
+with the equipped turret. Missing or unusable hull geometry falls back to a
+box from the available bounds. See the
 [Carro replay evidence](battle-replays.md#munich-carro-rubble-recovery-from-2026-11-29).
 Fixed heightfields reproduce the terrain tile triangles.
 Scenery collision shapes are shared across arenas. The preparation worker
@@ -539,9 +539,8 @@ by a landing or ramming incident. See the [Cliff replay evidence](battle-replays
 
 #### Scenery contact, pushing and recovery
 
-The hull collider uses three-dimensional chassis and mounted hull bounds,
-including rear overhang and offsets from the vehicle origin. Track dimensions
-provide fallback extents when collision bounds are unavailable. Arena variants
+The hull and running gear retain their separate profiles for scenery contact.
+Track dimensions provide fallback extents when collision bounds are unavailable. Arena variants
 use their collision visibility mask. Tracks can find support on a raised deck
 while a separate vehicle travels on the terrain underneath.
 

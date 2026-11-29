@@ -267,7 +267,7 @@ fn two_turrets_approaching_the_same_gap_in_one_substep_see_each_others_traverse(
     );
     let mut chassis = Chassis::insert(
         &mut scene.physics.world,
-        &mut scene.physics.track_shapes,
+        &mut scene.physics.collision_shapes,
         scene.physics.ground_frame,
         ParticipantId(2),
         &other,

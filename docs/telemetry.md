@@ -369,7 +369,8 @@ and fixed step count. A drive or aim command can parent the shared step. Each hu
 `battles.world_motion` follows its own command or the available command of a
 tank that pushed it. It records support, contact, displacement, pitch, roll
 and fracture before pose and scenery delivery. For a dynamic hull, the same
-span reports its final sideways and vertical speeds, how many tracks have
+span reports its final sideways and vertical speeds, whether it uses the
+mesh-derived hull collider, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
 a surface during the tick. It records the peak number of stations using track
 or wheel surface contacts, whether a driven track engaged a solid lip or incline,

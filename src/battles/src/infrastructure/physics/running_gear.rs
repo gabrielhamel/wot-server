@@ -9,16 +9,41 @@ use wot_shared_kernel::{ArmorMesh, Device};
 const MAX_CONVEX_POINTS: usize = 4_096;
 
 #[derive(Default)]
-pub(super) struct ShapeCache(Vec<(Arc<ArmorMesh>, [Option<SharedShape>; 2])>);
+pub(super) struct ShapeCache {
+    tracks: Vec<(Arc<ArmorMesh>, [Option<SharedShape>; 2])>,
+    hulls: Vec<(Arc<ArmorMesh>, SharedShape)>,
+}
 
 impl ShapeCache {
     pub(super) fn tracks(&mut self, mesh: &Arc<ArmorMesh>) -> [Option<SharedShape>; 2] {
-        if let Some((_, shapes)) = self.0.iter().find(|(cached, _)| Arc::ptr_eq(cached, mesh)) {
+        if let Some((_, shapes)) = self
+            .tracks
+            .iter()
+            .find(|(cached, _)| Arc::ptr_eq(cached, mesh))
+        {
             return shapes.clone();
         }
         let shapes = track_shapes(mesh);
-        self.0.push((mesh.clone(), shapes.clone()));
+        self.tracks.push((mesh.clone(), shapes.clone()));
         shapes
+    }
+
+    pub(super) fn hull(&mut self, mesh: &Arc<ArmorMesh>) -> Option<SharedShape> {
+        if let Some((_, shape)) = self
+            .hulls
+            .iter()
+            .find(|(cached, _)| Arc::ptr_eq(cached, mesh))
+        {
+            return Some(shape.clone());
+        }
+        let shape = convex_shape(
+            mesh.triangles
+                .iter()
+                .flat_map(|t| t.vertices.map(physics_vec))
+                .collect(),
+        )?;
+        self.hulls.push((mesh.clone(), shape.clone()));
+        Some(shape)
     }
 }
 
@@ -38,39 +63,41 @@ fn track_shapes(mesh: &ArmorMesh) -> [Option<SharedShape>; 2] {
             sides[usize::from(right)].extend(points);
         }
     }
-    sides.map(|mut points| {
-        points.sort_unstable_by(|a, b| {
-            a.x.total_cmp(&b.x)
-                .then(a.y.total_cmp(&b.y))
-                .then(a.z.total_cmp(&b.z))
-        });
-        points.dedup();
-        if points.len() < 4 {
-            return None;
-        }
-        if points.len() > MAX_CONVEX_POINTS {
-            // Preserve the asset's height, width, length and sloping ends.
-            let mut extremes = Vec::with_capacity(26);
-            for x in [-1.0, 0.0, 1.0] {
-                for y in [-1.0, 0.0, 1.0] {
-                    for z in [-1.0, 0.0, 1.0] {
-                        let axis = Vector::new(x, y, z);
-                        if axis != Vector::ZERO
-                            && let Some(&point) = points
-                                .iter()
-                                .max_by(|a, b| a.dot(axis).total_cmp(&b.dot(axis)))
-                        {
-                            extremes.push(point);
-                        }
+    sides.map(convex_shape)
+}
+
+pub(super) fn convex_shape(mut points: Vec<Vector>) -> Option<SharedShape> {
+    points.sort_unstable_by(|a, b| {
+        a.x.total_cmp(&b.x)
+            .then(a.y.total_cmp(&b.y))
+            .then(a.z.total_cmp(&b.z))
+    });
+    points.dedup();
+    if points.len() < 4 || points.iter().any(|point| !point.is_finite()) {
+        return None;
+    }
+    if points.len() > MAX_CONVEX_POINTS {
+        // Preserve the asset's height, width, length and sloping ends.
+        let mut extremes = Vec::with_capacity(26);
+        for x in [-1.0, 0.0, 1.0] {
+            for y in [-1.0, 0.0, 1.0] {
+                for z in [-1.0, 0.0, 1.0] {
+                    let axis = Vector::new(x, y, z);
+                    if axis != Vector::ZERO
+                        && let Some(&point) = points
+                            .iter()
+                            .max_by(|a, b| a.dot(axis).total_cmp(&b.dot(axis)))
+                    {
+                        extremes.push(point);
                     }
                 }
             }
-            points = extremes;
         }
-        let shape = SharedShape::convex_hull(&points)?;
-        let volume = shape.mass_properties(1.0).mass();
-        (volume.is_finite() && volume > 0.0).then_some(shape)
-    })
+        points = extremes;
+    }
+    let shape = SharedShape::convex_hull(&points)?;
+    let volume = shape.mass_properties(1.0).mass();
+    (volume.is_finite() && volume > 0.0).then_some(shape)
 }
 
 pub(super) struct Section {
@@ -185,6 +212,46 @@ impl RunningGear {
         };
         let [left, right] = sections;
         Self([side(left, -1.0), side(right, 1.0)])
+    }
+
+    pub(super) fn collision_parts(
+        &self,
+        center: Vector,
+        clearance: f32,
+    ) -> Vec<(Pose, SharedShape)> {
+        self.0
+            .iter()
+            .flat_map(|side| &side.sections)
+            .filter_map(|section| {
+                let mut pose = section.pose;
+                pose.translation -= center;
+                let part = if let Some(polyhedron) = section.shape.as_convex_polyhedron() {
+                    // The virtual suspension bears the lowest tread first. Clip its
+                    // available stroke from the solid collider without moving its nose.
+                    let bottom = section.shape.compute_local_aabb().mins.y;
+                    let top = section.shape.compute_local_aabb().maxs.y;
+                    let plane = bottom + clearance.min((top - bottom) * 0.5);
+                    let points = polyhedron.points();
+                    let mut clipped: Vec<_> =
+                        points.iter().copied().filter(|p| p.y >= plane).collect();
+                    for edge in polyhedron.edges() {
+                        let [Some(&a), Some(&b)] = edge.vertices.map(|i| points.get(i as usize))
+                        else {
+                            continue;
+                        };
+                        if (a.y < plane) != (b.y < plane) {
+                            clipped.push(a.lerp(b, (plane - a.y) / (b.y - a.y)));
+                        }
+                    }
+                    convex_shape(clipped)?
+                } else {
+                    let height = section.shape.compute_aabb(&section.pose).extents().y;
+                    pose.translation.y += clearance.min(height * 0.5);
+                    section.shape.clone()
+                };
+                Some((pose, part))
+            })
+            .collect()
     }
 
     pub(super) fn bounds(&self, side: f32) -> Aabb {

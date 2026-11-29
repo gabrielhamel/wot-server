@@ -35,7 +35,7 @@ impl Fixture {
         let tank = Tank::new(parameters, position, Vec3::ZERO, 100, Vec::new(), profile);
         let chassis = Chassis::insert(
             &mut physics.world,
-            &mut physics.track_shapes,
+            &mut physics.collision_shapes,
             physics.ground_frame,
             ParticipantId(1),
             &tank,
@@ -176,7 +176,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     );
     let mut second = Chassis::insert(
         &mut fixture.physics.world,
-        &mut fixture.physics.track_shapes,
+        &mut fixture.physics.collision_shapes,
         fixture.physics.ground_frame,
         ParticipantId(2),
         &parked,

@@ -34,7 +34,7 @@ pub(super) struct ArenaPhysics {
     chassis: BTreeMap<u64, Chassis>,
     touching_vehicles: HashSet<(u64, u64)>,
     turret_shapes: turret::ShapeCache,
-    track_shapes: running_gear::ShapeCache,
+    collision_shapes: running_gear::ShapeCache,
     parameters: BattleParameters,
     remainder: f64,
     scenery_regions: Vec<(Vec3, Vec3)>,
@@ -46,6 +46,7 @@ struct Chassis {
     turret: Option<turret::Turret>,
     contact_hull: RoundCuboid,
     hull_center: Vector,
+    uses_hull_mesh: bool,
     running_gear: running_gear::RunningGear,
     track_half_width: f32,
     track_half_length: f32,
@@ -64,6 +65,7 @@ pub(super) struct PhysicsMotion {
     pub recovery_eligible: Option<bool>,
     pub aiming: bool,
     pub body_contact: bool,
+    pub uses_hull_mesh: bool,
     pub turret_contact: bool,
     pub supported_tracks: u8,
     pub running_gear_contacts: u8,
@@ -159,7 +161,7 @@ impl ArenaPhysics {
             chassis: BTreeMap::new(),
             touching_vehicles: HashSet::new(),
             turret_shapes: Default::default(),
-            track_shapes: Default::default(),
+            collision_shapes: Default::default(),
             parameters,
             remainder: 0.0,
             scenery_regions: Vec::new(),
@@ -187,7 +189,15 @@ impl ArenaPhysics {
                             .as_ref()
                             .and_then(|profile| profile.armor[0].as_ref())
                         {
-                            self.track_shapes.tracks(&armor.mesh);
+                            self.collision_shapes.tracks(&armor.mesh);
+                        }
+                        if let Some(hull) = player
+                            .tank
+                            .performance
+                            .as_ref()
+                            .and_then(|p| p.armor[1].as_ref())
+                        {
+                            self.collision_shapes.hull(&hull.mesh);
                         }
                         let turret = self.turret_shapes.mounted(&player.tank);
                         let radius = Vec3::splat(turret.map_or(query_radius, |geometry| {
@@ -303,6 +313,7 @@ impl ArenaPhysics {
                     .running_gear_contacts
                     .max(supported.running_gear_contacts);
                 state.motion.climbing |= supported.climbing;
+                state.motion.uses_hull_mesh = chassis.uses_hull_mesh;
                 state.motion.brake_drift |= supported.brake_drift;
                 state.motion.planted = supported.planted;
                 state.motion.scenery_support = supported.scenery;
@@ -448,7 +459,7 @@ impl ArenaPhysics {
             }
             let mut chassis = Chassis::insert(
                 &mut self.world,
-                &mut self.track_shapes,
+                &mut self.collision_shapes,
                 self.ground_frame,
                 id,
                 &player.tank,
@@ -523,31 +534,9 @@ impl Chassis {
         }
     }
 
-    fn hull_shape(half: Vector, travel: f32, run_per_rise: f32) -> SharedShape {
-        let box_shape = || SharedShape::cuboid(half.x, half.y, half.z);
-        let rise = travel.min(half.y);
-        let run = (rise * run_per_rise).min(half.z);
-        if rise < MIN_COLLIDER_HALF_EXTENT || run < MIN_COLLIDER_HALF_EXTENT {
-            return box_shape();
-        }
-        let corners = [-half.x, half.x]
-            .into_iter()
-            .flat_map(|x| {
-                [-1.0, 1.0].into_iter().flat_map(move |sign| {
-                    [
-                        Vector::new(x, half.y, sign * half.z),
-                        Vector::new(x, -half.y + rise, sign * half.z),
-                        Vector::new(x, -half.y, sign * (half.z - run)),
-                    ]
-                })
-            })
-            .collect::<Vec<_>>();
-        SharedShape::convex_hull(&corners).unwrap_or_else(box_shape)
-    }
-
     fn insert(
         world: &mut PhysicsWorld,
-        track_shapes: &mut running_gear::ShapeCache,
+        collision_shapes: &mut running_gear::ShapeCache,
         ground_frame: RigidBodyHandle,
         id: ParticipantId,
         tank: &Tank,
@@ -560,21 +549,6 @@ impl Chassis {
         let hull_half = physics_vec(half) - Vector::Y * (travel * 0.5);
         let mut hull_mass = Cuboid::new(hull_half).mass_properties(1.0);
         hull_mass.set_mass(tank.effective_mass_kg(), true);
-        let bevel = tank
-            .performance
-            .as_ref()
-            .and_then(|p| p.armor[0].as_ref())
-            .map_or(0.0, |_| tank.parameters.hull_end_bevel_run_per_rise);
-        let (body, collider) = world.insert(
-            RigidBodyBuilder::new(kind)
-                .pose(physics_pose(tank.position, direction))
-                .ccd_enabled(kind == RigidBodyType::Dynamic),
-            ColliderBuilder::new(Self::hull_shape(hull_half, travel, bevel))
-                .translation(center + Vector::Y * (travel * 0.5))
-                .mass_properties(hull_mass)
-                .contact_skin(tank.parameters.contact_skin_metres)
-                .user_data(u128::from(id.0) + 1),
-        );
         let track_width = mobility.map(|profile| profile.track_half_width);
         let track_length = mobility.map(|profile| profile.track_half_length);
         let track_extent = |value: Option<f32>, extent: f32| {
@@ -585,6 +559,48 @@ impl Chassis {
         };
         let track_half_width = track_extent(track_width, half.x);
         let track_half_length = track_extent(track_length, half.z);
+        let origin = center + Vector::Y * (travel * 0.5);
+        let running_gear = running_gear::RunningGear::mounted(
+            tank,
+            half,
+            center,
+            Vec2::new(track_half_width, track_half_length),
+            collision_shapes,
+        );
+        let solid_hull = tank
+            .performance
+            .as_ref()
+            .and_then(|p| p.armor[1].as_ref())
+            .and_then(|hull| {
+                Some((
+                    Pose::from_translation(physics_vec(hull.offset) - origin),
+                    collision_shapes.hull(&hull.mesh)?,
+                ))
+            });
+        let uses_hull_mesh = solid_hull.is_some();
+        let shape = if let Some(hull) = solid_hull {
+            let mut parts = running_gear.collision_parts(origin, travel);
+            parts.push(hull);
+            SharedShape::compound(parts)
+        } else {
+            SharedShape::cuboid(hull_half.x, hull_half.y, hull_half.z)
+        };
+        let shape_bounds = shape.compute_local_aabb();
+        let shape_radius = shape_bounds
+            .mins
+            .abs()
+            .max(shape_bounds.maxs.abs())
+            .length();
+        let (body, collider) = world.insert(
+            RigidBodyBuilder::new(kind)
+                .pose(physics_pose(tank.position, direction))
+                .ccd_enabled(kind == RigidBodyType::Dynamic),
+            ColliderBuilder::new(shape)
+                .translation(origin)
+                .mass_properties(hull_mass)
+                .contact_skin(tank.parameters.contact_skin_metres)
+                .user_data(u128::from(id.0) + 1),
+        );
         let support_joint = tracks::add_support_joint(
             world,
             ground_frame,
@@ -604,18 +620,13 @@ impl Chassis {
                 border_radius: tank.parameters.contact_skin_metres,
             },
             hull_center: center,
-            running_gear: running_gear::RunningGear::mounted(
-                tank,
-                half,
-                center,
-                Vec2::new(track_half_width, track_half_length),
-                track_shapes,
-            ),
+            uses_hull_mesh,
+            running_gear,
             track_half_width,
             track_half_length,
             suspension_travel: travel,
             supported_by: [None; tracks::SUPPORT_POINTS],
-            query_radius: Self::query_radius(half, center, travel),
+            query_radius: Self::query_radius(half, center, travel).max(shape_radius),
             yaw_inertia_per_kg: (half.x * half.x + half.z * half.z) / 3.0,
         }
     }
@@ -639,6 +650,7 @@ impl StepState {
                 recovery_eligible: None,
                 aiming: false,
                 body_contact: false,
+                uses_hull_mesh: false,
                 turret_contact: false,
                 supported_tracks: 0,
                 running_gear_contacts: 0,

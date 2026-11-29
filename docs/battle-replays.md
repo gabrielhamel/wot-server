@@ -103,14 +103,13 @@ Munich capture. Vehicle `1387528469` stays near (-141.434, 1.027, -144.183)
 with about 0.54 rad of roll and 0.18 rad of pitch. The type `0x0A` record at
 90.715 s and offset 301530 contains this pose.
 
-The resource-backed fixture uses the recorded pose, Munich scenery and terrain,
-and the mounted Carro track geometry. Both the flat and beveled hulls register
-running-gear support. With a square hull, applying left steer and then forward
-drive moves the tank about 0.9 m and leaves it on the rubble. With the bevel,
-the same input gets it over 6 m away and onto level ground. The replay supplies
-the pose, and the fixture supplies the input. A separate fixture approaches a
-45 cm curb at 5 m/s. The square front briefly reverses. The beveled hull
-crosses the curb in forward and reverse, retaining at least 4.6 m/s.
+The resource-backed fixture uses the recorded pose and extracted Munich
+geometry. The Carro assets supply 220 hull triangles, 2,753 chassis triangles,
+and 460 turret triangles. Rapier derives separate convex hull and track pieces
+and attaches a convex turret at the authored pivot. The fixture applies right
+steer followed by forward drive and returns to level ground. A separate 45 cm
+curb is crossed in forward and reverse from a 5 m/s start, with a minimum
+tested speed above 4.6 m/s. A 2 m wall stops the tank.
 
 ## Abbey track break capture from 2026-11-29
 

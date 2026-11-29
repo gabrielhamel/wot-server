@@ -954,10 +954,6 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         Some("2")
     );
     assert_eq!(
-        get(preparation, "input.battle.hull_end_bevel_run_per_rise").as_deref(),
-        Some("3")
-    );
-    assert_eq!(
         get(preparation, "input.battle.track_step_height_scale").as_deref(),
         Some("0.75")
     );

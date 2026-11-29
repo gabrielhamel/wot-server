@@ -8,6 +8,7 @@ use wot_shared_kernel::{
 
 fn char_mle_75(resources: &ResourceBundle) -> VehiclePerformance {
     let mut vehicle = profile();
+    vehicle.turret_pivot = Some(Vec3::new(-0.001262, 1.571066, 0.540389));
     vehicle.mobility.track_half_width = 1.26023;
     vehicle.mobility.track_half_length = 1.68764;
     vehicle.mobility.max_climb_angle = Some(25_f32.to_radians());
@@ -15,27 +16,62 @@ fn char_mle_75(resources: &ResourceBundle) -> VehiclePerformance {
         Vec3::new(-1.603197, -0.000046, -2.764115),
         Vec3::new(1.595877, 1.650296, 3.266784),
     ];
-    mounted_tracks(resources, vehicle, hull_bounds, "french/F118_Char_Mle_75")
+    mounted_vehicle(
+        resources,
+        vehicle,
+        hull_bounds,
+        "french/F118_Char_Mle_75",
+        1.16368,
+    )
 }
 
-fn mounted_tracks(
+fn mounted_vehicle(
     resources: &ResourceBundle,
     mut vehicle: VehiclePerformance,
     hull_bounds: [Vec3; 2],
     name: &str,
+    hull_y: f32,
 ) -> VehiclePerformance {
     vehicle.mobility.collision_bounds = Some(hull_bounds);
+    let plate = vehicle.armor[1].as_ref().unwrap().mesh.triangles[0].plate;
+    vehicle.armor[0] = Some(load_mesh(resources, name, "Chassis", plate, Vec3::ZERO));
+    vehicle.armor[1] = Some(load_mesh(resources, name, "Hull", plate, Vec3::Y * hull_y));
+    vehicle.armor[2] = Some(load_mesh(resources, name, "Turret_01", plate, Vec3::ZERO));
+    vehicle
+}
+
+fn load_mesh(
+    resources: &ResourceBundle,
+    name: &str,
+    part: &str,
+    plate: wot_shared_kernel::ArmorPlate,
+    offset: Vec3,
+) -> MountedArmor {
+    let mut bounds_reader = resources
+        .read(format!("vehicles/{name}/collision_client/{part}.bounds"))
+        .unwrap();
+    assert_eq!(
+        bounds_reader
+            .read_u32::<LittleEndian>()
+            .unwrap()
+            .to_le_bytes(),
+        *b"WVB1"
+    );
+    let bounds = std::array::from_fn(|_| {
+        Vec3::from_array(std::array::from_fn(|_| {
+            bounds_reader.read_f32::<LittleEndian>().unwrap()
+        }))
+    });
     let mut mesh = resources
-        .read(format!("vehicles/{name}/collision_client/Chassis.armor"))
+        .read(format!("vehicles/{name}/collision_client/{part}.armor"))
         .unwrap();
     assert_eq!(
         mesh.read_u32::<LittleEndian>().unwrap().to_le_bytes(),
         *b"WVA1"
     );
     let count = mesh.read_u32::<LittleEndian>().unwrap();
-    let plate = vehicle.armor[1].as_ref().unwrap().mesh.triangles[0].plate;
     let triangles = (0..count)
-        .filter_map(|_| {
+        .map(|_| {
             let material = mesh.read_u32::<LittleEndian>().unwrap();
             let vertices = std::array::from_fn(|_| {
                 Vec3::from_array(std::array::from_fn(|_| {
@@ -45,7 +81,7 @@ fn mounted_tracks(
             let device = match material {
                 23 => Device::TrackLeft,
                 24 => Device::TrackRight,
-                _ => return None,
+                _ => Device::Gun,
             };
             let mut plate = plate;
             plate.device = Some(ArmorDevice {
@@ -55,22 +91,21 @@ fn mounted_tracks(
                 explosion_chance: 0.0,
                 health: None,
             });
-            Some(ArmorTriangle {
+            ArmorTriangle {
                 material,
                 vertices,
                 plate,
-            })
+            }
         })
         .collect();
-    vehicle.armor[0] = Some(MountedArmor {
-        offset: Vec3::ZERO,
+    MountedArmor {
+        offset,
         mesh: Arc::new(ArmorMesh {
-            bounds: hull_bounds,
+            bounds,
             triangles,
             engine_compartment: None,
         }),
-    });
-    vehicle
+    }
 }
 
 #[test]
@@ -148,14 +183,32 @@ fn munich_fixture(
         Vec::new(),
         Some(profile),
     );
-    let chassis = Chassis::insert(
+    let mut chassis = Chassis::insert(
         &mut physics.world,
-        &mut physics.track_shapes,
+        &mut physics.collision_shapes,
         physics.ground_frame,
         ParticipantId(1),
         &tank,
         direction,
         RigidBodyType::Dynamic,
+    );
+    assert_eq!(
+        physics.world.colliders[chassis.collider]
+            .shape()
+            .as_compound()
+            .unwrap()
+            .shapes()
+            .len(),
+        3
+    );
+    let turret = physics.turret_shapes.mounted(&tank).unwrap();
+    turret.attach(&mut physics.world, &mut chassis, &tank, ParticipantId(1));
+    let turret_handle = chassis.turret.as_ref().unwrap().collider;
+    assert!(
+        physics.world.colliders[turret_handle]
+            .shape()
+            .as_convex_polyhedron()
+            .is_some()
     );
     physics.scenery.update_near(
         &mut physics.world,
@@ -172,10 +225,11 @@ fn munich_fixture(
 
 fn carro(resources: &ResourceBundle) -> VehiclePerformance {
     let mut vehicle = profile();
+    vehicle.turret_pivot = Some(Vec3::new(0.000839, 1.487835, 0.181641));
     vehicle.mobility.track_half_width = 1.30118;
     vehicle.mobility.track_half_length = 1.96036;
     vehicle.mobility.max_climb_angle = Some(25_f32.to_radians());
-    mounted_tracks(
+    mounted_vehicle(
         resources,
         vehicle,
         [
@@ -183,6 +237,7 @@ fn carro(resources: &ResourceBundle) -> VehiclePerformance {
             Vec3::new(1.669181, 1.526714, 3.23022),
         ],
         "italy/It20_Carro_Combattimento_45t",
+        0.988815,
     )
 }
 
@@ -250,14 +305,14 @@ fn munich_replay_obstacles_carro_steers_off_rubble() {
         Vec3::new(0.54350126, 0.17549174, -2.7831197),
         carro(&resources),
     );
-    scene.tank.drive(4);
+    scene.tank.drive(8);
     let first = scene.step();
     assert!(first.grounded && !first.planted && first.running_gear_contacts > 0);
     for _ in 1..100 {
         scene.step();
     }
     scene.tank.drive(1);
-    for _ in 100..300 {
+    for _ in 100..360 {
         scene.step();
     }
     let position = scene.tank.position;

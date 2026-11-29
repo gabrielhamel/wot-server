@@ -162,6 +162,7 @@ impl Battle {
                     "output.drive.speed_mps" = speed,
                     "output.drive.yaw_rate_rad_per_second" = yaw_rate,
                     "output.world.scenery_contact" = motion.scenery_contact,
+                    "output.world.uses_hull_mesh" = motion.uses_hull_mesh,
                     "output.world.turret_contact" = motion.turret_contact,
                     "output.world.vehicle_contacts" = motion.vehicle_contacts,
                     "output.world.displacement_metres" = previous.position.xz().distance(player.vehicle.position.xz()),

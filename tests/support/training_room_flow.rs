@@ -2495,6 +2495,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             && traces.iter().any(|motion| {
                 motion.name == "battles.world_motion"
                     && child_of(motion, drive)
+                    && has(motion, "output.world.uses_hull_mesh", "true")
                     && has(motion, "output.world.supported_tracks", "2")
                     && has(motion, "output.world.planted", "true")
                     && attribute(motion, "output.drive.speed_mps")

@@ -60,7 +60,7 @@ fn sweep(
 fn vehicle_sweep(
     world: &PhysicsWorld,
     hull_motion: &NonlinearRigidMotion,
-    hull: &RoundCuboid,
+    hull: &dyn Shape,
     turret: Option<&(NonlinearRigidMotion, SharedShape)>,
     stop_at_penetration: bool,
     filter: QueryFilter<'_>,
@@ -144,6 +144,13 @@ impl StepState {
             inner_shape: cuboid,
             border_radius: hull.contact_skin(),
         };
+        let solid_shape = hull
+            .shape()
+            .as_compound()
+            .map(|_| hull.shared_shape().clone());
+        let blocker = solid_shape
+            .as_ref()
+            .map_or(&blocker as &dyn Shape, |shape| shape.as_ref());
         let mut hull_motion = NonlinearRigidMotion::new(
             hull_pose,
             hull_pose.inverse_transform_point(mass_center),
@@ -190,7 +197,7 @@ impl StepState {
             if vehicle_sweep(
                 world,
                 &hull_motion,
-                &blocker,
+                blocker,
                 turret_motion.as_ref(),
                 false,
                 filter,
