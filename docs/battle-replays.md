@@ -136,6 +136,30 @@ keeping the solved collision response, the fixture records no speed gain
 from fracture handling and peaks at 0.67 rad/s. A fresh native pass through
 the debris is pending.
 
+## Munich light fragile props from 2026-11-29
+
+The EBR 105 recording at 22:18:09 on WoT Server Mac LAN was saved as
+`.local/replays/ebr-small-obstacles.wotreplay`, SHA-256
+`5b90021c910bbca5855303c2a0e88b632b325b6730c84e5c4618f9534e88cd9d`.
+The client build and executable match the earlier Munich recordings. Type
+`0x06` updates identify the damaged fragiles. The map's `WGDE` placements
+and collision resource paths identify the props.
+
+| Replay clock and inflated offset | Prop breakage | Nearby motion |
+| --- | --- | --- |
+| 18.105 s, 61024 | Small sandbag end `0x7e7d017b` | The EBR drops from 11.65 to 5.01 m/s by 18.205 s. |
+| 20.505 s, 70412 | Town box `0x7e7d00ba` | Speed drops from 6.83 to 0.87 m/s by 20.705 s. |
+| 34.400 s, 124171 | Park fence sections `0x7e7e004a`, `0x7e7e0089`, `0x7e7e008e` | Speed drops from 14.87 to 2.85 m/s by 34.500 s at pose offset 124411. |
+| 39.200 s, 142425 | Brick fence tiles `0x7e7e002d` and `0x7e7e0129` | Speed drops from 14.31 to 3.70 m/s by 39.400 s. |
+
+The authored fragile durability is 1 for the sandbags, boxes and park fence
+and 10 for the brick fence. The [Munich fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+recreates the 34.200 s approach using the extracted EBR and Carro collision
+shapes. Both vehicles break three fragile props. The minimum forward speeds
+are 14.73 m/s from a 14.7 m/s approach for the EBR and 10.00 m/s from a
+10 m/s approach for the Carro. The existing curb and solid-wall fixture
+continues to exercise physical contacts.
+
 ## Munich Carro rubble recovery from 2026-11-29
 
 The Mac LAN client recorded the Carro 45 t on `17_munchen` at 21:13:06.
@@ -149,8 +173,10 @@ with about 0.54 rad of roll and 0.18 rad of pitch. The type `0x0A` record at
 The resource-backed fixture uses the recorded pose and extracted Munich
 geometry. The Carro assets supply 220 hull triangles, 2,753 chassis triangles,
 and 460 turret triangles. Rapier derives separate convex hull and track pieces
-and attaches a convex turret at the authored pivot. The fixture applies right
-steer followed by forward drive and returns to level ground. A separate 45 cm
+and attaches a convex turret at the authored pivot. With drive-through
+fragiles enabled, the metal road poles at this pose break and the hull
+settles onto the rubble below. The fixture applies right steer followed by
+reverse drive and returns to level ground. A separate 45 cm
 curb is crossed in forward and reverse from a 5 m/s start, with a minimum
 tested speed above 4.6 m/s. A 2 m wall stops the tank.
 

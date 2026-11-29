@@ -385,7 +385,8 @@ rebound corrections. After track damage, the existing
 the held drive command. The broken-track acceptance case verifies the stopped
 pose delivery retains that command's trace. These can be read alongside
 the total and post-solve fracture counts to check for a kick when an
-obstacle gives way.
+obstacle gives way. The world-motion span also counts drive-through fragile
+fractures, and the battle preparation span records the selected durability limit.
 For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.
 Successful upright placement records `output.outcome=recovered`. Its pose

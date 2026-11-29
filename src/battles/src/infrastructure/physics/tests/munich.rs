@@ -137,6 +137,7 @@ fn munich_replay_obstacles_allow_a_standing_start() {
             position,
             Vec3::Z * yaw,
             profile.clone(),
+            BattleParameters::default(),
         );
         fixture.tank.drive(1);
         let mut climbed = false;
@@ -165,10 +166,10 @@ fn munich_fixture(
     position: Vec3,
     direction: Vec3,
     profile: VehiclePerformance,
+    parameters: BattleParameters,
 ) -> Fixture {
     let geometry = "spaces/17_munchen";
     let terrain = Terrain::load(resources, geometry).unwrap();
-    let parameters = BattleParameters::default();
     let mut physics = ArenaPhysics::new(
         &terrain,
         scenery,
@@ -286,6 +287,40 @@ fn ebr(resources: &ResourceBundle) -> VehiclePerformance {
     )
 }
 
+fn advance_scenery(
+    scene: &mut Fixture,
+    scenery: &mut Scenery,
+    state: &mut StepState,
+) -> (f32, f32) {
+    state.break_approaching_scenery(
+        &mut scene.physics.world,
+        &mut scene.physics.scenery,
+        &scene.chassis,
+        scenery,
+    );
+    let support = tracks::drive(
+        &mut scene.physics.world,
+        &scene.physics.scenery,
+        &mut scene.chassis,
+        &scene.terrain,
+        &mut scene.tank,
+        &scene.physics.parameters,
+    );
+    state.capture_velocity(scene.body());
+    scene.physics.world.step();
+    let solved = (scene.body().linvel().length(), scene.body().angvel().y);
+    state.contacts(
+        &mut scene.physics.world,
+        &mut scene.physics.scenery,
+        &scene.chassis,
+        scenery,
+        6.0 * scene.physics.parameters.scenery_push_force_scale,
+        true,
+    );
+    scene.sync_tank(support.grounded);
+    solved
+}
+
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
 fn munich_replay_obstacles_ebr_does_not_accelerate_through_debris() {
@@ -298,7 +333,19 @@ fn munich_replay_obstacles_ebr_does_not_accelerate_through_debris() {
     ));
     let start = Vec3::new(-11.810112, 0.15559494, 6.5627184);
     let orientation = Vec3::new(-0.037369587, 0.032216094, -0.23899823);
-    let mut scene = munich_fixture(&resources, &scenery, start, orientation, ebr(&resources));
+    let parameters = BattleParameters::from_overrides(&BTreeMap::from([(
+        "scenery_light_fragile_max_health".to_owned(),
+        0.0,
+    )]))
+    .unwrap();
+    let mut scene = munich_fixture(
+        &resources,
+        &scenery,
+        start,
+        orientation,
+        ebr(&resources),
+        parameters,
+    );
     let body = &mut scene.physics.world.bodies[scene.chassis.body];
     body.set_linvel(Vector::new(-1.565, -0.636, 18.742), true);
     body.set_angvel(Vector::NEG_Y * 0.44, true);
@@ -311,37 +358,11 @@ fn munich_replay_obstacles_ebr_does_not_accelerate_through_debris() {
     for _ in 0..15 {
         let mut state = StepState::new(ParticipantId(1), &scene.tank, 6);
         for _ in 0..6 {
-            state.break_approaching_scenery(
-                &mut scene.physics.world,
-                &mut scene.physics.scenery,
-                &scene.chassis,
-                &mut scenery,
-            );
-            tracks::drive(
-                &mut scene.physics.world,
-                &scene.physics.scenery,
-                &mut scene.chassis,
-                &scene.terrain,
-                &mut scene.tank,
-                &scene.physics.parameters,
-            );
-            state.capture_velocity(scene.body());
-            scene.physics.world.step();
-            let solved_speed = scene.body().linvel().length();
-            let solved_yaw = scene.body().angvel().y;
-            state.contacts(
-                &mut scene.physics.world,
-                &mut scene.physics.scenery,
-                &scene.chassis,
-                &mut scenery,
-                6.0,
-                true,
-            );
+            let (solved_speed, solved_yaw) = advance_scenery(&mut scene, &mut scenery, &mut state);
             let body = scene.body();
             peak_speed_gain = peak_speed_gain.max(body.linvel().length() - solved_speed);
             peak_yaw = peak_yaw.max(body.angvel().y.abs());
             peak_yaw_change = peak_yaw_change.max((body.angvel().y - solved_yaw).abs());
-            scene.sync_tank(true);
         }
         broken += state.damage.broken.len();
         post_solve_fractures += state.motion.post_solve_fractures;
@@ -351,6 +372,50 @@ fn munich_replay_obstacles_ebr_does_not_accelerate_through_debris() {
     );
     assert!(post_solve_fractures > 0 && peak_yaw < 3.0 && peak_speed_gain < 0.1);
     assert!(peak_yaw_change < f32::EPSILON);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
+fn munich_replay_obstacles_light_fragiles_keep_wheeled_and_tracked_vehicles_moving() {
+    let resources = ResourceBundle::open(std::path::Path::new(
+        &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
+    ))
+    .unwrap();
+    let obstacles = Arc::new(Obstacles::load(&resources, "spaces/17_munchen", 17).unwrap());
+    let start = Vec3::new(-44.44263, -0.09343416, -89.506325);
+    let direction = Vec3::new(0.0, -0.004482824, 0.5797657);
+    let forward = Vec3::new(direction.z.sin(), 0.0, direction.z.cos());
+    for (name, profile) in [("EBR", ebr(&resources)), ("Carro", carro(&resources))] {
+        let approach_speed = profile.forward_speed.min(14.7);
+        let mut scenery = Scenery::new(obstacles.clone());
+        let mut scene = munich_fixture(
+            &resources,
+            &scenery,
+            start,
+            direction,
+            profile,
+            BattleParameters::default(),
+        );
+        scene.physics.world.bodies[scene.chassis.body]
+            .set_linvel(physics_vec(forward * approach_speed), true);
+        scene.tank.drive(1);
+        let mut light_fractures = 0;
+        let mut minimum_speed = f32::INFINITY;
+        let mut peak_yaw = 0.0_f32;
+        for _ in 0..5 {
+            let mut state = StepState::new(ParticipantId(1), &scene.tank, 6);
+            for _ in 0..6 {
+                advance_scenery(&mut scene, &mut scenery, &mut state);
+                minimum_speed = minimum_speed.min(game_vec(scene.body().linvel()).dot(forward));
+                peak_yaw = peak_yaw.max(scene.body().angvel().y.abs());
+            }
+            light_fractures += state.damage.light_fragile_fractures;
+        }
+        eprintln!(
+            "{name}: {light_fractures} light fragments, minimum speed {minimum_speed:.2} m/s, peak yaw {peak_yaw:.2} rad/s"
+        );
+        assert!(light_fractures > 0 && minimum_speed > approach_speed - 0.3 && peak_yaw < 0.5);
+    }
 }
 
 #[test]
@@ -369,7 +434,7 @@ fn munich_replay_obstacles_curb_preserves_approach_speed() {
     ] {
         let scenery = Scenery::test_mesh(test_wall_faces([-6.0, 6.0], [5.0, 6.0], height, None));
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile.clone()));
-        scene.physics.scenery = scenery.physics_colliders().unwrap();
+        scene.physics.scenery = scenery.physics_colliders(0).unwrap();
         scene.physics.scenery.update_near(
             &mut scene.physics.world,
             &scenery,
@@ -401,12 +466,12 @@ fn munich_replay_obstacles_curb_preserves_approach_speed() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
-fn munich_replay_obstacles_carro_steers_off_rubble() {
+fn munich_replay_obstacles_carro_steers_and_reverses_off_rubble() {
     let resources = ResourceBundle::open(std::path::Path::new(
         &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
     ))
     .unwrap();
-    let scenery = Scenery::new(Arc::new(
+    let mut scenery = Scenery::new(Arc::new(
         Obstacles::load(&resources, "spaces/17_munchen", 17).unwrap(),
     ));
     let start = Vec3::new(-141.43387, 1.0274514, -144.1832);
@@ -416,18 +481,23 @@ fn munich_replay_obstacles_carro_steers_off_rubble() {
         start,
         Vec3::new(0.54350126, 0.17549174, -2.7831197),
         carro(&resources),
+        BattleParameters::default(),
     );
     scene.tank.drive(8);
     let first = scene.step();
     assert!(first.grounded && !first.planted && first.running_gear_contacts > 0);
-    for _ in 1..100 {
-        scene.step();
-    }
-    scene.tank.drive(1);
-    for _ in 100..360 {
-        scene.step();
+    let mut broken = 0;
+    for tick in 0..60 {
+        if tick == 17 {
+            scene.tank.drive(2);
+        }
+        let mut state = StepState::new(ParticipantId(1), &scene.tank, 6);
+        for _ in 0..6 {
+            advance_scenery(&mut scene, &mut scenery, &mut state);
+        }
+        broken += state.damage.broken.len();
     }
     let position = scene.tank.position;
-    eprintln!("Carro rubble escape from {start:?} to {position:?}");
+    eprintln!("Carro rubble escape from {start:?} to {position:?}, {broken} breaks");
     assert!(position.xz().distance(start.xz()) > 5.0 && position.y < 0.0);
 }

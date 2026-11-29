@@ -53,6 +53,7 @@ pub(super) struct Breakage {
     pub part: u32,
 }
 
+pub(super) const FRAGILE_PART: u32 = 1;
 pub(super) const FIRST_MODULE: u32 = 73;
 const VEHICLES_PASS: u32 = 1;
 const SHELLS_PASS: u32 = 2;
@@ -814,7 +815,7 @@ mod tests {
                     let geometry = Obstacles::load(&resources, "spaces/test", 1).unwrap();
                     let mut scene = Scenery::new(Arc::new(geometry));
                     let mut world = PhysicsWorld::default();
-                    scene.physics_colliders().unwrap().update_near(
+                    scene.physics_colliders(0).unwrap().update_near(
                         &mut world,
                         &scene,
                         [(-Vec3::ONE, Vec3::ONE)],

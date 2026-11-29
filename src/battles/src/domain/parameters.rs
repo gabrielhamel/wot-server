@@ -270,6 +270,7 @@ battle_parameters! {
         fallback_mass_kg: f32 = 30_000.0, MIN_VEHICLE_MASS_KG, MAX_VEHICLE_MASS_KG, false, "Fallback vehicle mass (kg)";
         fallback_engine_power_watts: f32 = 300_000.0, 0.0, f32::MAX, false, "Fallback engine power (watts)";
         scenery_push_force_scale: f32 = 0.0002, 0.0, f32::MAX, false, "Scenery push force scale";
+        scenery_light_fragile_max_health: u32 = 10, 0, u32::MAX, true, "Maximum durability for drive-through fragile props";
         hard_surface_grip: f32 = 0.58, 0.0, f32::MAX, false, "Hard surface grip";
         medium_surface_grip: f32 = 0.50, 0.0, f32::MAX, false, "Medium surface grip";
         soft_surface_grip: f32 = 0.42, 0.0, f32::MAX, false, "Soft surface grip";

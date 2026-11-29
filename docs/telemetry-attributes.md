@@ -153,6 +153,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.scenery_support`](../src/battles/src/infrastructure/motion.rs) | Whether the hull's destination support comes from scenery geometry on a world-motion event. |
 | [`output.world.fragments_destroyed`](../src/battles/src/infrastructure/motion.rs) | Number of scenery fragments destroyed by this hull during the tick, including impacts and pressure transmitted from another tank. |
 | [`output.world.post_solve_fractures`](../src/battles/src/infrastructure/physics/contacts.rs) | Number of scenery fragments destroyed by this hull after the solver ran during this tick, including any dependent fragments. |
+| [`output.world.light_fragile_fractures`](../src/battles/src/infrastructure/motion/scenery.rs) | Number of low-durability fragile props this hull destroyed in the scenery sweep without contact forces during the current tick. |
+| [`input.battle.scenery.light_fragile_max_health`](../src/battles/src/infrastructure/mod.rs) | Maximum placed durability of drive-through fragile scenery in the prepared battle. Zero disables drive-through. |
 | [`output.world.scenery_speed_scale`](../src/battles/src/infrastructure/motion.rs) | Unitless retained longitudinal speed multiplier after breaking scenery during this tick. One indicates full retention. |
 | [`output.obstacle.fragment_destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Whether a projectile impact depleted a scenery fragment's health. Omitted for static scenery and terrain. |
 | [`input.scenery.source`](../src/battles/src/infrastructure/scenery/mod.rs) | Cause of the fracture batch, `contact` or `shot`. |

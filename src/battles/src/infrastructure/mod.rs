@@ -441,6 +441,7 @@ impl BattleRuntime {
         input.battle.ramming.armor_absorption_per_mm = launch.parameters.ramming_armor_absorption_per_mm,
         input.battle.brake_drift_grip_scale = launch.parameters.brake_drift_grip_scale,
         input.battle.track_step_height_scale = launch.parameters.track_step_height_scale,
+        input.battle.scenery.light_fragile_max_health = launch.parameters.scenery_light_fragile_max_health,
         input.battle.fallback_track_height_metres = launch.parameters.fallback_track_height_metres,
         input.battle.suspension.frequency.hz = launch.parameters.suspension_frequency_hz,
         input.battle.suspension.damping_ratio = launch.parameters.suspension_damping_ratio,

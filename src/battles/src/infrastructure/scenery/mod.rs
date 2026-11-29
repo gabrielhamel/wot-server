@@ -1,6 +1,6 @@
 //! Arena-local history of native destructibles, grouped by map chunk.
 
-use super::obstacles::{Breakage, FIRST_MODULE, TREE_PART};
+use super::obstacles::{Breakage, FIRST_MODULE, FRAGILE_PART, TREE_PART};
 use super::*;
 use std::f32::consts::{PI, TAU};
 
@@ -42,7 +42,7 @@ impl BrokenObjects {
         let [high, low] = index.to_be_bytes();
         let shot = u8::from(matches!(cause, BreakageCause::Shot { .. }));
         let module = match part {
-            1 => {
+            FRAGILE_PART => {
                 self.fragiles.push([high, low, shot]);
                 0
             }

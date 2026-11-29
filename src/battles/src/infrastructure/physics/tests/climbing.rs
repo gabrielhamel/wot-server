@@ -18,7 +18,7 @@ fn install_wall(scene: &mut Fixture, height_ratio: f32, depth: f32, fragment: Op
 }
 
 fn install_scenery(scene: &mut Fixture, scenery: &Scenery) {
-    scene.physics.scenery = scenery.physics_colliders().unwrap();
+    scene.physics.scenery = scenery.physics_colliders(0).unwrap();
     scene.physics.scenery.update_near(
         &mut scene.physics.world,
         scenery,
@@ -135,7 +135,7 @@ fn track_shoulders_can_engage_a_low_lip_while_a_free_falling_tank_cannot() {
     for shoulders_supported in [false, true] {
         let mut scene = Fixture::with_profile(Vec3::new(0.0, 4.0, 2.49), Some(profile()));
         let scenery = wall(4.6, 1.0, None);
-        scene.physics.scenery = scenery.physics_colliders().unwrap();
+        scene.physics.scenery = scenery.physics_colliders(0).unwrap();
         scene.physics.scenery.update_near(
             &mut scene.physics.world,
             &scenery,

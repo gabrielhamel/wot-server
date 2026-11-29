@@ -393,6 +393,16 @@ nearby colliders and suspension constraints. This prevents a prop that breaks
 on impact from adding speed or spin when its collider is removed. See the
 [Munich debris replay](battle-replays.md#munich-ebr-debris-impact-retest-from-2026-11-29).
 
+Vehicles drive through low-durability scenery authored as fragile. Its contact
+sweep triggers the native break effect without changing the vehicle's speed
+or heading. These props use sensor colliders, which also exclude them from
+suspension support. Solid barriers, tree trunks, structural modules and
+retained vehicle walls use the regular collision response. The **Maximum
+durability for drive-through fragile props** under **World contacts** defaults
+to 10, applies to the placed prop's durability and accepts 0 through
+4,294,967,295. Zero disables drive-through. See the
+[Munich fragile-prop replay](battle-replays.md#munich-light-fragile-props-from-2026-11-29).
+
 On impact with a tank or solid scenery, the solver transfers momentum and
 separates overlapping bodies. If that contact would bounce a grounded tank
 backward, the server removes the excess horizontal rebound. A moving vehicle

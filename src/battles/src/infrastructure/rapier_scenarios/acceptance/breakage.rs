@@ -86,6 +86,7 @@ fn fracturing_tall_and_low_props_preserves_flat_ground_pitch_and_vertical_speed(
             && has(motion, "input.entity_id", "12")
             && has(motion, "output.world.fragments_destroyed", "1")
             && has(motion, "output.world.post_solve_fractures", "0")
+            && has(motion, "output.world.light_fragile_fractures", "1")
             && spans
                 .iter()
                 .any(|step| step.name == "battles.hull_physics" && child_of(motion, step))

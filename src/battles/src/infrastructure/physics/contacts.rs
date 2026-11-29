@@ -191,6 +191,7 @@ impl StepState {
                 collider.is_enabled() && geometry.fragment(handle).is_none()
             };
             let filter = QueryFilter::default()
+                .exclude_sensors()
                 .exclude_rigid_body(tank.body)
                 .predicate(&solid);
             if vehicle_sweep(
@@ -208,6 +209,16 @@ impl StepState {
             let normal = game_vec(hit.normal1).xz().normalize_or_zero();
             let contact_velocity = motion.linvel + angular.cross(hit.witness1 - mass_center);
             let speed = (-contact_velocity.dot(hit.normal1)).clamp(0.0, 25.0);
+            if world.colliders.get(handle).is_some_and(Collider::is_sensor) {
+                if !self
+                    .damage
+                    .break_light_fragile(scenery, fragment, normal, speed)
+                {
+                    return;
+                }
+                geometry.sync(scenery, &mut world.colliders);
+                continue;
+            }
             let press = (-self.press.dot(normal)).max(self.pivot_press).max(0.0);
             if self.damage.impact_damage(speed, press).1 < scenery.remaining_health(fragment) {
                 // Let an actual hull or peer push supply its full impulse before charging partial damage.
