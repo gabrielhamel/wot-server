@@ -241,7 +241,33 @@ stable range of the integrator. Track forces use wider intermediate
 arithmetic and cap the result using the per-step velocity limit.
 
 The native movement bitmask identifies commands. Shell ballistics and equipped
-vehicle performance come from the resource bundle. The tracer policy uses each recipient's known Vehicle entities.
+vehicle performance come from the resource bundle. The tracer policy uses each
+recipient's known Vehicle entities.
+
+#### Engine audio
+
+The driver receives relative RPM in `Avatar.ownVehicleAuxPhysicsData` and
+`Avatar.ownVehicleGear` whenever the gear changes. Both updates use the same
+battle tick. The server approximates gear selection from the fraction of top
+speed in the current direction. RPM rises across each gear's speed band and
+returns toward the low end on an upshift. At low travel speed, a pivot uses
+first gear and bases RPM on the fraction of maximum traverse rate. Stopping
+resets the driver to neutral. See the
+[EU replay comparison](battle-replays.md#driver-engine-audio-from-eu-replays-on-2026-11-27-and-2026-11-29).
+
+| Admin → Battles → Battle parameters → Engine audio | Default | Range |
+| --- | ---: | --- |
+| Idle relative RPM | 0.20 | 0–1.2 |
+| Relative RPM at start of gear | 0.30 | 0–1.2 |
+| Relative RPM at end of gear | 1.00 | 0–1.2 |
+| Neutral speed and turn-rate fraction | 0.02 | 0–1 |
+| Second gear speed fraction | 0.27 | 0–1 |
+| Third gear speed fraction | 0.52 | 0–1 |
+| Fourth gear speed fraction | 0.80 | 0–1 |
+
+Gear thresholds must increase strictly, and fourth gear must begin below
+1, so every active RPM ramp has a positive width. Training Rooms use the
+defaults.
 
 ### Gameplay settings
 

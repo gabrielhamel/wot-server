@@ -1,5 +1,6 @@
 use super::*;
 
+mod engine_audio;
 mod falling;
 mod overturn;
 mod ramming;
@@ -170,6 +171,8 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
 
 #[derive(Default)]
 struct ImpactDelivery {
+    avatar_properties: Vec<(ParticipantId, u8, Vec<u8>)>,
+    reject_avatar_property: Option<u8>,
     indicators: Vec<(ParticipantId, AvatarUpdate)>,
     stickers: Vec<(ParticipantId, Vec<u8>)>,
     tracers: Vec<(i32, bool, f32)>,
@@ -288,10 +291,17 @@ impl ArenaDelivery for ImpactDelivery {
         &mut self,
         recipient: ParticipantId,
         entity: Option<u32>,
-        _: u8,
+        element: u8,
         property: impl Element<()> + Send + 'static,
     ) -> std::io::Result<()> {
-        if entity == Some(22) {
+        if entity.is_none() {
+            if self.reject_avatar_property == Some(element) {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            let mut payload = Vec::new();
+            assert_eq!(property.write(&mut payload, &())?, element);
+            self.avatar_properties.push((recipient, element, payload));
+        } else if entity == Some(22) {
             let _delivery = tracing::info_span!("test.damage_sticker_delivery").entered();
             let mut payload = Vec::new();
             property.write(&mut payload, &())?;

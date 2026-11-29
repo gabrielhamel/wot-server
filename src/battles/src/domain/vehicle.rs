@@ -238,10 +238,11 @@ impl Tank {
         }
     }
 
-    pub fn rpm(&self) -> f32 {
-        self.performance
-            .as_ref()
-            .map_or(0.2, |profile| self.drive.rpm(profile))
+    pub fn engine_audio(&self) -> (u8, f32) {
+        if let Some(profile) = self.performance.as_ref().filter(|_| self.health > 0) {
+            return self.drive.engine_audio(profile, &self.parameters);
+        }
+        (0, self.parameters.engine_idle_rpm_ratio)
     }
 
     pub fn wheel_motion(&self) -> impl Iterator<Item = (f32, Option<f32>)> {

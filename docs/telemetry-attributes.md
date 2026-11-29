@@ -201,7 +201,10 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.aim.kind`](../src/battles/src/infrastructure/controls.rs) | Aim representation on an aim command, `world_point` or `hull_angles`. |
 | [`input.aim.locked`](../src/battles/src/infrastructure/wire/controls.rs) | True for a request to fix the turret and gun angles of a roof-down hull. False for a request to clear the fixed angles. |
 | [`input.aim.server_marker`](../src/battles/src/infrastructure/controls.rs) | Boolean supplied by the Avatar's server reticle setting command. |
-| [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation and track motion), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
+| [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation, track motion and engine audio), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
+| [`input.engine.gear`](../src/battles/src/infrastructure/controls.rs) | Driver gear on a `hull_aim` update, from 0 (neutral) to 4. |
+| [`input.engine.relative_rpm`](../src/battles/src/infrastructure/controls.rs) | Unitless driver RPM on a `hull_aim` update, before packing it into the protocol's 0–1.2 range. |
+| [`input.engine.gear_changed`](../src/battles/src/infrastructure/controls.rs) | True when the driver update also carries a gear change. |
 | [`input.arena.tick`](../src/battles/src/infrastructure/mod.rs) | Full arena tick count for a drive replication, spotting pass or Sixth Sense alert. One unit is 100 ms. |
 | [`input.arena.tick`](../src/shared-infrastructure/src/mercury/app/base/mod.rs) | Low 8 bits of the arena tick written into the snapshot's TickSync element. One unit is 100 ms. |
 | [`input.geometry`](../src/battles/src/infrastructure/terrain.rs) | Bundle geometry path when loading terrain or obstacles for the selected arena. |

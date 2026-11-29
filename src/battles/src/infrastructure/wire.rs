@@ -39,6 +39,7 @@ pub(super) struct ArenaWire {
     wheels_scroll_element: u8,
     wheels_steering_element: u8,
     hull_aim_element: u8,
+    engine_gear_element: u8,
     damage_stickers_element: u8,
     impact_materials: ImpactMaterials,
     pub(super) track_extras: [u8; 2],
@@ -116,6 +117,13 @@ impl ArenaWire {
                 &WireValue::UInt64(0),
                 8,
             )?,
+            engine_gear_element: Self::bind_fixed_property(
+                &dispatch,
+                avatar_type,
+                "ownVehicleGear",
+                &WireValue::UInt8(0),
+                1,
+            )?,
             own_vehicle_nrl_type: dispatch
                 .component_nrl_id(own_vehicle_type)
                 .context("OwnVehicle has no client replication type")?,
@@ -187,8 +195,13 @@ impl ArenaWire {
                 ),
                 (
                     "ownVehicleAuxPhysicsData",
-                    WireValue::UInt64(controls::pack_hull_aim(player.direction, [0.0; 2], 0.2)),
+                    WireValue::UInt64(controls::pack_hull_aim(
+                        player.direction,
+                        [0.0; 2],
+                        player.parameters.engine_idle_rpm_ratio,
+                    )),
                 ),
+                ("ownVehicleGear", WireValue::UInt8(0)),
                 (
                     "playerVehicleID",
                     id(&avatar.cell_data_ty, "playerVehicleID", player.vehicle_id)?,

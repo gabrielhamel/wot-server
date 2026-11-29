@@ -318,15 +318,43 @@ impl Drive {
         [mode, self.flags]
     }
 
-    pub fn rpm(&self, performance: &VehiclePerformance) -> f32 {
+    pub fn engine_audio(
+        &self,
+        performance: &VehiclePerformance,
+        parameters: &BattleParameters,
+    ) -> (u8, f32) {
         let speed_limit = if self.speed < 0.0 {
             performance.reverse_speed
         } else {
             performance.forward_speed
         };
-        let speed_share = self.speed.abs() / speed_limit.max(0.1);
-        let turn_share = self.yaw_rate.abs() / performance.hull_traverse.max(0.1);
-        0.2 + 0.8 * speed_share.max(turn_share).min(1.0)
+        let speed_share = (self.speed.abs() / speed_limit.max(0.1)).min(1.0);
+        let turn_share = (self.yaw_rate.abs() / performance.hull_traverse.max(0.1)).min(1.0);
+        let rpm_at = |fraction| {
+            parameters.engine_shift_rpm_ratio
+                + (parameters.engine_peak_rpm_ratio - parameters.engine_shift_rpm_ratio) * fraction
+        };
+        if speed_share <= parameters.engine_neutral_ratio {
+            return if turn_share <= parameters.engine_neutral_ratio {
+                (0, parameters.engine_idle_rpm_ratio)
+            } else {
+                (1, rpm_at(turn_share))
+            };
+        }
+
+        let second = parameters.engine_second_gear_speed_ratio;
+        let third = parameters.engine_third_gear_speed_ratio;
+        let fourth = parameters.engine_fourth_gear_speed_ratio;
+        let (gear, start, end) = if speed_share < second {
+            (1, 0.0, second)
+        } else if speed_share < third {
+            (2, second, third)
+        } else if speed_share < fourth {
+            (3, third, fourth)
+        } else {
+            (4, fourth, 1.0)
+        };
+        (gear, rpm_at((speed_share - start) / (end - start)))
     }
 
     pub fn wheel_motion(

@@ -362,7 +362,12 @@ vehicle. Position replication records the tick and counts the recipients and
 successful socket writes of its per-viewer snapshots. `mercury.arena_snapshot`
 records the peer, wire tick, sequence number and delivery outcome. The driving
 command also parents the driver's `hull_aim` update and any changed `engine_mode`,
-`wheels_scroll` and `steering_angles` deliveries to battle peers.
+`wheels_scroll` and `steering_angles` deliveries to battle peers. The driver
+update records the gear, relative RPM and whether the gear changed. When it
+changes, the same span covers both Avatar properties, with RPM queued first.
+The delivered count includes the driver only after both required writes
+succeed. After a failed queue write, the next tick compares against the last
+successfully queued gear.
 
 `battles.hull_physics` times the shared arena step and records the requested simulation interval, participating hulls
 and fixed step count. A drive or aim command can parent the shared step. Each hull's

@@ -93,6 +93,7 @@ pub struct Peer {
     pub gun_angles: BTreeMap<u32, u16>,
     pub damage_stickers: BTreeMap<u32, Value>,
     pub hull_aim: Option<u64>,
+    pub engine_gear: Option<u8>,
     pub engine_modes: BTreeMap<u32, [u8; 2]>,
     pub vehicle_directions: BTreeMap<u32, glam::Vec3>,
     selected_entity: Option<u32>,
@@ -153,6 +154,7 @@ impl Peer {
             gun_angles: BTreeMap::new(),
             damage_stickers: BTreeMap::new(),
             hull_aim: None,
+            engine_gear: None,
             engine_modes: BTreeMap::new(),
             vehicle_directions: BTreeMap::new(),
             selected_entity: None,
@@ -620,6 +622,7 @@ impl Peer {
                             self.arena_entities.clear();
                             self.arena_roster = None;
                             self.resets += 1;
+                            self.engine_gear = None;
                         }
                         client::arena::CreateCellPlayer::ID => {
                             self.cell = Some(
@@ -824,6 +827,13 @@ impl Peer {
                                         .unwrap()
                                         .element;
                                     self.hull_aim = Some(u64::from_le_bytes(update.bytes));
+                                }
+                                "ownVehicleGear" => {
+                                    let update = element
+                                        .read::<client::FixedEntityProperty<1>, _>(&())
+                                        .unwrap()
+                                        .element;
+                                    self.engine_gear = Some(update.bytes[0]);
                                 }
                                 name => panic!("unexpected arena property {name}"),
                             }

@@ -440,6 +440,67 @@ wheel speeds and four steering angles on each peer and observed their
 return to neutral after releasing the controls. Native visual verification
 is pending.
 
+## Driver engine audio from EU replays on 2026-11-27 and 2026-11-29
+
+The four [Wotlytics](https://wotlytics.com/replays/) downloads below and the
+two local Training captures report EU client `v.2.4.2.0 #1007`. The installed
+`win64/WorldOfTanks.exe` SHA-256 is
+`a13b2bac5f76e5399f399f8421630730da4b02ff35f9d866f0bc36d10f8cae80`.
+The archive downloads are in `.local/replays/engine-eu-<id>.wotreplay`.
+
+| Replay | Server | Driver Avatar / Vehicle | Gear updates | RPM updates | Driver engine mode updates |
+| --- | --- | --- | ---: | ---: | ---: |
+| [1642, Karelia, Ashbringer](https://wotlytics.com/replays/ashbringer-theentehd-karelia-1642/) | EU2 | 4312794 / 4312764 | 168 | 2192 | 297 |
+| [1644, Cliff, KR-1](https://wotlytics.com/replays/kr-1-ologas2009-cliff-1644/) | EU2 | 17176543 / 17176521 | 611 | 3363 | 770 |
+| [1645, Paris, FV230 Canopener](https://wotlytics.com/replays/fv230-canopener-bucixeba7-paris-1645/) | EU1 | 546548339 / 546548309 | 238 | 2260 | 360 |
+| [1647, Airfield, T-34-2G FT](https://wotlytics.com/replays/t-34-2g-ft-nigorcina-airfield-1647/) | EU2 | 552802811 / 552802781 | 408 | 3377 | 625 |
+| [Malinovka Training](#malinovka-training-capture-from-2026-11-29) | WoT Server Public | 868169311 / 868169312 | 0 | 1293 | 75 |
+| [Munich Training](#munich-carro-rubble-recovery-from-2026-11-29) | WoT Server Mac LAN | 1387528468 / 1387528469 | 0 | 818 | 114 |
+
+Download SHA-256 values:
+
+| Replay | SHA-256 |
+| --- | --- |
+| 1642 | `2caacee7d3833edb5ec6f6550a606582f24adcd1a9a68298b041b17820f6caea` |
+| 1644 | `c3df02a41cd08afb2f97cfaf8b5d5c06ac97795030c29fbf927ff4ddfa77a069` |
+| 1645 | `8d99ac43f8c961f37f8471a003db19df9c58db66cd9a2ae6d14df007cea8d786` |
+| 1647 | `78b3ed9763539cf549dfe7063b5d7d028abb97110840bd24d64564b89e07d775` |
+
+Counts are type `0x07` property records. Each starts with entity ID, property
+index and argument length as little-endian `u32` values. The driver Avatar
+receives `ownVehicleGear` at index 10 (one byte) and
+`ownVehicleAuxPhysicsData` at index 19 (eight bytes). Its eighth argument
+byte encodes relative RPM as `code × 1.2 / 255`. Vehicle index 15 is
+`engineMode` (two bytes). These are replay indices.
+
+On Cliff the KR-1 upshifts from gear 2 to 3 at 35.925 s. The relative RPM
+code drops from 212 to 65 (about 1.00 to 0.31). The old RPM record is at
+inflated offset 509962. The new RPM and gear records are at 511992 and
+512024, respectively. Position records around the shift show steady travel
+at about 8.4 m/s. At 44.325 s the same tank shifts into gear 4, with an RPM
+code drop from 242 to 84 (offsets 638511, 639970 and 640002 for old RPM,
+new RPM and gear). In the two local Training replays the RPM code varies
+between 42 and 213. The server builds used for those captures derived RPM
+from speed and turn rate without gear shifts. They sent packed RPM and
+engine mode but omitted `ownVehicleGear` updates.
+
+The pinned client's
+[`_initDrivetrain`](references/wot-src/sources/res/scripts/client_common/vehicle_appearance/common_tank_appearance.py#L753)
+links the driven vehicle's detailed engine state to both Avatar properties
+when a client-side gearbox is absent. Its gear-up callback calls
+`VehicleAudition.onEngineGearUp`. The
+[drivetrain assembler](references/wot-src/sources/res/scripts/client/vehicle_systems/model_assembler.py#L545)
+creates a client-side gearbox for the driver's wheeled vehicles.
+[`changeEngineMode`](references/wot-src/sources/res/scripts/client_common/vehicle_appearance/common_tank_appearance.py#L1110)
+also feeds detailed engine state and track scroll. Other vehicles use
+movement-derived speed and turn rate with engine mode rather than the
+driver's private gear and RPM properties.
+
+The [server's gear and RPM model](battle-mechanics.md#engine-audio) now
+supplies both inputs to the driver. The speed bands approximate the observed
+gear shifts. A live listening test with the patched server is still needed
+to verify the audible result.
+
 ## Direct hit in replay 1344
 
 The recorder's vehicle is `553323838` and its Avatar entity is `553323883`.

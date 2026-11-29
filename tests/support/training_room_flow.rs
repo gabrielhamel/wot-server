@@ -2026,6 +2026,7 @@ pub fn exercise_battle(
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(2)]);
     host.until(script, |p| {
         (p.positions[&first] - stopped).dot(forward) < -0.1
+            && p.engine_gear.is_some_and(|gear| gear > 0)
             && p.hull_aim
                 .is_some_and(|aux| aux_orientation_matches(aux, p.vehicle_directions[&first]))
     });
@@ -2039,8 +2040,10 @@ pub fn exercise_battle(
     host.until(script, |p| p.engine_modes.get(&first) == Some(&[3, 10]));
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(0)]);
     host.until(script, |p| {
-        p.hull_aim
-            .is_some_and(|aux| (aux >> 40) as u8 == 85 && (aux >> 48) as u8 == 85)
+        p.engine_gear == Some(0)
+            && p.hull_aim.is_some_and(|aux| {
+                (aux >> 40) as u8 == 85 && (aux >> 48) as u8 == 85 && (aux >> 56) as u8 == 42
+            })
     });
     host.until(script, |p| p.engine_modes.get(&first) == Some(&[1, 0]));
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(1)]);
@@ -2474,15 +2477,21 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
     }));
     assert!(traces.iter().any(|update| {
         has(update, "input.replication.kind", "hull_aim")
+            && has(update, "input.engine.gear_changed", "true")
+            && attribute(update, "input.engine.relative_rpm").is_some()
             && has(update, "output.delivered.count", "1")
             && traces.iter().any(|drive| {
                 has(drive, "rpc.method", "vehicle_moveWith") && follows_world_motion(update, drive)
             })
-            && traces.iter().any(|delivery| {
-                delivery.name == "mercury.arena_delivery"
-                    && child_of(delivery, update)
-                    && has(delivery, "output.delivery", "sent")
-            })
+            && traces
+                .iter()
+                .filter(|delivery| {
+                    delivery.name == "mercury.arena_delivery"
+                        && child_of(delivery, update)
+                        && has(delivery, "output.delivery", "sent")
+                })
+                .count()
+                == 2
     }));
     assert!(traces.iter().any(|drive| {
         drive.name == "battles.control"
