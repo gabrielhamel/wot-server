@@ -471,9 +471,14 @@ fn track_and_wheel_ends_can_drive_out_of_a_dip_with_the_underside_stations_clear
                 let heights = Array2::from_fn(3, 2, |z, _| {
                     ((z as f32 - 1.0) * span * 0.5).abs() * grade.tan()
                 });
+                let shoulder = if wheeled {
+                    track.center().x + side * 0.13
+                } else {
+                    track.center().x
+                };
                 scene.physics.world.colliders.insert(
-                    ColliderBuilder::heightfield(heights, Vector::new(0.2, 1.0, span))
-                        .translation(Vector::new(track.center().x, center_y, track.center().z)),
+                    ColliderBuilder::heightfield(heights, Vector::new(0.04, 1.0, span))
+                        .translation(Vector::new(shoulder, center_y, track.center().z)),
                 );
             }
             scene.physics.world.detect_collisions(&(), &());

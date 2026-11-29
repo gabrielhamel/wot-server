@@ -576,7 +576,7 @@ impl Chassis {
                 tank,
                 half,
                 center,
-                track_half_width,
+                Vec2::new(track_half_width, track_half_length),
                 track_shapes,
             ),
             track_half_width,

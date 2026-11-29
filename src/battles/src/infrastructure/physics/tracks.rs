@@ -234,34 +234,34 @@ pub(super) fn drive(
     let probe_reach = if was_planted { travel * 2.0 } else { reach };
     let filter = QueryFilter::default().predicate(&support_surface);
     let mut contacts = [None; SUPPORT_POINTS];
-    for (slot, (side, station)) in contacts.iter_mut().zip(
-        [-1.0, 1.0]
-            .into_iter()
-            .flat_map(|side| [-1.0, 0.0, 1.0].map(|station| (side, station))),
-    ) {
-        let local = Vector::new(
-            side * chassis.track_half_width,
-            travel,
-            station * chassis.track_half_length,
-        );
-        let origin = body.position().transform_point(local);
-        let ray = Ray::new(origin, -up);
-        if let Some((collider, hit)) =
-            world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
-            && hit.normal.y > 0.0
-            && hit.normal.dot(up) > 0.0
+    for (side, stations) in [-1.0, 1.0]
+        .into_iter()
+        .zip(contacts.as_chunks_mut::<CONTACTS_PER_TRACK>().0)
+    {
+        for (slot, base) in stations
+            .iter_mut()
+            .zip(chassis.running_gear.suspension_bases(side))
         {
-            let on_scenery = scenery.contains(collider);
-            *slot = Some(Contact {
-                collider,
-                terrain_normal: hit.normal,
-                position: ray.point_at(hit.time_of_impact),
-                distance: hit.time_of_impact,
-                on_scenery,
-                side,
-                longitudinal: local.z,
-                from_perimeter: false,
-            });
+            let Some(base) = base else { continue };
+            let origin = body.position().transform_point(*base + Vector::Y * travel);
+            let ray = Ray::new(origin, -up);
+            if let Some((collider, hit)) =
+                world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
+                && hit.normal.y > 0.0
+                && hit.normal.dot(up) > 0.0
+            {
+                let on_scenery = scenery.contains(collider);
+                *slot = Some(Contact {
+                    collider,
+                    terrain_normal: hit.normal,
+                    position: ray.point_at(hit.time_of_impact),
+                    distance: hit.time_of_impact,
+                    on_scenery,
+                    side,
+                    longitudinal: base.z,
+                    from_perimeter: false,
+                });
+            }
         }
     }
     let suspension_probes = contacts;

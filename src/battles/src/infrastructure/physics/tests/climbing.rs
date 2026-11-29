@@ -99,7 +99,7 @@ fn a_stationary_vehicle_can_mount_a_wall_with_a_hull_overhang_at_either_end() {
             &scene.tank,
             Vec3::new(1.8, 1.0, (4.246 + 4.409) * 0.5),
             Vector::new(0.0, 1.0, (4.409 - 4.246) * 0.5),
-            1.5,
+            Vec2::new(1.5, scene.chassis.track_half_length),
             &mut Default::default(),
         );
         let end = if reverse { 4.439 } else { 4.597 };

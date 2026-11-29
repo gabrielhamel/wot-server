@@ -59,11 +59,15 @@ pub(super) fn fill_contacts(
         if loaded.iter().all(|&station| station) {
             continue;
         }
-        for (local, shape) in chassis.running_gear.sections(side) {
+        for section in chassis.running_gear.sections(side) {
             if budget.is_empty() {
                 break;
             }
-            let pose = *body.position() * *local;
+            if section.wheel_station.is_some_and(|slot| loaded[slot]) {
+                continue;
+            }
+            let shape = &section.shape;
+            let pose = *body.position() * section.pose;
             let bounds = shape.compute_aabb(&pose).loosened(skin);
             for (handle, collider) in world.intersect_aabb_conservative(bounds, filter) {
                 if budget.next().is_none() {
@@ -82,7 +86,9 @@ pub(super) fn fill_contacts(
                         return;
                     }
                     let longitudinal = body.position().inverse_transform_point(surface.point2).z;
-                    let station = if longitudinal < -0.5 * chassis.track_half_length {
+                    let station = if let Some(slot) = section.wheel_station {
+                        slot
+                    } else if longitudinal < -0.5 * chassis.track_half_length {
                         0
                     } else if longitudinal > 0.5 * chassis.track_half_length {
                         2

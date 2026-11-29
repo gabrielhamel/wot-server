@@ -73,11 +73,48 @@ fn track_shapes(mesh: &ArmorMesh) -> [Option<SharedShape>; 2] {
     })
 }
 
-type Section = (Pose, SharedShape);
+pub(super) struct Section {
+    pub pose: Pose,
+    pub shape: SharedShape,
+    pub wheel_station: Option<usize>,
+}
+
+impl Section {
+    fn new(pose: Pose, shape: SharedShape) -> Self {
+        Self {
+            pose,
+            shape,
+            wheel_station: None,
+        }
+    }
+
+    fn wheel_bottom(&self) -> Option<Vector> {
+        Some(self.pose.translation - Vector::Y * self.shape.as_cylinder()?.radius)
+    }
+}
+
+fn suspension_bases(sections: &[Section], side: f32, carrying: Vec2) -> [Option<Vector>; 3] {
+    let mut axles: Vec<_> = sections.iter().filter_map(Section::wheel_bottom).collect();
+    axles.sort_by(|a, b| a.z.total_cmp(&b.z).then(a.y.total_cmp(&b.y)));
+    axles.dedup_by(|a, b| a.z == b.z);
+    match axles.as_slice() {
+        [] => [-1.0, 0.0, 1.0]
+            .map(|station| Some(Vector::new(side * carrying.x, 0.0, station * carrying.y))),
+        [axle] => [None, Some(*axle), None],
+        [rear, middle @ .., front] => {
+            let midpoint = (rear.z + front.z) * 0.5;
+            let central = middle
+                .iter()
+                .min_by(|a, b| (a.z - midpoint).abs().total_cmp(&(b.z - midpoint).abs()));
+            [Some(*rear), central.copied(), Some(*front)]
+        }
+    }
+}
 
 struct Side {
     sections: Vec<Section>,
     bounds: Aabb,
+    suspension_bases: [Option<Vector>; 3],
 }
 
 pub(super) struct RunningGear([Side; 2]);
@@ -87,7 +124,7 @@ impl RunningGear {
         tank: &Tank,
         half: Vec3,
         center: Vector,
-        track_width: f32,
+        carrying: Vec2,
         cache: &mut ShapeCache,
     ) -> Self {
         let mut sections = [Vec::new(), Vec::new()];
@@ -99,14 +136,14 @@ impl RunningGear {
                         Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2),
                     );
                     let shape = SharedShape::cylinder(dimensions.width * 0.5, dimensions.radius);
-                    sections[usize::from(wheel.center.x > 0.0)].push((pose, shape));
+                    sections[usize::from(wheel.center.x > 0.0)].push(Section::new(pose, shape));
                 }
             }
             if let Some(armor) = &profile.armor[0] {
                 let pose = Pose::from_translation(physics_vec(armor.offset));
                 for (side, track) in sections.iter_mut().zip(cache.tracks(&armor.mesh)) {
                     if let Some(shape) = track {
-                        side.push((pose, shape));
+                        side.push(Section::new(pose, shape));
                     }
                 }
             }
@@ -114,22 +151,37 @@ impl RunningGear {
         let side = |mut sections: Vec<Section>, sign: f32| {
             let bounds = sections
                 .iter()
-                .map(|(pose, shape)| shape.compute_aabb(pose))
+                .map(|section| section.shape.compute_aabb(&section.pose))
                 .reduce(|a, b| a.merged(&b))
                 .unwrap_or_else(|| {
                     let radius = (tank.parameters.fallback_track_height_metres * 0.5)
                         .min(half.y)
                         .min(half.z)
                         .min(half.x * 0.5);
-                    let x = sign * track_width.min(half.x - radius);
+                    let x = sign * carrying.x.min(half.x - radius);
                     let local = Vector::new(center.x + x, center.y - half.y + radius, center.z);
                     let pose = Pose::from_translation(local);
                     let shape = SharedShape::capsule_z(half.z - radius, radius);
                     let bounds = shape.compute_aabb(&pose);
-                    sections.push((pose, shape));
+                    sections.push(Section::new(pose, shape));
                     bounds
                 });
-            Side { sections, bounds }
+            let suspension_bases = suspension_bases(&sections, sign, carrying);
+            for section in &mut sections {
+                if let Some(wheel) = section.wheel_bottom() {
+                    section.wheel_station = suspension_bases
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(slot, base)| Some((slot, (base.as_ref()?.z - wheel.z).abs())))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(slot, _)| slot);
+                }
+            }
+            Side {
+                sections,
+                bounds,
+                suspension_bases,
+            }
         };
         let [left, right] = sections;
         Self([side(left, -1.0), side(right, 1.0)])
@@ -137,6 +189,10 @@ impl RunningGear {
 
     pub(super) fn bounds(&self, side: f32) -> Aabb {
         self.0[usize::from(side > 0.0)].bounds
+    }
+
+    pub(super) fn suspension_bases(&self, side: f32) -> &[Option<Vector>; 3] {
+        &self.0[usize::from(side > 0.0)].suspension_bases
     }
 
     pub(super) fn sections(&self, side: f32) -> &[Section] {

@@ -308,7 +308,7 @@ property updates.
 
 The movement rules request longitudinal acceleration and yaw acceleration from
 the equipped power-to-weight ratio, material resistance, speed limits, steering
-and brake inputs. Three stations on each side distribute spring and drive
+and brake inputs. Up to three stations on each side distribute spring and drive
 forces. Each station first probes the ground beneath it. Where a probe finds
 no load-bearing ground, the server checks the mounted running gear against
 nearby terrain triangles and fixed scenery. A track end or tyre shoulder
@@ -335,7 +335,10 @@ ground.
 
 Each track uses a convex shape from its chassis-local track armor triangles.
 Wheeled vehicles use a separate cylinder per mounted wheel, using its 3D
-position, radius and width. Where geometry is unavailable for a side,
+position, radius and width. Their downward probes start at distinct tyre bottoms,
+using the rear and front axles and an axle nearest the midpoint when available.
+A narrow rail between tyres therefore provides no suspension support. Where
+geometry is unavailable for a side,
 the server fits a rounded track to the hull bounds. See
 [running gear geometry](../src/battles/src/infrastructure/physics/running_gear.rs) and
 [wheel resource loading](../src/accounts/src/infrastructure/client/battle_performance.rs).
@@ -359,8 +362,11 @@ In the bundle's `G42_Maus/collision_client` resources, the track plates span
 1.414 m vertically. The hull reaches about 0.19 m beyond the tracks at either
 end. The [stationary approach regression](../src/battles/src/infrastructure/physics/tests/climbing.rs)
 uses these longitudinal extents to cover a tank starting against a wall.
+The EBR 105's two middle axles leave about 0.23 m between tyre surfaces.
+The [wheel gap regression](../src/battles/src/infrastructure/physics/tests/gear_geometry.rs)
+places a 0.10 m crossbar inside that gap.
 
-The six probes measure support across the two tracks and along the wheelbase.
+The suspension probes measure support across the two tracks and along the wheelbase.
 While the contact footprint supports the centre of mass, a Rapier joint
 limits pitch and roll relative to the local ground plane. Its angular travel
 comes from suspension travel and track dimensions. An upper limit on suspension
