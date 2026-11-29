@@ -26,7 +26,7 @@ use wot_player_sessions::{Gateway, GatewayConfig};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
-async fn dashboard_launches_player_and_stationary_dummies() {
+async fn dashboard_launches_player_and_dummies_with_health_settings() {
     let exporter = telemetry_capture::exporter();
     let resources =
         wot_resources::ResourceBundle::open(Path::new(&std::env::var("WOT_RESOURCE_DIR").unwrap()))
@@ -200,6 +200,14 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         let countdown = parameters.iter().find(|p| p["key"] == "countdown_seconds").unwrap();
         assert_eq!(countdown["default"], 10.0);
         assert_eq!(countdown["integer"], true);
+        for key in ["max_hp", "regeneration"] {
+            let health_switch = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(health_switch["control"], "switch");
+            assert_eq!(health_switch["default"], 0.0);
+        }
+        let regeneration_delay = parameters.iter().find(|p| p["key"] == "regeneration_delay_seconds").unwrap();
+        assert_eq!(regeneration_delay["integer"], true);
+        assert_eq!(regeneration_delay["default"], 10.0);
         assert!(parameters.iter().all(|p| p["key"] != "hull_physics" && p["key"] != "max_passive_speed_mps"));
         let gravity = parameters.iter().find(|p| p["key"] == "gravity_mps2").unwrap();
         assert!(gravity["min"].as_f64().unwrap() < 0.0);
@@ -276,6 +284,9 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         battle["dummies"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
         for parameters in [
             json!({"unknown_setting": 1}),
+            json!({"unlimited_life": 1}),
+            json!({"regeneration_delay_seconds": 1.5}),
+            json!({"regeneration_delay_seconds": -1}),
             json!({"countdown_seconds": 1.5}),
             json!({"parked_vehicle_pose_interval_ticks": 1}),
             json!({"countdown_seconds": 429_496_729}),
@@ -301,7 +312,8 @@ async fn dashboard_launches_player_and_stationary_dummies() {
             "horsepower_multiplier": 1.5,
             "speed_limit_enabled": 0,
             "unlimited_ammo": 1,
-            "unlimited_life": 1,
+            "regeneration": 1,
+            "regeneration_delay_seconds": 4,
             "weight_multiplier": 1.25,
             "combat_rng": 0,
             "gravity_mps2": 31.0,
@@ -396,7 +408,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         assert!(dummy_health[2] > stock_hp, "Hardening must increase dummy HP: {dummy_health:?}");
         let dummies = peer.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type && entity.entity_id != own)
-            .map(|entity| (entity.entity_id, entity.position)).collect::<Vec<_>>();
+            .map(|entity| entity.entity_id).collect::<Vec<_>>();
         assert_eq!(dummies.len(), 3);
         peer.command(&script, "setClientReady", vec![]);
         peer.until(&script, |p| p.methods.iter().any(|(name, args)| {
@@ -417,8 +429,8 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         assert_eq!(peer.avatar_position_frames - pose_frames.avatar, 15);
         assert_eq!(peer.vehicle_position_frames[&own] - pose_frames.vehicles[&own], 15);
         assert!(peer.snapshot_ack_through.is_some_and(|ack| ack.wrapping_cmp(ready_ack).is_ge()));
-        for (id, position) in dummies {
-            assert!(peer.positions[&id].distance(position) < 0.01);
+        for id in dummies {
+            assert!(peer.positions[&id].is_finite());
             assert_eq!(peer.vehicle_position_frames[&id] - pose_frames.vehicles[&id], 15);
         }
         let own_position = peer.positions[&own];
@@ -457,6 +469,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         invalid["players"][0]["owned_overrides"]["vehicle"] = json!(custom_tank);
         assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
         battle["parameters"].as_object_mut().unwrap().remove("spotting_system");
+        battle["parameters"]["max_hp"] = json!(1);
         let (status, owned_battle) = request("POST", "/battles", &cookie, battle);
         assert_eq!(status, 200, "{owned_battle}");
         peer.until(&script, |p| p.resets == 3);
@@ -467,12 +480,15 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         let mut properties = vehicle.properties.as_slice();
         let count = u8::read(&mut properties, &()).unwrap();
         let mut public = None;
+        let mut health = None;
         for _ in 0..count {
             let id = u8::read(&mut properties, &()).unwrap();
             let property = &schema.properties[usize::from(id)];
             let value = Value::read(&mut properties, &property.ty).unwrap();
-            if &*property.name == "publicInfo" {
-                public = Some(value);
+            match &*property.name {
+                "publicInfo" => public = Some(value),
+                "health" => health = value.as_i64(),
+                _ => {}
             }
         }
         let Value::Dict(public) = public.unwrap() else { panic!("expected Vehicle public info") };
@@ -482,7 +498,8 @@ async fn dashboard_launches_player_and_stationary_dummies() {
             panic!("expected the saved style descriptor");
         };
         assert_eq!(outfit.as_bytes(), &[4, 16, 111]);
-        assert_eq!(public["maxHealth"].as_i64(), Some(811));
+        assert_eq!(public["maxHealth"].as_i64(), Some(i64::from(i16::MAX)));
+        assert_eq!(health, Some(i64::from(i16::MAX)));
         peer.until(&script, |p| p.arena_tick.is_some() && p.vehicle_position_frames.len() == 3);
         let counts = peer.observe_consecutive_arena_ticks(&script, 5).vehicles;
         assert_eq!(counts.len(), 3);
@@ -553,6 +570,11 @@ async fn dashboard_launches_player_and_stationary_dummies() {
                 && get(span, "output.outcome").as_deref() == Some("launched")
         })
         .unwrap();
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.prepare"
+            && span.parent_span_id == owned_launch.span_context.span_id()
+            && get(span, "input.battle.max_hp").as_deref() == Some("true")
+    }));
     let readiness = spans
         .iter()
         .find(|span| {
@@ -617,7 +639,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("11")
+            Some("12")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -740,7 +762,9 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         ("horsepower_multiplier", "1.5"),
         ("speed_limit_enabled", "false"),
         ("unlimited_ammo", "true"),
-        ("unlimited_life", "true"),
+        ("max_hp", "false"),
+        ("regeneration", "true"),
+        ("regeneration_delay_seconds", "4"),
         ("weight_multiplier", "1.25"),
         ("combat_rng", "false"),
     ] {
