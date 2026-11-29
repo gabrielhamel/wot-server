@@ -645,7 +645,34 @@ impl Bounds {
 }
 
 #[cfg(test)]
-type TestTriangle = ([Vec3; 3], Option<(u32, u32)>);
+pub(super) type TestTriangle = ([Vec3; 3], Option<(u32, u32)>);
+
+#[cfg(test)]
+pub(super) fn test_wall_faces(
+    [left, right]: [f32; 2],
+    [near, far]: [f32; 2],
+    height: f32,
+    fragment: Option<(u32, u32)>,
+) -> Vec<TestTriangle> {
+    let corners = |z| {
+        [
+            Vec3::new(left, 0.0, z),
+            Vec3::new(left, height, z),
+            Vec3::new(right, height, z),
+            Vec3::new(right, 0.0, z),
+        ]
+    };
+    let [a, b, c, d] = corners(near);
+    let [e, f, g, h] = corners(far);
+    let mut faces = vec![[a, b, c], [c, d, a]];
+    if far > near {
+        faces.extend([[c, b, f], [c, f, g], [h, g, f], [h, f, e]]);
+    }
+    faces
+        .into_iter()
+        .map(|vertices| (vertices, fragment))
+        .collect()
+}
 
 #[cfg(test)]
 impl Scenery {

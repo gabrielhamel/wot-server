@@ -435,3 +435,108 @@ fn climbing_off_a_ramp_carries_upward_velocity_past_the_lip() {
     }
     panic!("hull did not leave the ramp");
 }
+
+#[test]
+fn track_and_wheel_ends_can_drive_out_of_a_dip_with_the_underside_stations_clear() {
+    use rapier3d::prelude::Array2;
+    use wot_shared_kernel::{Wheel, WheelDimensions};
+
+    for wheeled in [false, true] {
+        for (flags, sign) in [(1, 1.0), (2, -1.0)] {
+            let mut vehicle = profile();
+            if wheeled {
+                for x in [-0.75, 0.75] {
+                    for z in [-2.0, 2.0] {
+                        vehicle.mobility.wheels.push(Wheel {
+                            center: Vec3::new(x, 0.5, z),
+                            dimensions: Some(WheelDimensions {
+                                radius: 0.5,
+                                width: 0.35,
+                            }),
+                            steering_limit: None,
+                        });
+                    }
+                }
+            }
+            let origin = Vec3::Y * 5.0;
+            let mut scene = Fixture::with_profile(origin, Some(vehicle));
+            let grade = 0.3_f32;
+            for side in [-1.0, 1.0] {
+                let track = scene.chassis.running_gear.bounds(side);
+                let radius = track.half_extents().y;
+                let span = 2.0 * (track.half_extents().z + 12.0);
+                let center_y = origin.y + track.mins.y + radius
+                    - radius / grade.cos()
+                    - (track.half_extents().z - radius) * grade.tan();
+                let heights = Array2::from_fn(3, 2, |z, _| {
+                    ((z as f32 - 1.0) * span * 0.5).abs() * grade.tan()
+                });
+                scene.physics.world.colliders.insert(
+                    ColliderBuilder::heightfield(heights, Vector::new(0.2, 1.0, span))
+                        .translation(Vector::new(track.center().x, center_y, track.center().z)),
+                );
+            }
+            scene.physics.world.detect_collisions(&(), &());
+            scene.tank.drive(flags);
+            let support = scene.step();
+            assert!(support.grounded && !support.planted);
+            assert_eq!(support.running_gear_contacts, 4, "wheeled={wheeled}");
+            for _ in 0..240 {
+                scene.step();
+                if sign * scene.body().translation().z > 4.0 {
+                    break;
+                }
+            }
+            let progress = sign * scene.body().translation().z;
+            assert!(
+                progress > 4.0 && scene.body().translation().y > origin.y + 0.3,
+                "wheeled={wheeled}, flags={flags}, progress={progress}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hull_balanced_on_a_post_between_the_tracks_has_no_traction() {
+    let mut scene = Fixture::with_profile(Vec3::Y * 4.0, Some(profile()));
+    let base = scene.chassis.suspension_travel;
+    scene.physics.world.colliders.insert(
+        ColliderBuilder::cuboid(0.1, 0.5, 1.0).translation(Vector::new(0.0, 4.0 + base - 0.5, 0.0)),
+    );
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.drive(1);
+    for _ in 0..30 {
+        let support = scene.step();
+        assert!(!support.grounded && support.running_gear_contacts == 0);
+    }
+    assert!(scene.body().translation().z.abs() < 0.005);
+}
+
+#[test]
+fn a_track_shoulder_carries_load_above_an_extended_suspension_probe() {
+    let mut scene = Fixture::with_profile(Vec3::Y * 4.0, Some(profile()));
+    let deck = scene
+        .physics
+        .world
+        .colliders
+        .insert(ColliderBuilder::cuboid(4.0, 0.2, 5.0).translation(Vector::new(0.0, 3.8, 0.0)));
+    scene.physics.world.detect_collisions(&(), &());
+    assert!(scene.step().planted);
+    scene.physics.world.remove_collider(deck);
+    let width = scene.chassis.track_half_width;
+    for (x, top) in [(-width, 4.0), (width, 3.85)] {
+        scene.physics.world.colliders.insert(
+            ColliderBuilder::cuboid(0.05, 0.2, 5.0).translation(Vector::new(x, top - 0.2, 0.0)),
+        );
+    }
+    let shoulder = scene.chassis.running_gear.bounds(1.0).center().x;
+    for z in [-1.7, 0.0, 1.7] {
+        scene.physics.world.colliders.insert(
+            ColliderBuilder::cuboid(0.08, 0.2, 0.1).translation(Vector::new(shoulder, 3.8, z)),
+        );
+    }
+    scene.physics.world.detect_collisions(&(), &());
+    let support = scene.step();
+    assert_eq!(support.running_gear_contacts, 3);
+    assert!(support.planted && support.tracks == 2);
+}

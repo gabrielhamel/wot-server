@@ -231,6 +231,10 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(regeneration_delay["integer"], true);
         assert_eq!(regeneration_delay["default"], 10.0);
         assert!(parameters.iter().all(|p| p["key"] != "hull_physics" && p["key"] != "max_passive_speed_mps"));
+        let climb = parameters.iter().find(|p| p["key"] == "track_step_height_scale").unwrap();
+        assert_eq!(climb["group"], "Hull physics");
+        assert_eq!(climb["default"], 1.0);
+        assert_eq!(climb["min"], 0.0);
         let gravity = parameters.iter().find(|p| p["key"] == "gravity_mps2").unwrap();
         assert!(gravity["min"].as_f64().unwrap() < 0.0);
         assert!(gravity["max"].as_f64().unwrap() > 30.0);
@@ -332,6 +336,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             json!({"parked_vehicle_pose_interval_ticks": 1}),
             json!({"countdown_seconds": 429_496_729}),
             json!({"suspension_frequency_hz": -1}),
+            json!({"track_step_height_scale": -0.25}),
             json!({"max_flight_segments": 10000}),
             json!({"hull_physics": 0}),
             json!({"track_repair_time_scale": -1.0}),
@@ -362,6 +367,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             "weight_multiplier": 1.25,
             "combat_rng": 0,
             "gravity_mps2": 31.0,
+            "track_step_height_scale": 0.75,
             "track_repair_time_scale": 12.125,
             "fall_safe_speed_mps": 11.0,
             "fall_crew_injury_threshold_percent": 35.0,
@@ -780,7 +786,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("16")
+            Some("17")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -946,6 +952,14 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     assert_eq!(
         get(preparation, "input.battle.countdown.seconds").as_deref(),
         Some("2")
+    );
+    assert_eq!(
+        get(preparation, "input.battle.track_step_height_scale").as_deref(),
+        Some("0.75")
+    );
+    assert_eq!(
+        get(preparation, "input.battle.fallback_track_height_metres").as_deref(),
+        Some("1")
     );
     assert_eq!(
         get(preparation, "input.battle.gravity.mps2").as_deref(),

@@ -308,8 +308,12 @@ property updates.
 
 The movement rules request longitudinal acceleration and yaw acceleration from
 the equipped power-to-weight ratio, material resistance, speed limits, steering
-and brake inputs. Three suspension probes on each track apply impulses where
-they find support. A hull crossing a crest can lose contact one end at a time.
+and brake inputs. Three stations on each side distribute spring and drive
+forces. Each station first probes the ground beneath it. Where a probe finds
+no load-bearing ground, the server checks the mounted running gear against
+nearby terrain triangles and fixed scenery. A track end or tyre shoulder
+resting on the side of a ditch can transmit drive force even with daylight
+under the wheelbase. A hull balanced on its belly has no drive traction.
 Gravity, external pushes, attitude and landing velocity come from the
 [rigid-body world](../src/battles/src/infrastructure/physics.rs). The simplified
 hull collider uses the loaded chassis and hull bounds and preserves the native
@@ -328,6 +332,33 @@ Hulls collide with other vehicles and wrecks. A tank perched entirely on
 another hull needs to regain contact with map geometry before its tracks
 can propel it. The suspension treats support entirely on scenery as hard
 ground.
+
+Each track uses a convex shape from its chassis-local track armor triangles.
+Wheeled vehicles use a separate cylinder per mounted wheel, using its 3D
+position, radius and width. Where geometry is unavailable for a side,
+the server fits a rounded track to the hull bounds. See
+[running gear geometry](../src/battles/src/infrastructure/physics/running_gear.rs) and
+[wheel resource loading](../src/accounts/src/infrastructure/client/battle_performance.rs).
+
+Under forward or reverse power, the leading end of a supported vehicle
+can engage the top edge of solid scenery. The default maximum rise is the
+mounted track or wheel height. A reachable edge supplies a suspension contact
+on the obstacle, letting the drive carry the hull across it. Taller faces
+continue to block the hull. Destructible parts keep their existing impact and
+fracture rules. See [obstacle climbing](../src/battles/src/infrastructure/physics/tracks/climbing.rs).
+
+On impact with a tank or solid scenery, the solver transfers momentum and
+separates overlapping bodies. If that contact would bounce a grounded tank
+backward, the server removes the excess horizontal rebound. A moving vehicle
+can still push another tank, and a tank can still slide downhill after impact.
+See [collision response](../src/battles/src/infrastructure/physics/collision_response.rs).
+
+The November 29 fixture used EU client `v.2.4.2.0 #1007`, executable SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+In the bundle's `G42_Maus/collision_client` resources, the track plates span
+1.414 m vertically. The hull reaches about 0.19 m beyond the tracks at either
+end. The [stationary approach regression](../src/battles/src/infrastructure/physics/tests/climbing.rs)
+uses these longitudinal extents to cover a tank starting against a wall.
 
 The six probes measure support across the two tracks and along the wheelbase.
 While the contact footprint supports the centre of mass, a Rapier joint
@@ -356,9 +387,14 @@ See the [Malinovka capture](battle-replays.md#malinovka-training-capture-from-20
 | Suspension frequency | 3 Hz |
 | Suspension damping ratio | 0.8 |
 | Lateral grip response | 0.08 s |
+| Maximum obstacle height | 1 × track or wheel height |
+| Fallback track height | 1 m, limited by the available hull dimensions |
 
 The [battle parameter schema](../src/battles/src/domain/parameters.rs)
-publishes the supported ranges for the admin dashboard.
+publishes the supported ranges for the admin dashboard. The obstacle height
+multiplier accepts zero (assistance disabled) through the largest finite
+`f32`. The resulting vertical search is bounded by the physics distance limit.
+The fallback track height accepts 2 mm through twice that distance limit.
 
 These are server tuning values. The [El Halluf playtest](battle-replays.md#el-halluf-training-capture-from-2026-11-27)
 informed the handling changes. Retail grip limits and suspension response
@@ -566,7 +602,7 @@ the loadout's full mass. During traverse, the server checks the swept volume
 and stops the turret at the last angle with verified clearance. A turret
 touching a surface can turn parallel to it or away from it.
 A roof-down tank can rest on the turret. The suspension applies drive effort
-only at track probes. See the [turret collider](../src/battles/src/infrastructure/physics/turret.rs)
+only through supported running gear. See the [turret collider](../src/battles/src/infrastructure/physics/turret.rs)
 and the [client roof calculation](references/wot-src/sources/res/scripts/common/physics_shared.py#L499).
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
@@ -626,7 +662,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 
 | Remaining gap | What is missing |
 | --- | --- |
-| Scenery and ground contact fidelity | The convex hull and six suspension probes approximate the full track footprint and chassis shape. Native suspension tuning and grip at mixed-material contacts still need calibration. |
+| Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees, authoritative debris motion, exact shell damage, shell continuation through broken cover and splash destruction remain open. |
 | Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Water volumes, drowning and their battle outcomes remain open. |

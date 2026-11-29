@@ -7,14 +7,19 @@ use rapier3d::prelude::{
 };
 use std::f32::consts::TAU;
 
+mod climbing;
+mod perimeter;
+
 const CONTACTS_PER_TRACK: usize = 3;
 pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 
 #[derive(Default)]
 pub(super) struct Support {
+    pub climbing: bool,
     pub tracks: u8,
     pub planted: bool,
     pub grounded: bool,
+    pub running_gear_contacts: u8,
     pub landing_point: Option<Vec3>,
     pub scenery: bool,
     pub rejected_impulse: bool,
@@ -29,6 +34,7 @@ struct Contact {
     on_scenery: bool,
     side: f32,
     longitudinal: f32,
+    from_perimeter: bool,
 }
 
 pub(super) fn add_support_joint(
@@ -146,6 +152,10 @@ fn approaching_solid_contact(world: &PhysicsWorld, chassis: &Chassis, body: &Rig
         .is_some()
 }
 
+fn support_surface(_: ColliderHandle, collider: &rapier3d::prelude::Collider) -> bool {
+    collider.is_enabled() && collider.parent().is_none() && !collider.is_sensor()
+}
+
 fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
     surfaces
         .as_chunks::<CONTACTS_PER_TRACK>()
@@ -222,10 +232,7 @@ pub(super) fn drive(
         + (f64::from(gravity_load) / stiffness.max(f64::MIN_POSITIVE)).min(f64::from(travel))
             as f32;
     let probe_reach = if was_planted { travel * 2.0 } else { reach };
-    let geometry_only = |_: ColliderHandle, collider: &rapier3d::prelude::Collider| {
-        collider.is_enabled() && collider.parent().is_none()
-    };
-    let filter = QueryFilter::default().predicate(&geometry_only);
+    let filter = QueryFilter::default().predicate(&support_surface);
     let mut contacts = [None; SUPPORT_POINTS];
     for (slot, (side, station)) in contacts.iter_mut().zip(
         [-1.0, 1.0]
@@ -253,14 +260,18 @@ pub(super) fn drive(
                 on_scenery,
                 side,
                 longitudinal: local.z,
+                from_perimeter: false,
             });
-            supported.grounded |= hit.time_of_impact <= reach;
-            supported.scenery |= on_scenery;
         }
     }
+    let suspension_probes = contacts;
+    perimeter::fill_contacts(world, scenery, chassis, body, &mut contacts, reach);
+    supported.grounded = contacts
+        .iter()
+        .flatten()
+        .any(|c| c.from_perimeter || c.distance <= reach);
     if !supported.grounded {
         chassis.supported_by.fill(None);
-        supported.scenery = false;
         set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         if body.is_sleeping()
             && let Some(body) = world.bodies.get_mut(chassis.body)
@@ -269,6 +280,29 @@ pub(super) fn drive(
         }
         return supported;
     }
+    supported.climbing = climbing::engage(
+        world,
+        scenery,
+        chassis,
+        body,
+        tank.powered_travel_direction(),
+        parameters.track_step_height_scale,
+        &mut contacts,
+    );
+    // Extended probes and obstacle lips define the planted plane. A track shoulder can
+    // carry the load at another point in the same station without shifting that plane.
+    let suspension = std::array::from_fn(|index| {
+        contacts[index]
+            .filter(|c| !c.from_perimeter)
+            .or(suspension_probes[index])
+    });
+    let frame = support_frame(&suspension, body, chassis.track_half_width);
+    supported.running_gear_contacts = contacts
+        .iter()
+        .flatten()
+        .filter(|c| c.from_perimeter)
+        .count() as u8;
+    supported.scenery = contacts.iter().flatten().any(|c| c.on_scenery);
     if chassis.airborne_steps > 0 {
         supported.landing_point = contacts
             .iter()
@@ -278,7 +312,6 @@ pub(super) fn drive(
     }
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);
-    let frame = support_frame(&contacts, body, chassis.track_half_width);
     let approaching_contact = frame.is_some() && approaching_solid_contact(world, chassis, body);
     supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;

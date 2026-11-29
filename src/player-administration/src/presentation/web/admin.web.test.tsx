@@ -1209,6 +1209,15 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
             integer: true,
           },
           {
+            key: "track_step_height_scale",
+            label: "Maximum obstacle height (multiple of track or wheel height)",
+            group: "Hull physics",
+            default: 1,
+            min: 0,
+            max: 3.4028234663852886e38,
+            integer: false,
+          },
+          {
             key: "suspension_frequency_hz",
             label: "Suspension frequency (Hz)",
             group: "Hull physics",
@@ -1477,6 +1486,10 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
     expect(suspension).toHaveValue(3);
     await user.clear(suspension);
     await user.type(suspension, "24");
+    const obstacleHeight = screen.getByRole("spinbutton", { name: /Maximum obstacle height/ });
+    expect(obstacleHeight).toHaveValue(1);
+    await user.clear(obstacleHeight);
+    await user.type(obstacleHeight, "0.75");
     const gravity = screen.getByRole("spinbutton", { name: "Gravity (m/s²)" });
     await user.clear(gravity);
     await user.type(gravity, "-42.125");
@@ -1501,6 +1514,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
         countdown_seconds: 61,
         spotting_retention_ticks: 4_294_967_295,
         suspension_frequency_hz: 24,
+        track_step_height_scale: 0.75,
         gravity_mps2: -42.125,
       },
       players: [
@@ -1588,7 +1602,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
       "ddd.bounded_context.name": "player_administration",
       "input.arena_type_id": 5,
       "input.round_length.seconds": 600,
-      "input.battle.parameters.count": 4,
+      "input.battle.parameters.count": 5,
       "input.players.count": 2,
       "input.players.custom_loadout_count": 1,
       "input.players.owned_override_count": 1,

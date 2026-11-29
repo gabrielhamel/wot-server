@@ -69,7 +69,7 @@ vehicle’s encoded garage outfit using the arena definition’s camouflage seas
 [Rapier hull physics](../../docs/battle-mechanics.md#rapier-hull-physics)
 owns one rigid-body world per arena. The domain supplies drive demands from
 the fitted mobility profile and the terrain sampled under the chassis. The
-physics adapter resolves track support, planted steering and airborne motion.
+physics adapter uses mounted track and wheel geometry to resolve grip and solid obstacle climbs, along with planted steering and airborne motion.
 A separate collider follows the equipped turret on the same rigid body.
 Battles owns the overturn countdown and checks clearance before restoring
 a vehicle to its tracks. The driver receives independent track speeds in the Avatar

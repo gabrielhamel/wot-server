@@ -371,7 +371,9 @@ tank that pushed it. It records support, contact, displacement, pitch, roll
 and fracture before pose and scenery delivery. For a dynamic hull, the same
 span reports its final sideways and vertical speeds, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
-a surface during the tick. These can be read alongside
+a surface during the tick. It records the peak number of stations using track
+or wheel surface contacts, whether a driven track engaged an obstacle lip,
+and the count of collision rebound corrections. These can be read alongside
 the fracture count to check for a kick when an obstacle gives way.
 For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.

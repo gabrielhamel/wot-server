@@ -27,6 +27,7 @@ impl Vehicles {
         other_tank.yaw = std::f32::consts::PI;
         let other = Chassis::insert(
             &mut physics.world,
+            &mut physics.track_shapes,
             physics.ground_frame,
             peer,
             &other_tank,

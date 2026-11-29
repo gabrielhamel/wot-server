@@ -203,6 +203,21 @@ impl Tank {
         Vec2::new(sin, cos) * self.drive.throttle()
     }
 
+    pub fn powered_travel_direction(&self) -> f32 {
+        if self.health > 0
+            && !self.is_tipped()
+            && !self.condition.immobilized()
+            && self.effective_power_watts() > 0.0
+            && self.parameters.traction_multiplier > 0.0
+            && self.parameters.traction_acceleration_mps2 > 0.0
+            && self.performance.is_some()
+        {
+            self.drive.throttle()
+        } else {
+            0.0
+        }
+    }
+
     pub fn drive_readback(&self) -> (u8, f32, f32) {
         (self.drive.flags, self.drive.speed, self.drive.yaw_rate)
     }

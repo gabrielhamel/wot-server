@@ -199,8 +199,8 @@ impl Drive {
                 .iter()
                 .filter_map(|wheel| {
                     let limit = wheel.steering_limit?.abs();
-                    (limit > 0.0 && wheel.center.y.abs() > 0.1).then(|| {
-                        limit.tan() / (wheel.center.y.abs() + wheel.center.x.abs() * limit.tan())
+                    (limit > 0.0 && wheel.center.z.abs() > 0.1).then(|| {
+                        limit.tan() / (wheel.center.z.abs() + wheel.center.x.abs() * limit.tan())
                     })
                 })
                 .reduce(f32::min)
@@ -333,13 +333,13 @@ impl Drive {
                 self.curvature
             };
             let angle = wheel.steering_limit.map(|limit| {
-                (wheel.center.y * curvature)
+                (wheel.center.z * curvature)
                     .atan2((1.0 - wheel.center.x * curvature).max(0.01))
                     .clamp(-limit.abs(), limit.abs())
             });
             let heading = angle.unwrap_or(0.0);
             let speed = (self.speed - wheel.center.x * self.yaw_rate) * heading.cos()
-                + wheel.center.y * self.yaw_rate * heading.sin();
+                + wheel.center.z * self.yaw_rate * heading.sin();
             (speed, angle)
         })
     }
