@@ -1336,6 +1336,10 @@ pub struct BaseMethodEvent {
     pub call: MethodCall,
 }
 
+// Concurrent idle disconnects can register the trace callsite without the scoped subscriber.
+#[cfg(test)]
+static IDLE_DISCONNECT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod transport_tests;
 
@@ -1347,6 +1351,8 @@ mod tests {
     #[test]
     fn disconnect_reclaims_peer_and_idle_expiry_preserves_live_clients() {
         use blowfish::cipher::KeyInit;
+
+        let _idle_disconnect = IDLE_DISCONNECT_TEST_LOCK.lock().unwrap();
         let mut app = App::new("127.0.0.1:0".parse().unwrap(), Script::default()).unwrap();
         let peer = PacketSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let addr = peer.addr().unwrap();

@@ -83,6 +83,7 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
 
     use crate::mercury::net::packet::{Packet, PacketConfig};
 
+    let _idle_disconnect = IDLE_DISCONNECT_TEST_LOCK.lock().unwrap();
     let metrics = InMemoryMetricExporter::default();
     let meters = SdkMeterProvider::builder()
         .with_periodic_exporter(metrics.clone())
@@ -91,9 +92,11 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
     let tracers = SdkTracerProvider::builder()
         .with_simple_exporter(traces.clone())
         .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(tracers.tracer("mercury-test")))
-        .with(LevelFilter::INFO);
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_opentelemetry::layer()
+            .with_tracer(tracers.tracer("mercury-test"))
+            .with_filter(LevelFilter::INFO),
+    );
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
     let localhost = "127.0.0.1:0".parse().unwrap();
