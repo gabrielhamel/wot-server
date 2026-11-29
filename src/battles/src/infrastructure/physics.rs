@@ -8,10 +8,10 @@ use crate::domain::parameters::{
     PHYSICS_STEP_SECONDS as STEP_SECONDS,
 };
 use glam::{EulerRot, Quat, Vec3Swizzles};
-use rapier3d::parry::shape::{Cuboid, RoundCuboid};
+use rapier3d::parry::shape::{Cuboid, RoundCuboid, Shape};
 use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld, Pose, QueryFilter, Ray, RigidBody,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodyType, Rotation, Vector,
+    RigidBodyBuilder, RigidBodyHandle, RigidBodyType, Rotation, SharedShape, Vector,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -523,6 +523,28 @@ impl Chassis {
         }
     }
 
+    fn hull_shape(half: Vector, travel: f32, run_per_rise: f32) -> SharedShape {
+        let box_shape = || SharedShape::cuboid(half.x, half.y, half.z);
+        let rise = travel.min(half.y);
+        let run = (rise * run_per_rise).min(half.z);
+        if rise < MIN_COLLIDER_HALF_EXTENT || run < MIN_COLLIDER_HALF_EXTENT {
+            return box_shape();
+        }
+        let corners = [-half.x, half.x]
+            .into_iter()
+            .flat_map(|x| {
+                [-1.0, 1.0].into_iter().flat_map(move |sign| {
+                    [
+                        Vector::new(x, half.y, sign * half.z),
+                        Vector::new(x, -half.y + rise, sign * half.z),
+                        Vector::new(x, -half.y, sign * (half.z - run)),
+                    ]
+                })
+            })
+            .collect::<Vec<_>>();
+        SharedShape::convex_hull(&corners).unwrap_or_else(box_shape)
+    }
+
     fn insert(
         world: &mut PhysicsWorld,
         track_shapes: &mut running_gear::ShapeCache,
@@ -535,13 +557,21 @@ impl Chassis {
         let (half, center) = Self::bounds(tank);
         let mobility = tank.performance.as_ref().map(|profile| &profile.mobility);
         let travel = tank.parameters.suspension_travel_metres.min(half.y);
+        let hull_half = physics_vec(half) - Vector::Y * (travel * 0.5);
+        let mut hull_mass = Cuboid::new(hull_half).mass_properties(1.0);
+        hull_mass.set_mass(tank.effective_mass_kg(), true);
+        let bevel = tank
+            .performance
+            .as_ref()
+            .and_then(|p| p.armor[0].as_ref())
+            .map_or(0.0, |_| tank.parameters.hull_end_bevel_run_per_rise);
         let (body, collider) = world.insert(
             RigidBodyBuilder::new(kind)
                 .pose(physics_pose(tank.position, direction))
                 .ccd_enabled(kind == RigidBodyType::Dynamic),
-            ColliderBuilder::cuboid(half.x, half.y - travel * 0.5, half.z)
+            ColliderBuilder::new(Self::hull_shape(hull_half, travel, bevel))
                 .translation(center + Vector::Y * (travel * 0.5))
-                .mass(tank.effective_mass_kg())
+                .mass_properties(hull_mass)
                 .contact_skin(tank.parameters.contact_skin_metres)
                 .user_data(u128::from(id.0) + 1),
         );

@@ -2,6 +2,7 @@ use super::*;
 use crate::infrastructure::obstacles::Fragment;
 use rapier3d::parry::bounding_volume::BoundingVolume;
 use rapier3d::parry::query::{NonlinearRigidMotion, ShapeCastHit, ShapeCastOptions};
+use rapier3d::parry::shape::Cuboid;
 use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
 pub(super) struct TrackContact {
@@ -133,14 +134,14 @@ impl StepState {
         let Some(hull) = world.colliders.get(tank.collider) else {
             return;
         };
-        let Some(cuboid) = hull.shape().as_cuboid() else {
-            return;
-        };
+        let cuboid = Cuboid::new(
+            tank.contact_hull.inner_shape.half_extents - Vector::Y * (tank.suspension_travel * 0.5),
+        );
         let hull_pose = *hull.position();
         // The tracks reach low props while the raised chassis clears its supporting deck.
         // Rounding by the solver's contact skin also gives continuous normals at mesh edges.
         let blocker = RoundCuboid {
-            inner_shape: *cuboid,
+            inner_shape: cuboid,
             border_radius: hull.contact_skin(),
         };
         let mut hull_motion = NonlinearRigidMotion::new(

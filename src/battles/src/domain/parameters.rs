@@ -241,6 +241,7 @@ battle_parameters! {
     "Hull physics" {
         track_step_height_scale: f32 = 1.0, 0.0, f32::MAX, false, "Maximum obstacle height (multiple of track or wheel height)";
         fallback_track_height_metres: f32 = 1.0, 2.0 * MIN_COLLIDER_HALF_EXTENT, 2.0 * MAX_PHYSICS_DISTANCE, false, "Fallback track height (metres)";
+        hull_end_bevel_run_per_rise: f32 = 3.0, 0.0, f32::MAX, false, "Lower hull bevel length per metre of rise";
         suspension_travel_metres: f32 = 0.3, 0.0, MAX_PHYSICS_DISTANCE, false, "Suspension travel (metres)";
         suspension_frequency_hz: f32 = 3.0, 0.0, f32::MAX, false, "Suspension frequency (Hz)";
         suspension_damping_ratio: f32 = 0.8, 0.0, f32::MAX, false, "Suspension damping ratio";

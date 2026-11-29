@@ -315,9 +315,16 @@ nearby terrain triangles and fixed scenery. A track end or tyre shoulder
 resting on the side of a ditch can transmit drive force even with daylight
 under the wheelbase. A hull balanced on its belly has no drive traction.
 Gravity, external pushes, attitude and landing velocity come from the
-[rigid-body world](../src/battles/src/infrastructure/physics.rs). The simplified
-hull collider uses the loaded chassis and hull bounds and preserves the native
-vehicle origin. Fixed heightfields reproduce the terrain tile triangles.
+[rigid-body world](../src/battles/src/infrastructure/physics.rs). The hull collider uses the loaded chassis and hull bounds and
+preserves the native vehicle origin. Vehicles with equipped chassis geometry use beveled lower
+corners at both ends. The bevel rises by up to one suspension stroke. Its run
+defaults to three metres per metre of rise and is capped at half the hull
+length. **Lower hull bevel length per metre of rise** under **Hull physics**
+accepts zero through the largest finite `f32`. Zero gives the hull square
+corners. The bevel helps the hull ride over low steps and lets it turn away
+from rubble while a track bears on the slope. See the
+[Carro replay evidence](battle-replays.md#munich-carro-rubble-recovery-from-2026-11-29).
+Fixed heightfields reproduce the terrain tile triangles.
 Scenery collision shapes are shared across arenas. The preparation worker
 loads the spawn neighborhoods. Each physics step keeps the map placements
 around the swept hulls in 32 m pages, across all elevations.

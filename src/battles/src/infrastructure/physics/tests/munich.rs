@@ -15,9 +15,18 @@ fn char_mle_75(resources: &ResourceBundle) -> VehiclePerformance {
         Vec3::new(-1.603197, -0.000046, -2.764115),
         Vec3::new(1.595877, 1.650296, 3.266784),
     ];
+    mounted_tracks(resources, vehicle, hull_bounds, "french/F118_Char_Mle_75")
+}
+
+fn mounted_tracks(
+    resources: &ResourceBundle,
+    mut vehicle: VehiclePerformance,
+    hull_bounds: [Vec3; 2],
+    name: &str,
+) -> VehiclePerformance {
     vehicle.mobility.collision_bounds = Some(hull_bounds);
     let mut mesh = resources
-        .read("vehicles/french/F118_Char_Mle_75/collision_client/Chassis.armor")
+        .read(format!("vehicles/{name}/collision_client/Chassis.armor"))
         .unwrap();
     assert_eq!(
         mesh.read_u32::<LittleEndian>().unwrap().to_le_bytes(),
@@ -86,44 +95,13 @@ fn munich_replay_obstacles_allow_a_standing_start() {
             4.0,
         ),
     ] {
-        let terrain = Terrain::load(&resources, geometry).unwrap();
-        let parameters = BattleParameters::default();
-        let mut physics = ArenaPhysics::new(
-            &terrain,
+        let mut fixture = munich_fixture(
+            &resources,
             &scenery,
-            [Vec2::splat(-500.0), Vec2::splat(500.0)],
-            parameters,
-        )
-        .unwrap();
-        let direction = Vec3::Z * yaw;
-        let tank = Tank::new(
-            parameters,
             position,
-            direction,
-            100,
-            Vec::new(),
-            Some(profile.clone()),
+            Vec3::Z * yaw,
+            profile.clone(),
         );
-        let chassis = Chassis::insert(
-            &mut physics.world,
-            &mut physics.track_shapes,
-            physics.ground_frame,
-            ParticipantId(1),
-            &tank,
-            direction,
-            RigidBodyType::Dynamic,
-        );
-        physics.scenery.update_near(
-            &mut physics.world,
-            &scenery,
-            [(position - Vec3::splat(10.0), position + Vec3::splat(10.0))],
-        );
-        let mut fixture = Fixture {
-            terrain,
-            physics,
-            chassis,
-            tank,
-        };
         fixture.tank.drive(1);
         let mut climbed = false;
         let mut peak = position.y;
@@ -143,4 +121,146 @@ fn munich_replay_obstacles_allow_a_standing_start() {
             fixture.tank.position
         );
     }
+}
+
+fn munich_fixture(
+    resources: &ResourceBundle,
+    scenery: &Scenery,
+    position: Vec3,
+    direction: Vec3,
+    profile: VehiclePerformance,
+) -> Fixture {
+    let geometry = "spaces/17_munchen";
+    let terrain = Terrain::load(resources, geometry).unwrap();
+    let parameters = BattleParameters::default();
+    let mut physics = ArenaPhysics::new(
+        &terrain,
+        scenery,
+        [Vec2::splat(-500.0), Vec2::splat(500.0)],
+        parameters,
+    )
+    .unwrap();
+    let tank = Tank::new(
+        parameters,
+        position,
+        direction,
+        100,
+        Vec::new(),
+        Some(profile),
+    );
+    let chassis = Chassis::insert(
+        &mut physics.world,
+        &mut physics.track_shapes,
+        physics.ground_frame,
+        ParticipantId(1),
+        &tank,
+        direction,
+        RigidBodyType::Dynamic,
+    );
+    physics.scenery.update_near(
+        &mut physics.world,
+        scenery,
+        [(position - Vec3::splat(10.0), position + Vec3::splat(10.0))],
+    );
+    Fixture {
+        terrain,
+        physics,
+        chassis,
+        tank,
+    }
+}
+
+fn carro(resources: &ResourceBundle) -> VehiclePerformance {
+    let mut vehicle = profile();
+    vehicle.mobility.track_half_width = 1.30118;
+    vehicle.mobility.track_half_length = 1.96036;
+    vehicle.mobility.max_climb_angle = Some(25_f32.to_radians());
+    mounted_tracks(
+        resources,
+        vehicle,
+        [
+            Vec3::new(-1.67859, -0.00136, -3.44836),
+            Vec3::new(1.669181, 1.526714, 3.23022),
+        ],
+        "italy/It20_Carro_Combattimento_45t",
+    )
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
+fn munich_replay_obstacles_curb_preserves_approach_speed() {
+    use crate::infrastructure::obstacles::test_wall_faces;
+    let resources = ResourceBundle::open(std::path::Path::new(
+        &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
+    ))
+    .unwrap();
+    let profile = carro(&resources);
+    for (height, yaw, command) in [
+        (0.45, 0.0, 1),
+        (0.45, std::f32::consts::PI, 2),
+        (2.0, 0.0, 1),
+    ] {
+        let scenery = Scenery::test_mesh(test_wall_faces([-6.0, 6.0], [5.0, 6.0], height, None));
+        let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile.clone()));
+        scene.physics.scenery = scenery.physics_colliders().unwrap();
+        scene.physics.scenery.update_near(
+            &mut scene.physics.world,
+            &scenery,
+            [(Vec3::splat(-10.0), Vec3::splat(10.0))],
+        );
+        let body = &mut scene.physics.world.bodies[scene.chassis.body];
+        body.set_rotation(Rotation::from_rotation_y(yaw), true);
+        body.set_linvel(Vector::Z * 5.0, true);
+        scene.tank.drive(command);
+        let mut minimum_speed = f32::INFINITY;
+        for _ in 0..150 {
+            scene.step();
+            let body = scene.body();
+            if (1.0..9.0).contains(&body.translation().z) {
+                minimum_speed = minimum_speed.min(body.linvel().z);
+            }
+        }
+        eprintln!(
+            "obstacle {height} m, command {command}: minimum {minimum_speed:.2} m/s, final {:?}",
+            scene.tank.position
+        );
+        if height < 1.0 {
+            assert!(scene.tank.position.z > 9.0 && minimum_speed > 4.4);
+        } else {
+            assert!(scene.tank.position.z < 5.0 && scene.body().linvel().z.abs() < 0.1);
+        }
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
+fn munich_replay_obstacles_carro_steers_off_rubble() {
+    let resources = ResourceBundle::open(std::path::Path::new(
+        &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
+    ))
+    .unwrap();
+    let scenery = Scenery::new(Arc::new(
+        Obstacles::load(&resources, "spaces/17_munchen", 17).unwrap(),
+    ));
+    let start = Vec3::new(-141.43387, 1.0274514, -144.1832);
+    let mut scene = munich_fixture(
+        &resources,
+        &scenery,
+        start,
+        Vec3::new(0.54350126, 0.17549174, -2.7831197),
+        carro(&resources),
+    );
+    scene.tank.drive(4);
+    let first = scene.step();
+    assert!(first.grounded && !first.planted && first.running_gear_contacts > 0);
+    for _ in 1..100 {
+        scene.step();
+    }
+    scene.tank.drive(1);
+    for _ in 100..300 {
+        scene.step();
+    }
+    let position = scene.tank.position;
+    eprintln!("Carro rubble escape from {start:?} to {position:?}");
+    assert!(position.xz().distance(start.xz()) > 5.0 && position.y < 0.0);
 }

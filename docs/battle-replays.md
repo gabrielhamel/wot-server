@@ -93,6 +93,25 @@ to one suspension stroke ahead gives the leading tracks enough support to start
 ascending. The final fixture verifies forward and upward progress at both stops.
 The replay records poses, and the fixture supplies controlled input.
 
+## Munich Carro rubble recovery from 2026-11-29
+
+The Mac LAN client recorded the Carro 45 t on `17_munchen` at 21:13:06.
+The working copy is `.local/replays/latest-rubble-2026-11-29.wotreplay`
+with SHA-256 `8107866e47d479818a8617982f6825416a71842d595e25319b70929cc48bd267`.
+The replay and installed executable use the EU build identified in the previous
+Munich capture. Vehicle `1387528469` stays near (-141.434, 1.027, -144.183)
+with about 0.54 rad of roll and 0.18 rad of pitch. The type `0x0A` record at
+90.715 s and offset 301530 contains this pose.
+
+The resource-backed fixture uses the recorded pose, Munich scenery and terrain,
+and the mounted Carro track geometry. Both the flat and beveled hulls register
+running-gear support. With a square hull, applying left steer and then forward
+drive moves the tank about 0.9 m and leaves it on the rubble. With the bevel,
+the same input gets it over 6 m away and onto level ground. The replay supplies
+the pose, and the fixture supplies the input. A separate fixture approaches a
+45 cm curb at 5 m/s. The square front briefly reverses. The beveled hull
+crosses the curb in forward and reverse, retaining at least 4.6 m/s.
+
 ## Abbey track break capture from 2026-11-29
 
 The installed client's latest completed recording was copied from
