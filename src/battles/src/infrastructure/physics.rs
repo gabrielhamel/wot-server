@@ -232,10 +232,7 @@ impl ArenaPhysics {
                 else {
                     continue;
                 };
-                if phase != super::RoundPhase::Finished
-                    && player.entry.is_some()
-                    && player.tank.health > 0
-                {
+                if phase != super::RoundPhase::Finished && player.tank.health > 0 {
                     state.motion.aiming = turret::advance_aim(
                         &mut self.world,
                         chassis,
@@ -246,7 +243,7 @@ impl ArenaPhysics {
                 state.press = player.tank.scenery_push_direction()
                     * player.tank.scenery_push_load(seconds, false);
                 state.pivot_press = player.tank.scenery_push_load(seconds, true);
-                if battle_active && player.entry.is_some() && player.tank.health > 0 {
+                if battle_active && player.tank.health > 0 {
                     state.break_approaching_scenery(
                         &mut self.world,
                         &mut self.scenery,
@@ -298,7 +295,7 @@ impl ArenaPhysics {
                     (f64::from(self.parameters.scenery_push_force_scale) * f64::from(seconds)
                         / f64::from(STEP_SECONDS))
                     .min(f64::from(f32::MAX)) as f32,
-                    battle_active && player.entry.is_some() && player.tank.health > 0,
+                    battle_active && player.tank.health > 0,
                 );
                 let Some(body) = self.world.bodies.get_mut(chassis.body) else {
                     continue;
@@ -383,7 +380,7 @@ impl ArenaPhysics {
             let Some(player) = players.get_mut(&id) else {
                 continue;
             };
-            let kind = if player.entry.is_none() || player.tank.health <= 0 {
+            let kind = if player.tank.health <= 0 {
                 RigidBodyType::Fixed
             } else {
                 RigidBodyType::Dynamic

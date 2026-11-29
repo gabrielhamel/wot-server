@@ -246,18 +246,24 @@ vehicle performance come from the resource bundle. The tracer policy uses each r
 ### Gameplay settings
 
 In **Admin → Battles → Battle parameters**, **Gameplay** appears above the
-technical settings. These controls apply to players and stationary dummies
+technical settings. These controls apply to players and dummies
 where the mechanic applies. Native Training Rooms use the defaults.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| Spotting system | Arcade | Arcade uses direct detection, concealment, radio sharing, and the vehicle draw radius. Everyone visible delivers every present combat vehicle across the map, including stationary dummies, regardless of range, cover, or radio links. It skips detection and Sixth Sense. Fog of war is disabled in the menu and rejected by the server. |
+| Spotting system | Arcade | Arcade uses direct detection, concealment, radio sharing, and the vehicle draw radius. Everyone visible delivers every present combat vehicle across the map, including dummies, regardless of range, cover, or radio links. It skips detection and Sixth Sense. Fog of war is disabled in the menu and rejected by the server. |
 | Horsepower multiplier | 1 | Scales equipped engine power for acceleration and scenery pushing. Zero disables engine power. Accepts finite values from zero through the largest finite `f32`. |
 | Vehicle speed limit | On | Turning it off bypasses the forward and reverse governors at full throttle. Half- and quarter-speed commands still use their configured cruise speeds. Traction, drag, and the solver's velocity ceiling still apply. |
 | Unlimited ammo | Off | Shell types with a positive starting count have a fixed in-arena stock of at least one full magazine. Shots consume loaded rounds and follow the fitted gun's normal reload, magazine, and autoreload timing. Counts in the garage are independent of the arena. |
-| Unlimited life | Off | Shell, explosion, and fire damage reduce a living vehicle to a minimum of 1 HP. Module damage, crew injuries, and fires still apply. |
+| Max HP | Off | Every combat tank starts at 32,767 HP and has the same maximum. This overrides loadout health. The ceiling comes from the client's signed 16-bit current HP field. |
+| Regeneration | Off | A living tank recovers all missing hull HP after the delay. Each actual HP loss restarts the timer. Module and crew damage, fire, and other status effects keep their usual behavior. Lethal damage destroys the tank and cancels recovery. |
+| Regeneration delay (seconds) | 10 | Whole seconds from 0 through 429,496,729, the arena clock limit. Zero permits recovery on the same tick after all damage due on that tick has resolved. |
 | Weight multiplier | 1 | Scales mass for Rapier contacts and the drive power-to-weight calculation. Accepts positive finite `f32` values. Effective mass is clamped to the solver's mass range described above. |
 | Combat RNG | On | Turning it off uses nominal shell penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
+
+Dummies share the simulation and replication of idle player tanks. Living
+dummies are dynamic bodies, so contacts, traction, slopes, and obstacles affect
+them. Destroyed tanks become fixed wrecks under the same rules.
 
 ### Vehicle position snapshots
 

@@ -29,6 +29,14 @@ const VICTIM: ParticipantId = ParticipantId(2);
 const NEARBY_VICTIM: ParticipantId = ParticipantId(3);
 
 fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
+    prepare_projectile_battle(teams, BattleParameters::default(), false)
+}
+
+fn prepare_projectile_battle(
+    teams: &[u8],
+    parameters: BattleParameters,
+    last_is_dummy: bool,
+) -> (u32, Battle, Arc<ArenaWire>) {
     let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
     let dispatch = Arc::new(ScriptDispatch::new(
@@ -39,7 +47,7 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
     let prepared = runtime
         .prepare(
             BattleLaunch {
-                parameters: Default::default(),
+                parameters,
                 arena_type: (1 << 16) | 5,
                 duration: Duration::from_secs(60),
                 mode: BattleMode::Training,
@@ -50,14 +58,19 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
                         let player = index as u64 + 1;
                         let mut vehicle = Entrant::sample().vehicle;
                         vehicle.performance = Some(profile());
+                        let is_dummy = last_is_dummy && index + 1 == teams.len();
                         BattleParticipant {
-                            id: ParticipantId(player),
+                            id: if is_dummy {
+                                ParticipantId::dummy(player as u32 * 10 + 2)
+                            } else {
+                                ParticipantId(player)
+                            },
                             account_id: player as i64,
                             name: format!("Player {player}"),
                             team,
                             is_host: index == 0,
                             observer: false,
-                            stationary_dummy: false,
+                            is_dummy,
                             customization_display_type: 0,
                             vehicle,
                         }
@@ -86,7 +99,7 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
     for (&id, participant) in &mut battle.players {
         participant.visible_vehicles = visible.clone();
         participant.ready = true;
-        participant.entered = true;
+        participant.entered = participant.entry.is_some();
         participant.tank.position = if id == SHOOTER {
             Vec3::ZERO
         } else {
@@ -105,6 +118,7 @@ struct ImpactDelivery {
     tracers: Vec<(i32, bool, f32)>,
     stops: Vec<i32>,
     health_changes: Vec<u32>,
+    heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
@@ -228,6 +242,8 @@ impl ArenaDelivery for ImpactDelivery {
             self.health_changes.push(entity);
             if args.get(3) == Some(&ScriptValue::UInt8(1)) {
                 self.fire_damage.push((recipient, args));
+            } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::NO_ATTACK_REASON)) {
+                self.heals.push((recipient, entity, args));
             }
             return Ok(());
         }
@@ -1409,33 +1425,221 @@ fn engine_fire_battle() -> (u32, Battle, Arc<ArenaWire>) {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn unlimited_life_keeps_a_vehicle_alive_during_lethal_impact_and_fire() {
+fn max_hp_and_regeneration_apply_independently_to_players_and_dummies() {
+    for (max_hp, regeneration) in [(false, false), (true, false), (false, true), (true, true)] {
+        let parameters = BattleParameters {
+            max_hp,
+            regeneration,
+            regeneration_delay_seconds: 2,
+            ..BattleParameters::default()
+        };
+        let (_, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters, true);
+        let dummy = ParticipantId::dummy(32);
+        assert!(battle.players[&dummy].entry.is_none());
+        let expected = if max_hp { i16::MAX } else { 100 };
+        let (_, vehicle) = wire.dispatch.entity_from_name("Vehicle").unwrap();
+        let now = battle.started_at;
+        for player in battle.players.values_mut() {
+            assert_eq!(
+                (player.tank.health, player.tank.max_health),
+                (expected, expected)
+            );
+            let (&count, mut payload) = player.vehicle.properties.split_first().unwrap();
+            let mut properties = BTreeMap::new();
+            for _ in 0..count {
+                let (&index, rest) = payload.split_first().unwrap();
+                payload = rest;
+                let property = &vehicle.properties[usize::from(index)];
+                properties.insert(
+                    property.name.as_ref(),
+                    ScriptValue::read(&mut payload, &property.ty).unwrap(),
+                );
+            }
+            assert_eq!(properties["health"], ScriptValue::Int16(expected));
+            let ScriptValue::Dict(ref info) = properties["publicInfo"] else {
+                panic!("Expected public vehicle information");
+            };
+            assert_eq!(info["maxHealth"], ScriptValue::UInt16(expected as u16));
+            player.apply_damage(10, now, &tracing::Span::none());
+        }
+        let mut delivery = ImpactDelivery::default();
+        battle.advance_regeneration(&mut delivery, &wire, now + Duration::from_secs(1));
+        assert!(delivery.heals.is_empty());
+        battle.advance_regeneration(&mut delivery, &wire, now + Duration::from_secs(2));
+        let health = if regeneration {
+            expected
+        } else {
+            expected - 10
+        };
+        assert!(
+            battle
+                .players
+                .values()
+                .all(|player| player.tank.health == health)
+        );
+        assert_eq!(
+            delivery.heals.iter().any(|(_, entity, _)| *entity == 32),
+            regeneration
+        );
+        assert!(delivery.heals.iter().all(|(peer, _, _)| *peer != dummy));
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn fire_restarts_regeneration_and_visible_clients_receive_healing_under_the_damage_trace() {
     let (id, mut battle, wire) = engine_fire_battle();
-    let victim = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
-    victim.health = 5;
-    victim.parameters.unlimited_life = true;
+    battle.parameters.regeneration = true;
+    battle.parameters.regeneration_delay_seconds = 2;
+    battle.players.get_mut(&VICTIM).unwrap().tank.parameters = battle.parameters;
+    battle
+        .players
+        .get_mut(&NEARBY_VICTIM)
+        .unwrap()
+        .visible_vehicles
+        .remove(&22);
+
     let mut delivery = ImpactDelivery::default();
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("regeneration-test")));
+    tracing::subscriber::with_default(subscriber, || {
+        let start = battle.started_at;
+        let command = tracing::info_span!("game.command");
+        command.in_scope(|| {
+            assert_eq!(
+                battle
+                    .fire(&mut delivery, &wire, id, SHOOTER, start)
+                    .unwrap(),
+                "launched"
+            );
+        });
+        let impact = start + Duration::from_millis(100);
+        battle.advance_projectiles(&mut delivery, &wire, id, impact);
+        assert_eq!(battle.players[&VICTIM].tank.health, 90);
+        for tick in 1..=3 {
+            battle.advance_damage(
+                &mut delivery,
+                &wire,
+                id,
+                impact + Duration::from_millis(tick * 500),
+            );
+        }
+        assert!(battle.players[&VICTIM].active_fire.is_none());
+        let damaged = battle.players[&VICTIM].tank.health;
+        assert!(damaged < 90);
+        delivery.track_updates.clear();
+        battle.advance_regeneration(&mut delivery, &wire, impact + Duration::from_millis(3499));
+        assert!(delivery.heals.is_empty());
+        battle.advance_regeneration(&mut delivery, &wire, impact + Duration::from_millis(3500));
+        assert_eq!(battle.players[&VICTIM].tank.health, 100);
+        assert_eq!(delivery.heals.len(), 2);
+        for peer in [SHOOTER, VICTIM] {
+            assert!(delivery.heals.contains(&(
+                peer,
+                22,
+                vec![
+                    ScriptValue::Int16(100),
+                    ScriptValue::Int16(damaged),
+                    ScriptValue::Int32(0),
+                    ScriptValue::UInt8(avatar::NO_ATTACK_REASON),
+                    ScriptValue::Int8(-1),
+                ]
+            )));
+        }
+        assert!(
+            delivery
+                .track_updates
+                .iter()
+                .any(|(peer, kind, _)| *peer == VICTIM && *kind == NrlData::ID)
+        );
+    });
+
+    drop(battle);
+    provider.force_flush().unwrap();
+    let spans = exporter.get_finished_spans().unwrap();
+    let restored = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.regenerate_health"
+                && span.attributes.iter().any(|attr| {
+                    attr.key.as_str() == "output.outcome" && attr.value.as_str() == "restored"
+                })
+        })
+        .unwrap();
+    let last_fire_tick = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.vehicle_damage_tick"
+                && span.attributes.iter().any(|attr| {
+                    attr.key.as_str() == "output.fire.ended"
+                        && attr.value == opentelemetry::Value::Bool(true)
+                })
+        })
+        .unwrap();
+    assert_eq!(
+        restored.parent_span_id,
+        last_fire_tick.span_context.span_id()
+    );
+    let command = spans
+        .iter()
+        .find(|span| span.name == "game.command")
+        .unwrap();
+    assert_eq!(
+        restored.span_context.trace_id(),
+        command.span_context.trace_id()
+    );
+    assert!(
+        restored
+            .attributes
+            .iter()
+            .any(|attr| attr.key.as_str() == "output.recipients.count"
+                && attr.value == opentelemetry::Value::I64(2))
+    );
+    assert!(spans.iter().any(|span| span.name == "test.health_delivery"
+        && span.parent_span_id == restored.span_context.span_id()));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn lethal_projectile_cancels_due_regeneration() {
+    let (id, mut battle, wire) = engine_fire_battle();
+    battle.parameters.regeneration = true;
+    battle.parameters.regeneration_delay_seconds = 1;
     let start = battle.started_at;
+    let victim = battle.players.get_mut(&VICTIM).unwrap();
+    victim.tank.parameters = battle.parameters;
+    assert_eq!(
+        victim.apply_damage(95, start, &tracing::Span::none()),
+        (100, 5)
+    );
+    let mut delivery = ImpactDelivery::default();
     assert_eq!(
         battle
-            .fire(&mut delivery, &wire, id, SHOOTER, start)
+            .fire(
+                &mut delivery,
+                &wire,
+                id,
+                SHOOTER,
+                start + Duration::from_millis(900)
+            )
             .unwrap(),
         "launched"
     );
-    let impact = start + Duration::from_millis(100);
-    battle.advance_projectiles(&mut delivery, &wire, id, impact);
-    assert_eq!(battle.players[&VICTIM].tank.health, 1);
-    assert!(battle.players[&VICTIM].active_fire.is_some());
-    for tick in 1..=3 {
-        battle.advance_damage(
-            &mut delivery,
-            &wire,
-            id,
-            impact + Duration::from_millis(tick * 500),
-        );
-        assert_eq!(battle.players[&VICTIM].tank.health, 1);
-    }
-    assert!(battle.players[&VICTIM].active_fire.is_none());
+    let due = start + Duration::from_secs(1);
+    let mut simulation = BattleSimulation {
+        active: BTreeMap::from([(id, battle)]),
+        engagements: HashMap::new(),
+        wire: Some(wire),
+    };
+    simulation.tick_with_delivery(&mut delivery, due);
+    let victim = &simulation.active[&id].players[&VICTIM];
+    assert_eq!(victim.tank.health, 0);
+    assert!(victim.regeneration_span.is_none());
+    assert!(delivery.heals.is_empty());
 }
 
 #[test]

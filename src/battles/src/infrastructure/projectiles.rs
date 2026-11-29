@@ -100,7 +100,6 @@ impl Battle {
         ddd.bounded_context.name = "battles", input.battle.id = battle_id,
         input.participant.id = client.0, input.entity_id = tracing::field::Empty,
         input.battle.unlimited_ammo = self.parameters.unlimited_ammo,
-        input.battle.unlimited_life = self.parameters.unlimited_life,
         input.battle.combat_rng = self.parameters.combat_rng,
         input.ammunition.shell = tracing::field::Empty, input.shell.damage = tracing::field::Empty,
         input.shell.kind = tracing::field::Empty, input.shell.caliber_mm = tracing::field::Empty,
@@ -524,7 +523,7 @@ impl Battle {
                     } else {
                         hit.damage
                     };
-                    let (previous, health) = victim.apply_damage(damage);
+                    let (previous, health) = victim.apply_damage(damage, now, span);
                     let fire_stopped = health == 0 && victim.active_fire.take().is_some();
                     let ignition = critical.fire_started.filter(|_| health > 0);
                     if let Some(origin) = ignition {
@@ -755,23 +754,13 @@ impl Battle {
                     )?;
                 }
                 if visible && damage > 0 {
-                    wire.vehicle_properties(
+                    wire.publish_vehicle_health(
                         delivery,
                         peer,
                         id,
-                        [("health", WireValue::Int16(health))],
-                    )?;
-                    delivery.arena_vehicle_method(
-                        peer,
-                        id,
-                        "onHealthChanged",
-                        vec![
-                            WireValue::Int16(health),
-                            WireValue::Int16(previous),
-                            WireValue::Int32(attacker as i32),
-                            WireValue::UInt8(0),
-                            WireValue::Int8(-1),
-                        ],
+                        (previous, health),
+                        attacker,
+                        0,
                     )?;
                 }
                 if visible

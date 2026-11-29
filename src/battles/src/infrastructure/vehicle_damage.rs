@@ -1,7 +1,6 @@
-use super::avatar::{BattleEvent, FIRE_ATTACK_REASON};
+use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, NO_ATTACK_REASON};
 use super::*;
 use crate::domain::devices::FireOrigin;
-use wot_platform::mercury::script::Value as WireValue;
 
 #[derive(Clone)]
 pub(super) struct ActiveFire {
@@ -12,13 +11,40 @@ pub(super) struct ActiveFire {
 }
 
 impl Participant {
-    pub(super) fn apply_damage(&mut self, damage: u16) -> (i16, i16) {
-        let result = self.tank.hit(damage);
-        if result.1 == 0 {
+    pub(super) fn apply_damage(
+        &mut self,
+        damage: u16,
+        now: Instant,
+        cause: &tracing::Span,
+    ) -> (i16, i16) {
+        let (previous, health) = self.tank.hit(damage, now);
+        if health < previous && self.tank.parameters.regeneration {
+            if let Some(pending) = self.regeneration_span.take() {
+                pending.record(
+                    "output.outcome",
+                    if health == 0 { "destroyed" } else { "reset" },
+                );
+            }
+            if health > 0 {
+                self.regeneration_span = Some(tracing::info_span!(
+                    parent: cause, "battles.regenerate_health",
+                    ddd.bounded_context.name = "battles",
+                    input.entity_id = self.vehicle.entity_id,
+                    input.health.current = health,
+                    input.health.maximum = self.tank.max_health,
+                    input.battle.regeneration_delay_seconds = self.tank.parameters.regeneration_delay_seconds,
+                    output.health.restored = tracing::field::Empty,
+                    output.recipients.count = tracing::field::Empty,
+                    output.outcome = tracing::field::Empty,
+                    otel.status_code = tracing::field::Empty,
+                ));
+            }
+        }
+        if health == 0 {
             self.device_repair_parent = None;
             self.device_hud_repair_parents = Default::default();
         }
-        result
+        (previous, health)
     }
 }
 
@@ -70,7 +96,7 @@ impl Battle {
         tracing::Span::current().record("output.fire.recipients", recipients);
     }
 
-    pub(super) fn end_round_fires(
+    pub(super) fn end_round_damage(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
@@ -78,6 +104,9 @@ impl Battle {
     ) {
         let mut stopped = Vec::new();
         for player in self.players.values_mut() {
+            if let Some(pending) = player.regeneration_span.take() {
+                pending.record("output.outcome", "round_finished");
+            }
             if let Some(source) = player.active_fire.take() {
                 player.tank.condition.extinguish();
                 stopped.push((player.vehicle.entity_id, player.roster_row, source));
@@ -104,6 +133,75 @@ impl Battle {
                     }
                 }
                 span.record("output.recipients", recipients);
+            });
+        }
+    }
+
+    pub(super) fn advance_regeneration(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        now: Instant,
+    ) {
+        if !self.parameters.regeneration {
+            return;
+        }
+        let mut healed = Vec::new();
+        for (&participant, player) in self.players.iter_mut().filter(|(_, p)| !p.observer) {
+            if let Some(change) = player.tank.regenerate(now) {
+                healed.push((
+                    participant,
+                    player.vehicle.entity_id,
+                    change,
+                    player.regeneration_span.take(),
+                ));
+            }
+        }
+        healed.sort_unstable_by_key(|(_, vehicle, ..)| *vehicle);
+        for (participant, vehicle, (previous, health), span) in healed {
+            let span = span.unwrap_or_else(tracing::Span::none);
+            span.in_scope(|| {
+                let mut delivered = 0;
+                let mut outcome = "restored";
+                for (&peer, viewer) in self.players.iter().filter(|(peer, viewer)| {
+                    viewer.entered
+                        && (**peer == participant || viewer.visible_vehicles.contains(&vehicle))
+                }) {
+                    let result = (|| -> Result<()> {
+                        if viewer.visible_vehicles.contains(&vehicle) {
+                            wire.publish_vehicle_health(
+                                delivery,
+                                peer,
+                                vehicle,
+                                (previous, health),
+                                0,
+                                NO_ATTACK_REASON,
+                            )?;
+                        }
+                        if peer == participant {
+                            wire.publish_own_health(
+                                delivery,
+                                peer,
+                                vehicle,
+                                health,
+                                NO_ATTACK_REASON as i8,
+                            )?;
+                        }
+                        Ok(())
+                    })();
+                    match result {
+                        Ok(()) => delivered += 1,
+                        Err(error) => {
+                            outcome = "delivery_failed";
+                            span.record("otel.status_code", "ERROR");
+                            error!(%error, "Regenerated health delivery failed");
+                            delivery.disconnect(peer);
+                        }
+                    }
+                }
+                span.record("output.health.restored", health - previous);
+                span.record("output.recipients.count", delivered);
+                span.record("output.outcome", outcome);
             });
         }
     }
@@ -142,22 +240,29 @@ impl Battle {
                 }
             }
             if let (Some(ticks), Some(source)) = (burn, participant.active_fire.as_ref()) {
-                let source = source.clone();
+                let attacker = source.attacker;
+                let id = participant.vehicle.entity_id;
+                let span = tracing::info_span!(parent: &source.span, "battles.vehicle_damage_tick",
+                    ddd.bounded_context.name = "battles", input.battle.id = battle,
+                    input.entity_id = id, input.fire.attacker_id = attacker,
+                    input.fire.origin = source.origin.name(), input.fire.ticks_remaining = ticks,
+                    output.damage = tracing::field::Empty, output.fire.ended = tracing::field::Empty,
+                    output.recipients = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                 let damage = participant.tank.fire_tick_damage(ticks);
-                let (previous, health) = participant.apply_damage(damage);
+                let (previous, health) = participant.apply_damage(damage, now, &span);
                 let ended = !participant.tank.condition.burning();
                 if ended {
                     participant.active_fire = None;
                 }
                 updates.push((
                     peer,
-                    participant.vehicle.entity_id,
+                    id,
                     participant.roster_row,
-                    source,
-                    ticks,
+                    attacker,
                     previous,
                     health,
                     ended,
+                    span,
                 ));
             }
         }
@@ -222,35 +327,21 @@ impl Battle {
             });
         }
         updates.sort_unstable_by_key(|(_, entity, ..)| *entity);
-        for (victim, id, row, source, ticks, previous, health, ended) in updates {
-            let span = tracing::info_span!(parent: &source.span, "battles.vehicle_damage_tick",
-                ddd.bounded_context.name = "battles", input.battle.id = battle,
-                input.entity_id = id, input.fire.attacker_id = source.attacker,
-                input.fire.origin = source.origin.name(), input.fire.ticks_remaining = ticks,
-                output.damage = previous - health, output.fire.ended = ended,
-                output.recipients = tracing::field::Empty, otel.status_code = tracing::field::Empty);
+        for (victim, id, row, attacker, previous, health, ended, span) in updates {
+            span.record("output.damage", previous - health);
+            span.record("output.fire.ended", ended);
             span.in_scope(|| {
                 let mut recipients = 0;
                 for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
                     let result = (|| -> Result<()> {
                         if player.visible_vehicles.contains(&id) {
-                            wire.vehicle_properties(
+                            wire.publish_vehicle_health(
                                 delivery,
                                 peer,
                                 id,
-                                [("health", WireValue::Int16(health))],
-                            )?;
-                            delivery.arena_vehicle_method(
-                                peer,
-                                id,
-                                "onHealthChanged",
-                                vec![
-                                    WireValue::Int16(health),
-                                    WireValue::Int16(previous),
-                                    WireValue::Int32(source.attacker as i32),
-                                    WireValue::UInt8(FIRE_ATTACK_REASON),
-                                    WireValue::Int8(-1),
-                                ],
+                                (previous, health),
+                                attacker,
+                                FIRE_ATTACK_REASON,
                             )?;
                         }
                         let own = peer == victim;
@@ -263,11 +354,11 @@ impl Battle {
                                 FIRE_ATTACK_REASON as i8,
                             )?;
                         }
-                        if own || player.vehicle.entity_id == source.attacker {
+                        if own || player.vehicle.entity_id == attacker {
                             delivery.send_avatar(
                                 peer,
                                 AvatarUpdate::BattleEvents(BattleEvent::fire_damage(
-                                    if own { source.attacker } else { id },
+                                    if own { attacker } else { id },
                                     (previous - health) as u16,
                                     own,
                                 )),

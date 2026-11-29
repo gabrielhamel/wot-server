@@ -166,7 +166,7 @@ impl Battle {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
             };
-            let (previous, health) = target.apply_damage(damage);
+            let (previous, health) = target.apply_damage(damage, now, &span);
             let fire_stopped = health == 0 && target.active_fire.take().is_some();
             let stunned = (health > 0 && stun > 0.0)
                 .then(|| now + Duration::from_secs_f32(stun))
@@ -283,23 +283,13 @@ impl Battle {
                     WireValue::UInt8(0),
                 ],
             )?;
-            wire.vehicle_properties(
+            wire.publish_vehicle_health(
                 delivery,
                 peer,
                 hit.entity,
-                [("health", WireValue::Int16(hit.health))],
-            )?;
-            delivery.arena_vehicle_method(
-                peer,
-                hit.entity,
-                "onHealthChanged",
-                vec![
-                    WireValue::Int16(hit.health),
-                    WireValue::Int16(hit.previous),
-                    WireValue::Int32(blast.attacker as i32),
-                    WireValue::UInt8(0),
-                    WireValue::Int8(-1),
-                ],
+                (hit.previous, hit.health),
+                blast.attacker,
+                0,
             )?;
         }
         if peer == hit.victim || peer == blast.shooter {

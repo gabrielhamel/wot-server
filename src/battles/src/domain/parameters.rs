@@ -187,7 +187,9 @@ battle_parameters! {
         horsepower_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Horsepower multiplier";
         speed_limit_enabled: bool = 1, 0, 1, true, "Vehicle speed limit", ParameterControl::Switch;
         unlimited_ammo: bool = 0, 0, 1, true, "Unlimited ammo", ParameterControl::Switch;
-        unlimited_life: bool = 0, 0, 1, true, "Unlimited life", ParameterControl::Switch;
+        max_hp: bool = 0, 0, 1, true, "Max HP", ParameterControl::Switch;
+        regeneration: bool = 0, 0, 1, true, "Regeneration", ParameterControl::Switch;
+        regeneration_delay_seconds: u64 = 10, 0, MAX_ARENA_SECONDS, true, "Regeneration delay (seconds)";
         weight_multiplier: f32 = 1.0, f32::from_bits(1), f32::MAX, false, "Weight multiplier";
         combat_rng: bool = 1, 0, 1, true, "Combat RNG", ParameterControl::Switch;
     }

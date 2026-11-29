@@ -1596,11 +1596,17 @@ it("restores the last battle, resets the whole form and replaces the save only a
   };
   const stored = JSON.stringify({
     ...previous,
-    parameters: { ...previous.parameters, parked_vehicle_pose_interval_ticks: 5 },
+    parameters: {
+      ...previous.parameters,
+      parked_vehicle_pose_interval_ticks: 5,
+      unlimited_life: 1,
+    },
   });
   localStorage.setItem(lastBattleKey, stored);
   let reject = true;
   const posts: unknown[] = [];
+  const launchTraces: (string | null)[] = [];
+  const telemetry = captureTraces();
   const gameplay = (key: string, label: string, defaultValue: number, control = "switch") => ({
     key,
     label,
@@ -1628,7 +1634,13 @@ it("restores the last battle, resets the whole form and replaces the save only a
           { ...gameplay("horsepower_multiplier", "Horsepower multiplier", 1, "number"), max: 100 },
           gameplay("speed_limit_enabled", "Vehicle speed limit", 1),
           gameplay("unlimited_ammo", "Unlimited ammo", 0),
-          gameplay("unlimited_life", "Unlimited life", 0),
+          gameplay("max_hp", "Max HP", 0),
+          gameplay("regeneration", "Regeneration", 0),
+          {
+            ...gameplay("regeneration_delay_seconds", "Regeneration delay (seconds)", 10, "number"),
+            max: 429496729,
+            integer: true,
+          },
           {
             ...gameplay("weight_multiplier", "Weight multiplier", 1, "number"),
             min: 0.01,
@@ -1657,6 +1669,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
       }),
     ),
     http.post(`${origin}/battles`, async ({ request }) => {
+      launchTraces.push(request.headers.get("traceparent"));
       posts.push(await request.json());
       return reject
         ? HttpResponse.json({ message: "Launch refused" }, { status: 409 })
@@ -1695,7 +1708,12 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(screen.getByRole("spinbutton", { name: "Weight multiplier" })).toHaveValue(1);
     expect(screen.getByRole("switch", { name: "Vehicle speed limit" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Unlimited ammo" })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: "Unlimited life" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Max HP" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Regeneration" })).not.toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "Regeneration delay (seconds)" })).toHaveValue(
+      10,
+    );
+    expect(screen.getByText(/They replace Unlimited life in your saved setup/)).toBeVisible();
     expect(screen.getByRole("switch", { name: "Combat RNG" })).toBeChecked();
     await first.user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -1733,9 +1751,23 @@ it("restores the last battle, resets the whole form and replaces the save only a
       await screen.findByRole("option", { name: /Fog of war.*not implemented/ }),
     ).toHaveAttribute("aria-disabled", "true");
     await second.user.click(screen.getByRole("option", { name: "Everyone visible" }));
-    for (const name of ["Vehicle speed limit", "Unlimited ammo", "Unlimited life", "Combat RNG"]) {
+    for (const name of [
+      "Vehicle speed limit",
+      "Unlimited ammo",
+      "Max HP",
+      "Regeneration",
+      "Combat RNG",
+    ]) {
       await second.user.click(screen.getByRole("switch", { name }));
     }
+    const regenerationDelay = screen.getByRole("spinbutton", {
+      name: "Regeneration delay (seconds)",
+    });
+    await second.user.clear(regenerationDelay);
+    await second.user.type(regenerationDelay, "7.5");
+    expect(start).toBeDisabled();
+    await second.user.clear(regenerationDelay);
+    await second.user.type(regenerationDelay, "7");
     const horsepower = screen.getByRole("spinbutton", { name: "Horsepower multiplier" });
     const weight = screen.getByRole("spinbutton", { name: "Weight multiplier" });
     await second.user.clear(horsepower);
@@ -1760,7 +1792,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
         horsepower_multiplier: 2.5,
         speed_limit_enabled: 0,
         unlimited_ammo: 1,
-        unlimited_life: 1,
+        max_hp: 1,
+        regeneration: 1,
+        regeneration_delay_seconds: 7,
         weight_multiplier: 0.5,
         combat_rng: 0,
       },
@@ -1769,6 +1803,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
     expect(posts[1]).not.toHaveProperty("parameters.parked_vehicle_pose_interval_ticks");
+    expect(posts[1]).not.toHaveProperty("parameters.unlimited_life");
+    telemetry.expectRequest(launchTraces[0], "web.admin.start_battle", "/api/admin/battles", 409);
+    telemetry.expectRequest(launchTraces[1], "web.admin.start_battle", "/api/admin/battles", 200);
     second.unmount();
     const restored = await open();
     const restoredToggle = screen.getByRole("button", { name: "Battle parameters" });
@@ -1778,6 +1815,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
       "Everyone visible",
     );
     expect(screen.getByRole("switch", { name: "Unlimited ammo" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Max HP" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Regeneration" })).toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "Regeneration delay (seconds)" })).toHaveValue(7);
     expect(screen.getByRole("switch", { name: "Combat RNG" })).not.toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Weight multiplier" })).toHaveValue(0.5);
     await restored.user.click(restoredToggle);
@@ -1805,5 +1845,6 @@ it("restores the last battle, resets the whole form and replaces the save only a
     }
   } finally {
     localStorage.removeItem(lastBattleKey);
+    await telemetry.stop();
   }
 });

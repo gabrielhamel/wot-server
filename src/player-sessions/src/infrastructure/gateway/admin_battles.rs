@@ -227,13 +227,13 @@ impl Gateway {
                 .ok_or(InvalidDummy)?;
             let entities = self.reserve_battle_entity_ids();
             participants.push(BattleParticipant {
-                id: ParticipantId::stationary_dummy(entities.vehicle),
+                id: ParticipantId::dummy(entities.vehicle),
                 account_id: 0,
                 name: format!("Dummy {}", index + 1),
                 team: dummy.team,
                 is_host: false,
                 observer: false,
-                stationary_dummy: true,
+                is_dummy: true,
                 customization_display_type: 2,
                 vehicle: vehicle_loadout(vehicle),
             });
@@ -318,7 +318,7 @@ impl Gateway {
                 team: player.team,
                 is_host: false,
                 observer,
-                stationary_dummy: false,
+                is_dummy: false,
                 customization_display_type: account.customization_display_type(),
                 vehicle,
             },

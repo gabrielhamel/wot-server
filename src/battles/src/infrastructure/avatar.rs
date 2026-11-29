@@ -19,6 +19,7 @@ wot_platform::script_dict! {
 }
 
 pub(super) const FIRE_ATTACK_REASON: u8 = 1;
+pub(super) const NO_ATTACK_REASON: u8 = 16;
 
 impl BattleEvent {
     pub(super) fn shot_damage(

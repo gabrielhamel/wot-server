@@ -85,6 +85,11 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
     ? saved.arena_type
     : ("" as const);
   if (map === "") warnings.push("Select a map. The saved map is unavailable.");
+  if (saved.parameters.unlimited_life === 1) {
+    warnings.push(
+      "Review Max HP and Regeneration. They replace Unlimited life in your saved setup.",
+    );
+  }
   const parameters: Record<string, string> = {};
   for (const definition of options.parameters) {
     const value = saved.parameters[definition.key];
