@@ -71,7 +71,6 @@ pub(super) struct PhysicsMotion {
     pub running_gear_contacts: u8,
     pub climbing: bool,
     pub brake_drift: bool,
-    pub wheel_lateral_grip: bool,
     pub planted: bool,
     pub scenery_support: bool,
     pub contact_peers: Vec<ParticipantId>,
@@ -81,6 +80,7 @@ pub(super) struct PhysicsMotion {
     pub landing: Option<Landing>,
     pub airborne: bool,
     pub scenery_contact: bool,
+    pub post_solve_fractures: usize,
     pub broken: Vec<Breakage>,
     pub fall: BreakageCause,
     pub scenery_speed_scale: f32,
@@ -316,7 +316,6 @@ impl ArenaPhysics {
                 state.motion.climbing |= supported.climbing;
                 state.motion.uses_hull_mesh = chassis.uses_hull_mesh;
                 state.motion.brake_drift |= supported.brake_drift;
-                state.motion.wheel_lateral_grip |= supported.wheel_lateral_grip;
                 state.motion.planted = supported.planted;
                 state.motion.scenery_support = supported.scenery;
                 if let Some(body) = self.world.bodies.get_mut(chassis.body) {
@@ -656,7 +655,6 @@ impl StepState {
                 turret_contact: false,
                 supported_tracks: 0,
                 running_gear_contacts: 0,
-                wheel_lateral_grip: false,
                 climbing: false,
                 brake_drift: false,
                 planted: false,
@@ -669,6 +667,7 @@ impl StepState {
                 airborne: false,
                 scenery_contact: false,
                 broken: Vec::new(),
+                post_solve_fractures: 0,
                 fall: damage.fall,
                 scenery_speed_scale: 1.0,
                 lateral_speed_mps: None,

@@ -3,7 +3,8 @@ use crate::infrastructure::{ResourceBundle, obstacles::Obstacles, projectile_tes
 use byteorder::{LittleEndian, ReadBytesExt};
 use std::sync::Arc;
 use wot_shared_kernel::{
-    ArmorDevice, ArmorMesh, ArmorTriangle, Device, MountedArmor, VehiclePerformance,
+    ArmorDevice, ArmorMesh, ArmorTriangle, Device, MountedArmor, VehiclePerformance, Wheel,
+    WheelDimensions,
 };
 
 fn char_mle_75(resources: &ResourceBundle) -> VehiclePerformance {
@@ -199,7 +200,9 @@ fn munich_fixture(
             .unwrap()
             .shapes()
             .len(),
-        3
+        tank.performance
+            .as_ref()
+            .map_or(3, |profile| (profile.mobility.wheels.len() + 1).max(3))
     );
     let turret = physics.turret_shapes.mounted(&tank).unwrap();
     turret.attach(&mut physics.world, &mut chassis, &tank, ParticipantId(1));
@@ -239,6 +242,115 @@ fn carro(resources: &ResourceBundle) -> VehiclePerformance {
         "italy/It20_Carro_Combattimento_45t",
         0.988815,
     )
+}
+
+fn ebr(resources: &ResourceBundle) -> VehiclePerformance {
+    let mut vehicle = profile();
+    vehicle.forward_speed = 70.0 / 3.6;
+    vehicle.reverse_speed = 50.0 / 3.6;
+    vehicle.hull_traverse = 34_f32.to_radians();
+    vehicle.turret_pivot = Some(Vec3::new(0.0, 1.428515, -0.007033));
+    vehicle.mobility.mass_kg = 17_000.0;
+    vehicle.mobility.power_per_kg = 31.15;
+    vehicle.mobility.track_half_width = 1.17927;
+    vehicle.mobility.track_half_length = 2.01876;
+    vehicle.mobility.max_climb_angle = Some(25_f32.to_radians());
+    vehicle.mobility.terrain_resistance = [1.0, 1.35, 1.95];
+    vehicle.mobility.turns_in_place = false;
+    for side in [-1.0, 1.0] {
+        for direction in [-1.0, 1.0] {
+            for (x, y, z, radius, steering_limit) in [
+                (1.02554, 0.610064, 2.1392, 0.609, Some(0.35)),
+                (1.02554, 0.580628, 0.704743, 0.59, None),
+            ] {
+                vehicle.mobility.wheels.push(Wheel {
+                    center: Vec3::new(side * x, y, direction * z),
+                    dimensions: Some(WheelDimensions {
+                        radius,
+                        width: 0.35,
+                    }),
+                    steering_limit,
+                });
+            }
+        }
+    }
+    mounted_vehicle(
+        resources,
+        vehicle,
+        [
+            Vec3::new(-1.003873, 0.386241, -2.40694),
+            Vec3::new(1.003873, 1.464033, 2.4092),
+        ],
+        "french/F108_Panhard_EBR_105",
+        1.20215,
+    )
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with Munich collision data"]
+fn munich_replay_obstacles_ebr_does_not_accelerate_through_debris() {
+    let resources = ResourceBundle::open(std::path::Path::new(
+        &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
+    ))
+    .unwrap();
+    let mut scenery = Scenery::new(Arc::new(
+        Obstacles::load(&resources, "spaces/17_munchen", 17).unwrap(),
+    ));
+    let start = Vec3::new(-11.810112, 0.15559494, 6.5627184);
+    let orientation = Vec3::new(-0.037369587, 0.032216094, -0.23899823);
+    let mut scene = munich_fixture(&resources, &scenery, start, orientation, ebr(&resources));
+    let body = &mut scene.physics.world.bodies[scene.chassis.body];
+    body.set_linvel(Vector::new(-1.565, -0.636, 18.742), true);
+    body.set_angvel(Vector::NEG_Y * 0.44, true);
+    scene.tank.drive(1 | 8);
+    let mut broken = 0;
+    let mut post_solve_fractures = 0;
+    let mut peak_yaw = 0.0_f32;
+    let mut peak_speed_gain = 0.0_f32;
+    let mut peak_yaw_change = 0.0_f32;
+    for _ in 0..15 {
+        let mut state = StepState::new(ParticipantId(1), &scene.tank, 6);
+        for _ in 0..6 {
+            state.break_approaching_scenery(
+                &mut scene.physics.world,
+                &mut scene.physics.scenery,
+                &scene.chassis,
+                &mut scenery,
+            );
+            tracks::drive(
+                &mut scene.physics.world,
+                &scene.physics.scenery,
+                &mut scene.chassis,
+                &scene.terrain,
+                &mut scene.tank,
+                &scene.physics.parameters,
+            );
+            state.capture_velocity(scene.body());
+            scene.physics.world.step();
+            let solved_speed = scene.body().linvel().length();
+            let solved_yaw = scene.body().angvel().y;
+            state.contacts(
+                &mut scene.physics.world,
+                &mut scene.physics.scenery,
+                &scene.chassis,
+                &mut scenery,
+                6.0,
+                true,
+            );
+            let body = scene.body();
+            peak_speed_gain = peak_speed_gain.max(body.linvel().length() - solved_speed);
+            peak_yaw = peak_yaw.max(body.angvel().y.abs());
+            peak_yaw_change = peak_yaw_change.max((body.angvel().y - solved_yaw).abs());
+            scene.sync_tank(true);
+        }
+        broken += state.damage.broken.len();
+        post_solve_fractures += state.motion.post_solve_fractures;
+    }
+    eprintln!(
+        "EBR: {broken} fragments ({post_solve_fractures} after solve), peak yaw {peak_yaw:.2} rad/s, fracture speed gain {peak_speed_gain:.2} m/s"
+    );
+    assert!(post_solve_fractures > 0 && peak_yaw < 3.0 && peak_speed_gain < 0.1);
+    assert!(peak_yaw_change < f32::EPSILON);
 }
 
 #[test]

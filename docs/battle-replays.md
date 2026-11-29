@@ -111,15 +111,30 @@ in that interval is at offset 473658. The replay establishes the timing
 of the tree fall and the hull motion. It does not identify the impulses or
 the player's exact inputs.
 
-The [wheel grip regression](../src/battles/src/infrastructure/rapier_scenarios/acceptance/wheel_grip.rs)
-uses an eight-wheel fixture seeded with the post-impact forward speed and
-yaw rate on flat ground. It applies forward drive and checks that the outgoing
-poses show the yaw settling while momentum carries the vehicle along its
-original path. Over 1.4 s, the earlier solver rotated 2.15 rad and moved
-4.94 m backwards along that path. With tyre slip, the fixture rotates 1.44 rad,
-advances 21.30 m and responds to a subsequent steering command. See
-[Rapier hull physics](battle-mechanics.md#rapier-hull-physics) for the
-contact model.
+The first change adjusted tyre grip using a flat-ground fixture seeded after
+the impact. The [native retest below](#munich-ebr-debris-impact-retest-from-2026-11-29)
+exposed the velocity change while debris was breaking.
+
+## Munich EBR debris impact retest from 2026-11-29
+
+The Mac LAN client recorded the EBR 105 on `17_munchen` at 22:10:31.
+The working copy is `.local/replays/ebr-latest.wotreplay`, SHA-256
+`dc88ba282b3e4d76a46df4a37fb1612e0364f70af6e5cec55819dd353ee3b1e7`.
+The client build and executable match the previous Munich EBR capture.
+
+Type `0x06` updates add destroyed fragments at 31.010 and 31.210 s
+(inflated offsets 113606 and 114277). Vehicle `1578700254` then travels
+about 15.4 m/s at 31.310 s and 21.9 m/s at 31.410 s while its hull turns
+1.25 rad in a tenth of a second (type `0x0A`, offsets 114517 and 114919).
+
+The [Munich debris fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+uses the recorded approach at 30.810 s, extracted Munich scenery and EBR
+collision shapes, and an approximate loadout and drive command. It reproduces
+the kick inside the server's post-solve fracture handling. The old impulse
+refund added up to 5.99 m/s and the fixture reached 7.08 rad/s of yaw. After
+keeping the solved collision response, the fixture records no speed gain
+from fracture handling and peaks at 0.67 rad/s. A fresh native pass through
+the debris is pending.
 
 ## Munich Carro rubble recovery from 2026-11-29
 

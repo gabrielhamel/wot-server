@@ -108,7 +108,6 @@ mod acceptance {
     mod obstacle_climb;
     mod pushing;
     mod westfield;
-    mod wheel_grip;
     use super::*;
     use opentelemetry::trace::TracerProvider;
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};

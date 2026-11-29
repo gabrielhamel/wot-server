@@ -176,11 +176,11 @@ impl Battle {
                     "output.world.running_gear_contacts" = i64::from(motion.running_gear_contacts),
                     "output.world.rebound_corrections" = i64::from(motion.rebound_corrections),
                     "output.world.brake_drift" = motion.brake_drift,
-                    "output.world.wheel_lateral_grip" = motion.wheel_lateral_grip,
                     "output.world.climbing" = motion.climbing,
                     "output.world.planted" = motion.planted,
                     "output.world.recovery_eligible" = motion.recovery_eligible,
                     "output.world.fragments_destroyed" = motion.broken.len(),
+                    "output.world.post_solve_fractures" = motion.post_solve_fractures,
                     "output.world.scenery_speed_scale" = motion.scenery_speed_scale,
                     "output.outcome" = outcome,
                 );

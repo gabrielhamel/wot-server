@@ -144,7 +144,6 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.running_gear_contacts`](../src/battles/src/infrastructure/physics/tracks.rs) | Peak number of stations using track or wheel surface contact when their downward probes missed, from zero to six in one physics tick. |
 | [`output.world.rebound_corrections`](../src/battles/src/infrastructure/physics/collision_response.rs) | Number of corrections to collision-induced rebound for this hull during the physics tick. |
 | [`output.world.brake_drift`](../src/battles/src/infrastructure/physics/tracks.rs) | True when braking reduced lateral response on a loaded surface during any substep of the current tick. |
-| [`output.world.wheel_lateral_grip`](../src/battles/src/infrastructure/physics/tracks.rs) | True when a wheeled hull applied a nonzero lateral tyre force during any substep of the current tick. |
 | [`output.world.climbing`](../src/battles/src/infrastructure/physics/tracks/climbing.rs) | True when a driven track used a reachable lip or incline on solid scenery as assisted suspension support during this tick. |
 | [`output.world.planted`](../src/battles/src/infrastructure/physics/tracks.rs) | True when the support footprint constrains the hull's attitude on the last simulated step. |
 | [`output.world.recovery_eligible`](../src/battles/src/infrastructure/motion.rs) | Whether a tipped hull in an active round can settle for recovery on the last simulated step, based on its linear and angular speeds and support from one track or hull or turret contact with the world. Omitted for upright hulls and inactive rounds. |
@@ -153,6 +152,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.turret_contact`](../src/battles/src/infrastructure/physics/contacts.rs) | True when the equipped turret collider has an active Rapier contact during any substep in this tick, including contact with the ground or another vehicle. |
 | [`output.world.scenery_support`](../src/battles/src/infrastructure/motion.rs) | Whether the hull's destination support comes from scenery geometry on a world-motion event. |
 | [`output.world.fragments_destroyed`](../src/battles/src/infrastructure/motion.rs) | Number of scenery fragments destroyed by this hull during the tick, including impacts and pressure transmitted from another tank. |
+| [`output.world.post_solve_fractures`](../src/battles/src/infrastructure/physics/contacts.rs) | Number of scenery fragments destroyed by this hull after the solver ran during this tick, including any dependent fragments. |
 | [`output.world.scenery_speed_scale`](../src/battles/src/infrastructure/motion.rs) | Unitless retained longitudinal speed multiplier after breaking scenery during this tick. One indicates full retention. |
 | [`output.obstacle.fragment_destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Whether a projectile impact depleted a scenery fragment's health. Omitted for static scenery and terrain. |
 | [`input.scenery.source`](../src/battles/src/infrastructure/scenery/mod.rs) | Cause of the fracture batch, `contact` or `shot`. |
