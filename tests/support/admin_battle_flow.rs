@@ -546,6 +546,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
                 {"account_id": guest_account, "team": 2, "inventory_id": 1},
                 {"account_id": teammate_account, "team": 1, "inventory_id": 1},
             ],
+            "dummies": [],
             "parameters": {"results_seconds": 0},
         }));
         assert_eq!(status, 200, "{launched}");
