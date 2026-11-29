@@ -72,6 +72,27 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Munich obstacle stalls from 2026-11-29
+
+The Mac LAN client recorded the Char Mle. 75 on `17_munchen` at 21:06:03.
+The working copy is `.local/replays/latest-obstacle-2026-11-29.wotreplay`,
+SHA-256 `9bb67c5ea5365d48aa36dfaa0ec2080b10362c871c346f0ebcd0caba00d6b3a4`.
+The replay identifies EU `v.2.4.2.0 #1007`. The installed executable SHA-256
+is `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+Vehicle `1353059176` remains nearly stationary around
+(-125.315, -0.170, -140.327) at replay time 40.325 s (type `0x0A`, 45 bytes,
+offset 130343) and around (-95.985, -0.170, -112.679) at 100.320 s (offset
+321311). The [Munich fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+recreates both locations with the extracted terrain, scenery, and Char Mle. 75
+track geometry, then applies forward drive from rest. In the original solver,
+both tracks remain supported, but the box-shaped hull contacts the ramp while
+the rounded leading ends still sit clear. The climb probe rediscovers the foot
+of the incline and finds too little rise. Sampling the approaching incline up
+to one suspension stroke ahead gives the leading tracks enough support to start
+ascending. The final fixture verifies forward and upward progress at both stops.
+The replay records poses, and the fixture supplies controlled input.
+
 ## Abbey track break capture from 2026-11-29
 
 The installed client's latest completed recording was copied from

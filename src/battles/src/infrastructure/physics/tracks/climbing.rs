@@ -13,6 +13,7 @@ struct LedgeQuery<'a> {
     up: Vector,
     skin: f32,
     tolerance: f32,
+    stroke: f32,
 }
 
 impl LedgeQuery<'_> {
@@ -42,19 +43,31 @@ impl LedgeQuery<'_> {
             return None;
         }
         // A sphere finds both solid caps and the exposed edges of thin two-sided walls.
-        let top = Vector::new(surface.x, ceiling + 2.0 * self.tolerance, surface.z);
-        let (cap, hit) = self.geometry.cast_shape(
-            &Pose::from_translation(top),
-            Vector::NEG_Y,
-            &Ball::new(self.tolerance),
-            ShapeCastOptions::with_max_time_of_impact(top.y - base.y),
-        )?;
-        // On a continuous incline the downward cast rediscovers the same uphill
-        // face at the approach height. Its load is handled by the normal tread contacts.
-        let continuous_face =
-            normal.y > f32::EPSILON.sqrt() && hit.witness1.y <= surface.y + self.tolerance;
+        let cast_down = |point: Vector| {
+            let top = Vector::new(point.x, ceiling + 2.0 * self.tolerance, point.z);
+            self.geometry.cast_shape(
+                &Pose::from_translation(top),
+                Vector::NEG_Y,
+                &Ball::new(self.tolerance),
+                ShapeCastOptions::with_max_time_of_impact(top.y - base.y),
+            )
+        };
+        let (mut cap, mut hit) = cast_down(surface)?;
+        // The box can meet the foot of a ramp before the rounded end of a
+        // track can reach it. Sample the same slope over a suspension stroke
+        // to give the tread a load while the nose starts pitching up.
+        if normal.y > f32::EPSILON.sqrt() && hit.witness1.y <= surface.y + self.tolerance {
+            let grade = -normal.dot(self.approach) / normal.y;
+            let probe = height.min(self.stroke);
+            if grade * probe <= self.skin + self.tolerance {
+                return None;
+            }
+            (cap, hit) = cast_down(surface + self.approach * probe)?;
+            if hit.witness1.y <= surface.y + self.tolerance {
+                return None;
+            }
+        }
         (cap == wall
-            && !continuous_face
             && hit.time_of_impact > 0.0
             && hit.normal1.dot(self.up) > 0.0
             && hit.witness1.y > base.y + self.skin
@@ -90,6 +103,7 @@ pub(super) fn engage(
         approach,
         up: pose.rotation * Vector::Y,
         skin: chassis.contact_hull.border_radius,
+        stroke: chassis.suspension_travel,
         tolerance: world
             .integration_parameters
             .allowed_linear_error()

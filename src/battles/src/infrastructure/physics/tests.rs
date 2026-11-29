@@ -490,3 +490,5 @@ impl ArenaPhysics {
 }
 
 mod impacts;
+
+mod munich;

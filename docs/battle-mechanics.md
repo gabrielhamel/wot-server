@@ -346,7 +346,11 @@ the server fits a rounded track to the hull bounds. See
 Under forward or reverse power, the leading end of a supported vehicle
 can engage the top edge of solid scenery. The default maximum rise is the
 mounted track or wheel height. A reachable edge supplies a suspension contact
-on the obstacle, letting the drive carry the hull across it. Taller faces
+on the obstacle, letting the drive carry the hull across it. At the foot of an
+incline, the box-shaped hull can meet scenery before the rounded track ends
+bear on it. The climb probe samples the same solid surface up to one suspension
+stroke forward and accepts only a measured rise within the configured height.
+See the [Munich replay evidence](battle-replays.md#munich-obstacle-stalls-from-2026-11-29). Taller faces
 continue to block the hull. Destructible parts keep their existing impact and
 fracture rules. See [obstacle climbing](../src/battles/src/infrastructure/physics/tracks/climbing.rs).
 
