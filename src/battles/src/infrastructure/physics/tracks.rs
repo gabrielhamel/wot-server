@@ -7,14 +7,20 @@ use rapier3d::prelude::{
 };
 use std::f32::consts::TAU;
 
+mod climbing;
+mod perimeter;
+
 const CONTACTS_PER_TRACK: usize = 3;
 pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 
 #[derive(Default)]
 pub(super) struct Support {
+    pub climbing: bool,
+    pub brake_drift: bool,
     pub tracks: u8,
     pub planted: bool,
     pub grounded: bool,
+    pub running_gear_contacts: u8,
     pub landing_point: Option<Vec3>,
     pub scenery: bool,
     pub rejected_impulse: bool,
@@ -29,6 +35,7 @@ struct Contact {
     on_scenery: bool,
     side: f32,
     longitudinal: f32,
+    from_perimeter: bool,
 }
 
 pub(super) fn add_support_joint(
@@ -146,6 +153,10 @@ fn approaching_solid_contact(world: &PhysicsWorld, chassis: &Chassis, body: &Rig
         .is_some()
 }
 
+fn support_surface(_: ColliderHandle, collider: &rapier3d::prelude::Collider) -> bool {
+    collider.is_enabled() && collider.parent().is_none() && !collider.is_sensor()
+}
+
 fn supported_tracks(surfaces: &[Option<ColliderHandle>; SUPPORT_POINTS]) -> u8 {
     surfaces
         .as_chunks::<CONTACTS_PER_TRACK>()
@@ -222,45 +233,46 @@ pub(super) fn drive(
         + (f64::from(gravity_load) / stiffness.max(f64::MIN_POSITIVE)).min(f64::from(travel))
             as f32;
     let probe_reach = if was_planted { travel * 2.0 } else { reach };
-    let geometry_only = |_: ColliderHandle, collider: &rapier3d::prelude::Collider| {
-        collider.is_enabled() && collider.parent().is_none()
-    };
-    let filter = QueryFilter::default().predicate(&geometry_only);
+    let filter = QueryFilter::default().predicate(&support_surface);
     let mut contacts = [None; SUPPORT_POINTS];
-    for (slot, (side, station)) in contacts.iter_mut().zip(
-        [-1.0, 1.0]
-            .into_iter()
-            .flat_map(|side| [-1.0, 0.0, 1.0].map(|station| (side, station))),
-    ) {
-        let local = Vector::new(
-            side * chassis.track_half_width,
-            travel,
-            station * chassis.track_half_length,
-        );
-        let origin = body.position().transform_point(local);
-        let ray = Ray::new(origin, -up);
-        if let Some((collider, hit)) =
-            world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
-            && hit.normal.y > 0.0
-            && hit.normal.dot(up) > 0.0
+    for (side, stations) in [-1.0, 1.0]
+        .into_iter()
+        .zip(contacts.as_chunks_mut::<CONTACTS_PER_TRACK>().0)
+    {
+        for (slot, base) in stations
+            .iter_mut()
+            .zip(chassis.running_gear.suspension_bases(side))
         {
-            let on_scenery = scenery.contains(collider);
-            *slot = Some(Contact {
-                collider,
-                terrain_normal: hit.normal,
-                position: ray.point_at(hit.time_of_impact),
-                distance: hit.time_of_impact,
-                on_scenery,
-                side,
-                longitudinal: local.z,
-            });
-            supported.grounded |= hit.time_of_impact <= reach;
-            supported.scenery |= on_scenery;
+            let Some(base) = base else { continue };
+            let origin = body.position().transform_point(*base + Vector::Y * travel);
+            let ray = Ray::new(origin, -up);
+            if let Some((collider, hit)) =
+                world.cast_ray_and_get_normal(&ray, probe_reach, false, filter)
+                && hit.normal.y > 0.0
+                && hit.normal.dot(up) > 0.0
+            {
+                let on_scenery = scenery.contains(collider);
+                *slot = Some(Contact {
+                    collider,
+                    terrain_normal: hit.normal,
+                    position: ray.point_at(hit.time_of_impact),
+                    distance: hit.time_of_impact,
+                    on_scenery,
+                    side,
+                    longitudinal: base.z,
+                    from_perimeter: false,
+                });
+            }
         }
     }
+    let suspension_probes = contacts;
+    perimeter::fill_contacts(world, scenery, chassis, body, &mut contacts, reach);
+    supported.grounded = contacts
+        .iter()
+        .flatten()
+        .any(|c| c.from_perimeter || c.distance <= reach);
     if !supported.grounded {
         chassis.supported_by.fill(None);
-        supported.scenery = false;
         set_support_frame(&mut world.impulse_joints, chassis.support_joint, None);
         if body.is_sleeping()
             && let Some(body) = world.bodies.get_mut(chassis.body)
@@ -269,6 +281,29 @@ pub(super) fn drive(
         }
         return supported;
     }
+    supported.climbing = climbing::engage(
+        world,
+        scenery,
+        chassis,
+        body,
+        tank.powered_travel_direction(),
+        parameters.track_step_height_scale,
+        &mut contacts,
+    );
+    // Extended probes and obstacle lips define the planted plane. A track shoulder can
+    // carry the load at another point in the same station without shifting that plane.
+    let suspension = std::array::from_fn(|index| {
+        contacts[index]
+            .filter(|c| !c.from_perimeter)
+            .or(suspension_probes[index])
+    });
+    let frame = support_frame(&suspension, body, chassis.track_half_width);
+    supported.running_gear_contacts = contacts
+        .iter()
+        .flatten()
+        .filter(|c| c.from_perimeter)
+        .count() as u8;
+    supported.scenery = contacts.iter().flatten().any(|c| c.on_scenery);
     if chassis.airborne_steps > 0 {
         supported.landing_point = contacts
             .iter()
@@ -278,7 +313,6 @@ pub(super) fn drive(
     }
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);
-    let frame = support_frame(&contacts, body, chassis.track_half_width);
     let approaching_contact = frame.is_some() && approaching_solid_contact(world, chassis, body);
     supported.planted = frame.is_some();
     let forward = rotation * Vector::Z;
@@ -331,6 +365,15 @@ pub(super) fn drive(
     let average_load =
         loads.iter().flatten().map(|(_, load)| load).sum::<f32>() / SUPPORT_POINTS as f32;
     let drive_reference_load = average_load.max(parameters.gravity_mps2).max(f32::EPSILON);
+    supported.brake_drift = driven.brake_drift
+        && parameters.brake_drift_grip_scale < 1.0
+        && grip > 0.0
+        && average_load > 0.0;
+    let lateral_scale = if supported.brake_drift {
+        parameters.brake_drift_grip_scale
+    } else {
+        1.0
+    };
     let lateral_response = if driven.track_locked {
         f64::from(parameters.track_lock_heading_response)
     } else {
@@ -345,7 +388,7 @@ pub(super) fn drive(
         let heading_change =
             (angular.dot(normal) + driven.yaw_acceleration * STEP_SECONDS) * STEP_SECONDS;
         let turned = Rotation::from_axis_angle(normal, heading_change) * tangent;
-        let cornering = (turned - tangent) * (linear.dot(tangent) * mass);
+        let cornering = (turned - tangent) * (linear.dot(tangent) * mass * lateral_scale);
         if cornering.is_finite() {
             body.apply_impulse(cornering, false);
         } else {
@@ -367,7 +410,8 @@ pub(super) fn drive(
         };
         let lateral =
             f64::from(cornering - gravity.x) - f64::from(linear.dot(right)) * lateral_response;
-        let mut requested_grip = DVec2::new(lateral, 0.0) * f64::from(load_share);
+        let mut requested_grip =
+            DVec2::new(lateral * f64::from(lateral_scale), 0.0) * f64::from(load_share);
         let drive_load_share = normal_acceleration / drive_reference_load;
         let steering = -contact.side * driven.yaw_acceleration * chassis.yaw_inertia_per_kg
             / chassis.track_half_width

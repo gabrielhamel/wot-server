@@ -369,9 +369,16 @@ and fixed step count. A drive or aim command can parent the shared step. Each hu
 `battles.world_motion` follows its own command or the available command of a
 tank that pushed it. It records support, contact, displacement, pitch, roll
 and fracture before pose and scenery delivery. For a dynamic hull, the same
-span reports its final sideways and vertical speeds, how many tracks have
+span reports its final sideways and vertical speeds, whether it uses the
+mesh-derived hull collider, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
-a surface during the tick. These can be read alongside
+a surface during the tick. It records the peak number of stations using track
+or wheel surface contacts, whether a driven track engaged a solid lip or incline,
+whether Space braking reduced lateral response, and the count of collision
+rebound corrections. After track damage, the existing
+`output.drive.speed_mps` and yaw-rate fields show the braking response under
+the held drive command. The broken-track acceptance case verifies the stopped
+pose delivery retains that command's trace. These can be read alongside
 the fracture count to check for a kick when an obstacle gives way.
 For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.

@@ -135,7 +135,7 @@ Fog of war appears in the spotting menu as an unavailable option. See the
 behavior. **Reset battle setup** returns the form to the server defaults.
 Training launched from the native room uses the same defaults.
 
-All battles use Rapier. Adjust suspension and lateral grip under **Hull physics**. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
+All battles use Rapier. Under **Hull physics**, adjust suspension, lateral grip, the maximum obstacle height relative to track or wheel height, and the fallback track height for missing geometry. A maximum obstacle height of zero disables assisted climbing. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
 Under **Fall damage**, set the minimum time airborne, safe downward landing
 speed, HP and module damage scales, crew injury threshold, and traverse

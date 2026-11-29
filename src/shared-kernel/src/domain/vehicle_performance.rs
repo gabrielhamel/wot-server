@@ -96,8 +96,15 @@ pub struct TrackDamageProfile {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Wheel {
-    pub center: glam::Vec2,
+    pub center: Vec3,
+    pub dimensions: Option<WheelDimensions>,
     pub steering_limit: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WheelDimensions {
+    pub radius: f32,
+    pub width: f32,
 }
 
 #[derive(Clone, Debug)]

@@ -35,6 +35,7 @@ impl Fixture {
         let tank = Tank::new(parameters, position, Vec3::ZERO, 100, Vec::new(), profile);
         let chassis = Chassis::insert(
             &mut physics.world,
+            &mut physics.collision_shapes,
             physics.ground_frame,
             ParticipantId(1),
             &tank,
@@ -59,14 +60,18 @@ impl Fixture {
             &self.physics.parameters,
         );
         self.physics.world.step();
+        self.sync_tank(support.grounded);
+        support
+    }
+
+    fn sync_tank(&mut self, grounded: bool) {
         let body = self.body();
         let position = game_vec(body.translation());
         let direction = game_direction(body);
         let forward = body.linvel().dot(*body.rotation() * Vector::Z);
         let angular = body.angvel().dot(*body.rotation() * Vector::Y);
         self.tank
-            .sync_physics(position, direction, forward, angular, support.grounded);
-        support
+            .sync_physics(position, direction, forward, angular, grounded);
     }
 
     fn body(&self) -> &RigidBody {
@@ -171,6 +176,7 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     );
     let mut second = Chassis::insert(
         &mut fixture.physics.world,
+        &mut fixture.physics.collision_shapes,
         fixture.physics.ground_frame,
         ParticipantId(2),
         &parked,
@@ -212,6 +218,8 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
 
 #[test]
 fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_landing() {
+    use rapier3d::prelude::Shape;
+
     fn bridge() -> Fixture {
         let mut scene = Fixture::with_profile(
             Vec3::new(0.0, 3.5, -18.0),
@@ -240,7 +248,7 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
     for _ in 0..450 {
         let support = accelerating.step();
         let supported = support.grounded;
-        if takeoff.is_none() {
+        if takeoff.is_none() && support.running_gear_contacts == 0 {
             let [
                 left_rear,
                 left_mid,
@@ -275,7 +283,12 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
             }
             continue;
         }
-        if accelerating.tank.position.z < 2.0 {
+        // A pitching tank can briefly unload, then touch the deck again with a rear probe.
+        let chassis = &accelerating.chassis;
+        let hull_pose =
+            *accelerating.body().position() * Pose::from_translation(chassis.hull_center);
+        let rear = chassis.contact_hull.compute_aabb(&hull_pose).mins.z;
+        if rear <= 2.0 * chassis.suspension_travel {
             continue;
         }
         takeoff.get_or_insert(accelerating.tank.position);
@@ -453,7 +466,10 @@ fn an_overturned_hull_can_settle_on_either_track_before_the_side_touches() {
     }
 }
 
+mod climbing;
+mod collision_response;
 mod fractures;
+mod gear_geometry;
 mod grip;
 mod impact_support;
 mod turret_collision;
@@ -474,3 +490,5 @@ impl ArenaPhysics {
 }
 
 mod impacts;
+
+mod munich;

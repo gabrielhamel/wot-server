@@ -105,12 +105,26 @@ mod acceptance {
     mod breakage;
     mod el_halluf;
     mod malinovka;
+    mod obstacle_climb;
     mod pushing;
     mod westfield;
     use super::*;
     use opentelemetry::trace::TracerProvider;
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tracing_subscriber::prelude::*;
+
+    use opentelemetry_sdk::trace::SpanData;
+
+    fn child_of(child: &SpanData, parent: &SpanData) -> bool {
+        child.parent_span_id == parent.span_context.span_id()
+            && child.span_context.trace_id() == parent.span_context.trace_id()
+    }
+
+    fn has(span: &SpanData, key: &str, value: &str) -> bool {
+        span.attributes
+            .iter()
+            .any(|a| a.key.as_str() == key && a.value.to_string() == value)
+    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR"]

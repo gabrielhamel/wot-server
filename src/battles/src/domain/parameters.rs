@@ -224,6 +224,7 @@ battle_parameters! {
         coast_deceleration_mps2: f32 = 14.0, 0.0, f32::MAX, false, "Coast deceleration (m/s²)";
         brake_deceleration_mps2: f32 = 24.0, 0.0, f32::MAX, false, "Brake deceleration (m/s²)";
         turn_response_seconds: f32 = 0.2, f32::MIN_POSITIVE, f32::MAX, false, "Turn response (seconds)";
+        brake_drift_grip_scale: f32 = 0.35, 0.0, 1.0, false, "Brake drift lateral response multiplier";
         track_lock_min_speed_mps: f32 = 2.0, 0.0, f32::MAX, false, "Track-lock minimum speed (m/s)";
         track_lock_deceleration_mps2: f32 = 6.0, 0.0, f32::MAX, false, "Track-lock deceleration (m/s²)";
         track_lock_response_seconds: f32 = 0.1, f32::MIN_POSITIVE, f32::MAX, false, "Track-lock response (seconds)";
@@ -238,6 +239,8 @@ battle_parameters! {
         track_lock_heading_response: f32 = 2.0, 0.0, f32::MAX, false, "Track-lock heading response (per second)";
     }
     "Hull physics" {
+        track_step_height_scale: f32 = 1.0, 0.0, f32::MAX, false, "Maximum obstacle height (multiple of track or wheel height)";
+        fallback_track_height_metres: f32 = 1.0, 2.0 * MIN_COLLIDER_HALF_EXTENT, 2.0 * MAX_PHYSICS_DISTANCE, false, "Fallback track height (metres)";
         suspension_travel_metres: f32 = 0.3, 0.0, MAX_PHYSICS_DISTANCE, false, "Suspension travel (metres)";
         suspension_frequency_hz: f32 = 3.0, 0.0, f32::MAX, false, "Suspension frequency (Hz)";
         suspension_damping_ratio: f32 = 0.8, 0.0, f32::MAX, false, "Suspension damping ratio";
@@ -390,6 +393,10 @@ mod tests {
         }
         assert!(settings(&[("gravity_mps2", f64::from(MAX_GRAVITY.next_up()))]).is_err());
 
+        assert!(settings(&[("track_step_height_scale", 0.0)]).is_ok());
+        assert!(settings(&[("track_step_height_scale", -0.1)]).is_err());
+        assert!(settings(&[("track_step_height_scale", f64::from(f32::MAX))]).is_ok());
+        assert!(settings(&[("fallback_track_height_metres", 0.0)]).is_err());
         assert!(settings(&[("suspension_frequency_hz", 6.0)]).is_ok());
         assert!(
             settings(&[

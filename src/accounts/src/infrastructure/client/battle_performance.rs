@@ -1,10 +1,10 @@
-use glam::{Vec3, Vec3Swizzles};
+use glam::Vec3;
 use std::{collections::BTreeMap, io::Read};
 use wot_platform::client_formats::pxml::{Element, Value};
 use wot_resources::ResourceBundle;
 use wot_shared_kernel::{
     ArmorMesh, Device, GunLoading, GunPerformance, Mobility, ShellEffects, TrackDamageProfile,
-    Wheel,
+    Wheel, WheelDimensions,
 };
 
 pub(super) fn collision_model<'a>(
@@ -197,16 +197,28 @@ fn general_wheels(wheels: &Element, physics: Option<&Element>) -> Vec<Wheel> {
                 .get_child_vec3("wheelPos")
                 .filter(|center| center.is_finite() && center.abs().max_element() <= 20.0),
         ) {
+            let dimensions = wheel.get_child_element("geometry").and_then(|geometry| {
+                let dimension = |key| {
+                    geometry
+                        .get_child_float(key)
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 32.0)
+                };
+                Some(WheelDimensions {
+                    radius: dimension("radius")?,
+                    width: dimension("width")?,
+                })
+            });
             indexed.push((
                 index,
-                center.xz(),
+                center,
+                dimensions,
                 wheel.get_child("steeringProcessor").is_some(),
             ));
         }
     }
-    indexed.sort_by_key(|&(index, _, _)| index);
+    indexed.sort_by_key(|&(index, _, _, _)| index);
     indexed.truncate(32);
-    let mut axles: Vec<_> = indexed.iter().map(|(_, center, _)| center.y).collect();
+    let mut axles: Vec<_> = indexed.iter().map(|(_, center, _, _)| center.z).collect();
     axles.sort_by(f32::total_cmp);
     axles.dedup_by(|a, b| (*a - *b).abs() < 0.1);
     let angles = physics
@@ -215,12 +227,13 @@ fn general_wheels(wheels: &Element, physics: Option<&Element>) -> Vec<Wheel> {
         .unwrap_or_default();
     indexed
         .into_iter()
-        .map(|(_, center, steers)| Wheel {
+        .map(|(_, center, dimensions, steers)| Wheel {
             center,
+            dimensions,
             steering_limit: steers.then(|| {
                 axles
                     .iter()
-                    .position(|&z| (z - center.y).abs() < 0.1)
+                    .position(|&z| (z - center.z).abs() < 0.1)
                     .and_then(|axle| angles.get(axle).copied())
                     .filter(|angle| angle.is_finite() && angle.abs() < 90.0)
                     .map_or(0.0, f32::to_radians)
@@ -469,6 +482,10 @@ mod tests {
 
         let ebr = performance("france:F108_Panhard_EBR_105");
         assert_eq!(ebr.mobility.wheels.len(), 8);
+        for wheel in &ebr.mobility.wheels {
+            let dimensions = wheel.dimensions.expect("mounted wheel dimensions");
+            assert!(wheel.center.y > 0.0 && dimensions.radius > 0.0 && dimensions.width > 0.0);
+        }
         assert!(
             ebr.mobility
                 .wheels

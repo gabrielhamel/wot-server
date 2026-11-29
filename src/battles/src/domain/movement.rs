@@ -7,7 +7,7 @@ const LEFT: u8 = 4;
 const RIGHT: u8 = 8;
 const HALF_SPEED: u8 = 16;
 const QUARTER_SPEED: u8 = 32;
-const BRAKE: u8 = 64;
+pub(super) const BRAKE: u8 = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GroundContact {
@@ -32,6 +32,7 @@ pub(crate) struct DriveDemand {
     pub longitudinal_acceleration: f32,
     pub yaw_acceleration: f32,
     pub track_locked: bool,
+    pub brake_drift: bool,
     pub requests_travel: bool,
 }
 
@@ -175,7 +176,9 @@ impl Drive {
         let ground_traverse = performance.hull_traverse * mobility.terrain_resistance[0]
             / (resistance * mobility.turning_resistance);
         let traverse = ground_traverse.min(mobility.traverse_limit.unwrap_or(f32::INFINITY));
-        let turn_target = if power_per_kg == 0.0 {
+        let turn_target = if power_per_kg == 0.0
+            || braking && old_speed.abs() <= parameters.moving_turn_min_speed_mps
+        {
             0.0
         } else if mobility.turns_in_place {
             let pivot_at_rest =
@@ -199,8 +202,8 @@ impl Drive {
                 .iter()
                 .filter_map(|wheel| {
                     let limit = wheel.steering_limit?.abs();
-                    (limit > 0.0 && wheel.center.y.abs() > 0.1).then(|| {
-                        limit.tan() / (wheel.center.y.abs() + wheel.center.x.abs() * limit.tan())
+                    (limit > 0.0 && wheel.center.z.abs() > 0.1).then(|| {
+                        limit.tan() / (wheel.center.z.abs() + wheel.center.x.abs() * limit.tan())
                     })
                 })
                 .reduce(f32::min)
@@ -288,6 +291,10 @@ impl Drive {
             longitudinal_acceleration: (next_speed - speed) / seconds,
             yaw_acceleration: (response.yaw_rate - yaw_rate) / seconds,
             track_locked: response.track_locked,
+            brake_drift: power_per_kg > 0.0
+                && self.flags & BRAKE != 0
+                && speed.abs() >= parameters.track_lock_min_speed_mps
+                && (axis(self.flags, RIGHT, LEFT) != 0.0 || yaw_rate != 0.0),
             requests_travel: self.target_speed != 0.0 || moving_pivot,
         }
     }
@@ -333,13 +340,13 @@ impl Drive {
                 self.curvature
             };
             let angle = wheel.steering_limit.map(|limit| {
-                (wheel.center.y * curvature)
+                (wheel.center.z * curvature)
                     .atan2((1.0 - wheel.center.x * curvature).max(0.01))
                     .clamp(-limit.abs(), limit.abs())
             });
             let heading = angle.unwrap_or(0.0);
             let speed = (self.speed - wheel.center.x * self.yaw_rate) * heading.cos()
-                + wheel.center.y * self.yaw_rate * heading.sin();
+                + wheel.center.z * self.yaw_rate * heading.sin();
             (speed, angle)
         })
     }

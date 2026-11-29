@@ -1,16 +1,4 @@
 use super::*;
-use opentelemetry_sdk::trace::SpanData;
-
-fn child_of(child: &SpanData, parent: &SpanData) -> bool {
-    child.parent_span_id == parent.span_context.span_id()
-        && child.span_context.trace_id() == parent.span_context.trace_id()
-}
-
-fn has(span: &SpanData, key: &str, value: &str) -> bool {
-    span.attributes
-        .iter()
-        .any(|a| a.key.as_str() == key && a.value.to_string() == value)
-}
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]

@@ -124,12 +124,13 @@ fn twenty_six_degree_bank_holds_on_hard_ground_and_slips_on_soft_ground() {
 }
 
 #[test]
-fn track_lock_keeps_its_tight_turn_without_an_outward_skid() {
-    fn slide(flags: u8) -> (f32, f32) {
+fn brake_drift_allows_bounded_sideslip_in_both_directions() {
+    fn slide(flags: u8, grip_scale: f32) -> (f32, f32) {
         let mut profile = profile();
         profile.mobility.track_lock = true;
         profile.forward_speed = 5.0;
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile));
+        scene.physics.parameters.brake_drift_grip_scale = grip_scale;
         scene.terrain = Terrain::flat_with_material(0);
         scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::Z * 5.0, true);
         scene.tank.drive(flags);
@@ -142,15 +143,18 @@ fn track_lock_keeps_its_tight_turn_without_an_outward_skid() {
             body.linvel().dot(*body.rotation() * Vector::X),
         )
     }
-    let turn = slide(1 | 8);
-    let right = slide(64 | 8);
-    let left = slide(64 | 4);
+    let turn = slide(1 | 8, 0.35);
+    let right = slide(64 | 8, 0.35);
+    let left = slide(64 | 4, 0.35);
     eprintln!(
         "flat steering and track lock (heading, lateral speed) normal {turn:?}, right {right:?}, left {left:?}"
     );
     assert!(turn.0 > 0.10 && right.0 > 0.15 && left.0 < -0.15);
     assert!(right.0 > turn.0 && -left.0 > turn.0);
-    assert!(right.1.abs() < 0.15 && left.1.abs() < 0.15);
+    assert!((-1.0..-0.3).contains(&right.1));
+    assert!((0.3..1.0).contains(&left.1));
+    assert!(slide(64 | 8, 1.0).1.abs() < 0.15);
+    assert!(slide(64, 0.35).1.abs() < 0.15);
 }
 
 #[test]
@@ -235,6 +239,22 @@ fn a_broken_track_holds_a_modest_grade_even_with_throttle_held() {
             < 0.03
     );
     assert!(scene.body().linvel().length() < 0.03);
+    for speed in [-12.0, 12.0] {
+        let rotation = *scene.body().rotation();
+        scene.physics.world.bodies[scene.chassis.body]
+            .set_linvel(rotation * Vector::Z * speed, true);
+        scene.physics.world.bodies[scene.chassis.body].set_angvel(rotation * Vector::Y * 0.5, true);
+        let start = scene.body().translation();
+        for _ in 0..120 {
+            scene.step();
+        }
+        assert!(scene.body().linvel().length() < 0.05, "speed={speed}");
+        assert!(scene.body().angvel().length() < 0.05, "speed={speed}");
+        assert!(
+            (scene.body().translation() - start).length() < 8.0,
+            "speed={speed}"
+        );
+    }
 }
 
 #[test]
@@ -434,4 +454,114 @@ fn climbing_off_a_ramp_carries_upward_velocity_past_the_lip() {
         }
     }
     panic!("hull did not leave the ramp");
+}
+
+#[test]
+fn track_and_wheel_ends_can_drive_out_of_a_dip_with_the_underside_stations_clear() {
+    use rapier3d::prelude::Array2;
+    use wot_shared_kernel::{Wheel, WheelDimensions};
+
+    for wheeled in [false, true] {
+        for (flags, sign) in [(1, 1.0), (2, -1.0)] {
+            let mut vehicle = profile();
+            if wheeled {
+                for x in [-0.75, 0.75] {
+                    for z in [-2.0, 2.0] {
+                        vehicle.mobility.wheels.push(Wheel {
+                            center: Vec3::new(x, 0.5, z),
+                            dimensions: Some(WheelDimensions {
+                                radius: 0.5,
+                                width: 0.35,
+                            }),
+                            steering_limit: None,
+                        });
+                    }
+                }
+            }
+            let origin = Vec3::Y * 5.0;
+            let mut scene = Fixture::with_profile(origin, Some(vehicle));
+            let grade = 0.3_f32;
+            for side in [-1.0, 1.0] {
+                let track = scene.chassis.running_gear.bounds(side);
+                let radius = track.half_extents().y;
+                let span = 2.0 * (track.half_extents().z + 12.0);
+                let center_y = origin.y + track.mins.y + radius
+                    - radius / grade.cos()
+                    - (track.half_extents().z - radius) * grade.tan();
+                let heights = Array2::from_fn(3, 2, |z, _| {
+                    ((z as f32 - 1.0) * span * 0.5).abs() * grade.tan()
+                });
+                let shoulder = if wheeled {
+                    track.center().x + side * 0.13
+                } else {
+                    track.center().x
+                };
+                scene.physics.world.colliders.insert(
+                    ColliderBuilder::heightfield(heights, Vector::new(0.04, 1.0, span))
+                        .translation(Vector::new(shoulder, center_y, track.center().z)),
+                );
+            }
+            scene.physics.world.detect_collisions(&(), &());
+            scene.tank.drive(flags);
+            let support = scene.step();
+            assert!(support.grounded && !support.planted);
+            assert_eq!(support.running_gear_contacts, 4, "wheeled={wheeled}");
+            for _ in 0..240 {
+                scene.step();
+                if sign * scene.body().translation().z > 4.0 {
+                    break;
+                }
+            }
+            let progress = sign * scene.body().translation().z;
+            assert!(
+                progress > 4.0 && scene.body().translation().y > origin.y + 0.3,
+                "wheeled={wheeled}, flags={flags}, progress={progress}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hull_balanced_on_a_post_between_the_tracks_has_no_traction() {
+    let mut scene = Fixture::with_profile(Vec3::Y * 4.0, Some(profile()));
+    let base = scene.chassis.suspension_travel;
+    scene.physics.world.colliders.insert(
+        ColliderBuilder::cuboid(0.1, 0.5, 1.0).translation(Vector::new(0.0, 4.0 + base - 0.5, 0.0)),
+    );
+    scene.physics.world.detect_collisions(&(), &());
+    scene.tank.drive(1);
+    for _ in 0..30 {
+        let support = scene.step();
+        assert!(!support.grounded && support.running_gear_contacts == 0);
+    }
+    assert!(scene.body().translation().z.abs() < 0.005);
+}
+
+#[test]
+fn a_track_shoulder_carries_load_above_an_extended_suspension_probe() {
+    let mut scene = Fixture::with_profile(Vec3::Y * 4.0, Some(profile()));
+    let deck = scene
+        .physics
+        .world
+        .colliders
+        .insert(ColliderBuilder::cuboid(4.0, 0.2, 5.0).translation(Vector::new(0.0, 3.8, 0.0)));
+    scene.physics.world.detect_collisions(&(), &());
+    assert!(scene.step().planted);
+    scene.physics.world.remove_collider(deck);
+    let width = scene.chassis.track_half_width;
+    for (x, top) in [(-width, 4.0), (width, 3.85)] {
+        scene.physics.world.colliders.insert(
+            ColliderBuilder::cuboid(0.05, 0.2, 5.0).translation(Vector::new(x, top - 0.2, 0.0)),
+        );
+    }
+    let shoulder = scene.chassis.running_gear.bounds(1.0).center().x;
+    for z in [-1.7, 0.0, 1.7] {
+        scene.physics.world.colliders.insert(
+            ColliderBuilder::cuboid(0.08, 0.2, 0.1).translation(Vector::new(shoulder, 3.8, z)),
+        );
+    }
+    scene.physics.world.detect_collisions(&(), &());
+    let support = scene.step();
+    assert_eq!(support.running_gear_contacts, 3);
+    assert!(support.planted && support.tracks == 2);
 }

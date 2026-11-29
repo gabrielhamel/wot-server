@@ -73,22 +73,12 @@ impl LocalShape {
         if mesh.triangles.len() > MAX_CONVEX_INPUT_TRIANGLES {
             return None;
         }
-        let mut points: Vec<_> = mesh
-            .triangles
-            .iter()
-            .flat_map(|triangle| triangle.vertices)
-            .map(physics_vec)
-            .collect();
-        points.sort_unstable_by(|a, b| {
-            a.x.total_cmp(&b.x)
-                .then(a.y.total_cmp(&b.y))
-                .then(a.z.total_cmp(&b.z))
-        });
-        points.dedup();
-        if points.len() < 4 || points.iter().any(|point| !point.is_finite()) {
-            return None;
-        }
-        let shape = SharedShape::convex_hull(&points)?;
+        let shape = running_gear::convex_shape(
+            mesh.triangles
+                .iter()
+                .flat_map(|triangle| triangle.vertices.map(physics_vec))
+                .collect(),
+        )?;
         // Some projectile meshes omit a roof component present in the model bounds.
         if mesh.bounds[1].y - shape.compute_local_aabb().maxs.y > MIN_COLLIDER_HALF_EXTENT {
             return None;

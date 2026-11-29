@@ -2,8 +2,8 @@ use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
     ballistics::elevation,
-    devices::{Condition, Criticals, DeviceStrike},
-    movement::{Drive, DriveDemand, GroundContact, approach},
+    devices::{Condition, Criticals, DeviceStrike, TRACKS},
+    movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
     recovery::OverturnRecovery,
     spotting::{Combatant, SightGeometry, local_checkpoints},
@@ -203,6 +203,21 @@ impl Tank {
         Vec2::new(sin, cos) * self.drive.throttle()
     }
 
+    pub fn powered_travel_direction(&self) -> f32 {
+        if self.health > 0
+            && !self.is_tipped()
+            && !self.condition.immobilized()
+            && self.effective_power_watts() > 0.0
+            && self.parameters.traction_multiplier > 0.0
+            && self.parameters.traction_acceleration_mps2 > 0.0
+            && self.performance.is_some()
+        {
+            self.drive.throttle()
+        } else {
+            0.0
+        }
+    }
+
     pub fn drive_readback(&self) -> (u8, f32, f32) {
         (self.drive.flags, self.drive.speed, self.drive.yaw_rate)
     }
@@ -274,7 +289,6 @@ impl Tank {
         };
         if self.health <= 0
             || self.is_tipped()
-            || self.condition.immobilized()
             || seconds <= 0.0
             || !seconds.is_finite()
             || !forward_speed.is_finite()
@@ -282,6 +296,24 @@ impl Tank {
             || !ground.pitch.is_finite()
             || ground.surfaces == [0; 3]
         {
+            return DriveDemand::default();
+        }
+        if TRACKS
+            .into_iter()
+            .any(|track| self.condition.disabled(track))
+        {
+            let mut brakes = Drive::default();
+            brakes.set_flags(BRAKE);
+            return brakes.demand(
+                performance,
+                ground,
+                seconds,
+                &self.parameters,
+                [forward_speed, yaw_rate],
+                0.0,
+            );
+        }
+        if self.condition.immobilized() {
             return DriveDemand::default();
         }
         let power_per_kg = self.effective_power_watts() / f64::from(self.effective_mass_kg());

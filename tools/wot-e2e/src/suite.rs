@@ -45,6 +45,13 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
         ],
         &[
             "-p",
+            "wot-battles",
+            "munich_replay_obstacles",
+            "--",
+            "--ignored",
+        ],
+        &[
+            "-p",
             "wot-server-runtime",
             "--lib",
             "initializes_context_storage",

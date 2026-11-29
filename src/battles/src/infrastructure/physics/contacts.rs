@@ -2,6 +2,7 @@ use super::*;
 use crate::infrastructure::obstacles::Fragment;
 use rapier3d::parry::bounding_volume::BoundingVolume;
 use rapier3d::parry::query::{NonlinearRigidMotion, ShapeCastHit, ShapeCastOptions};
+use rapier3d::parry::shape::Cuboid;
 use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
 pub(super) struct TrackContact {
@@ -59,7 +60,7 @@ fn sweep(
 fn vehicle_sweep(
     world: &PhysicsWorld,
     hull_motion: &NonlinearRigidMotion,
-    hull: &RoundCuboid,
+    hull: &dyn Shape,
     turret: Option<&(NonlinearRigidMotion, SharedShape)>,
     stop_at_penetration: bool,
     filter: QueryFilter<'_>,
@@ -133,16 +134,23 @@ impl StepState {
         let Some(hull) = world.colliders.get(tank.collider) else {
             return;
         };
-        let Some(cuboid) = hull.shape().as_cuboid() else {
-            return;
-        };
+        let cuboid = Cuboid::new(
+            tank.contact_hull.inner_shape.half_extents - Vector::Y * (tank.suspension_travel * 0.5),
+        );
         let hull_pose = *hull.position();
         // The tracks reach low props while the raised chassis clears its supporting deck.
         // Rounding by the solver's contact skin also gives continuous normals at mesh edges.
         let blocker = RoundCuboid {
-            inner_shape: *cuboid,
+            inner_shape: cuboid,
             border_radius: hull.contact_skin(),
         };
+        let solid_shape = hull
+            .shape()
+            .as_compound()
+            .map(|_| hull.shared_shape().clone());
+        let blocker = solid_shape
+            .as_ref()
+            .map_or(&blocker as &dyn Shape, |shape| shape.as_ref());
         let mut hull_motion = NonlinearRigidMotion::new(
             hull_pose,
             hull_pose.inverse_transform_point(mass_center),
@@ -189,7 +197,7 @@ impl StepState {
             if vehicle_sweep(
                 world,
                 &hull_motion,
-                &blocker,
+                blocker,
                 turret_motion.as_ref(),
                 false,
                 filter,

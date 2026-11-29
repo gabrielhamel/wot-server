@@ -77,6 +77,12 @@ and garage workflows. The `wot-e2e` tool owns both resource preparation
 and the test suite. The release workflow builds the tool from the workflow
 revision and passes the tagged server checkout with `--workspace`.
 
+One [Rapier acceptance scenario](../src/battles/src/infrastructure/rapier_scenarios/acceptance/obstacle_climb.rs)
+drives three vehicles through the normal command and position delivery paths.
+It checks a low wall crossing, a stop at a tall wall, and a ditch exit supported
+by the track ends. Each driver's exported trace connects its observed contact
+or climb to the replicated pose.
+
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
 including the build number, to find its bundle under `extracted-client/`.

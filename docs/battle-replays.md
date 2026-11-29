@@ -72,6 +72,72 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Munich obstacle stalls from 2026-11-29
+
+The Mac LAN client recorded the Char Mle. 75 on `17_munchen` at 21:06:03.
+The working copy is `.local/replays/latest-obstacle-2026-11-29.wotreplay`,
+SHA-256 `9bb67c5ea5365d48aa36dfaa0ec2080b10362c871c346f0ebcd0caba00d6b3a4`.
+The replay identifies EU `v.2.4.2.0 #1007`. The installed executable SHA-256
+is `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+Vehicle `1353059176` remains nearly stationary around
+(-125.315, -0.170, -140.327) at replay time 40.325 s (type `0x0A`, 45 bytes,
+offset 130343) and around (-95.985, -0.170, -112.679) at 100.320 s (offset
+321311). The [Munich fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+recreates both locations with the extracted terrain, scenery, and Char Mle. 75
+track geometry, then applies forward drive from rest. In the original solver,
+both tracks remain supported, but the box-shaped hull contacts the ramp while
+the rounded leading ends still sit clear. The climb probe rediscovers the foot
+of the incline and finds too little rise. Sampling the approaching incline up
+to one suspension stroke ahead gives the leading tracks enough support to start
+ascending. The final fixture verifies forward and upward progress at both stops.
+The replay records poses, and the fixture supplies controlled input.
+
+## Munich Carro rubble recovery from 2026-11-29
+
+The Mac LAN client recorded the Carro 45 t on `17_munchen` at 21:13:06.
+The working copy is `.local/replays/latest-rubble-2026-11-29.wotreplay`
+with SHA-256 `8107866e47d479818a8617982f6825416a71842d595e25319b70929cc48bd267`.
+The replay and installed executable use the EU build identified in the previous
+Munich capture. Vehicle `1387528469` stays near (-141.434, 1.027, -144.183)
+with about 0.54 rad of roll and 0.18 rad of pitch. The type `0x0A` record at
+90.715 s and offset 301530 contains this pose.
+
+The resource-backed fixture uses the recorded pose and extracted Munich
+geometry. The Carro assets supply 220 hull triangles, 2,753 chassis triangles,
+and 460 turret triangles. Rapier derives separate convex hull and track pieces
+and attaches a convex turret at the authored pivot. The fixture applies right
+steer followed by forward drive and returns to level ground. A separate 45 cm
+curb is crossed in forward and reverse from a 5 m/s start, with a minimum
+tested speed above 4.6 m/s. A 2 m wall stops the tank.
+
+## Abbey track break capture from 2026-11-29
+
+The installed client's latest completed recording was copied from
+`replays/replay_last_battle.wotreplay` into
+`.local/replays/track-break-last-2026-11-29.wotreplay`.
+Its SHA-256 is
+`f5055eb1608bc39b2308596d2e0be7a178bd294365b711f20ec31367917247b9`.
+The header labels the battle 20:55:17, Abbey (`19_monastery`), Carro 45 t,
+EU `v.2.4.2.0 #1007`. The installed executable SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+The recorder's vehicle is `1877079920`. At 92.325 s, type `0x08`
+method 4 at stream offset 327945 reports its HP changing from 1900 to
+1608, attributed to vehicle `1877079923`. The reciprocal health update
+is at 328199. This is the collision associated with the user's reported
+track break. The decoded positions show 3.75 m travel by 93.025 s and
+another 20.54 m by 98.025 s. It still travels 4.85 m between 98.025 and
+99.025 s. The position records use the 45-byte layout documented above.
+Replay positions establish continued motion, while the precise module state
+and command timing need correlation with the native callbacks or server trace.
+
+The server's `Tank::drive_demand` returned an empty demand for an immobilized
+vehicle, suppressing braking along with engine power. Broken tracks now
+request the existing service-brake deceleration and steering stop, while
+retaining ground contact, gravity and collision forces. The moving-track
+regression covers forward and reverse momentum and existing grade holding.
+
 ## Malinovka Training capture from 2026-11-29
 
 The EU client recorded the Carro da Combattimento 45 t on `WoT Server Public`
