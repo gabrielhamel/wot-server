@@ -2867,12 +2867,24 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         2
     );
 
+    let leave = traces
+        .iter()
+        .find(|s| {
+            s.name == "game.command"
+                && has(s, "rpc.method", "leaveArena")
+                && has(s, "user.id", &guest.to_string())
+        })
+        .expect("guest leave request");
+    let departed = traces
+        .iter()
+        .find(|span| span.name == "battles.remove_participant" && child_of(span, leave))
+        .expect("participant removal by the battle worker in the leave request trace");
     let finished = traces
         .iter()
         .find(|s| {
             s.name == "battles.period"
                 && has(s, "output.phase", "finished")
-                && has(s, "input.players.count", "1")
+                && child_of(s, departed)
                 && has(s, "output.battle.winner_team", "1")
                 && has(s, "output.battle.finish_reason", "1")
         })
@@ -2963,14 +2975,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         1
     );
 
-    let leave = traces
-        .iter()
-        .find(|s| {
-            s.name == "game.command"
-                && has(s, "rpc.method", "leaveArena")
-                && has(s, "user.id", &guest.to_string())
-        })
-        .expect("guest leave request");
     let garage_return = traces
         .iter()
         .find(|s| s.name == "player_sessions.return_from_battle" && child_of(s, leave))
@@ -3006,10 +3010,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             && has(span, "rpc.method", "updatePrebattle")
             && has(span, "output.delivery", "sent")
     }));
-    let departed = traces
-        .iter()
-        .find(|span| span.name == "battles.remove_participant" && child_of(span, leave))
-        .expect("participant removal by the battle worker in the leave request trace");
     assert!(departed.end_time <= garage_return.start_time);
     assert!(has(departed, "ddd.bounded_context.name", "battles"));
     assert!(has(departed, "output.players.count", "1"));
