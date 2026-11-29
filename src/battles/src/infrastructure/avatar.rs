@@ -20,7 +20,8 @@ wot_platform::script_dict! {
 
 pub(super) const FIRE_ATTACK_REASON: u8 = 1;
 pub(super) const RAMMING_ATTACK_REASON: u8 = 2;
-pub(super) const RAMMING_DESTRUCTION_HEALTH: i16 = -2;
+pub(super) const IMPACT_DESTRUCTION_HEALTH: i16 = -2;
+pub(super) const WORLD_COLLISION_ATTACK_REASON: u8 = 3;
 pub(super) const NO_ATTACK_REASON: u8 = 16;
 
 impl BattleEvent {

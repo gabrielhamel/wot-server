@@ -1,4 +1,4 @@
-use super::avatar::{BattleEvent, RAMMING_ATTACK_REASON, RAMMING_DESTRUCTION_HEALTH};
+use super::avatar::{BattleEvent, IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASON};
 use super::motion::MotionUpdate;
 use super::physics::VehicleImpact;
 use super::*;
@@ -18,14 +18,6 @@ struct RammedVehicle {
 }
 
 impl Participant {
-    pub(super) fn visible_health(&self) -> i16 {
-        if self.rammed_to_death {
-            RAMMING_DESTRUCTION_HEALTH
-        } else {
-            self.tank.health
-        }
-    }
-
     fn take_ramming_damage(
         &mut self,
         participant: ParticipantId,
@@ -37,7 +29,7 @@ impl Participant {
         let previous = self.tank.health;
         let health = if damage > 0 && previous > 0 {
             let (_, health) = self.apply_damage(damage, now, cause);
-            self.rammed_to_death = health == 0;
+            self.impact_death_reason = (health == 0).then_some(RAMMING_ATTACK_REASON);
             health
         } else {
             previous
@@ -234,7 +226,7 @@ impl Battle {
             },
         );
         hits.iter()
-            .any(|hit| hit.lost > 0 && hit.visible_health == RAMMING_DESTRUCTION_HEALTH)
+            .any(|hit| hit.lost > 0 && hit.visible_health == IMPACT_DESTRUCTION_HEALTH)
             .then(|| span.clone())
     }
 }

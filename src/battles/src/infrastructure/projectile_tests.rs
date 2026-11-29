@@ -1,5 +1,6 @@
 use super::*;
 
+mod falling;
 mod overturn;
 mod ramming;
 mod simultaneous_ramming;
@@ -176,6 +177,8 @@ struct ImpactDelivery {
     health_changes: Vec<u32>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
+    fall_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    reject_fall_health: Option<ParticipantId>,
     ramming_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     ramming_effects: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     ramming_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
@@ -193,7 +196,7 @@ struct ImpactDelivery {
 impl ArenaDelivery for ImpactDelivery {
     fn disconnect(&mut self, participant: ParticipantId) {
         assert_eq!(
-            self.reject_ramming_effect,
+            self.reject_ramming_effect.or(self.reject_fall_health),
             Some(participant),
             "Unexpected disconnect"
         );
@@ -319,6 +322,13 @@ impl ArenaDelivery for ImpactDelivery {
                 self.fire_damage.push((recipient, args));
             } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::RAMMING_ATTACK_REASON)) {
                 self.ramming_health.push((recipient, entity, args));
+            } else if args.get(3)
+                == Some(&ScriptValue::UInt8(avatar::WORLD_COLLISION_ATTACK_REASON))
+            {
+                if self.reject_fall_health == Some(recipient) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
+                self.fall_health.push((recipient, entity, args));
             } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::NO_ATTACK_REASON)) {
                 self.heals.push((recipient, entity, args));
             }

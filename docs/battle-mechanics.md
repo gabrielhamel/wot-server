@@ -435,6 +435,33 @@ queued all 320 snapshots, including warm-up, for all 30 participants without
 a drop. These timings cover the simulation and its outgoing queue. See the
 [benchmark run](https://github.com/gabrielhamel/wot-server/actions/runs/46194235458/job/141131713970).
 
+#### Fall damage
+
+A tank accumulates airtime while unsupported. Fall damage is evaluated when
+its tracks next find support or its hull or turret receives an upward
+collision impulse from the environment. The model uses the downward speed
+before the suspension or solver arrests it. If a tick contains more than one
+qualifying landing for the vehicle, the largest downward speed wins.
+
+| Admin → Battles → Battle parameters → Fall damage | Default |
+| --- | ---: |
+| Minimum airtime | 0.15 s |
+| Safe landing speed | 8 m/s |
+| Damage scale | 0.12% of maximum HP per squared m/s above the safe-speed baseline |
+
+At a downward speed of 20 m/s, the default damage is approximately 40% of
+maximum HP, from `0.12 × (20² − 8²)`. At about 30 m/s a full-health tank can
+be destroyed. Damage is rounded to the nearest HP and capped by remaining
+health. A damage scale of zero disables HP loss. Native Training Rooms use
+the same defaults. Ongoing track support, shallow landings, and contacts
+with other vehicles use their existing physics paths.
+
+The driver and visible viewers receive a world-collision health update.
+A lethal landing counts toward team elimination and uses the same wreck
+marker as ramming. Fall damage currently affects vehicle HP. Landing damage
+to modules and crew and credit for an opponent that pushed the vehicle are
+open. See the [Cliff replay evidence](battle-replays.md#world-collision-after-a-descent-on-cliff).
+
 #### Scenery contact, pushing and recovery
 
 The hull collider uses three-dimensional chassis and mounted hull bounds,
@@ -588,7 +615,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | Scenery and ground contact fidelity | The convex hull and six suspension probes approximate the full track footprint and chassis shape. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees, authoritative debris motion, exact shell damage, shell continuation through broken cover and splash destruction remain open. |
 | Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
-| Environmental hazards | Airborne motion lands on the height map or a supporting surface. Landing and fall damage, water volumes and depth, drowning warnings and timers, and their battle outcomes remain open. |
+| Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Water volumes, drowning and their battle outcomes remain open. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
 | Full modifier fidelity | Situational perks, crew directive effects beyond the implemented equipment directives, progression slot overrides and field modifications, special equipment/vehicle overrides, and exact crew and perk stacking need further work. |
 | Native verification | Total speed and traverse curves, track-lock eligibility, slope grip, pushes, tipping and recovery, drop response and loadout modifiers need controlled latest-EU comparisons. |
@@ -717,7 +744,7 @@ Deadeye adjustment. These figures describe the archive's model.
 | Ammunition rack | Damage slows reloading. Destruction can detonate a loaded rack and destroy the vehicle regardless of its remaining HP. The archive gives an exception for an empty rack. |
 | Crew | Loss of a crew member impairs the corresponding role. Loss of the full crew can end participation with hull HP remaining. First aid restores eligible incapacitated crew. |
 | Passive and active repair | Crew repair can restore a destroyed module to a functional but damaged state. Repair kits can restore modules fully, with scope and cooldown depending on the consumable. Verify module HP thresholds, timer inputs and cooldowns. |
-| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Training and Admin Battles implement [ramming HP damage](ramming.md). Fall and static world impact damage remain open. |
+| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Training and Admin Battles implement [ramming HP damage](ramming.md). [Fall damage](#fall-damage) applies to qualifying landings. Grounded crashes into scenery remain open. |
 
 #### Engine fire
 

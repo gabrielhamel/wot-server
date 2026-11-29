@@ -158,6 +158,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.scenery.deliveries.count`](../src/battles/src/infrastructure/scenery/mod.rs) | Number of chunk updates queued successfully across all entered viewers. |
 | [`output.scenery.snapshot_chunks.count`](../src/battles/src/infrastructure/mod.rs) | Number of broken-object chunk snapshots queued on successful arena entry. |
 | [`output.world.vehicle_contacts`](../src/battles/src/infrastructure/motion.rs) | Distinct tank pairs that applied a correction to this vehicle during the tick. |
+| [`input.fall.airtime_seconds`](../src/battles/src/infrastructure/physics/landing.rs) | Time without support, in seconds, before the qualifying landing. |
+| [`input.fall.descent_mps`](../src/battles/src/infrastructure/physics.rs) | Positive downward speed in m/s before suspension and rigid-body contact resolution. |
 | [`input.ramming.first_vehicle`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.second_vehicle` | Native vehicle entity IDs for the two sides of a ramming contact. Ordered by arena participant ID. |
 | [`input.ramming.closing_speed_mps`](../src/battles/src/infrastructure/physics/impacts.rs) | Pre-solve relative velocity toward the other vehicle along the contact normal, in metres per second. |
 | [`input.ramming.allied`](../src/battles/src/infrastructure/ramming.rs) | True for a same-team contact, whose collision effect causes no HP loss. |
@@ -568,6 +570,7 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.regeneration_delay_seconds`](../src/battles/src/infrastructure/vehicle_damage.rs) | Effective delay in whole seconds on preparation and when damage schedules hull recovery. |
 | [`input.health.current`](../src/battles/src/infrastructure/vehicle_damage.rs), `input.health.maximum`, `output.health.restored` | Remaining and maximum hull HP when recovery is scheduled, and the HP restored on completion. Recovery retains its damage span as parent. |
 | [`output.recipients.count`](../src/battles/src/infrastructure/vehicle_damage.rs), `output.outcome` | Successful recovery deliveries and the recovery outcome: `restored`, `delivery_failed`, `reset`, `destroyed`, or `round_finished`. |
+| [`input.battle.fall.minimum_airtime_seconds`](../src/battles/src/infrastructure/mod.rs), `input.battle.fall.safe_speed_mps`, `input.battle.fall.damage_scale` | Effective preparation settings for minimum unsupported time in seconds, safe downward speed in m/s and fall damage scaling as percent of maximum HP per squared m/s. |
 | [`input.battle.ramming.module_damage_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.ramming.injured_crew_traverse_multiplier` | Dimensionless module damage scale and powered traverse scale after a ramming crew injury, recorded on battle preparation. |
 | [`input.battle.ramming.crew_injury_threshold_percent`](../src/battles/src/infrastructure/mod.rs) | Required HP loss for healthy crew to be injured, as a percentage of maximum HP, recorded on battle preparation. |
 | [`input.battle.ramming.damage_per_kilojoule`](../src/battles/src/infrastructure/mod.rs), `input.battle.ramming.armor_absorption_per_mm` | Effective launch settings in HP per kilojoule of a vehicle's impact energy share and HP absorbed per millimetre of contact armor, including defaults. |

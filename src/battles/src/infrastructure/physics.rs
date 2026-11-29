@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod contacts;
 mod impacts;
+mod landing;
 pub(super) use impacts::VehicleImpact;
+pub(super) use landing::Landing;
 mod tracks;
 mod turret;
 
@@ -47,6 +49,7 @@ struct Chassis {
     yaw_inertia_per_kg: f32,
     query_radius: f32,
     supported_by: [Option<ColliderHandle>; tracks::SUPPORT_POINTS],
+    airborne_steps: u64,
     support_joint: rapier3d::prelude::ImpulseJointHandle,
 }
 
@@ -64,6 +67,8 @@ pub(super) struct PhysicsMotion {
     pub contact_peers: Vec<ParticipantId>,
     pub vehicle_contacts: u32,
     pub impacts: Vec<VehicleImpact>,
+    pub landing: Option<Landing>,
+    pub airborne: bool,
     pub scenery_contact: bool,
     pub broken: Vec<Breakage>,
     pub fall: BreakageCause,
@@ -79,6 +84,7 @@ struct StepState {
     velocity: Vector,
     angular_velocity: Vector,
     mass_center: Vector,
+    descent_mps: f32,
     pose: Pose,
     press: Vec2,
     pivot_press: f32,
@@ -257,6 +263,11 @@ impl ArenaPhysics {
                         scenery,
                     );
                 }
+                state.descent_mps = self
+                    .world
+                    .bodies
+                    .get(chassis.body)
+                    .map_or(0.0, |body| (-body.linvel().y).clamp(0.0, MAX_LINEAR_SPEED));
                 let supported = tracks::drive(
                     &mut self.world,
                     &self.scenery,
@@ -288,10 +299,17 @@ impl ArenaPhysics {
             self.record_vehicle_impacts(&mut states, substep, battle_active);
             for state in &mut states {
                 let id = state.motion.client;
-                let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get(&id.0))
+                let (Some(player), Some(chassis)) =
+                    (players.get_mut(&id), self.chassis.get_mut(&id.0))
                 else {
                     continue;
                 };
+                state.record_landing(
+                    &self.world,
+                    chassis,
+                    &self.parameters,
+                    battle_active && player.tank.health > 0,
+                );
                 state.contacts(
                     &mut self.world,
                     &mut self.scenery,
@@ -519,6 +537,7 @@ impl Chassis {
         );
         Self {
             support_joint,
+            airborne_steps: 0,
             body,
             collider,
             turret: None,
@@ -562,6 +581,8 @@ impl StepState {
                 contact_peers: Vec::new(),
                 vehicle_contacts: 0,
                 impacts: Vec::new(),
+                landing: None,
+                airborne: false,
                 scenery_contact: false,
                 broken: Vec::new(),
                 fall: damage.fall,
@@ -574,6 +595,7 @@ impl StepState {
             velocity: Vector::ZERO,
             angular_velocity: Vector::ZERO,
             mass_center: Vector::ZERO,
+            descent_mps: 0.0,
             pose: Pose::IDENTITY,
             press: Vec2::ZERO,
             pivot_press: 0.0,

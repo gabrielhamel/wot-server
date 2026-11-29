@@ -335,6 +335,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             json!({"max_flight_segments": 10000}),
             json!({"hull_physics": 0}),
             json!({"track_repair_time_scale": -1.0}),
+            json!({"fall_minimum_airtime_seconds": -1.0}),
             json!({"ramming_damage_per_kilojoule": -0.1}),
             json!({"ramming_armor_absorption_per_mm": 1e40}),
             json!({"spotting_near_metres": 30}),
@@ -361,6 +362,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             "combat_rng": 0,
             "gravity_mps2": 31.0,
             "track_repair_time_scale": 12.125,
+            "fall_safe_speed_mps": 11.0,
             "ramming_damage_per_kilojoule": 0.25,
             "ramming_armor_absorption_per_mm": 0.5,
             "spotting_retention_ticks": u32::MAX,
@@ -776,7 +778,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("14")
+            Some("15")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -929,6 +931,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         ("regeneration_delay_seconds", "4"),
         ("weight_multiplier", "1.25"),
         ("combat_rng", "false"),
+        ("fall.safe_speed_mps", "11"),
         ("ramming.damage_per_kilojoule", "0.25"),
         ("ramming.armor_absorption_per_mm", "0.5"),
     ] {

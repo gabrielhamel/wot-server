@@ -2,6 +2,7 @@ mod ammunition;
 pub(crate) mod armor;
 mod ballistics;
 pub(super) mod devices;
+pub(crate) mod falling;
 pub(super) mod movement;
 pub(super) mod parameters;
 pub(super) mod ramming;

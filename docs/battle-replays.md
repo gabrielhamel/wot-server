@@ -744,6 +744,39 @@ stationary. This is consistent with a speed difference in m/s. The playback
 record leaves the conversion from collision energy to effect intensity
 unresolved. See the [ramming damage model](ramming.md) for the server approximation.
 
+## World collision after a descent on Cliff
+
+Two EU recordings show type-`0x08` Vehicle health calls after a descent.
+The health call is method 4 with a ten-byte payload. Both calls report
+attack reason 3, extended reason −1, and the vehicle itself as the attacker.
+The surrounding type-`0x0a` positions show the descent and its slowdown.
+
+| Replay | Client label | Health call | Position evidence |
+| --- | --- | --- | --- |
+| [1305](https://wotlytics.com/replays/jezevec-nigorcina-cliff-1305/) | `v.2.4.1.1 #993` | At 49.430 s, entity 537387526 drops from 1,300 to 1,259 HP at inflated offset 675591. | From 48.930 to 49.430 s, Y falls from −11.215 m to −14.609 m. The largest sampled downward interval is 10.93 m/s from 49.030 to 49.130 s. At 49.530 s the tank is rising. |
+| [1514](https://wotlytics.com/replays/jezevec-mazurionn-cliff-1514/) | `v.2.4.2.0 #1000` | At 277.825 s, entity 546646399 drops from 103 to 81 HP at inflated offset 4225499. | From 277.325 to 277.825 s, Y falls from 5.766 m to 2.391 m. The first sampled interval averages 9.26 m/s down. Descent slows near 278.125 s. |
+
+The [1305 download](https://wotlytics.com/api/v1/replays/1305/download/) SHA-256 is
+`0f3b88dad05b388f8b97f7a7f9993d3fcd4607091d4fde2f10cedb41dfbad8ca`.
+The [1514 download](https://wotlytics.com/api/v1/replays/1514/download/) SHA-256 is
+`9ee0eae0ac9a26672fc3704d2bf53d8fdaca77ffc7caa4c6a7a09b1d2fde968a`.
+The archive downloads end before the advertised ciphertext boundary. The
+strict replay reader rejects them. The analysis used the available aligned
+Blowfish blocks with XOR chaining, inflated their zlib prefixes, and read
+complete records up to the cut. The two health calls and their surrounding
+positions are within those prefixes. The complete Mines and local Training
+samples had no Vehicle health call with reason 3 in the decoded records.
+
+The local reference executable identified by `cargo game-client status --json`
+had SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The [client constants](references/wot-src/sources/res/scripts/common/constants.py)
+identify reason 3 as world collision, and define a shared fall and ramming
+destruction marker at −2. The replay positions are sampled and do not
+provide the pre-solve impact velocity or production damage formula.
+Wargaming's guide describes hazardous cliff landings and possible vehicle,
+module and crew damage. The [server fall damage rule](battle-mechanics.md#fall-damage)
+uses original tuning. [Wargaming newcomer guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/)
+
 ## Vehicle fire
 
 EU playback examples show `Vehicle.onHealthChanged` in type `0x08` records.

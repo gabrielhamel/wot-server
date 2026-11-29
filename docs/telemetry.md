@@ -385,6 +385,12 @@ arena entry when a driver attaches to a roof-down hull. It records whether
 aim was fixed or released and counts the owner-only delivery. A failed enqueue
 marks the span as an error. Aim commands while roof-down record `vehicle_overturned`.
 
+`battles.fall_damage` retains the takeoff motion trace while the vehicle is
+airborne. The span records downward landing speed, airtime, HP and recipient
+count. The world-collision replication and any resulting elimination retain
+that parent through delivery. Outcomes include `no_damage`, `damaged`,
+`destroyed` and `delivery_failed`.
+
 `battles.ramming` follows the world-motion span of the vehicle with the greater
 velocity toward the other. An impact records the vehicle IDs, closing speed,
 sampled armor, modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,

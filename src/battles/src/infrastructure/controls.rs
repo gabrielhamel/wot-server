@@ -202,6 +202,7 @@ impl Battle {
         let seconds = TICK.as_secs_f32();
         let motions = self.advance_world(seconds, arena_time.as_secs_f64());
         self.resolve_ramming(delivery, wire, battle_id, now, &motions);
+        self.resolve_landings(delivery, wire, battle_id, now, &motions);
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {

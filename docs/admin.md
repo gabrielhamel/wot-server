@@ -137,6 +137,10 @@ Training launched from the native room uses the same defaults.
 
 All battles use Rapier. Adjust suspension and lateral grip under **Hull physics**. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
+Under **Fall damage**, set the minimum time airborne, safe downward landing
+speed, and HP damage scale. A scale of zero disables HP loss on landing.
+See [fall damage](battle-mechanics.md#fall-damage).
+
 Under **Ramming**, set the hull damage per kilojoule of impact energy and how
 much damage each millimetre of contact armor absorbs. The defaults are 0.1 HP
 per kJ and 1.1 HP per mm. Set damage per kJ to zero to disable ramming damage

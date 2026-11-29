@@ -260,6 +260,11 @@ battle_parameters! {
         settle_time_seconds: f32 = 3.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned settling time (seconds)";
         recovery_time_seconds: f32 = 15.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned recovery time (seconds)";
     }
+    "Fall damage" {
+        fall_minimum_airtime_seconds: f32 = 0.15, 0.0, MAX_ARENA_SECONDS, false, "Fall damage minimum airtime (seconds)";
+        fall_safe_speed_mps: f32 = 8.0, 0.0, MAX_LINEAR_SPEED, false, "Fall damage safe landing speed (m/s)";
+        fall_damage_scale: f32 = 0.12, 0.0, f32::MAX, false, "Fall damage scale (% of maximum HP per squared m/s)";
+    }
     "Ramming" {
         ramming_module_damage_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Ramming module damage multiplier";
         ramming_crew_injury_threshold_percent: f32 = 20.0, 0.0, f32::MAX, false, "Ramming crew injury threshold (% of maximum HP)";

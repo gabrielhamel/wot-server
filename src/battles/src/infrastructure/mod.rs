@@ -43,6 +43,7 @@ mod avatar;
 mod controls;
 mod delivery;
 mod explosions;
+mod falling;
 mod maps;
 pub(crate) mod mercury;
 mod motion;
@@ -194,7 +195,8 @@ struct Participant {
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
     ramming_armor: crate::domain::armor::RammingArmor,
-    rammed_to_death: bool,
+    impact_death_reason: Option<u8>,
+    fall_parent: Option<tracing::Span>,
     damage_stickers: DamageStickers,
 }
 
@@ -425,6 +427,9 @@ impl BattleRuntime {
         input.battle.countdown.seconds = launch.parameters.countdown_seconds,
         input.battle.results.seconds = launch.parameters.results_seconds,
         input.battle.gravity.mps2 = launch.parameters.gravity_mps2,
+        input.battle.fall.minimum_airtime_seconds = launch.parameters.fall_minimum_airtime_seconds,
+        input.battle.fall.safe_speed_mps = launch.parameters.fall_safe_speed_mps,
+        input.battle.fall.damage_scale = launch.parameters.fall_damage_scale,
         input.battle.ramming.module_damage_multiplier = launch.parameters.ramming_module_damage_multiplier,
         input.battle.ramming.crew_injury_threshold_percent = launch.parameters.ramming_crew_injury_threshold_percent,
         input.battle.ramming.injured_crew_traverse_multiplier = launch.parameters.ramming_injured_crew_traverse_multiplier,
@@ -602,7 +607,8 @@ impl BattleRuntime {
                         ramming_armor: crate::domain::armor::RammingArmor::prepare(
                             player.vehicle.performance.as_ref(),
                         ),
-                        rammed_to_death: false,
+                        impact_death_reason: None,
+                        fall_parent: None,
                         damage_stickers: DamageStickers::default(),
                     },
                 ))
@@ -827,13 +833,13 @@ impl BattleSimulation {
                             other.vehicle.entity_id,
                             [("health", ScriptValue::Int16(other.visible_health()))],
                         )?;
-                        if other.rammed_to_death {
+                        if let Some(reason) = other.impact_death_reason {
                             wire.publish_own_health(
                                 delivery,
                                 client,
                                 other.vehicle.entity_id,
                                 other.visible_health(),
-                                avatar::RAMMING_ATTACK_REASON as i8,
+                                reason as i8,
                             )?;
                         }
                     }

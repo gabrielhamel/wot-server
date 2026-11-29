@@ -1,4 +1,4 @@
-use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, NO_ATTACK_REASON};
+use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, IMPACT_DESTRUCTION_HEALTH, NO_ATTACK_REASON};
 use super::*;
 use crate::domain::devices::FireOrigin;
 
@@ -11,6 +11,14 @@ pub(super) struct ActiveFire {
 }
 
 impl Participant {
+    pub(super) fn visible_health(&self) -> i16 {
+        if self.impact_death_reason.is_some() {
+            IMPACT_DESTRUCTION_HEALTH
+        } else {
+            self.tank.health
+        }
+    }
+
     pub(super) fn apply_damage(
         &mut self,
         damage: u16,
