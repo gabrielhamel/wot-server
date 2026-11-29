@@ -1496,7 +1496,7 @@ pub fn exercise_battle(
     host.until(script, |p| p.responses.contains(&(5107, 0)));
     command(host, 5108, 411, [1, 0, 0]);
     host.until(script, |p| p.responses.contains(&(5108, 0)));
-    let (preparing, resume) = telemetry_capture::pause_next_arena_preparation();
+    let (preparing, resume) = telemetry_capture::pause_next_transition("battles.prepare", None);
     command(host, 5110, 411, [2, 0, 0]);
     preparing
         .recv_timeout(std::time::Duration::from_secs(5))
@@ -1528,10 +1528,15 @@ pub fn exercise_battle(
                 .any(|(name, _)| name == "onArenaCreated")
         );
     }
+    let (encoding, resume) = telemetry_capture::pause_next_transition("battles.encode_entry", None);
     host.enable_entities();
+    encoding
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
     guest.enable_entities();
-    host.until(script, |p| p.arena_roster.is_some());
     guest.until(script, |p| p.arena_roster.is_some());
+    drop(resume);
+    host.until(script, |p| p.arena_roster.is_some());
     visit_in_battle(room_id);
 
     let host_cell = host.cell.as_ref().unwrap();
@@ -2862,11 +2867,24 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         2
     );
 
+    let leave = traces
+        .iter()
+        .find(|s| {
+            s.name == "game.command"
+                && has(s, "rpc.method", "leaveArena")
+                && has(s, "user.id", &guest.to_string())
+        })
+        .expect("guest leave request");
+    let departed = traces
+        .iter()
+        .find(|span| span.name == "battles.remove_participant" && child_of(span, leave))
+        .expect("participant removal by the battle worker in the leave request trace");
     let finished = traces
         .iter()
         .find(|s| {
             s.name == "battles.period"
                 && has(s, "output.phase", "finished")
+                && child_of(s, departed)
                 && has(s, "output.battle.winner_team", "1")
                 && has(s, "output.battle.finish_reason", "1")
         })
@@ -2881,13 +2899,41 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         && follows_world_motion(s, finished)
         && has(s, "input.replication.kind", "position")
         && has(s, "output.delivered.count", "1")));
+    let closed = traces
+        .iter()
+        .find(|s| {
+            s.name == "battles.close_round"
+                && child_of(s, finished)
+                && has(s, "output.players.count", "1")
+        })
+        .expect("round closure retains the finished trace");
+    let returned = traces
+        .iter()
+        .find(|s| {
+            s.name == "player_sessions.return_from_battle"
+                && child_of(s, closed)
+                && has(s, "output.outcome", "garage_reset")
+        })
+        .expect("garage reset retains the round closure trace");
+    let enable = traces
+        .iter()
+        .find(|s| {
+            s.name == "player_sessions.enable"
+                && child_of(s, returned)
+                && has(s, "output.outcome", "garage_created")
+        })
+        .expect("garage creation retains the reset trace");
     assert!(
         traces
             .iter()
-            .any(|s| s.name == "player_sessions.return_from_battle"
-                && child_of(s, finished)
-                && has(s, "output.outcome", "garage_reset"))
+            .any(|s| s.name == "player_sessions.encode_garage"
+                && child_of(s, enable)
+                && has(s, "output.outcome", "encoded"))
     );
+    assert!(traces.iter().any(|s| s.name == "mercury.response"
+        && child_of(s, enable)
+        && has(s, "rpc.method", "showGUI")
+        && has(s, "output.delivery", "sent")));
     let pending = traces
         .iter()
         .find(|s| {
@@ -2929,14 +2975,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         1
     );
 
-    let leave = traces
-        .iter()
-        .find(|s| {
-            s.name == "game.command"
-                && has(s, "rpc.method", "leaveArena")
-                && has(s, "user.id", &guest.to_string())
-        })
-        .expect("guest leave request");
     let garage_return = traces
         .iter()
         .find(|s| s.name == "player_sessions.return_from_battle" && child_of(s, leave))
@@ -2972,10 +3010,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             && has(span, "rpc.method", "updatePrebattle")
             && has(span, "output.delivery", "sent")
     }));
-    let departed = traces
-        .iter()
-        .find(|span| span.name == "battles.remove_participant" && child_of(span, leave))
-        .expect("participant removal by the battle worker in the leave request trace");
     assert!(departed.end_time <= garage_return.start_time);
     assert!(has(departed, "ddd.bounded_context.name", "battles"));
     assert!(has(departed, "output.players.count", "1"));
@@ -3107,6 +3141,20 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                 .filter(|s| s.name == "battles.enter" && child_of(s, arena))
                 .collect::<Vec<_>>();
             assert_eq!(entries.len(), 2);
+            let encoding = |team| {
+                let entry = entries.iter().find(|s| has(s, "input.team", team)).unwrap();
+                traces
+                    .iter()
+                    .find(|s| {
+                        s.name == "battles.encode_entry"
+                            && child_of(s, entry)
+                            && has(s, "output.outcome", "encoded")
+                    })
+                    .unwrap()
+            };
+            let (host_encoding, guest_encoding) = (encoding("1"), encoding("2"));
+            assert!(host_encoding.start_time <= guest_encoding.start_time);
+            assert!(guest_encoding.end_time < host_encoding.end_time);
             for entry in entries {
                 assert!(has(entry, "output.outcome", "entered"));
                 assert!(has(entry, "ddd.bounded_context.name", "battles"));

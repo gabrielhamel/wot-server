@@ -437,7 +437,7 @@ impl Gateway {
             None,
         );
         room.broadcast(&mut self.base, ROSTER, room.roster_snapshot(), None);
-        battle.assign_scenery_entities(|| self.base.arena_entity_id());
+        battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         start.start(battle);
     }
 }

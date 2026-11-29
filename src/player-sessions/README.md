@@ -21,7 +21,10 @@ duration and equipped roster through the [Battles contract](../battles/src/contr
 The room remains discoverable during the round. Player Sessions handles the
 arena handoff and restores the same membership on garage return. It maps the
 current admission generation to the live Mercury client for battle delivery and
-for returns scheduled by Battles. The dashboard uses the same handoff from
+for returns scheduled by Battles. The gateway queues the whole round's garage
+resets together. As clients enable entities again, a bounded pool encodes up to
+four Account creations at a time. The gateway attaches completed Accounts to
+their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and dummies and applies battle-only edits to owned tanks.
 Pending launches recheck the current session, entity and account

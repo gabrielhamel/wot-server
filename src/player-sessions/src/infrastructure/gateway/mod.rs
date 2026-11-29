@@ -23,6 +23,7 @@ mod commands;
 mod cosmetics;
 mod crew;
 mod expendables;
+mod garage_bootstrap;
 mod grants;
 mod metrics;
 mod premium;
@@ -105,6 +106,8 @@ struct Session {
     training_room: Option<u32>,
     training_invite_next: Instant,
     garage_synced: bool,
+    garage_bootstrap_pending: bool,
+    garage_return: Option<tracing::Span>,
     reported_premium_expiry: Option<u32>,
     store_token: Option<StoreToken>,
     saving: bool,
@@ -182,6 +185,7 @@ pub struct Gateway {
     battle_clients: HashMap<ParticipantId, ClientKey>,
     metrics: Option<metrics::GatewayMetrics>,
     account_bootstrap: AccountBootstrap,
+    garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
     pending_writes: HashSet<i64>,
     account_change_epoch: u64,
@@ -253,6 +257,8 @@ impl Gateway {
                 "Training Room creation is unavailable. Re-extract the resource bundle with arena definitions."
             );
         }
+        let garage_bootstraps =
+            garage_bootstrap::GarageJobs::new(config.max_clients, garage_bootstrap::CONCURRENCY);
         Ok(Self {
             xmpp,
             social,
@@ -278,6 +284,7 @@ impl Gateway {
             battle_clients: HashMap::new(),
             metrics: None,
             account_bootstrap,
+            garage_bootstraps,
             training_rooms: training::Rooms::default(),
             pending_writes: HashSet::new(),
             account_change_epoch: 0,
@@ -319,6 +326,7 @@ impl Gateway {
                 self.remove_session(client);
             }
             self.poll_battles();
+            self.poll_garage_bootstraps();
             if let Ok(request) = self.admin_battle_requests.try_recv() {
                 self.handle_admin_battle_request(request);
             }
@@ -357,6 +365,7 @@ impl Gateway {
                 base::Event::EnableEntities(event) => {
                     if let Err(error) = self.enable(event.client) {
                         error!(%error, "Garage bootstrap failed");
+                        self.base.disconnect_client(event.client);
                     }
                 }
                 base::Event::BaseMethod(event) => self.handle_base_method(event),
@@ -565,6 +574,8 @@ impl Gateway {
                     training_room: None,
                     training_invite_next: Instant::now(),
                     garage_synced: false,
+                    garage_bootstrap_pending: false,
+                    garage_return: None,
                     reported_premium_expiry: None,
                     store_token: None,
                     saving,
@@ -580,84 +591,5 @@ impl Gateway {
             );
             let _ = self.base.update_frequency(client, 10, 1, 0);
         }
-    }
-
-    #[tracing::instrument(name = "player_sessions.enable", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.client.address = %client, output.account.version_property = tracing::field::Empty, output.account.static_components_count = tracing::field::Empty, output.store.host = tracing::field::Empty, output.training_room.visible = tracing::field::Empty, output.training_room.description_enabled = tracing::field::Empty, output.equipment_upgrades.enabled = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
-    fn enable(&mut self, client: ClientKey) -> Result<()> {
-        let Some(session) = self.sessions.get_mut(&client) else {
-            return Ok(());
-        };
-        let participant = ParticipantId(session.generation);
-        if self.battle_participants.contains(&participant) {
-            let result = self.battle_worker.enter(participant);
-            self.handle_battle_submission(client, result);
-            return Ok(());
-        }
-        if session.entity.is_some() {
-            return Ok(());
-        }
-        let store_settings = if let Some((origin, host)) = self
-            .store
-            .as_ref()
-            .and_then(|store| store.origin_for(client.addr()))
-        {
-            if session.store_token.is_none() {
-                session.store_token = Some(StoreToken::generate()?);
-            }
-            session
-                .store_token
-                .as_ref()
-                .map(|token| (format!("{origin}/shop/#{}", token.encode()), host))
-        } else {
-            None
-        };
-        let snapshot = &session.account.snapshot;
-        let equipment_upgrades = self.catalog.equipment_upgrades_enabled();
-        let entity = self.base.create_base_player::<Account>(
-            client,
-            self.account_bootstrap.encode(
-                snapshot.display_name(),
-                bootstrap::server_settings_with_chat(
-                    super::endpoint::advertised_base(
-                        self.config.advertised_base,
-                        self.base.addr()?,
-                        client.addr(),
-                    )?,
-                    store_settings
-                        .as_ref()
-                        .map(|(url, host)| (url.as_str(), host.as_ref())),
-                    self.config.training_room_visible,
-                    equipment_upgrades,
-                ),
-            ),
-        )?;
-        tracing::Span::current().record(
-            "output.account.version_property",
-            self.account_bootstrap.version_property(),
-        );
-        tracing::Span::current().record(
-            "output.account.static_components_count",
-            self.account_bootstrap.static_components_count,
-        );
-        tracing::Span::current().record(
-            "output.training_room.visible",
-            self.config.training_room_visible,
-        );
-        tracing::Span::current().record(
-            "output.training_room.description_enabled",
-            self.config.training_room_visible,
-        );
-        tracing::Span::current().record("output.equipment_upgrades.enabled", equipment_upgrades);
-        if let Some((_, host)) = store_settings {
-            tracing::Span::current().record("output.store.host", host.as_ref());
-        }
-        session.entity = Some(entity);
-        self.base
-            .entity(entity)?
-            .showGUI(bootstrap::show_gui_ctx(snapshot.id()))?;
-        let account_id = snapshot.id();
-        info!(account_id = snapshot.id(), vehicles = snapshot.vehicle_count(), %client, "Garage account created");
-        self.notify_presence(account_id, true);
-        Ok(())
     }
 }

@@ -320,6 +320,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
     let player = battle.players.get_mut(&VICTIM).unwrap();
     player.entered = false;
+    player.entry_pending = true;
     let ScriptValue::Dict(avatar) = &player.entry.as_ref().unwrap().base_properties else {
         panic!("expected Avatar")
     };
@@ -338,6 +339,11 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
         .sync_physics(Vec3::Y, Vec3::X * PI, 0.0, 0.0, false);
     battle.started_at = Instant::now() - Duration::from_secs(8);
     let start = battle.started_at;
+    let bootstrap = player.entry.as_ref().unwrap().encode(
+        &wire.dispatch,
+        battle.map.geometry.clone(),
+        std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+    );
     let mut simulation = BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(VICTIM, id)].into(),
@@ -345,7 +351,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     };
     let mut delivery = ImpactDelivery::default();
     simulation
-        .enter_with_delivery(&mut delivery, VICTIM)
+        .complete_entry(&mut delivery, VICTIM, id, bootstrap)
         .unwrap();
     assert!(matches!(
         own_property_updates(&delivery, &wire, "fixAngles").as_slice(),

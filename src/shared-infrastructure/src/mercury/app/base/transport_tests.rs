@@ -83,6 +83,7 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
 
     use crate::mercury::net::packet::{Packet, PacketConfig};
 
+    let _idle_disconnect = IDLE_DISCONNECT_TEST_LOCK.lock().unwrap();
     let metrics = InMemoryMetricExporter::default();
     let meters = SdkMeterProvider::builder()
         .with_periodic_exporter(metrics.clone())

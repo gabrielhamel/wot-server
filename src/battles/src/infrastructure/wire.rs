@@ -6,11 +6,12 @@ use std::{io, io::BufReader};
 use wot_platform::client_formats::WgWriteExt;
 use wot_platform::mercury::{
     app::{
-        client::element::{SelectEntity, SetGameTime, arena::*},
+        base::PreparedBasePlayer,
+        client::element::{SelectEntity, arena::*},
         dispatch::{EntityDispatch, ScriptDispatch},
         entity::ScriptType,
     },
-    net::codec::Codec,
+    net::{codec::Codec, element::EncodedElement},
     script::{PythonValue, StringValue, Ty, TyKind, Value as WireValue},
 };
 
@@ -461,17 +462,26 @@ fn write_component_node(
     Ok(())
 }
 
+pub(super) struct EntryBootstrap {
+    pub(super) avatar: PreparedBasePlayer<avatar::Avatar>,
+    pub(super) space: Vec<EncodedElement>,
+    pub(super) own_vehicle: EncodedElement,
+    pub(super) components: Vec<EncodedElement>,
+}
+
 impl ArenaEntry {
-    pub(super) fn publish(
+    pub(super) fn encode(
         &self,
-        delivery: &mut impl ArenaDelivery,
-        client: ParticipantId,
-        map: &ArenaMap,
-        vehicles: impl Iterator<Item = CreateArenaEntity>,
-        tick: u32,
-    ) -> Result<()> {
-        delivery.send_arena_element(client, SetGameTime { game_time: tick })?;
-        delivery.send_arena_element(client, self.cell.clone())?;
+        dispatch: &ScriptDispatch,
+        geometry: String,
+        address: std::net::SocketAddrV4,
+    ) -> Result<EntryBootstrap> {
+        let avatar = PreparedBasePlayer::encode(
+            dispatch,
+            self.avatar_entity_id,
+            self.base_properties.clone(),
+        )?;
+        let mut space = vec![EncodedElement::encode(self.cell.clone(), &())?];
         // Space metadata records observed alongside the geometry mapping.
         for record in [
             &[0, 0, 0, 0, 0, 1, 0, 0, 0][..],
@@ -480,38 +490,43 @@ impl ArenaEntry {
         ] {
             let mut data = self.cell.space_id.to_le_bytes().to_vec();
             data.extend(record);
-            delivery.send_arena_element(client, SpaceProperty(data))?;
+            space.push(EncodedElement::encode(SpaceProperty(data), &())?);
         }
-        let entry_id = delivery.geometry_address()?;
-        delivery.send_arena_element(
-            client,
+        space.push(EncodedElement::encode(
             GeometryMapping {
                 space_id: self.cell.space_id,
-                entry_id: entry_id.into(),
-                path: map.geometry.clone(),
+                entry_id: address.into(),
+                path: geometry,
             },
-        )?;
-        for vehicle in vehicles {
-            let entity_id = vehicle.entity_id;
-            publish_entity(delivery, client, vehicle)?;
-            if entity_id == self.cell.vehicle_id {
-                delivery.send_arena_element(client, SelectEntity { entity_id })?;
-                delivery.send_arena_element(client, self.own_vehicle.clone())?;
-            }
-        }
-        publish_entity(delivery, client, self.info.clone())?;
-        delivery.send_arena_element(client, self.roster.clone())?;
-        delivery.send_arena_element(client, self.own_component.clone())?;
-        delivery.send_arena_element(client, self.gun_marker.clone())?;
-        // CreateCellPlayer assumes local Avatar control and filters out server poses.
-        delivery.send_arena_element(
-            client,
-            ControlEntity {
-                entity_id: self.avatar_entity_id,
-                is_locally_controlled: false,
-            },
-        )?;
-        Ok(())
+            &(),
+        )?);
+        let components = vec![
+            EncodedElement::encode(
+                EnterArenaEntity {
+                    entity_id: self.info.entity_id,
+                    alias: u8::MAX,
+                },
+                &(),
+            )?,
+            EncodedElement::encode(self.info.clone(), &())?,
+            EncodedElement::encode(self.roster.clone(), &())?,
+            EncodedElement::encode(self.own_component.clone(), &())?,
+            EncodedElement::encode(self.gun_marker.clone(), &())?,
+            // CreateCellPlayer assumes local Avatar control and filters out server poses.
+            EncodedElement::encode(
+                ControlEntity {
+                    entity_id: self.avatar_entity_id,
+                    is_locally_controlled: false,
+                },
+                &(),
+            )?,
+        ];
+        Ok(EntryBootstrap {
+            avatar,
+            space,
+            own_vehicle: EncodedElement::encode(self.own_vehicle.clone(), &())?,
+            components,
+        })
     }
 }
 

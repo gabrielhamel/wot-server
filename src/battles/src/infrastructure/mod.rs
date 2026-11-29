@@ -164,7 +164,8 @@ struct Participant {
     avatar_id: u32,
     roster_row: usize,
     team: u8,
-    entry: Option<ArenaEntry>,
+    entry: Option<Arc<ArenaEntry>>,
+    entry_pending: bool,
     entered: bool,
     ready: bool,
     tank: Tank,
@@ -560,8 +561,10 @@ impl BattleRuntime {
                         entry: (!player.is_dummy)
                             .then(|| {
                                 wire.entry(battle_id, arena_type, launch.mode, player, &roster)
+                                    .map(Arc::new)
                             })
                             .transpose()?,
+                        entry_pending: false,
                         entered: false,
                         ready: player.is_dummy,
                         tank: player.tank(),
@@ -657,22 +660,29 @@ impl BattleSimulation {
         tracing::Span::current().record("output.outcome", "activated");
     }
 
-    fn enter_with_delivery(
+    fn queue_entry(
         &mut self,
-        delivery: &mut impl ArenaDelivery,
+        delivery: &mut delivery::QueuedDelivery,
+        jobs: &worker::EntryJobs,
+        runtime: &tokio::runtime::Handle,
         client: ParticipantId,
-    ) -> Result<()> {
+    ) {
         let Some(&battle_id) = self.engagements.get(&client) else {
-            return Ok(());
+            return;
         };
-        let Some(battle) = self.active.get_mut(&battle_id) else {
-            return Ok(());
+        let (Some(battle), Some(wire)) = (self.active.get_mut(&battle_id), &self.wire) else {
+            return;
         };
-        let Some(player) = battle.players.get(&client).filter(|player| !player.entered) else {
-            return Ok(());
+        let player_count = battle.players.len();
+        let Some(player) = battle
+            .players
+            .get_mut(&client)
+            .filter(|player| !player.entered && !player.entry_pending)
+        else {
+            return;
         };
-        let Some(entry) = &player.entry else {
-            return Ok(());
+        let Some(entry) = player.entry.clone() else {
+            return;
         };
         let span = tracing::info_span!(
             parent: battle.launch.as_ref().unwrap_or(&tracing::Span::none()),
@@ -684,22 +694,95 @@ impl BattleSimulation {
             "input.customization.display_type" = player.customization_display_type,
             "input.participant.id" = client.0,
             "input.entity_id" = player.avatar_id,
-            "output.players.count" = battle.players.len(),
+            "output.players.count" = player_count,
             "output.avatar_control" = tracing::field::Empty,
             "output.scenery.snapshot_chunks.count" = tracing::field::Empty,
             "output.fire.snapshot_count" = tracing::field::Empty,
             "output.outcome" = tracing::field::Empty,
             "otel.status_code" = tracing::field::Empty,
         );
+        let dispatch = wire.dispatch.clone();
+        let geometry = battle.map.geometry.clone();
+        let address = delivery.address;
+        span.in_scope(|| {
+            player.entry_pending = jobs.submit(runtime, (client, battle_id), move || {
+                let span = tracing::info_span!(
+                    "battles.encode_entry",
+                    "ddd.bounded_context.name" = "battles",
+                    "input.battle.id" = battle_id,
+                    "input.participant.id" = client.0,
+                    "output.outcome" = tracing::field::Empty,
+                    "otel.status_code" = tracing::field::Empty,
+                );
+                span.in_scope(|| {
+                    let result = entry.encode(&dispatch, geometry, address);
+                    match &result {
+                        Ok(_) => {
+                            span.record("output.outcome", "encoded");
+                        }
+                        Err(error) => {
+                            span.record("output.outcome", "encoding_failed");
+                            span.record("otel.status_code", "ERROR");
+                            error!(%error, "Could not encode arena entry");
+                        }
+                    }
+                    result
+                })
+            });
+            if !player.entry_pending {
+                span.record("output.outcome", "entry_queue_full");
+                span.record("otel.status_code", "ERROR");
+                error!(participant = client.0, "Arena bootstrap queue full");
+                delivery.disconnect(client);
+            }
+        });
+    }
+
+    fn complete_entry(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        battle_id: u32,
+        bootstrap: Result<wire::EntryBootstrap>,
+    ) -> Result<()> {
+        let span = tracing::Span::current();
+        let Some(battle) = self
+            .active
+            .get_mut(&battle_id)
+            .filter(|_| self.engagements.get(&client) == Some(&battle_id))
+        else {
+            span.record("output.outcome", "stale");
+            return Ok(());
+        };
+        let Some(player) = battle
+            .players
+            .get(&client)
+            .filter(|player| player.entry_pending && !player.entered)
+        else {
+            span.record("output.outcome", "stale");
+            return Ok(());
+        };
+        if Instant::now() >= battle.started_at + battle.round.load_timeout {
+            span.record("output.outcome", "loading_expired");
+            delivery.disconnect(client);
+            return Ok(());
+        }
+        let bootstrap = match bootstrap {
+            Ok(bootstrap) => bootstrap,
+            Err(error) => {
+                span.record("output.outcome", "encoding_failed");
+                span.record("otel.status_code", "ERROR");
+                delivery.disconnect(client);
+                return Err(error);
+            }
+        };
         let mut fire_roots = HashSet::new();
         let mut fires = 0;
-        let result = span.in_scope(|| -> Result<_> {
-            delivery.create_avatar(client, player.avatar_id, entry.base_properties.clone())?;
-            entry.publish(
-                delivery,
+        let result = (|| -> Result<_> {
+            delivery.bootstrap(
                 client,
-                &battle.map,
-                std::iter::once(player.vehicle.clone()),
+                bootstrap,
+                player.vehicle.clone(),
                 battle.ticks(Instant::now()),
             )?;
             span.record("output.avatar_control", "server");
@@ -770,10 +853,11 @@ impl BattleSimulation {
             battle.send_period(delivery, client, Instant::now())?;
             delivery.enable_arena_cell(client, player.vehicle.entity_id)?;
             Ok(())
-        });
-        span.in_scope(|| match result {
+        })();
+        match result {
             Ok(()) => {
                 if let Some(player) = battle.players.get_mut(&client) {
+                    player.entry_pending = false;
                     player.entered = true;
                     player.last_overturn_status = player.tank.recovery.status;
                     player.last_fixed_aim = player.tank.fixed_aim().filter(|_| !player.observer);
@@ -797,7 +881,7 @@ impl BattleSimulation {
                 delivery.disconnect(client);
                 Err(error)
             }
-        })
+        }
     }
 
     fn avatar_command_with_delivery(
@@ -851,29 +935,11 @@ impl BattleSimulation {
         }
     }
 
-    fn tick_with_delivery(
-        &mut self,
-        delivery: &mut impl ArenaDelivery,
-        now: Instant,
-    ) -> Vec<(ParticipantId, tracing::Span)> {
+    fn tick_with_delivery(&mut self, delivery: &mut impl ArenaDelivery, now: Instant) -> Vec<u32> {
         let mut ending = Vec::new();
         for (&battle_id, battle) in &mut self.active {
             if battle.round.ended(now) {
-                ending.extend(
-                    battle
-                        .players
-                        .iter()
-                        .filter(|(_, player)| player.entry.is_some())
-                        .map(|(&client, _)| {
-                            (
-                                client,
-                                battle
-                                    .finish_span
-                                    .clone()
-                                    .unwrap_or_else(tracing::Span::none),
-                            )
-                        }),
-                );
+                ending.push(battle_id);
                 continue;
             }
             if let Some(wire) = &self.wire {

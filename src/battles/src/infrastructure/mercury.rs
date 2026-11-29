@@ -1,14 +1,17 @@
 //! Adapts the gateway's live Mercury connection to the in-memory Battles contract.
 
 use super::avatar::Avatar;
-use super::{AvatarUpdate, BattleRuntime, ParticipantId, ScriptValue};
+use super::{AvatarUpdate, BattleRuntime, ParticipantId, ScriptValue, wire::EntryBootstrap};
 use crate::contract::{AvatarCommand, VehicleCommand, VehicleControl};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, io};
 use wot_platform::mercury::{
     app::{
         base::{self, ClientKey},
-        client::element::arena::{AvatarPosition, VehiclePosition},
+        client::element::{
+            SelectEntity, SetGameTime,
+            arena::{AvatarPosition, CreateArenaEntity, EnterArenaEntity, VehiclePosition},
+        },
         entity::MethodDecodeError,
     },
     net::element::{Element, SimpleElement},
@@ -137,15 +140,36 @@ impl MercuryArena<'_> {
         }
     }
 
-    pub(super) fn create_avatar(
+    pub(super) fn bootstrap(
         &mut self,
         participant: ParticipantId,
-        id: u32,
-        properties: ScriptValue,
+        bootstrap: EntryBootstrap,
+        vehicle: CreateArenaEntity,
+        tick: u32,
     ) -> io::Result<()> {
         let client = self.client(participant)?;
+        self.base.attach_base_player(client, bootstrap.avatar)?;
         self.base
-            .create_base_player_with_id::<Avatar>(client, id, properties)?;
+            .send_arena_element(client, SetGameTime { game_time: tick })?;
+        for element in bootstrap.space {
+            self.base.send_encoded_arena_element(client, element)?;
+        }
+        let entity_id = vehicle.entity_id;
+        self.base.send_arena_element(
+            client,
+            EnterArenaEntity {
+                entity_id,
+                alias: u8::MAX,
+            },
+        )?;
+        self.base.send_arena_element(client, vehicle)?;
+        self.base
+            .send_arena_element(client, SelectEntity { entity_id })?;
+        self.base
+            .send_encoded_arena_element(client, bootstrap.own_vehicle)?;
+        for element in bootstrap.components {
+            self.base.send_encoded_arena_element(client, element)?;
+        }
         Ok(())
     }
 

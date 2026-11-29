@@ -78,41 +78,94 @@ impl GatewayMetrics {
     }
 }
 
-type PreparationGate = (mpsc::SyncSender<()>, mpsc::Receiver<()>);
-static PREPARATION_GATE: Mutex<Option<PreparationGate>> = Mutex::new(None);
+struct BattleTransitionGate {
+    span: &'static str,
+    account: Option<i64>,
+    entered: mpsc::SyncSender<()>,
+    release: mpsc::Receiver<()>,
+}
 
-pub fn pause_next_arena_preparation() -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+static TRANSITION_GATES: Mutex<Vec<BattleTransitionGate>> = Mutex::new(Vec::new());
+
+pub fn pause_next_transition(
+    span: &'static str,
+    account: Option<i64>,
+) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered, observed) = mpsc::sync_channel(1);
     let (resume, release) = mpsc::sync_channel(1);
-    assert!(
-        PREPARATION_GATE
-            .lock()
-            .unwrap()
-            .replace((entered, release))
-            .is_none()
-    );
+    TRANSITION_GATES.lock().unwrap().push(BattleTransitionGate {
+        span,
+        account,
+        entered,
+        release,
+    });
     (observed, resume)
 }
 
-struct PauseArenaPreparation;
+#[derive(Default)]
+struct TransitionAccount(Option<i64>);
 
-impl<S> tracing_subscriber::Layer<S> for PauseArenaPreparation
+impl tracing::field::Visit for TransitionAccount {
+    fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+        if field.name() == "user.id" {
+            self.0 = Some(value);
+        }
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+struct PauseBattleTransition;
+
+impl<S> tracing_subscriber::Layer<S> for PauseBattleTransition
 where
     S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
 {
-    fn on_enter(&self, id: &tracing::Id, context: tracing_subscriber::layer::Context<'_, S>) {
-        if !context.span(id).is_some_and(|span| {
-            span.name() == "battles.prepare"
-                && span.parent().is_some_and(|parent| {
-                    parent.name() == "player_sessions.prepare_training_battle"
-                })
-        }) {
-            return;
+    fn on_new_span(
+        &self,
+        attributes: &tracing::span::Attributes<'_>,
+        id: &tracing::Id,
+        context: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if attributes.metadata().name() == "player_sessions.encode_garage" {
+            let mut account = TransitionAccount::default();
+            attributes.record(&mut account);
+            if let Some(span) = context.span(id) {
+                span.extensions_mut().insert(account);
+            }
         }
-        let gate = PREPARATION_GATE.lock().unwrap().take();
-        if let Some((entered, release)) = gate {
-            entered.send(()).unwrap();
-            let _ = release.recv_timeout(Duration::from_secs(15));
+    }
+
+    fn on_enter(&self, id: &tracing::Id, context: tracing_subscriber::layer::Context<'_, S>) {
+        let Some(span) = context.span(id) else {
+            return;
+        };
+        let account = match span.name() {
+            "battles.prepare" | "battles.encode_entry" => {
+                if !span
+                    .scope()
+                    .any(|ancestor| ancestor.name() == "player_sessions.prepare_training_battle")
+                {
+                    return;
+                }
+                None
+            }
+            "player_sessions.encode_garage" => span
+                .extensions()
+                .get::<TransitionAccount>()
+                .and_then(|account| account.0),
+            _ => return,
+        };
+        let gate = {
+            let mut gates = TRANSITION_GATES.lock().unwrap();
+            gates
+                .iter()
+                .position(|gate| gate.span == span.name() && gate.account == account)
+                .map(|index| gates.remove(index))
+        };
+        if let Some(gate) = gate {
+            gate.entered.send(()).unwrap();
+            let _ = gate.release.recv_timeout(Duration::from_secs(15));
         }
     }
 }
@@ -126,7 +179,7 @@ pub fn exporter() -> &'static InMemorySpanExporter {
             .build();
         let tracer = provider.tracer("garage-test");
         tracing_subscriber::registry()
-            .with(PauseArenaPreparation)
+            .with(PauseBattleTransition)
             .with(
                 tracing_opentelemetry::layer()
                     .with_tracer(tracer)

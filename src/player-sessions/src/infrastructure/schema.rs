@@ -63,6 +63,7 @@ script_dict! {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct AccountBootstrap {
     version_property: Arc<str>,
     required_version: String,

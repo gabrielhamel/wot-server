@@ -154,6 +154,49 @@ impl ElementLength {
     }
 }
 
+/// An outgoing element whose payload was encoded before it is added to a bundle.
+pub struct EncodedElement {
+    id: u8,
+    length: ElementLength,
+    payload: Vec<u8>,
+}
+
+impl EncodedElement {
+    pub fn encode<C: ?Sized>(element: impl Element<C>, config: &C) -> io::Result<Self> {
+        let length = element.write_length(config)?;
+        let mut payload = Vec::new();
+        let id = element.write(&mut payload, config)?;
+        Ok(Self {
+            id,
+            length,
+            payload,
+        })
+    }
+
+    pub fn id(&self) -> u8 {
+        self.id
+    }
+}
+
+impl Element<()> for EncodedElement {
+    fn write_length(&self, _: &()) -> io::Result<ElementLength> {
+        Ok(self.length)
+    }
+
+    fn write(&self, writer: &mut dyn Write, _: &()) -> io::Result<u8> {
+        writer.write_all(&self.payload)?;
+        Ok(self.id)
+    }
+
+    fn read_length(_: &(), _: u8) -> io::Result<ElementLength> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn read(_: &mut dyn Read, _: &(), _: usize, _: u8) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// A wrapper for a reply element, with the request ID and the underlying element, use
 /// the empty element `()` as element in order to just read the request id.
 #[derive(Debug)]

@@ -54,11 +54,15 @@ The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
 The Battles contract publishes defaults and bounds so Player Sessions can
 validate dashboard overrides before enqueueing preparation.
-Once a participant leaves,
-Player Sessions resets the connection for garage entry. The Battle ID is
-allocated independently of the Training Room ID. At the end of a round,
-Battles publishes the outcome and continues pose and chassis replication while
-vehicles coast to a stop before the scheduled garage return. Each Avatar receives
+Each client requests arena entry independently after its reset. A bounded pool
+encodes the Avatar, space and component messages for up to four players at a
+time. The simulation completes each entry as its encoding finishes and adds
+current vehicle, roster and round state. The Battle ID is allocated
+independently of the Training Room ID. When a participant leaves early, Battles
+updates the remaining players. At the end of a round, Battles publishes the
+outcome and continues pose and chassis replication while vehicles coast to a
+stop. When the results timer expires, the simulation closes the arena and
+queues one return for the remaining roster. Each Avatar receives
 its player’s customization display preference at entry. Battles selects each
 vehicle’s encoded garage outfit using the arena definition’s camouflage season.
 

@@ -37,9 +37,9 @@ impl Gateway {
 
     pub(super) fn reserve_battle_entity_ids(&mut self) -> BattleEntityIds {
         BattleEntityIds {
-            avatar: self.base.arena_entity_id(),
-            vehicle: self.base.arena_entity_id(),
-            info: self.base.arena_entity_id(),
+            avatar: self.base.reserve_entity_id(),
+            vehicle: self.base.reserve_entity_id(),
+            info: self.base.reserve_entity_id(),
         }
     }
 
@@ -69,11 +69,17 @@ impl Gateway {
                     departure,
                     parent,
                 } => {
-                    if self.battle_participants.remove(&participant)
-                        && let Some(&client) = self.battle_clients.get(&participant)
-                    {
-                        parent.in_scope(|| self.return_from_battle(client, departure));
-                    }
+                    parent.in_scope(|| self.return_from_battle(participant, departure));
+                }
+                BattleOutput::RoundReturn {
+                    participants,
+                    parent,
+                } => {
+                    parent.in_scope(|| {
+                        for (participant, departure) in participants {
+                            self.return_from_battle(participant, departure);
+                        }
+                    });
                 }
                 BattleOutput::Tick { delay, duration } => {
                     if let Some(metrics) = &self.metrics {
@@ -162,15 +168,28 @@ impl Gateway {
     }
 
     #[tracing::instrument(name = "player_sessions.return_from_battle", skip_all, fields(
-        ddd.bounded_context.name = "player_sessions", input.client.address = %client,
-        output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
+        ddd.bounded_context.name = "player_sessions", input.participant.id = participant.0,
+        input.client.address = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ))]
-    fn return_from_battle(&mut self, client: ClientKey, departure: ParticipantDeparture) {
+    fn return_from_battle(&mut self, participant: ParticipantId, departure: ParticipantDeparture) {
         let span = tracing::Span::current();
+        let Some(&client) = self
+            .battle_participants
+            .remove(&participant)
+            .then(|| self.battle_clients.get(&participant))
+            .flatten()
+        else {
+            span.record("output.outcome", "stale");
+            return;
+        };
+        span.record("input.client.address", tracing::field::display(client));
         match departure {
             ParticipantDeparture::Entered => match self.base.reset_player(client) {
                 Ok(()) => {
                     span.record("output.outcome", "garage_reset");
+                    if let Some(session) = self.sessions.get_mut(&client) {
+                        session.garage_return = Some(span.clone());
+                    }
                 }
                 Err(error) => {
                     span.record("output.outcome", "return_failed");
