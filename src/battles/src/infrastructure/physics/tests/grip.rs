@@ -124,12 +124,13 @@ fn twenty_six_degree_bank_holds_on_hard_ground_and_slips_on_soft_ground() {
 }
 
 #[test]
-fn track_lock_keeps_its_tight_turn_without_an_outward_skid() {
-    fn slide(flags: u8) -> (f32, f32) {
+fn brake_drift_allows_bounded_sideslip_in_both_directions() {
+    fn slide(flags: u8, grip_scale: f32) -> (f32, f32) {
         let mut profile = profile();
         profile.mobility.track_lock = true;
         profile.forward_speed = 5.0;
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile));
+        scene.physics.parameters.brake_drift_grip_scale = grip_scale;
         scene.terrain = Terrain::flat_with_material(0);
         scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::Z * 5.0, true);
         scene.tank.drive(flags);
@@ -142,15 +143,18 @@ fn track_lock_keeps_its_tight_turn_without_an_outward_skid() {
             body.linvel().dot(*body.rotation() * Vector::X),
         )
     }
-    let turn = slide(1 | 8);
-    let right = slide(64 | 8);
-    let left = slide(64 | 4);
+    let turn = slide(1 | 8, 0.35);
+    let right = slide(64 | 8, 0.35);
+    let left = slide(64 | 4, 0.35);
     eprintln!(
         "flat steering and track lock (heading, lateral speed) normal {turn:?}, right {right:?}, left {left:?}"
     );
     assert!(turn.0 > 0.10 && right.0 > 0.15 && left.0 < -0.15);
     assert!(right.0 > turn.0 && -left.0 > turn.0);
-    assert!(right.1.abs() < 0.15 && left.1.abs() < 0.15);
+    assert!((-1.0..-0.3).contains(&right.1));
+    assert!((0.3..1.0).contains(&left.1));
+    assert!(slide(64 | 8, 1.0).1.abs() < 0.15);
+    assert!(slide(64, 0.35).1.abs() < 0.15);
 }
 
 #[test]

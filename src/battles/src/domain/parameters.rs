@@ -224,6 +224,7 @@ battle_parameters! {
         coast_deceleration_mps2: f32 = 14.0, 0.0, f32::MAX, false, "Coast deceleration (m/s²)";
         brake_deceleration_mps2: f32 = 24.0, 0.0, f32::MAX, false, "Brake deceleration (m/s²)";
         turn_response_seconds: f32 = 0.2, f32::MIN_POSITIVE, f32::MAX, false, "Turn response (seconds)";
+        brake_drift_grip_scale: f32 = 0.35, 0.0, 1.0, false, "Brake drift lateral response multiplier";
         track_lock_min_speed_mps: f32 = 2.0, 0.0, f32::MAX, false, "Track-lock minimum speed (m/s)";
         track_lock_deceleration_mps2: f32 = 6.0, 0.0, f32::MAX, false, "Track-lock deceleration (m/s²)";
         track_lock_response_seconds: f32 = 0.1, f32::MIN_POSITIVE, f32::MAX, false, "Track-lock response (seconds)";

@@ -16,6 +16,7 @@ pub(super) const SUPPORT_POINTS: usize = 2 * CONTACTS_PER_TRACK;
 #[derive(Default)]
 pub(super) struct Support {
     pub climbing: bool,
+    pub brake_drift: bool,
     pub tracks: u8,
     pub planted: bool,
     pub grounded: bool,
@@ -364,6 +365,15 @@ pub(super) fn drive(
     let average_load =
         loads.iter().flatten().map(|(_, load)| load).sum::<f32>() / SUPPORT_POINTS as f32;
     let drive_reference_load = average_load.max(parameters.gravity_mps2).max(f32::EPSILON);
+    supported.brake_drift = driven.brake_drift
+        && parameters.brake_drift_grip_scale < 1.0
+        && grip > 0.0
+        && average_load > 0.0;
+    let lateral_scale = if supported.brake_drift {
+        parameters.brake_drift_grip_scale
+    } else {
+        1.0
+    };
     let lateral_response = if driven.track_locked {
         f64::from(parameters.track_lock_heading_response)
     } else {
@@ -378,7 +388,7 @@ pub(super) fn drive(
         let heading_change =
             (angular.dot(normal) + driven.yaw_acceleration * STEP_SECONDS) * STEP_SECONDS;
         let turned = Rotation::from_axis_angle(normal, heading_change) * tangent;
-        let cornering = (turned - tangent) * (linear.dot(tangent) * mass);
+        let cornering = (turned - tangent) * (linear.dot(tangent) * mass * lateral_scale);
         if cornering.is_finite() {
             body.apply_impulse(cornering, false);
         } else {
@@ -400,7 +410,8 @@ pub(super) fn drive(
         };
         let lateral =
             f64::from(cornering - gravity.x) - f64::from(linear.dot(right)) * lateral_response;
-        let mut requested_grip = DVec2::new(lateral, 0.0) * f64::from(load_share);
+        let mut requested_grip =
+            DVec2::new(lateral * f64::from(lateral_scale), 0.0) * f64::from(load_share);
         let drive_load_share = normal_acceleration / drive_reference_load;
         let steering = -contact.side * driven.yaw_acceleration * chassis.yaw_inertia_per_kg
             / chassis.track_half_width

@@ -379,7 +379,15 @@ On supported ground, steering turns the forward component of velocity in the
 ground plane at the vehicle's yaw rate. This correction acts at the centre of
 mass. Material grip and contact load govern the response to an external push
 and to gravity on a bank. A steep bank can still produce downhill sliding.
-Track lock retains its steering and braking response.
+Hold Space while turning to allow brief sideslip. At the track-lock minimum
+speed or above, braking with steering input or existing hull rotation reduces
+both the sideways grip response and the correction that follows the hull's
+heading. Below that speed full lateral response returns, and holding Space
+at a standstill prevents an in-place turn. The **Brake drift lateral response
+multiplier** under **Vehicle movement** defaults to 0.35 and accepts 0 through
+1. Setting it to 1 restores full lateral response during braking. Vehicles
+with track lock retain its steering and deceleration settings. Broken tracks
+still apply the service brake without requesting drift.
 
 Forward or reverse throttle first spends the time needed to stop motion in
 the opposite direction, then applies power in the remainder of the same

@@ -438,6 +438,7 @@ impl BattleRuntime {
         input.battle.ramming.injured_crew_traverse_multiplier = launch.parameters.ramming_injured_crew_traverse_multiplier,
         input.battle.ramming.damage_per_kilojoule = launch.parameters.ramming_damage_per_kilojoule,
         input.battle.ramming.armor_absorption_per_mm = launch.parameters.ramming_armor_absorption_per_mm,
+        input.battle.brake_drift_grip_scale = launch.parameters.brake_drift_grip_scale,
         input.battle.track_step_height_scale = launch.parameters.track_step_height_scale,
         input.battle.fallback_track_height_metres = launch.parameters.fallback_track_height_metres,
         input.battle.suspension.frequency.hz = launch.parameters.suspension_frequency_hz,

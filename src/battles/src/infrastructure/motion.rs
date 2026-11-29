@@ -174,6 +174,7 @@ impl Battle {
                     "output.world.supported_tracks" = motion.supported_tracks,
                     "output.world.running_gear_contacts" = i64::from(motion.running_gear_contacts),
                     "output.world.rebound_corrections" = i64::from(motion.rebound_corrections),
+                    "output.world.brake_drift" = motion.brake_drift,
                     "output.world.climbing" = motion.climbing,
                     "output.world.planted" = motion.planted,
                     "output.world.recovery_eligible" = motion.recovery_eligible,
