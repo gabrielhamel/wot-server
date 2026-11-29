@@ -365,8 +365,12 @@ fn overturned_recovery_timer_starts_only_after_slowing_on_ground() {
     let mut supported_steps = 0;
     for tick in 0..240 {
         scene.step();
-        let stable =
-            can_settle_overturned(&scene.physics.world, &scene.chassis, &scene.tank.parameters);
+        let stable = can_settle_overturned(
+            &scene.physics.world,
+            &scene.chassis,
+            &scene.tank.parameters,
+            false,
+        );
         if tick == 0 {
             assert!(!stable);
         }
@@ -411,9 +415,41 @@ fn supported_overturn_allows_creep_but_rejects_fast_sliding_or_rolling() {
         body.set_angvel(Vector::Z * rotation, true);
         assert!(!body.is_sleeping());
         assert_eq!(
-            can_settle_overturned(&scene.physics.world, &scene.chassis, &parameters),
+            can_settle_overturned(&scene.physics.world, &scene.chassis, &parameters, false),
             eligible
         );
+    }
+}
+
+#[test]
+fn an_overturned_hull_can_settle_on_either_track_before_the_side_touches() {
+    for roll in [-65.0_f32.to_radians(), 65.0_f32.to_radians()] {
+        let mut scene = Fixture::new(Vec3::ZERO);
+        let height = scene.chassis.track_half_width * roll.sin().abs();
+        let body = &mut scene.physics.world.bodies[scene.chassis.body];
+        body.set_position(
+            Pose::from_parts(
+                Vector::new(5.0, height, 5.0),
+                Rotation::from_rotation_z(roll),
+            ),
+            true,
+        );
+        let support = scene.step();
+        assert!(scene.tank.is_tipped());
+        assert!(support.grounded && support.tracks == 1 && !support.planted);
+        assert!(
+            scene
+                .chassis
+                .active_contacts(&scene.physics.world)
+                .next()
+                .is_none()
+        );
+        assert!(can_settle_overturned(
+            &scene.physics.world,
+            &scene.chassis,
+            &scene.tank.parameters,
+            support.grounded && support.tracks == 1,
+        ));
     }
 }
 

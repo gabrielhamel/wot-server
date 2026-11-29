@@ -520,11 +520,12 @@ and the [client roof calculation](references/wot-src/sources/res/scripts/common/
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
 
-A tipped vehicle cannot drive or fire. When its hull or turret has upward
-support from terrain or scenery, it can settle for recovery while sliding
-or rocking slowly. By default, the total speed must be at most 1.0 m/s and
-the rotation speed at most 0.35 rad/s for three seconds before Training
-starts a 15-second recovery countdown. Both durations and both speed
+A tipped vehicle cannot drive or fire. It can settle for recovery while
+sliding or rocking slowly. A tank resting on either side can settle on one
+track, even before the hull touches the ground. A tank with its hull or turret
+supported by terrain or scenery can also settle. By default, its total speed
+must be at most 1.0 m/s and its rotation speed at most 0.35 rad/s for three
+seconds before Training starts a 15-second recovery countdown. Both durations and both speed
 limits are per-battle settings. The driver receives the start and deadline on its
 `OwnVehicle.overturnLevel` property. Training adds `LIFT_OVER` to the arena's
 bonus capabilities for the native recovery text and icon. Attaching a client to

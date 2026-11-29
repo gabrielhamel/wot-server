@@ -96,7 +96,8 @@ fn overturned_turret_supports_the_roof_while_both_tracks_and_hull_are_clear() {
     assert!(can_settle_overturned(
         world,
         &scene.chassis,
-        &scene.tank.parameters
+        &scene.tank.parameters,
+        false,
     ));
     let mut state = StepState::new(ParticipantId(1), &scene.tank, 1);
     state.contacts(

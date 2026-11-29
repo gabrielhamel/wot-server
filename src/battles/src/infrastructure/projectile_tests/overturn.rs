@@ -43,7 +43,7 @@ fn decoded_overturn(delivery: &ImpactDelivery, wire: &ArenaWire) -> Vec<(u8, f64
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
-    for roll in [FRAC_PI_2, PI] {
+    for roll in [-FRAC_PI_2, FRAC_PI_2, PI] {
         let (id, mut battle, wire) = projectile_battle(&[1, 2]);
         battle.parameters.spotting_system =
             crate::domain::parameters::SpottingSystem::EveryoneVisible;
@@ -96,6 +96,11 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                 let status = decoded_overturn(&delivery, &wire);
                 if tick <= 10 {
                     assert!(status.is_empty());
+                }
+                if let [(_, _, _)] = status.as_slice() {
+                    let owner = &simulation.active[&id].players[&VICTIM];
+                    assert!(owner.tank.is_tipped());
+                    assert!((owner.vehicle.direction.x.abs() - roll.abs()).abs() < 0.2);
                 }
                 if let [(_, _, deadline), (0, _, _)] = status.as_slice() {
                     let now = f64::from(tick) * TICK.as_secs_f64();

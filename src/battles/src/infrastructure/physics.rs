@@ -321,8 +321,10 @@ impl ArenaPhysics {
                 player.vehicle.position = position;
                 player.vehicle.direction = direction;
                 let parameters = &player.tank.parameters;
-                let recovery_eligible = (battle_active && player.tank.is_tipped())
-                    .then(|| can_settle_overturned(&self.world, chassis, parameters));
+                let resting_on_one_track = grounded && state.motion.supported_tracks == 1;
+                let recovery_eligible = (battle_active && player.tank.is_tipped()).then(|| {
+                    can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
+                });
                 state.motion.recovery_eligible = recovery_eligible;
                 if player.tank.recovery.placement_due(
                     recovery_eligible.unwrap_or(false),
@@ -573,6 +575,7 @@ fn can_settle_overturned(
     world: &PhysicsWorld,
     chassis: &Chassis,
     parameters: &BattleParameters,
+    resting_on_one_track: bool,
 ) -> bool {
     let Some(body) = world.bodies.get(chassis.body) else {
         return false;
@@ -581,6 +584,9 @@ fn can_settle_overturned(
         || body.angvel().length() > parameters.recovery_max_angular_speed_rad_per_second
     {
         return false;
+    }
+    if resting_on_one_track {
+        return true;
     }
     chassis.active_contacts(world).any(|(own, pair)| {
         let first = pair.collider1 == own;
