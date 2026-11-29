@@ -176,6 +176,7 @@ struct Participant {
     last_engine_mode: [u8; 2],
     last_wheels: [Vec<u8>; 2],
     last_gun_angles: u16,
+    last_fixed_aim: Option<[f32; 2]>,
     last_gun_marker: Option<crate::domain::vehicle::GunRay>,
     server_marker: bool,
     pending_marker: Option<tracing::Span>,
@@ -566,6 +567,7 @@ impl BattleRuntime {
                         last_engine_mode: [0; 2],
                         last_wheels: Default::default(),
                         last_gun_angles: player.initial_gun_angles(),
+                        last_fixed_aim: None,
                         last_gun_marker: None,
                         server_marker: false,
                         pending_marker: None,
@@ -695,6 +697,14 @@ impl BattleSimulation {
             )?;
             span.record("output.avatar_control", "server");
             if let Some(wire) = &self.wire {
+                if let Some(angles) = player.tank.fixed_aim().filter(|_| !player.observer) {
+                    wire.publish_fixed_aim(
+                        delivery,
+                        client,
+                        player.vehicle.entity_id,
+                        Some(angles),
+                    )?;
+                }
                 if player.tank.recovery.status != OverturnStatus::Safe && !player.observer {
                     wire.publish_overturn(
                         delivery,
@@ -759,6 +769,7 @@ impl BattleSimulation {
                 if let Some(player) = battle.players.get_mut(&client) {
                     player.entered = true;
                     player.last_overturn_status = player.tank.recovery.status;
+                    player.last_fixed_aim = player.tank.fixed_aim().filter(|_| !player.observer);
                     player.visible_vehicles.insert(player.vehicle.entity_id);
                     player.fire_roots = fire_roots;
                     span.record("output.fire.snapshot_count", fires);

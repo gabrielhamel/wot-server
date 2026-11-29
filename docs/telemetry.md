@@ -376,6 +376,10 @@ delivery follows the world-motion span. The driver's `battles.overturn_recovery`
 span records countdown start, cancellation, blocked placement, recovery or
 synchronization on entry. It carries the HUD state, countdown duration when
 applicable, enqueue count and delivery outcome.
+`battles.fixed_aim` follows motion into or out of a roof-down pose, or the
+arena entry when a driver attaches to a roof-down hull. It records whether
+aim was fixed or released and counts the owner-only delivery. A failed enqueue
+marks the span as an error. Aim commands while roof-down record `vehicle_overturned`.
 
 `battles.scenery` follows the world-motion or shot span for each nonempty batch
 of newly broken fragments. It counts fragments with native identities, changed

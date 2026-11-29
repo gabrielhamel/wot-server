@@ -218,6 +218,7 @@ impl Battle {
             }
             let movement_parent = motion.parent.as_ref();
             if player.entered {
+                player.publish_fixed_aim_if_changed(delivery, wire, client, movement_parent);
                 player.publish_overturn_if_changed(
                     delivery,
                     wire,
@@ -299,6 +300,28 @@ impl Battle {
 }
 
 impl Participant {
+    fn publish_fixed_aim_if_changed(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        client: ParticipantId,
+        movement_parent: Option<&tracing::Span>,
+    ) {
+        let angles = self.tank.fixed_aim();
+        if self.last_fixed_aim == angles {
+            return;
+        }
+        let mut publish =
+            || wire.publish_fixed_aim(delivery, client, self.vehicle.entity_id, angles);
+        let result = match self.overturn_parent.as_ref().or(movement_parent) {
+            Some(parent) => parent.in_scope(publish),
+            None => publish(),
+        };
+        if result.is_ok() {
+            self.last_fixed_aim = angles;
+        }
+    }
+
     pub(super) fn publish_overturn_if_changed(
         &mut self,
         delivery: &mut impl ArenaDelivery,
@@ -376,7 +399,9 @@ impl Participant {
                 Aim::HullAngles { .. } => "hull_angles",
             },
         );
-        if self.tank.aim_at(aim) {
+        if self.tank.is_roof_down() {
+            "vehicle_overturned"
+        } else if self.tank.aim_at(aim) {
             self.pending_aim = Some(span.clone());
             "accepted"
         } else {
