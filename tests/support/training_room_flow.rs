@@ -2872,6 +2872,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         .find(|s| {
             s.name == "battles.period"
                 && has(s, "output.phase", "finished")
+                && has(s, "input.players.count", "1")
                 && has(s, "output.battle.winner_team", "1")
                 && has(s, "output.battle.finish_reason", "1")
         })
