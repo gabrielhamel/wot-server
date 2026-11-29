@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 
 use crate::mercury::net::{
     bundle::{Bundle, ElementReader, NextElementReader},
-    element::{Element, ElementLength, SimpleElement},
+    element::{Element, ElementLength, EncodedElement, SimpleElement},
     limits,
     proto::Protocol,
     socket::PacketSocket,
@@ -38,6 +38,55 @@ use super::{
     slots::{SlotKey, Slots},
 };
 use element::{LoginKey, SessionKey};
+
+/// Encoded creation data for a player entity, ready for the gateway to attach.
+pub struct PreparedBasePlayer<T> {
+    entity: std::marker::PhantomData<fn() -> T>,
+    entity_id: u32,
+    entity_type_id: u16,
+    element: EncodedElement,
+}
+
+impl<T: EntitySchema> PreparedBasePlayer<T> {
+    pub fn encode(
+        script: &ScriptDispatch,
+        entity_id: u32,
+        entity_data: impl ScriptType,
+    ) -> io::Result<Self> {
+        let (entity_type_id, dispatch) = script
+            .entity_from_name(T::NAME)
+            .ok_or_else(|| io_invalid_data(format_args!("Unknown entity type {}", T::NAME)))?;
+        if !matches_data_type(&entity_data, &dispatch.data_ty) {
+            return Err(io_invalid_data(format_args!(
+                "{} is not the data of a {}",
+                std::any::type_name_of_val(&entity_data),
+                T::NAME
+            )));
+        }
+        let entity_data = entity_data.into_value(&dispatch.data_ty);
+        if !dispatch.data_ty.is_instance(&entity_data) {
+            return Err(io_invalid_data(format_args!(
+                "invalid data for {}",
+                T::NAME
+            )));
+        }
+        let element = EncodedElement::encode(
+            client::element::CreateBasePlayer {
+                entity_id,
+                entity_type_id,
+                entity_data: Cow::Borrowed(&entity_data),
+                entity_components_count: dispatch.static_components_count,
+            },
+            dispatch,
+        )?;
+        Ok(Self {
+            entity: std::marker::PhantomData,
+            entity_id,
+            entity_type_id,
+            element,
+        })
+    }
+}
 
 #[derive(Debug)]
 pub struct App {
@@ -803,6 +852,14 @@ impl App {
         self.queue_arena_element(client, E::ID, |out| out.write_simple(element))
     }
 
+    pub fn send_encoded_arena_element(
+        &mut self,
+        client: ClientKey,
+        element: EncodedElement,
+    ) -> io::Result<()> {
+        self.queue_arena_element(client, element.id(), |out| out.write_simple(element))
+    }
+
     pub fn send_arena_property(
         &mut self,
         client: ClientKey,
@@ -853,7 +910,7 @@ impl App {
         result
     }
 
-    pub fn arena_entity_id(&mut self) -> u32 {
+    pub fn reserve_entity_id(&mut self) -> u32 {
         self.new_entity_id()
     }
 
@@ -1117,46 +1174,36 @@ impl App {
         entity_id: u32,
         entity_data: impl ScriptType,
     ) -> io::Result<EntityKey<T>> {
+        let player = PreparedBasePlayer::<T>::encode(&self.dispatch, entity_id, entity_data)?;
+        self.attach_base_player(client, player)
+    }
+
+    pub fn attach_base_player<T: EntitySchema>(
+        &mut self,
+        client: ClientKey,
+        player: PreparedBasePlayer<T>,
+    ) -> io::Result<EntityKey<T>> {
+        let PreparedBasePlayer {
+            entity_id,
+            entity_type_id,
+            element,
+            ..
+        } = player;
         let previous = self.client(client)?.player;
-        let entity_type_id = self.entity_schemas.type_of::<T>()?;
+        if self.entity_schemas.type_of::<T>()? != entity_type_id {
+            return Err(io_invalid_data(format_args!(
+                "invalid type ID for {}",
+                T::NAME
+            )));
+        }
         if self.entity_keys.contains_key(&entity_id) {
             return Err(io_invalid_data(format_args!(
                 "entity ID {entity_id} is already in use"
             )));
         }
-
-        let dispatch = self
-            .dispatch
-            .entity_from_id(entity_type_id)
-            .ok_or_else(|| {
-                io_invalid_data(format_args!("unknown entity type: {entity_type_id}"))
-            })?;
-        if !matches_data_type(&entity_data, &dispatch.data_ty) {
-            return Err(io_invalid_data(format_args!(
-                "{} is not the data of a {}",
-                std::any::type_name_of_val(&entity_data),
-                T::NAME
-            )));
-        }
-        let entity_data = entity_data.into_value(&dispatch.data_ty);
-        if !dispatch.data_ty.is_instance(&entity_data) {
-            return Err(io_invalid_data(format_args!(
-                "invalid data for {}",
-                T::NAME
-            )));
-        }
-
         self.outbox
             .client(client.addr, &mut self.protocol, &self.socket)?
-            .write(
-                client::element::CreateBasePlayer {
-                    entity_id,
-                    entity_type_id,
-                    entity_data: Cow::Borrowed(&entity_data),
-                    entity_components_count: dispatch.static_components_count,
-                },
-                dispatch,
-            )?;
+            .write_simple(element)?;
 
         if let Some(previous) = previous {
             self.remove_entity(previous);

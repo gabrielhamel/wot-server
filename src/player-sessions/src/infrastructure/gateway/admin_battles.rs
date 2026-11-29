@@ -394,7 +394,7 @@ impl Gateway {
         if handed_off == 0 {
             return Err(PreparationFailed);
         }
-        battle.assign_scenery_entities(|| self.base.arena_entity_id());
+        battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         let id = battle.id();
         span.record("output.battle.id", id);
         start.start(*battle);

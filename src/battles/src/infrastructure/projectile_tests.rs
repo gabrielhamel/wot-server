@@ -98,6 +98,60 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
     (id, battle, wire)
 }
 
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    let loading = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
+    loading.entered = false;
+    loading.entry_pending = true;
+    let now = Instant::now();
+    battle.round.phase = RoundPhase::Finished;
+    battle.round.deadline = now;
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(SHOOTER, id), (VICTIM, id), (NEARBY_VICTIM, id)].into(),
+        wire: Some(wire),
+    };
+    let (outbox, mut outputs) = tokio::sync::mpsc::channel(4);
+    let mut delivery = QueuedDelivery {
+        address: std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+        outbox,
+    };
+    assert_eq!(simulation.tick_with_delivery(&mut delivery, now), [id]);
+    simulation.return_round(&mut delivery, id);
+    assert!(simulation.active.is_empty());
+    assert!(simulation.engagements.is_empty());
+    let BattleOutput::RoundReturn { participants, .. } = outputs.try_recv().unwrap() else {
+        panic!("expected one round return");
+    };
+    let mut participants = participants.into_iter().collect::<HashMap<_, _>>();
+    for participant in [SHOOTER, VICTIM] {
+        assert!(matches!(
+            participants.remove(&participant),
+            Some(ParticipantDeparture::Entered)
+        ));
+    }
+    assert!(matches!(
+        participants.remove(&NEARBY_VICTIM),
+        Some(ParticipantDeparture::Loading)
+    ));
+    assert!(participants.is_empty());
+
+    simulation
+        .complete_entry(
+            &mut delivery,
+            NEARBY_VICTIM,
+            id,
+            Err(anyhow::anyhow!("stale")),
+        )
+        .unwrap();
+    assert!(
+        outputs.try_recv().is_err(),
+        "round close and stale entry sent extra deliveries"
+    );
+}
+
 #[derive(Default)]
 struct ImpactDelivery {
     indicators: Vec<(ParticipantId, AvatarUpdate)>,
@@ -116,18 +170,17 @@ struct ImpactDelivery {
 }
 
 impl ArenaDelivery for ImpactDelivery {
-    fn geometry_address(&self) -> std::io::Result<std::net::SocketAddrV4> {
-        Ok(std::net::SocketAddrV4::new(
-            std::net::Ipv4Addr::LOCALHOST,
-            0,
-        ))
-    }
-
     fn disconnect(&mut self, participant: ParticipantId) {
         panic!("Unexpected disconnect for {participant:?}");
     }
 
-    fn create_avatar(&mut self, _: ParticipantId, _: u32, _: ScriptValue) -> std::io::Result<()> {
+    fn bootstrap(
+        &mut self,
+        _: ParticipantId,
+        _: wire::EntryBootstrap,
+        _: CreateArenaEntity,
+        _: u32,
+    ) -> std::io::Result<()> {
         Ok(())
     }
 

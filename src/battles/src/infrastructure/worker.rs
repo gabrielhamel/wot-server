@@ -5,7 +5,7 @@ use super::{
     ParticipantId, PreparedBattle, TICK,
     delivery::{BattleDelivery, BattlePositions, QueuedDelivery},
     preparation::{BattlePrepared, PreparationWorker},
-    wire::ArenaWire,
+    wire::{ArenaWire, EntryBootstrap},
 };
 use crate::application::{BattleEntityIds, BattleLaunch, BattlePreparationId, VehicleControl};
 use std::{
@@ -19,9 +19,20 @@ use std::{
 };
 use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
 use tracing::{Span, error};
+use wot_platform::work::{Completion, ParallelJobs};
 
 const COMMAND_CAPACITY: usize = 1024;
 const DELIVERY_CAPACITY: usize = 4096;
+const ENTRY_CAPACITY: usize = 256;
+const ENTRY_CONCURRENCY: usize = 4;
+
+pub(super) type EntryJobs = ParallelJobs<(ParticipantId, u32), anyhow::Result<EntryBootstrap>>;
+
+enum SimulationWork {
+    Command(Option<TracedCommand>),
+    Entry(Completion<(ParticipantId, u32), anyhow::Result<EntryBootstrap>>),
+    Tick,
+}
 
 enum Command {
     Start(Box<PreparedBattle>),
@@ -65,6 +76,10 @@ pub enum BattleOutput {
     Return {
         participant: ParticipantId,
         departure: ParticipantDeparture,
+        parent: Span,
+    },
+    RoundReturn {
+        participants: Vec<(ParticipantId, ParticipantDeparture)>,
         parent: Span,
     },
     Tick {
@@ -242,12 +257,13 @@ impl BattleSimulation {
         runtime: &Handle,
     ) {
         let mut deadline = Instant::now() + TICK;
+        let mut entries = EntryJobs::new(ENTRY_CAPACITY, ENTRY_CONCURRENCY);
         while !delivery.outbox.is_closed() {
             let now = Instant::now();
             if now >= deadline {
                 if !self.active.is_empty() {
-                    for (participant, parent) in self.tick_with_delivery(&mut delivery, now) {
-                        parent.in_scope(|| self.return_participant(&mut delivery, participant));
+                    for battle_id in self.tick_with_delivery(&mut delivery, now) {
+                        self.return_round(&mut delivery, battle_id);
                     }
                     active.store(self.active.len(), Ordering::Relaxed);
                     let _ = delivery.outbox.blocking_send(BattleOutput::Tick {
@@ -260,27 +276,50 @@ impl BattleSimulation {
                     deadline = now + TICK;
                 }
             }
-            match runtime
-                .block_on(async { tokio::time::timeout_at(deadline.into(), commands.recv()).await })
-            {
-                Ok(Some((parent, command))) => parent.in_scope(|| {
-                    self.apply(&mut delivery, command);
-                    active.store(self.active.len(), Ordering::Relaxed);
-                }),
-                Ok(None) => break,
-                Err(_) => {}
+            let work = runtime.block_on(async {
+                tokio::select! {
+                    command = commands.recv() => SimulationWork::Command(command),
+                    Some(completion) = entries.recv() => SimulationWork::Entry(completion),
+                    _ = tokio::time::sleep_until(deadline.into()) => SimulationWork::Tick,
+                }
+            });
+            match work {
+                SimulationWork::Command(Some((parent, command))) => {
+                    parent.in_scope(|| self.apply(&mut delivery, &entries, runtime, command));
+                }
+                SimulationWork::Command(None) => break,
+                SimulationWork::Entry(completion) => {
+                    let (participant, battle_id) = completion.key;
+                    completion.parent.in_scope(|| {
+                        let result = completion
+                            .result
+                            .map_err(anyhow::Error::from)
+                            .and_then(|result| result);
+                        if let Err(error) =
+                            self.complete_entry(&mut delivery, participant, battle_id, result)
+                        {
+                            error!(%error, participant = participant.0, "Arena entry failed");
+                        }
+                    });
+                }
+                SimulationWork::Tick => {}
             }
+            active.store(self.active.len(), Ordering::Relaxed);
         }
         active.store(0, Ordering::Relaxed);
     }
 
-    fn apply(&mut self, delivery: &mut QueuedDelivery, command: Command) {
+    fn apply(
+        &mut self,
+        delivery: &mut QueuedDelivery,
+        entries: &EntryJobs,
+        runtime: &Handle,
+        command: Command,
+    ) {
         match command {
             Command::Start(battle) => self.start(*battle),
             Command::Enter(participant) => {
-                if let Err(error) = self.enter_with_delivery(delivery, participant) {
-                    error!(%error, participant = participant.0, "Arena entry failed");
-                }
+                self.queue_entry(delivery, entries, runtime, participant);
             }
             Command::Avatar(participant, entity, command) => {
                 if let AvatarAction::Leave =
@@ -294,6 +333,55 @@ impl BattleSimulation {
                 self.remove_participant_with_delivery(delivery, participant);
             }
         }
+    }
+
+    pub(super) fn return_round(&mut self, delivery: &mut QueuedDelivery, battle_id: u32) {
+        let Some(battle) = self.active.remove(&battle_id) else {
+            return;
+        };
+        let span = tracing::info_span!(
+            parent: battle.finish_span.as_ref().unwrap_or(&Span::none()),
+            "battles.close_round",
+            "ddd.bounded_context.name" = "battles",
+            "input.battle.id" = battle_id,
+            "input.players.count" = battle.players.len(),
+            "output.players.count" = tracing::field::Empty,
+            "output.outcome" = tracing::field::Empty,
+            "otel.status_code" = tracing::field::Empty,
+        );
+        span.in_scope(|| {
+            let participants: Vec<_> = battle
+                .players
+                .into_iter()
+                .filter(|(_, player)| player.entry.is_some())
+                .map(|(participant, player)| {
+                    self.engagements.remove(&participant);
+                    let departure = if player.entered {
+                        ParticipantDeparture::Entered
+                    } else {
+                        ParticipantDeparture::Loading
+                    };
+                    (participant, departure)
+                })
+                .collect();
+            span.record("output.players.count", participants.len());
+            if participants.is_empty() {
+                span.record("output.outcome", "no_participants");
+            } else if delivery
+                .outbox
+                .blocking_send(BattleOutput::RoundReturn {
+                    participants,
+                    parent: span.clone(),
+                })
+                .is_ok()
+            {
+                span.record("output.outcome", "return_queued");
+            } else {
+                span.record("output.outcome", "delivery_failed");
+                span.record("otel.status_code", "ERROR");
+                error!(battle_id, "Could not queue round return");
+            }
+        });
     }
 
     fn return_participant(&mut self, delivery: &mut QueuedDelivery, participant: ParticipantId) {

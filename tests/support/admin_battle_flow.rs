@@ -70,6 +70,28 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         .execute(&repository.connection_pool())
         .await
         .unwrap();
+    let guest_login = format!("{prefix}_guest@example.test");
+    let guest_account = player_fixture::insert_player(
+        &repository,
+        &guest_login,
+        "Battle Guest",
+        "password",
+        std::slice::from_ref(&tank),
+    )
+    .await
+    .unwrap();
+
+    let teammate_login = format!("{prefix}_teammate@example.test");
+    let teammate_account = player_fixture::insert_player(
+        &repository,
+        &teammate_login,
+        "Battle Teammate",
+        "password",
+        std::slice::from_ref(&tank),
+    )
+    .await
+    .unwrap();
+
     let catalog =
         Arc::new(GarageCatalog::load(resources.clone(), std::slice::from_ref(&tank)).unwrap());
     let garage = accounts::garage_queries(catalog.clone());
@@ -160,7 +182,7 @@ async fn dashboard_launches_player_and_stationary_dummies() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -509,6 +531,47 @@ async fn dashboard_launches_player_and_stationary_dummies() {
         let vehicles = after_crew_change["players"][0]["vehicles"].as_array().unwrap();
         assert_eq!(vehicles.iter().find(|vehicle| vehicle["id"] == 1).unwrap()["unavailable_reason"], "Crew incomplete");
         metrics.assert_snapshot(1, 0, true);
+
+        let mut guest = Peer::new(None);
+        let mut teammate = Peer::new(None);
+        for (client, name) in [(&mut guest, &guest_login), (&mut teammate, &teammate_login)] {
+            client.connect(login, name, "password");
+            client.until(&script, |p| p.created && p.shown);
+            equipment_flow::full_cache(client, &script);
+        }
+        let (status, launched) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [
+                {"account_id": account, "team": 1, "inventory_id": 3},
+                {"account_id": guest_account, "team": 2, "inventory_id": 1},
+                {"account_id": teammate_account, "team": 1, "inventory_id": 1},
+            ],
+            "parameters": {"results_seconds": 0},
+        }));
+        assert_eq!(status, 200, "{launched}");
+        assert_eq!(launched["players_handed_off"], 3);
+        for (client, reset) in [(&mut peer, 5), (&mut guest, 1), (&mut teammate, 1)] {
+            client.until(&script, |p| p.resets == reset);
+            client.enable_entities();
+            client.until(&script, |p| p.arena_roster.is_some());
+        }
+        let host_avatar = peer.player_entity_id;
+        let teammate_avatar = teammate.player_entity_id;
+        guest.command(&script, "leaveArena", vec![]);
+        guest.until(&script, |p| p.resets == 2);
+        peer.until(&script, |p| p.resets == 6);
+        teammate.until(&script, |p| p.resets == 2);
+
+        let (encoding, resume) = telemetry_capture::pause_next_transition("player_sessions.encode_garage", Some(account));
+        peer.enable_entities();
+        encoding.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        teammate.enable_entities();
+        teammate.until(&script, |p| p.created && p.shown);
+        drop(resume);
+        peer.until(&script, |p| p.created && p.shown);
+        guest.disconnect();
+        teammate.disconnect();
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar)
     }).await.unwrap();
     drop(stop);
     gateway.await.unwrap().unwrap();
@@ -537,6 +600,55 @@ async fn dashboard_launches_player_and_stationary_dummies() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let closed = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.close_round"
+                && get(span, "input.battle.id") == Some(transition_battle.to_string())
+        })
+        .expect("round return");
+    assert_eq!(get(closed, "output.players.count").as_deref(), Some("2"));
+    let garage_encoding = |team_player: &str| {
+        let entrance = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.enter"
+                    && get(span, "input.battle.id") == Some(transition_battle.to_string())
+                    && get(span, "input.entity_id").as_deref() == Some(team_player)
+            })
+            .unwrap();
+        let participant = get(entrance, "input.participant.id");
+        let reset = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.return_from_battle"
+                    && span.parent_span_id == closed.span_context.span_id()
+                    && get(span, "input.participant.id") == participant
+            })
+            .unwrap();
+        let enable = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.enable"
+                    && span.parent_span_id == reset.span_context.span_id()
+                    && get(span, "output.outcome").as_deref() == Some("garage_created")
+            })
+            .unwrap();
+        spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.encode_garage"
+                    && span.parent_span_id == enable.span_context.span_id()
+                    && get(span, "output.outcome").as_deref() == Some("encoded")
+            })
+            .unwrap()
+    };
+    let (host_encoding, teammate_encoding) = (
+        garage_encoding(&host_avatar.to_string()),
+        garage_encoding(&teammate_avatar.to_string()),
+    );
+    assert!(host_encoding.start_time <= teammate_encoding.start_time);
+    assert!(teammate_encoding.end_time < host_encoding.end_time);
     let launch = spans
         .iter()
         .find(|s| {

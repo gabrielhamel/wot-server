@@ -165,7 +165,12 @@ exercise the unavailable response.
 With the current extracted terrain tiles, two encrypted peers then exercise the native Start Battle command sequence,
 including failed guest and unready-team attempts, team unlock, handoff on the
 same channels, a common space with distinct team vehicles, readiness and
-countdown, and return to the garage after leaving. The suite checks exported
+countdown, and return to the garage after leaving. The suite pauses one
+player's arena encoding and waits for the other player to receive their arena
+bootstrap. It also pauses one player's Account encoding and verifies that
+another player in the same round-return batch gets to the garage first. A resource-backed test checks a single
+round-return batch with entered and loading players and rejects a stale entry
+completion. The suite checks exported
 online player and running battle counts before, during and after the battle,
 along with tick duration and delay samples. A unit test checks the skipped-tick
 counter at the 100 ms deadline boundary. A third peer connects

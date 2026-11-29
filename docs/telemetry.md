@@ -150,7 +150,10 @@ startup.
 When the client enables entities, `player_sessions.enable` records the
 Account version field name, static component count, Training Room visibility
 and Description field availability for the queued Account creation. Its
-`mercury.response` child records delivery of `showGUI`.
+`player_sessions.encode_garage` child times Account encoding on the blocking
+pool. A separate `mercury.response` child of the enable span records delivery
+of `showGUI`. The enable span stays open through encoding and gateway
+completion.
 
 The shared web listener composes the admin and Store APIs. Page shells and
 shared assets emit `web.ui.request` with their matched route, HTTP status and
@@ -341,6 +344,7 @@ game.command                                      [doCmdInt3, 411]
           battles.load_terrain                     [when terrain is loaded]
           battles.load_obstacles                  [when obstacle collision is loaded]
           battles.enter                            [one per participant handoff]
+            battles.encode_entry                   [parallel per-player encoding]
             mercury.arena_delivery                 [arena elements and delivery]
 ```
 
@@ -451,6 +455,11 @@ of spans.
 `battles.period` records the winner, finish reason and delivery count at the
 transition to the finished phase. The reliable outcome messages, coast-down
 pose replication and scheduled return to the garage retain that trace.
+`battles.close_round` counts the human participants in the batch. It parents
+each player's `player_sessions.return_from_battle` reset. The next
+`player_sessions.enable` uses that reset as its parent and retains it through
+Account encoding, creation and `showGUI` delivery. An early exit keeps the
+same garage trace under its `leaveArena` command.
 
     game.command                                  [accountPrebattle_sendPrebattleInvites]
       player_sessions.commands.command

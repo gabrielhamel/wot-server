@@ -1,24 +1,25 @@
 //! Delivery port used by the arena's Mercury encoders.
 
 use super::{
-    AvatarUpdate, ParticipantId, ScriptValue, mercury::MercuryArena, worker::BattleOutput,
+    AvatarUpdate, ParticipantId, ScriptValue, mercury::MercuryArena, wire::EntryBootstrap,
+    worker::BattleOutput,
 };
 use std::{collections::HashSet, io, net::SocketAddrV4};
 use tokio::sync::mpsc;
 use tracing::{Span, error};
 use wot_platform::mercury::{
-    app::client::element::arena::{AvatarPosition, VehiclePosition},
+    app::client::element::arena::{AvatarPosition, CreateArenaEntity, VehiclePosition},
     net::element::{Element, SimpleElement},
 };
 
-pub(crate) trait ArenaDelivery {
-    fn geometry_address(&self) -> io::Result<SocketAddrV4>;
+pub(super) trait ArenaDelivery {
     fn disconnect(&mut self, participant: ParticipantId);
-    fn create_avatar(
+    fn bootstrap(
         &mut self,
         participant: ParticipantId,
-        id: u32,
-        properties: ScriptValue,
+        bootstrap: EntryBootstrap,
+        vehicle: CreateArenaEntity,
+        tick: u32,
     ) -> io::Result<()>;
     fn enable_arena_cell(&mut self, participant: ParticipantId, vehicle_id: u32) -> io::Result<()>;
     fn send_avatar(&mut self, participant: ParticipantId, update: AvatarUpdate) -> io::Result<()>;
@@ -165,10 +166,6 @@ impl QueuedDelivery {
 }
 
 impl ArenaDelivery for QueuedDelivery {
-    fn geometry_address(&self) -> io::Result<SocketAddrV4> {
-        Ok(self.address)
-    }
-
     fn disconnect(&mut self, participant: ParticipantId) {
         let _ = self.send(participant, move |adapter| {
             adapter.disconnect(participant);
@@ -176,14 +173,15 @@ impl ArenaDelivery for QueuedDelivery {
         });
     }
 
-    fn create_avatar(
+    fn bootstrap(
         &mut self,
         participant: ParticipantId,
-        id: u32,
-        properties: ScriptValue,
+        bootstrap: EntryBootstrap,
+        vehicle: CreateArenaEntity,
+        tick: u32,
     ) -> io::Result<()> {
         self.send(participant, move |adapter| {
-            adapter.create_avatar(participant, id, properties)
+            adapter.bootstrap(participant, bootstrap, vehicle, tick)
         })
     }
 
