@@ -85,6 +85,7 @@ struct StepState {
     angular_velocity: Vector,
     mass_center: Vector,
     descent_mps: f32,
+    track_landing_point: Option<Vec3>,
     pose: Pose,
     press: Vec2,
     pivot_press: f32,
@@ -278,6 +279,7 @@ impl ArenaPhysics {
                 );
                 rejected_track_impulse |= supported.rejected_impulse;
                 state.motion.grounded = supported.grounded;
+                state.track_landing_point = supported.landing_point;
                 state.motion.supported_tracks = supported.tracks;
                 state.motion.planted = supported.planted;
                 state.motion.scenery_support = supported.scenery;
@@ -596,6 +598,7 @@ impl StepState {
             angular_velocity: Vector::ZERO,
             mass_center: Vector::ZERO,
             descent_mps: 0.0,
+            track_landing_point: None,
             pose: Pose::IDENTITY,
             press: Vec2::ZERO,
             pivot_press: 0.0,

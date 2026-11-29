@@ -241,7 +241,7 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
         )),
         None,
     ];
-    let armor = crate::domain::armor::RammingArmor::prepare(Some(&performance));
+    let armor = crate::domain::armor::ImpactArmor::prepare(Some(&performance));
     let tank = Tank::new(
         BattleParameters::default(),
         Vec3::ZERO,
@@ -317,7 +317,7 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
                 .unwrap()
                 .triangles
                 .push(triangle);
-            victim.ramming_armor = crate::domain::armor::RammingArmor::prepare(Some(profile));
+            victim.impact_armor = crate::domain::armor::ImpactArmor::prepare(Some(profile));
         })
     });
     let victim = battle.players.get_mut(&VICTIM).unwrap();

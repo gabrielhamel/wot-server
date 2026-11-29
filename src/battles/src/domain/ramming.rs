@@ -1,5 +1,5 @@
+use super::devices::{DeviceStrike, impact_strikes};
 use super::parameters::BattleParameters;
-use super::{armor::ImpactSegment, devices::DeviceStrike};
 use glam::Vec3;
 use wot_shared_kernel::Device;
 use wot_shared_kernel::RammingModifiers;
@@ -60,9 +60,6 @@ pub(crate) fn critical_strikes(
     nearest_crew: impl FnOnce() -> Option<Device>,
     parameters: &BattleParameters,
 ) -> [Option<DeviceStrike>; 2] {
-    if hp == 0 {
-        return [None; 2];
-    }
     let module = if turret {
         Device::Gun
     } else if normal.z < 0.0 && normal.z.abs() > normal.x.abs().max(normal.y.abs()) {
@@ -72,28 +69,15 @@ pub(crate) fn critical_strikes(
     } else {
         Device::TrackRight
     };
-    let strike = |device, damage| DeviceStrike {
-        device,
-        damage,
-        can_ignite_engine: false,
-        health: None,
-        impact: ImpactSegment {
-            part: if turret { 2 } else { 0 },
-            start: [0; 3],
-            end: [0; 3],
-        },
-    };
-    let module_damage =
-        (f64::from(hp) * f64::from(parameters.ramming_module_damage_multiplier)).round() as u16;
-    let crew_threshold =
-        f64::from(maximum_hp) * f64::from(parameters.ramming_crew_injury_threshold_percent) / 100.0;
-    [
-        (module_damage > 0).then(|| strike(module, module_damage)),
-        (f64::from(hp) >= crew_threshold)
-            .then(nearest_crew)
-            .flatten()
-            .map(|device| strike(device, 1)),
-    ]
+    impact_strikes(
+        hp,
+        maximum_hp,
+        module,
+        if turret { 2 } else { 0 },
+        parameters.ramming_module_damage_multiplier,
+        parameters.ramming_crew_injury_threshold_percent,
+        nearest_crew,
+    )
 }
 
 #[cfg(test)]

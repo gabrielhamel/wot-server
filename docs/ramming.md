@@ -72,8 +72,8 @@ and passive repair paths handle the resulting state.
 An impact that meets the injury threshold injures the nearest uninjured
 crew member with modeled geometry. Each side can sustain one injury per
 impact. A ramming injury slows that vehicle’s powered turret and gun
-traverse for the rest of the round. Further injuries do not stack that
-penalty. These contact zones and injury rules are original server tuning.
+traverse for the rest of the round. Further injuries retain the lowest traverse multiplier applied by a ramming or
+landing incident. These contact zones and injury rules are original server tuning.
 
 ### Per-vehicle loadout overrides
 

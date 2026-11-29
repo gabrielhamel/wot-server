@@ -924,6 +924,7 @@ pub(super) fn profile() -> VehiclePerformance {
 fn owner_device_updates(
     delivery: &ImpactDelivery,
     wire: &ArenaWire,
+    owner: ParticipantId,
     name: &str,
 ) -> Vec<Vec<BTreeMap<Arc<str>, ScriptValue>>> {
     let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
@@ -941,7 +942,7 @@ fn owner_device_updates(
             if *id != NrlData::ID || !bytes.starts_with(&node) {
                 return None;
             }
-            assert_eq!(*recipient, VICTIM);
+            assert_eq!(*recipient, owner);
             let mut body = &bytes[4..];
             assert_eq!(usize::from(bytes[3]), body.len());
             let ScriptValue::Seq(rows) = ScriptValue::read(&mut body, &property.ty).unwrap() else {
@@ -1049,7 +1050,7 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
 
     let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
     let property_updates =
-        |delivery: &ImpactDelivery, name| owner_device_updates(delivery, &wire, name);
+        |delivery: &ImpactDelivery, name| owner_device_updates(delivery, &wire, VICTIM, name);
     let vehicle = wire.dispatch.entity_from_name("Vehicle").unwrap().1;
     let public_index = vehicle
         .properties
@@ -2009,10 +2010,11 @@ fn engine_and_fuel_damage_update_only_the_driver_and_show_repairs() {
         );
     }
     let mut delivery = ImpactDelivery::default();
-    let damage_updates =
-        |delivery: &ImpactDelivery| owner_device_updates(delivery, &wire, "vehicleDamageInfoList");
+    let damage_updates = |delivery: &ImpactDelivery| {
+        owner_device_updates(delivery, &wire, VICTIM, "vehicleDamageInfoList")
+    };
     let repair_updates = |delivery: &ImpactDelivery| {
-        owner_device_updates(delivery, &wire, "destroyedDevicesIsRepairing")
+        owner_device_updates(delivery, &wire, VICTIM, "destroyedDevicesIsRepairing")
     };
     let state = |delivery: &ImpactDelivery, expected: &[(u8, u8)]| {
         let rows = damage_updates(delivery);

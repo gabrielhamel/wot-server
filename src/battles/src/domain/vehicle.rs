@@ -30,7 +30,7 @@ pub(crate) struct Tank {
     gun_yaw: f32,
     gun_pitch: f32,
     stun_traverse: Option<f32>,
-    ramming_crew_injured: bool,
+    impact_crew_traverse: Option<f32>,
     last_shot: Option<Instant>,
     pub(crate) condition: Condition,
     pub(crate) parameters: BattleParameters,
@@ -101,7 +101,7 @@ impl Tank {
             gun_yaw: 0.0,
             gun_pitch: 0.0,
             stun_traverse: None,
-            ramming_crew_injured: false,
+            impact_crew_traverse: None,
             last_shot: None,
             condition: Condition::default(),
             parameters,
@@ -338,11 +338,7 @@ impl Tank {
         if self.is_roof_down() {
             return false;
         }
-        let crew = if self.ramming_crew_injured {
-            self.parameters.ramming_injured_crew_traverse_multiplier
-        } else {
-            1.0
-        };
+        let crew = self.impact_crew_traverse.unwrap_or(1.0);
         let seconds = (f64::from(seconds * self.stun_traverse.unwrap_or(1.0)) * f64::from(crew))
             .min(f64::from(f32::MAX)) as f32;
         let Some(gun) = self.performance.as_ref().map(|vehicle| &vehicle.gun) else {
@@ -612,13 +608,19 @@ impl Tank {
         )
     }
 
-    pub fn apply_ramming_criticals(
+    pub fn apply_impact_criticals(
         &mut self,
         strikes: &[Option<DeviceStrike>],
+        crew_traverse: f32,
         now: Instant,
     ) -> Criticals {
         let criticals = self.apply_criticals(strikes, now);
-        self.ramming_crew_injured |= criticals.crew > 0;
+        if criticals.crew > 0 {
+            self.impact_crew_traverse = Some(
+                self.impact_crew_traverse
+                    .map_or(crew_traverse, |current| current.min(crew_traverse)),
+            );
+        }
         criticals
     }
 

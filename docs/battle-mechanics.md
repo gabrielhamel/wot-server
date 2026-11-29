@@ -448,6 +448,9 @@ qualifying landing for the vehicle, the largest downward speed wins.
 | Minimum airtime | 0.15 s |
 | Safe landing speed | 8 m/s |
 | Damage scale | 0.12% of maximum HP per squared m/s above the safe-speed baseline |
+| Module damage multiplier | 1.0 |
+| Crew injury threshold | 25% of maximum HP |
+| Traverse multiplier after a crew injury | 0.85 |
 
 At a downward speed of 20 m/s, the default damage is approximately 40% of
 maximum HP, from `0.12 × (20² − 8²)`. At about 30 m/s a full-health tank can
@@ -458,9 +461,20 @@ with other vehicles use their existing physics paths.
 
 The driver and visible viewers receive a world-collision health update.
 A lethal landing counts toward team elimination and uses the same wreck
-marker as ramming. Fall damage currently affects vehicle HP. Landing damage
-to modules and crew and credit for an opponent that pushed the vehicle are
-open. See the [Cliff replay evidence](battle-replays.md#world-collision-after-a-descent-on-cliff).
+marker as ramming. Credit for an opponent that pushed the vehicle is open.
+
+A surviving hit can damage one module. When the suspension catches the
+vehicle, the closest track probe determines the side. For hull or turret
+impact, the point with the strongest upward impulse determines the contact
+face. Roof and turret landings damage the gun. A rear-face landing damages
+the engine. Other hull landings damage the track on the contact side.
+Module damage uses the HP loss multiplied by the module damage setting.
+Tracks, engine and gun use the existing passive repair rules.
+
+Meeting the crew injury threshold injures the nearest uninjured crew member
+with modeled geometry. An injury changes powered gun and turret traverse for
+the rest of the round. Further injuries retain the lowest multiplier applied
+by a landing or ramming incident. See the [Cliff replay evidence](battle-replays.md#world-collision-after-a-descent-on-cliff).
 
 #### Scenery contact, pushing and recovery
 
@@ -644,7 +658,7 @@ mobility profile to vehicle preparation and drive steps to replication.
 | Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. Eligible shells can continue on the reflected ray for up to ten calibers and can hit the same tank again or another nearby enemy tank. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. Contacts with allies or wrecks and server-only internal geometry remain open. |
 | Shell and armor damage | A penetrating hit applies rolled damage and the plate's damage factor. Some contacts produce an impact with zero vehicle HP loss. | **Partial.** The server rolls penetration and hull damage from the equipped shell definitions and caps HP loss at the target's current health. The client receives the actual part and a short component-local ray through the contact. The normal roll distribution is an approximation. |
 | Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Ground impacts can break trees. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
-| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and HUD feedback, active repair and first aid, damage from falls, and exact fire tuning remain open. |
+| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and HUD feedback, active repair and first aid, and exact fire tuning remain open. |
 | Zero-damage hits and ghost shells | Surface contact can occur without a loss of HP. A visual shot can also miss its intended target. | **Partial.** Armor blocks, screen stops, screen penetrations, ricochets, scene impacts and range expiry have distinct results. The struck player receives a blocked directional indicator for armor blocks, screen stops and ricochets with zero HP loss. Those contacts leave a persistent surface mark when the shell defines one. The server sends health and damage-log updates only for actual HP loss. |
 | Crew voice messages | The client chooses announcements based on battle events such as penetration, ricochet and destruction. | **Partial.** The server sends the appropriate shot results and impact effects. Native cue selection and sticker placement still need a controlled client session. |
 

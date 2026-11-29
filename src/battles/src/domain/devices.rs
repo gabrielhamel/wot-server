@@ -102,6 +102,51 @@ pub(crate) struct Criticals {
     pub fire_started: Option<FireOrigin>,
 }
 
+impl Criticals {
+    pub fn hud_events(&self) -> [Option<DeviceEvent>; 4] {
+        [
+            self.tracks[0],
+            self.tracks[1],
+            self.engine.and_then(DeviceDamage::change),
+            self.fuel.and_then(DeviceDamage::change),
+        ]
+    }
+}
+
+pub(crate) fn impact_strikes(
+    hp: u16,
+    max_hp: i16,
+    module: Device,
+    part: u8,
+    module_multiplier: f32,
+    crew_threshold_percent: f32,
+    nearest_crew: impl FnOnce() -> Option<Device>,
+) -> [Option<DeviceStrike>; 2] {
+    if hp == 0 {
+        return [None; 2];
+    }
+    let strike = |device, damage| DeviceStrike {
+        device,
+        damage,
+        can_ignite_engine: false,
+        health: None,
+        impact: ImpactSegment {
+            part,
+            start: [0; 3],
+            end: [0; 3],
+        },
+    };
+    let module_damage = (f64::from(hp) * f64::from(module_multiplier)).round() as u16;
+    let threshold = f64::from(max_hp) * f64::from(crew_threshold_percent) / 100.0;
+    [
+        (module_damage > 0).then(|| strike(module, module_damage)),
+        (f64::from(hp) >= threshold)
+            .then(nearest_crew)
+            .flatten()
+            .map(|crew| strike(crew, 1)),
+    ]
+}
+
 impl Condition {
     pub fn apply(
         &mut self,

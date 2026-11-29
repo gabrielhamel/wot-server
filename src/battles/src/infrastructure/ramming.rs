@@ -2,7 +2,7 @@ use super::avatar::{BattleEvent, IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASO
 use super::motion::MotionUpdate;
 use super::physics::VehicleImpact;
 use super::*;
-use crate::domain::devices::{Criticals, DeviceDamage, DeviceEvent, DeviceStrike};
+use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike};
 use crate::domain::ramming::{self, RammingDamage, RammingVehicle};
 use tracing::Span;
 
@@ -34,23 +34,14 @@ impl Participant {
         } else {
             previous
         };
-        let criticals = if health > 0 {
-            self.tank.apply_ramming_criticals(strikes, now)
-        } else {
-            Criticals::default()
-        };
-        for (parent, event) in self
-            .device_hud_repair_parents
-            .iter_mut()
-            .zip(critical_events(&criticals))
-        {
-            if event.is_some_and(DeviceEvent::starts_repair) {
-                *parent = Some(cause.clone());
-            }
-        }
-        if self.device_repair_parent.is_none() && self.tank.condition.has_other_device_repair() {
-            self.device_repair_parent = Some(cause.clone());
-        }
+        let criticals = self.apply_impact_criticals(
+            strikes,
+            self.tank
+                .parameters
+                .ramming_injured_crew_traverse_multiplier,
+            now,
+            cause,
+        );
         RammedVehicle {
             participant,
             entity: self.vehicle.entity_id,
@@ -169,7 +160,7 @@ impl Battle {
                             player.tank.turret_yaw()
                         };
                         player
-                            .ramming_armor
+                            .impact_armor
                             .nearest_crew(&player.tank, impact.local_points[i], yaw)
                     } else {
                         None
@@ -273,7 +264,7 @@ impl VehicleImpact {
         .enumerate()
         {
             if potential.hp[i] > 0 && players[i].tank.health > 0 {
-                vehicles[i].armor_mm = players[i].ramming_armor.thickness_mm(
+                vehicles[i].armor_mm = players[i].impact_armor.thickness_mm(
                     &players[i].tank,
                     self.local_points[i],
                     self.local_normals[i],
@@ -313,7 +304,7 @@ impl VehicleImpact {
                 for (victim, attacker) in [(&hits[0], &hits[1]), (&hits[1], &hits[0])] {
                     victim.publish(delivery, wire, peer, viewer, attacker)?;
                     if let Some(player) = players.get(&victim.participant) {
-                        let events = critical_events(&victim.criticals);
+                        let events = victim.criticals.hud_events();
                         if viewer.visible_vehicles.contains(&victim.entity)
                             && events[..2].contains(&Some(DeviceEvent::Broken))
                         {
@@ -395,15 +386,6 @@ impl RammedVehicle {
         }
         Ok(())
     }
-}
-
-fn critical_events(criticals: &Criticals) -> [Option<DeviceEvent>; 4] {
-    [
-        criticals.tracks[0],
-        criticals.tracks[1],
-        criticals.engine.and_then(DeviceDamage::change),
-        criticals.fuel.and_then(DeviceDamage::change),
-    ]
 }
 
 fn publish_effect(

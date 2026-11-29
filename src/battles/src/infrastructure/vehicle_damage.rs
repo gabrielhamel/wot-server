@@ -1,6 +1,6 @@
 use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, IMPACT_DESTRUCTION_HEALTH, NO_ATTACK_REASON};
 use super::*;
-use crate::domain::devices::FireOrigin;
+use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike, FireOrigin};
 
 #[derive(Clone)]
 pub(super) struct ActiveFire {
@@ -11,6 +11,34 @@ pub(super) struct ActiveFire {
 }
 
 impl Participant {
+    pub(super) fn apply_impact_criticals(
+        &mut self,
+        strikes: &[Option<DeviceStrike>],
+        crew_traverse: f32,
+        now: Instant,
+        cause: &tracing::Span,
+    ) -> Criticals {
+        if self.tank.health <= 0 {
+            return Criticals::default();
+        }
+        let criticals = self
+            .tank
+            .apply_impact_criticals(strikes, crew_traverse, now);
+        for (parent, event) in self
+            .device_hud_repair_parents
+            .iter_mut()
+            .zip(criticals.hud_events())
+        {
+            if event.is_some_and(DeviceEvent::starts_repair) {
+                *parent = Some(cause.clone());
+            }
+        }
+        if self.device_repair_parent.is_none() && self.tank.condition.has_other_device_repair() {
+            self.device_repair_parent = Some(cause.clone());
+        }
+        criticals
+    }
+
     pub(super) fn visible_health(&self) -> i16 {
         if self.impact_death_reason.is_some() {
             IMPACT_DESTRUCTION_HEALTH

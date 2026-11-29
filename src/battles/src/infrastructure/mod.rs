@@ -194,7 +194,7 @@ struct Participant {
     device_repair_parent: Option<tracing::Span>,
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
-    ramming_armor: crate::domain::armor::RammingArmor,
+    impact_armor: crate::domain::armor::ImpactArmor,
     impact_death_reason: Option<u8>,
     fall_parent: Option<tracing::Span>,
     damage_stickers: DamageStickers,
@@ -430,6 +430,9 @@ impl BattleRuntime {
         input.battle.fall.minimum_airtime_seconds = launch.parameters.fall_minimum_airtime_seconds,
         input.battle.fall.safe_speed_mps = launch.parameters.fall_safe_speed_mps,
         input.battle.fall.damage_scale = launch.parameters.fall_damage_scale,
+        input.battle.fall.module_damage_multiplier = launch.parameters.fall_module_damage_multiplier,
+        input.battle.fall.crew_injury_threshold_percent = launch.parameters.fall_crew_injury_threshold_percent,
+        input.battle.fall.injured_crew_traverse_multiplier = launch.parameters.fall_injured_crew_traverse_multiplier,
         input.battle.ramming.module_damage_multiplier = launch.parameters.ramming_module_damage_multiplier,
         input.battle.ramming.crew_injury_threshold_percent = launch.parameters.ramming_crew_injury_threshold_percent,
         input.battle.ramming.injured_crew_traverse_multiplier = launch.parameters.ramming_injured_crew_traverse_multiplier,
@@ -604,7 +607,7 @@ impl BattleRuntime {
                         device_repair_parent: None,
                         fire_roots: HashSet::new(),
                         device_hud_repair_parents: Default::default(),
-                        ramming_armor: crate::domain::armor::RammingArmor::prepare(
+                        impact_armor: crate::domain::armor::ImpactArmor::prepare(
                             player.vehicle.performance.as_ref(),
                         ),
                         impact_death_reason: None,

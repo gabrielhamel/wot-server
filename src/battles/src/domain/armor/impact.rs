@@ -5,12 +5,12 @@ use wot_shared_kernel::{Device, MountedArmor, VehiclePerformance};
 
 const TRIANGLES_PER_GROUP: usize = 32;
 
-pub(crate) struct RammingArmor {
+pub(crate) struct ImpactArmor {
     part_bounds: [Vec<[Vec3; 2]>; 3],
     crew_centers: [BTreeMap<Device, (Vec3, u32)>; 3],
 }
 
-impl RammingArmor {
+impl ImpactArmor {
     pub(crate) fn prepare(profile: Option<&VehiclePerformance>) -> Self {
         let part_bounds = std::array::from_fn(|index| {
             let Some(mounted) = profile.and_then(|p| p.armor[index].as_ref()) else {
@@ -132,7 +132,7 @@ impl ContactPlates {
     }
 }
 
-impl RammingArmor {
+impl ImpactArmor {
     pub(crate) fn thickness_mm(
         &self,
         tank: &Tank,

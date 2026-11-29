@@ -1,5 +1,5 @@
-mod ramming;
-pub(crate) use ramming::RammingArmor;
+mod impact;
+pub(crate) use impact::ImpactArmor;
 
 use super::{
     devices::{DEVICE_STRIKE_CAPACITY, DeviceStrike, TRACKS},

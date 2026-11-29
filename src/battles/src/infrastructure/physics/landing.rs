@@ -4,6 +4,9 @@ use super::*;
 pub(in crate::infrastructure) struct Landing {
     pub descent_mps: f32,
     pub airtime_seconds: f64,
+    pub point: Vec3,
+    pub outward: Vec3,
+    pub turret: bool,
 }
 
 impl StepState {
@@ -24,27 +27,10 @@ impl StepState {
             self.motion.airborne = false;
             return;
         }
-        let supported = self.motion.grounded
-            || chassis.active_contacts(world).any(|(own, pair)| {
-                let first = pair.collider1 == own;
-                let other = if first {
-                    pair.collider2
-                } else {
-                    pair.collider1
-                };
-                world.colliders.get(other).is_some_and(|part| {
-                    contacts::vehicle_id(part).is_none()
-                        && pair.solver_manifolds().iter().any(|manifold| {
-                            let normal_y = if first {
-                                -manifold.data.normal.y
-                            } else {
-                                manifold.data.normal.y
-                            };
-                            normal_y > 0.0
-                                && manifold.points.iter().any(|point| point.data.impulse > 0.0)
-                        })
-                })
-            });
+        let body_contact = (!self.motion.grounded)
+            .then(|| self.supporting_body_contact(world, chassis))
+            .flatten();
+        let supported = self.motion.grounded || body_contact.is_some();
         self.motion.airborne = !supported;
         if !supported {
             chassis.airborne_steps = chassis.airborne_steps.saturating_add(1);
@@ -60,10 +46,76 @@ impl StepState {
                 .landing
                 .is_none_or(|landing| self.descent_mps > landing.descent_mps)
         {
+            let (point, outward, turret) = body_contact.unwrap_or((
+                self.track_landing_point.unwrap_or_default(),
+                Vec3::NEG_Y,
+                false,
+            ));
             self.motion.landing = Some(Landing {
                 descent_mps: self.descent_mps,
                 airtime_seconds,
+                point,
+                outward,
+                turret,
             });
         }
+    }
+
+    fn supporting_body_contact(
+        &self,
+        world: &PhysicsWorld,
+        chassis: &Chassis,
+    ) -> Option<(Vec3, Vec3, bool)> {
+        let mut strongest = None;
+        let mut maximum_load = 0.0;
+        for (own, pair) in chassis.active_contacts(world) {
+            let first = pair.collider1 == own;
+            let other = if first {
+                pair.collider2
+            } else {
+                pair.collider1
+            };
+            if world
+                .colliders
+                .get(other)
+                .is_none_or(|part| contacts::vehicle_id(part).is_some())
+            {
+                continue;
+            }
+            let Some(pose) = world
+                .colliders
+                .get(own)
+                .and_then(|part| part.position_wrt_parent())
+            else {
+                continue;
+            };
+            for manifold in pair.solver_manifolds() {
+                let outward = if first {
+                    manifold.data.normal
+                } else {
+                    -manifold.data.normal
+                };
+                if outward.y >= 0.0 {
+                    continue;
+                }
+                for point in &manifold.points {
+                    let load = -outward.y * point.data.impulse;
+                    if load > maximum_load {
+                        maximum_load = load;
+                        let local = if first {
+                            point.local_p1
+                        } else {
+                            point.local_p2
+                        };
+                        strongest = Some((
+                            game_vec(pose.transform_point(local)),
+                            game_vec(self.pose.inverse_transform_vector(outward)),
+                            own != chassis.collider,
+                        ));
+                    }
+                }
+            }
+        }
+        strongest
     }
 }
