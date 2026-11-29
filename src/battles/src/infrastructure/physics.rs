@@ -51,6 +51,7 @@ pub(super) struct PhysicsMotion {
     pub client: ParticipantId,
     pub grounded: bool,
     pub recovered: bool,
+    pub recovery_eligible: Option<bool>,
     pub aiming: bool,
     pub body_contact: bool,
     pub turret_contact: bool,
@@ -308,7 +309,6 @@ impl ArenaPhysics {
                 bound_solver_velocity(body);
                 let position = game_vec(body.translation());
                 let direction = game_direction(body);
-                let stationary = body.is_sleeping() || body.activation().time_since_can_sleep > 0.0;
                 let grounded = state.motion.grounded;
                 let rotation = *body.rotation();
                 player.tank.sync_physics(
@@ -320,19 +320,17 @@ impl ArenaPhysics {
                 );
                 player.vehicle.position = position;
                 player.vehicle.direction = direction;
-                let settled = battle_active
-                    && player.tank.is_tipped()
-                    && stationary
-                    && has_recovery_support(
-                        &self.world,
-                        chassis,
-                        self.parameters.tip_terrain_roll_radians,
-                    );
-                if player
-                    .tank
-                    .recovery
-                    .placement_due(settled, step_time, &player.tank.parameters)
-                {
+                let parameters = &player.tank.parameters;
+                let resting_on_one_track = grounded && state.motion.supported_tracks == 1;
+                let recovery_eligible = (battle_active && player.tank.is_tipped()).then(|| {
+                    can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
+                });
+                state.motion.recovery_eligible = recovery_eligible;
+                if player.tank.recovery.placement_due(
+                    recovery_eligible.unwrap_or(false),
+                    step_time,
+                    parameters,
+                ) {
                     let recovered = recover_upright(&mut self.world, chassis, player);
                     player.tank.recovery.placement_result(recovered, step_time);
                     state.motion.recovered |= recovered;
@@ -545,6 +543,7 @@ impl StepState {
                 client,
                 grounded: false,
                 recovered: false,
+                recovery_eligible: None,
                 aiming: false,
                 body_contact: false,
                 turret_contact: false,
@@ -572,8 +571,23 @@ impl StepState {
     }
 }
 
-fn has_recovery_support(world: &PhysicsWorld, chassis: &Chassis, tip_threshold: f32) -> bool {
-    let required_normal_y = (tip_threshold * 0.5).cos();
+fn can_settle_overturned(
+    world: &PhysicsWorld,
+    chassis: &Chassis,
+    parameters: &BattleParameters,
+    resting_on_one_track: bool,
+) -> bool {
+    let Some(body) = world.bodies.get(chassis.body) else {
+        return false;
+    };
+    if body.linvel().length() > parameters.recovery_max_linear_speed_mps
+        || body.angvel().length() > parameters.recovery_max_angular_speed_rad_per_second
+    {
+        return false;
+    }
+    if resting_on_one_track {
+        return true;
+    }
     chassis.active_contacts(world).any(|(own, pair)| {
         let first = pair.collider1 == own;
         let other = if first {
@@ -581,18 +595,17 @@ fn has_recovery_support(world: &PhysicsWorld, chassis: &Chassis, tip_threshold: 
         } else {
             pair.collider1
         };
-        pair.has_any_active_contact()
-            && world
-                .colliders
-                .get(other)
-                .is_some_and(|c| c.parent().is_none())
-            && pair.manifolds().iter().any(|manifold| {
+        world
+            .colliders
+            .get(other)
+            .is_some_and(|c| c.is_enabled() && c.parent().is_none())
+            && pair.solver_manifolds().iter().any(|manifold| {
                 let normal = if first {
                     -manifold.data.normal
                 } else {
                     manifold.data.normal
                 };
-                normal.y >= required_normal_y
+                !manifold.data.solver_contacts.is_empty() && normal.y > 0.0
             })
     })
 }

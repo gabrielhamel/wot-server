@@ -104,6 +104,7 @@ fn drive(simulation: &mut BattleSimulation, delivery: &mut QueuedDelivery, id: u
 mod acceptance {
     mod breakage;
     mod el_halluf;
+    mod malinovka;
     mod pushing;
     mod westfield;
     use super::*;

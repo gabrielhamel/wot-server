@@ -72,6 +72,29 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Malinovka Training capture from 2026-11-29
+
+The EU client recorded the Carro da Combattimento 45 t on `WoT Server Public`
+at 11:38:21 Paris time. The client label is `v.2.4.2.0 #1007`, map
+`02_malinovka`, entity `868169312`, replay SHA-256
+`5af9c365ae6564debcfbe9144f33e67274be1628de6a1a3132b6463e98c98ed9`, and
+executable SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The local working copy is `.local/replays/latest-training-2026-11-29.wotreplay`.
+The 45-byte type-`0x0a` position records give 1,404 distinct timestamps for
+the recorder. Carro collision extents and mobility data come from the
+extracted client bundle. The server traces give the actual drive bitmask.
+
+| Evidence | Observation |
+| --- | --- |
+| Replay 12.04–20.04 s, inflated offsets 50006–79934 | The hull gained about 13 mm on X with essentially constant heading. |
+| Server trace `d83c252f759660558f7c7968cf4524e7` | The server accepted forward-only input. Both tracks were planted. The signed drive speed remained about −0.003 m/s across consecutive ticks. |
+| Replay 22.04–24.04 s, offsets 87180–95194, server trace `6abb4da58efbdabe6d270819eaf4eae` | The accepted mask was forward plus left. The tank changed heading and accelerated. |
+| Replay 92.05–134.04 s, offsets 362127–514222, server trace `62663c433e3929366926e82ce9926788` | The hull stayed near 165° of left roll while creeping. A countdown started, cleared 0.6 s later, and restarted 7.8 s after the clear. The server restored the upright pose 15 s after the second start. |
+
+The [Malinovka regression](../src/battles/src/infrastructure/rapier_scenarios/acceptance/malinovka.rs)
+uses the recorded spawn and heading, approximates the Carro's loadout, and
+seeds 0.003 m/s of backward motion before sending forward input.
+
 ## Westfield Training rollover from 2026-11-28
 
 The installed client's `replay_last_battle.wotreplay` recorded a Skorpion

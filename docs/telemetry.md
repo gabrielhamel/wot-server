@@ -369,6 +369,8 @@ span reports its final sideways and vertical speeds, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
 a surface during the tick. These can be read alongside
 the fracture count to check for a kick when an obstacle gives way.
+For a tipped vehicle in an active round, the span also records whether its
+support, sliding speed and rotation speed allow it to settle for recovery.
 Successful upright placement records `output.outcome=recovered`. Its pose
 delivery follows the world-motion span. The driver's `battles.overturn_recovery`
 span records countdown start, cancellation, blocked placement, recovery or

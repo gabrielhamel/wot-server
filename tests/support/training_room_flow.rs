@@ -2492,6 +2492,9 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                     && child_of(motion, drive)
                     && has(motion, "output.world.supported_tracks", "2")
                     && has(motion, "output.world.planted", "true")
+                    && attribute(motion, "output.drive.speed_mps")
+                        .and_then(|speed| speed.parse::<f64>().ok())
+                        .is_some_and(|speed| speed > 0.1)
             })
             && traces.iter().any(|update| {
                 follows_world_motion(update, drive)

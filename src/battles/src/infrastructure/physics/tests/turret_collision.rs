@@ -93,7 +93,12 @@ fn overturned_turret_supports_the_roof_while_both_tracks_and_hull_are_clear() {
         .mins
         .y;
     assert!(roof.abs() < 0.08 && hull > 0.9, "roof {roof}, hull {hull}");
-    assert!(has_recovery_support(world, &scene.chassis, 1.0));
+    assert!(can_settle_overturned(
+        world,
+        &scene.chassis,
+        &scene.tank.parameters,
+        false,
+    ));
     let mut state = StepState::new(ParticipantId(1), &scene.tank, 1);
     state.contacts(
         &mut scene.physics.world,

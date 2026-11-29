@@ -117,7 +117,13 @@ impl Drive {
         };
 
         let reversing = old_speed * self.target_speed < 0.0;
-        let speed = if braking || self.target_speed == 0.0 || reversing {
+        let braking_seconds = if reversing {
+            (old_speed.abs() / parameters.coast_deceleration_mps2).min(seconds)
+        } else {
+            0.0
+        };
+        let drive_seconds = seconds - braking_seconds;
+        let speed = if braking || self.target_speed == 0.0 || drive_seconds == 0.0 {
             let deceleration = if track_lock {
                 parameters.track_lock_deceleration_mps2
             } else if braking {
@@ -127,8 +133,12 @@ impl Drive {
             };
             approach(old_speed, 0.0, deceleration * seconds)
         } else {
+            // A tank creeping in the opposite direction can stop and apply
+            // throttle within the same step. Gravity can reintroduce that creep
+            // after every step on a grade.
+            let speed = if reversing { 0.0 } else { old_speed.abs() };
             let traction = f64::from(parameters.traction_multiplier) * power_per_kg
-                / f64::from(old_speed.abs().max(1.0));
+                / f64::from(speed.max(1.0));
             let rolling_drag =
                 parameters.gravity_mps2.max(0.0) * ground.average(mobility.rolling_friction);
             let grade = ground.pitch * self.target_speed.signum();
@@ -143,23 +153,22 @@ impl Drive {
             };
             // Gravity acts on the body independently. Predict its contribution only
             // to decide when the engine or the speed governor needs to act.
-            let gravity_dv = slope * seconds;
-            let speed = old_speed.abs();
+            let gravity_dv = slope * drive_seconds;
             let limit = if cruise == 1.0 && slope > rolling_drag {
                 target * parameters.downhill_speed_limit_ratio
             } else {
                 target
             };
-            let drag = rolling_drag.min(speed / seconds + drive_force);
-            let requested_acceleration = (target - speed - gravity_dv) / seconds + drag;
+            let drag = rolling_drag.min(speed / drive_seconds + drive_force);
+            let requested_acceleration = (target - speed - gravity_dv) / drive_seconds + drag;
             let propulsion = requested_acceleration.max(0.0).min(drive_force);
             let governor = if governor_enabled {
-                ((speed + (propulsion - drag) * seconds + gravity_dv - limit) / seconds)
+                ((speed + (propulsion - drag) * drive_seconds + gravity_dv - limit) / drive_seconds)
                     .clamp(0.0, parameters.coast_deceleration_mps2)
             } else {
                 0.0
             };
-            let speed = speed + (propulsion - drag - governor) * seconds;
+            let speed = speed + (propulsion - drag - governor) * drive_seconds;
             speed * self.target_speed.signum()
         };
 
