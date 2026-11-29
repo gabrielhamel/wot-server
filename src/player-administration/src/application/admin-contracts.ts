@@ -161,6 +161,8 @@ export type CustomBattleLoadout = {
   crew_perks?: (number[] | null)[];
   crew_perk_efficiency?: (number | null)[];
   hit_points?: number;
+  ramming_dealt_multiplier?: number;
+  ramming_received_multiplier?: number;
   ammunition?: [shell: number, rounds: number][];
   modules?: BattleModules;
 };

@@ -137,6 +137,19 @@ Training launched from the native room uses the same defaults.
 
 All battles use Rapier. Adjust suspension and lateral grip under **Hull physics**. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
+Under **Fall damage**, set the minimum time airborne, safe downward landing
+speed, HP and module damage scales, crew injury threshold, and traverse
+multiplier. A zero HP scale disables landing damage.
+See [fall damage](battle-mechanics.md#fall-damage).
+
+Under **Ramming**, set the hull damage per kilojoule of impact energy and how
+much damage each millimetre of contact armor absorbs. The defaults are 0.1 HP
+per kJ and 1.1 HP per mm. Set damage per kJ to zero to disable ramming damage
+while vehicles can still push each other. The vehicle loadout also exposes
+outgoing and incoming multipliers for each player or dummy. The battle
+settings set the module damage scale, crew injury threshold, and traverse
+penalty. See [ramming damage](ramming.md).
+
 A player's seat starts with their owned vehicles. Select **Customize tank**
 to open the selected vehicle's equipped modules, equipment, consumables,
 crew perks, perk efficiency, hit points and ammunition. Edits apply to one

@@ -240,6 +240,16 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(track_repair["min"], 0.0);
         assert!(track_repair["max"].as_f64().unwrap() > 10.0);
         assert_eq!(track_repair["integer"], false);
+        for (key, default) in [
+            ("ramming_damage_per_kilojoule", 0.1),
+            ("ramming_armor_absorption_per_mm", 1.1),
+        ] {
+            let field = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(field["group"], "Ramming");
+            assert_eq!(field["default"], default);
+            assert_eq!(field["min"], 0.0);
+            assert_eq!(field["max"], f64::from(f32::MAX));
+        }
         let vehicles = options["players"][0]["vehicles"].as_array().unwrap();
         let unavailable = |id| vehicles.iter().find(|vehicle| vehicle["id"] == id).unwrap()["unavailable_reason"].clone();
         assert_eq!(unavailable(1), Json::Null);
@@ -253,6 +263,9 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(status, 200, "{loadout}");
         let hardening = loadout["equipment"].as_array().unwrap().iter()
             .find(|entry| entry["name"].as_str().unwrap().contains("Improved Hardening")).unwrap()["id"].clone();
+        let spall_liner = loadout["equipment"].as_array().unwrap().iter()
+            .find(|entry| entry["name"].as_str().unwrap().contains("Spall Liner"))
+            .unwrap()["id"].clone();
         let factors = &loadout["equipment_health_factors"][hardening.to_string()];
         assert!(factors[0].as_f64().unwrap() > 1.0);
         let consumable = loadout["consumables"].as_array().unwrap().iter()
@@ -267,7 +280,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         let seats = loadout["crew"].as_array().unwrap();
         let driver = seats.iter().position(|seat| seat["name"] == "Driver").unwrap();
         let mut perks = vec![vec![]; seats.len()];
-        perks[driver] = vec![33]; // Engineer
+        perks[driver] = vec![31, 33]; // Controlled Impact and Engineer
         let mut efficiency = vec![100; seats.len()];
         efficiency[driver] = 50;
         let mut battle = json!({
@@ -301,6 +314,12 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(request("POST", "/battles", &cookie, wrong_module).0, 400);
         battle["dummies"][1]["loadout"]["modules"] = dummy_modules;
         battle["dummies"][1]["loadout"]["hit_points"] = json!(71);
+        let mut invalid_ramming = battle.clone();
+        invalid_ramming["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(-0.25);
+        assert_eq!(request("POST", "/battles", &cookie, invalid_ramming).0, 400);
+        battle["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(1.5);
+        battle["dummies"][1]["loadout"]["ramming_received_multiplier"] = json!(0.0);
+        battle["dummies"][1]["loadout"]["equipment"] = json!([spall_liner]);
         battle["dummies"][1]["loadout"]["ammunition"] = json!([[dummy_shell, 0]]);
         battle["dummies"][1]["loadout"]["crew_perks"] = json!(perks);
         battle["dummies"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
@@ -316,6 +335,10 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             json!({"max_flight_segments": 10000}),
             json!({"hull_physics": 0}),
             json!({"track_repair_time_scale": -1.0}),
+            json!({"fall_minimum_airtime_seconds": -1.0}),
+            json!({"fall_module_damage_multiplier": -1.0}),
+            json!({"ramming_damage_per_kilojoule": -0.1}),
+            json!({"ramming_armor_absorption_per_mm": 1e40}),
             json!({"spotting_near_metres": 30}),
             json!({"spotting_system": 2}),
             json!({"combat_rng": 0.5}),
@@ -340,9 +363,14 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             "combat_rng": 0,
             "gravity_mps2": 31.0,
             "track_repair_time_scale": 12.125,
+            "fall_safe_speed_mps": 11.0,
+            "fall_crew_injury_threshold_percent": 35.0,
+            "ramming_damage_per_kilojoule": 0.25,
+            "ramming_armor_absorption_per_mm": 0.5,
             "spotting_retention_ticks": u32::MAX,
         });
         let mut unready = battle.clone();
+        unready["parameters"]["ramming_damage_per_kilojoule"] = json!(f64::from(f32::MAX));
         unready["players"][0]["inventory_id"] = json!(2);
         let (status, rejected) = request("POST", "/battles", &cookie, unready);
         assert_eq!(status, 409);
@@ -752,7 +780,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("12")
+            Some("16")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -797,7 +825,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         get(projected, "output.ammunition.rounds").as_deref(),
         Some("0")
     );
-    let forward_speed = |dummy: &opentelemetry_sdk::trace::SpanData| {
+    let mobility_value = |dummy: &opentelemetry_sdk::trace::SpanData, key: &str| {
         let edits = spans
             .iter()
             .find(|span| {
@@ -819,10 +847,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
                     && s.parent_span_id == vehicle.span_context.span_id()
             })
             .unwrap();
-        get(mobility, "output.mobility.forward_speed_mps")
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
+        get(mobility, key).unwrap().parse::<f64>().unwrap()
     };
     let default_efficiency = spans
         .iter()
@@ -832,8 +857,36 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
                 && get(s, "input.vehicle.hit_points").is_none()
         })
         .unwrap();
+    assert_eq!(
+        get(projected, "input.ramming.dealt_multiplier").as_deref(),
+        Some("1.5")
+    );
     assert!(
-        (forward_speed(projected) - forward_speed(default_efficiency) - 0.5 / 3.6).abs() < 1e-4
+        (get(projected, "output.ramming.dealt_multiplier")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+            - 1.65)
+            .abs()
+            < 1e-5
+    );
+    assert_eq!(
+        get(projected, "output.ramming.received_multiplier").as_deref(),
+        Some("0")
+    );
+    let speed = "output.mobility.forward_speed_mps";
+    assert!(
+        (mobility_value(projected, speed) - mobility_value(default_efficiency, speed) - 0.5 / 3.6)
+            .abs()
+            < 1e-4
+    );
+    assert!((mobility_value(projected, "output.ramming.damage_dealt_factor") - 1.1).abs() < 1e-5);
+    assert_eq!(
+        mobility_value(projected, "output.ramming.damage_received_factor"),
+        0.875
+    );
+    assert!(
+        (mobility_value(projected, "output.ramming.armor_protection_factor") - 1.5).abs() < 1e-5
     );
     let dummy_options = spans
         .iter()
@@ -880,6 +933,10 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         ("regeneration_delay_seconds", "4"),
         ("weight_multiplier", "1.25"),
         ("combat_rng", "false"),
+        ("fall.safe_speed_mps", "11"),
+        ("fall.crew_injury_threshold_percent", "35"),
+        ("ramming.damage_per_kilojoule", "0.25"),
+        ("ramming.armor_absorption_per_mm", "0.5"),
     ] {
         assert_eq!(
             get(preparation, &format!("input.battle.{key}")).as_deref(),

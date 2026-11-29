@@ -18,6 +18,9 @@ pub(in crate::infrastructure) struct MotionUpdate {
     pub aiming: bool,
     pub broken: Vec<Breakage>,
     pub cause: BreakageCause,
+    pub impacts: Vec<physics::VehicleImpact>,
+    pub landing: Option<physics::Landing>,
+    pub landing_parent: Option<Span>,
 }
 
 struct PreviousMotion {
@@ -116,7 +119,7 @@ impl Battle {
         for motion in motions {
             let (Some(previous), Some(player)) = (
                 previous.remove(&motion.client),
-                self.players.get(&motion.client),
+                self.players.get_mut(&motion.client),
             ) else {
                 continue;
             };
@@ -129,9 +132,11 @@ impl Battle {
             if motion.recovered && player.overturn_parent.is_some() {
                 parent.clone_from(&player.overturn_parent);
             }
+            let has_motion_parent = parent.as_ref().is_some_and(|span| !span.is_disabled());
             if changed
                 || parent.is_some()
                 || !motion.broken.is_empty()
+                || motion.landing.is_some()
                 || player.tank.recovery.status != player.last_overturn_status
             {
                 let outcome = if motion.recovered {
@@ -175,6 +180,16 @@ impl Battle {
                 );
                 parent = Some(span);
             }
+            let landing_parent = motion
+                .landing
+                .and_then(|_| player.fall_parent.take().or_else(|| parent.clone()));
+            if motion.airborne {
+                if player.fall_parent.is_none() && has_motion_parent {
+                    player.fall_parent.clone_from(&parent);
+                }
+            } else {
+                player.fall_parent = None;
+            }
             updates.push(MotionUpdate {
                 client: motion.client,
                 previous_direction: previous.direction,
@@ -186,6 +201,9 @@ impl Battle {
                 aiming: motion.aiming,
                 broken: motion.broken,
                 cause: motion.fall,
+                impacts: motion.impacts,
+                landing: motion.landing,
+                landing_parent,
             });
         }
         updates

@@ -19,6 +19,9 @@ wot_platform::script_dict! {
 }
 
 pub(super) const FIRE_ATTACK_REASON: u8 = 1;
+pub(super) const RAMMING_ATTACK_REASON: u8 = 2;
+pub(super) const IMPACT_DESTRUCTION_HEALTH: i16 = -2;
+pub(super) const WORLD_COLLISION_ATTACK_REASON: u8 = 3;
 pub(super) const NO_ATTACK_REASON: u8 = 16;
 
 impl BattleEvent {
@@ -45,6 +48,17 @@ impl BattleEvent {
             damage,
             received,
             FIRE_ATTACK_REASON,
+            None,
+            false,
+        )
+    }
+
+    pub(super) fn ramming_damage(other_vehicle: u32, damage: u16, received: bool) -> Self {
+        Self::damage(
+            other_vehicle,
+            damage,
+            received,
+            RAMMING_ATTACK_REASON,
             None,
             false,
         )

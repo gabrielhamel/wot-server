@@ -111,6 +111,9 @@ server. Older manifests without the field remain supported.
   name catalogs for admin labels. The optional `vehicle_customization.mo` supplies localized attachment and stat tracker names. Older bundles fall back to the attachment definition name, with “Unnamed attachment” for entries without a name.
   The Store also uses `artefacts.mo`, `crew_skins.mo` and
   `gb_vehicles.mo` for localized service items, skins and British vehicles.
+  The common `scripts/item_defs/tankmen/tankmen.xml` supplies the Controlled
+  Impact driver's damage multipliers. Bundles extracted before its inclusion
+  use 1.20 for damage dealt and 0.75 for damage received at full training.
 
 The extractor copies selected definition files as complete files and preserves
 their resource paths. It omits executables, packages, artwork, map assets and

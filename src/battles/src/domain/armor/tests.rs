@@ -247,6 +247,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             reverse_speed: 5.0,
             hull_traverse: 0.5,
             mobility: Default::default(),
+            ramming: Default::default(),
             turret_bounds: None,
             turret_pivot: Some(Vec3::ZERO),
             armor,

@@ -1,6 +1,9 @@
 use super::*;
 
+mod falling;
 mod overturn;
+mod ramming;
+mod simultaneous_ramming;
 use crate::{
     application::BattleParticipant,
     infrastructure::{
@@ -174,6 +177,13 @@ struct ImpactDelivery {
     health_changes: Vec<u32>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
+    fall_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    reject_fall_health: Option<ParticipantId>,
+    ramming_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    ramming_effects: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    ramming_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
+    reject_ramming_effect: Option<ParticipantId>,
+    disconnected: Vec<ParticipantId>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
     shot_results: Vec<(ParticipantId, ShotResult)>,
@@ -185,7 +195,12 @@ struct ImpactDelivery {
 
 impl ArenaDelivery for ImpactDelivery {
     fn disconnect(&mut self, participant: ParticipantId) {
-        panic!("Unexpected disconnect for {participant:?}");
+        assert_eq!(
+            self.reject_ramming_effect.or(self.reject_fall_health),
+            Some(participant),
+            "Unexpected disconnect"
+        );
+        self.disconnected.push(participant);
     }
 
     fn bootstrap(
@@ -216,6 +231,8 @@ impl ArenaDelivery for ImpactDelivery {
                 self.damage_logs += 1;
                 if (event.details >> 17) & 255 == 1 {
                     self.fire_logs.push((recipient, event));
+                } else if (event.details >> 17) & 255 == u64::from(avatar::RAMMING_ATTACK_REASON) {
+                    self.ramming_logs.push((recipient, event));
                 }
             }
             AvatarUpdate::ShotResults(result) => {
@@ -290,11 +307,28 @@ impl ArenaDelivery for ImpactDelivery {
         name: &str,
         args: Vec<ScriptValue>,
     ) -> std::io::Result<()> {
+        if name == "showRammingEffect" {
+            let _delivery = tracing::info_span!("test.ramming_effect_delivery").entered();
+            if self.reject_ramming_effect == Some(recipient) {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            self.ramming_effects.push((recipient, entity, args));
+            return Ok(());
+        }
         if name == "onHealthChanged" {
             let _delivery = tracing::info_span!("test.health_delivery").entered();
             self.health_changes.push(entity);
             if args.get(3) == Some(&ScriptValue::UInt8(1)) {
                 self.fire_damage.push((recipient, args));
+            } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::RAMMING_ATTACK_REASON)) {
+                self.ramming_health.push((recipient, entity, args));
+            } else if args.get(3)
+                == Some(&ScriptValue::UInt8(avatar::WORLD_COLLISION_ATTACK_REASON))
+            {
+                if self.reject_fall_health == Some(recipient) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
+                self.fall_health.push((recipient, entity, args));
             } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::NO_ATTACK_REASON)) {
                 self.heals.push((recipient, entity, args));
             }
@@ -849,6 +883,7 @@ pub(super) fn profile() -> VehiclePerformance {
         reverse_speed: 5.0,
         hull_traverse: 1.0,
         mobility: Default::default(),
+        ramming: Default::default(),
         turret_bounds: None,
         turret_pivot: None,
         armor: [
@@ -889,6 +924,7 @@ pub(super) fn profile() -> VehiclePerformance {
 fn owner_device_updates(
     delivery: &ImpactDelivery,
     wire: &ArenaWire,
+    owner: ParticipantId,
     name: &str,
 ) -> Vec<Vec<BTreeMap<Arc<str>, ScriptValue>>> {
     let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
@@ -906,7 +942,7 @@ fn owner_device_updates(
             if *id != NrlData::ID || !bytes.starts_with(&node) {
                 return None;
             }
-            assert_eq!(*recipient, VICTIM);
+            assert_eq!(*recipient, owner);
             let mut body = &bytes[4..];
             assert_eq!(usize::from(bytes[3]), body.len());
             let ScriptValue::Seq(rows) = ScriptValue::read(&mut body, &property.ty).unwrap() else {
@@ -1014,7 +1050,7 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
 
     let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
     let property_updates =
-        |delivery: &ImpactDelivery, name| owner_device_updates(delivery, &wire, name);
+        |delivery: &ImpactDelivery, name| owner_device_updates(delivery, &wire, VICTIM, name);
     let vehicle = wire.dispatch.entity_from_name("Vehicle").unwrap().1;
     let public_index = vehicle
         .properties
@@ -1974,10 +2010,11 @@ fn engine_and_fuel_damage_update_only_the_driver_and_show_repairs() {
         );
     }
     let mut delivery = ImpactDelivery::default();
-    let damage_updates =
-        |delivery: &ImpactDelivery| owner_device_updates(delivery, &wire, "vehicleDamageInfoList");
+    let damage_updates = |delivery: &ImpactDelivery| {
+        owner_device_updates(delivery, &wire, VICTIM, "vehicleDamageInfoList")
+    };
     let repair_updates = |delivery: &ImpactDelivery| {
-        owner_device_updates(delivery, &wire, "destroyedDevicesIsRepairing")
+        owner_device_updates(delivery, &wire, VICTIM, "destroyedDevicesIsRepairing")
     };
     let state = |delivery: &ImpactDelivery, expected: &[(u8, u8)]| {
         let rows = damage_updates(delivery);

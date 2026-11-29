@@ -1,6 +1,6 @@
-use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, NO_ATTACK_REASON};
+use super::avatar::{BattleEvent, FIRE_ATTACK_REASON, IMPACT_DESTRUCTION_HEALTH, NO_ATTACK_REASON};
 use super::*;
-use crate::domain::devices::FireOrigin;
+use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike, FireOrigin};
 
 #[derive(Clone)]
 pub(super) struct ActiveFire {
@@ -11,6 +11,42 @@ pub(super) struct ActiveFire {
 }
 
 impl Participant {
+    pub(super) fn apply_impact_criticals(
+        &mut self,
+        strikes: &[Option<DeviceStrike>],
+        crew_traverse: f32,
+        now: Instant,
+        cause: &tracing::Span,
+    ) -> Criticals {
+        if self.tank.health <= 0 {
+            return Criticals::default();
+        }
+        let criticals = self
+            .tank
+            .apply_impact_criticals(strikes, crew_traverse, now);
+        for (parent, event) in self
+            .device_hud_repair_parents
+            .iter_mut()
+            .zip(criticals.hud_events())
+        {
+            if event.is_some_and(DeviceEvent::starts_repair) {
+                *parent = Some(cause.clone());
+            }
+        }
+        if self.device_repair_parent.is_none() && self.tank.condition.has_other_device_repair() {
+            self.device_repair_parent = Some(cause.clone());
+        }
+        criticals
+    }
+
+    pub(super) fn visible_health(&self) -> i16 {
+        if self.impact_death_reason.is_some() {
+            IMPACT_DESTRUCTION_HEALTH
+        } else {
+            self.tank.health
+        }
+    }
+
     pub(super) fn apply_damage(
         &mut self,
         damage: u16,
@@ -379,23 +415,35 @@ impl Battle {
                     }
                 }
                 span.record("output.recipients", recipients);
-                if self.round.phase == RoundPhase::Battle && health == 0 {
-                    let alive = |team| {
-                        self.players.values().any(|player| {
-                            player.team == team && !player.observer && player.tank.health > 0
-                        })
-                    };
-                    let winner = match (alive(1), alive(2)) {
-                        (true, true) => return,
-                        (true, false) => 1,
-                        (false, true) => 2,
-                        (false, false) => 0,
-                    };
-                    self.result = Some((winner, ELIMINATION));
-                    self.round.finish(now);
-                    self.publish_period(delivery, battle, now);
+                if health == 0 {
+                    self.finish_elimination(delivery, battle, now);
                 }
             });
         }
+    }
+
+    pub(super) fn finish_elimination(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        battle: u32,
+        now: Instant,
+    ) {
+        if self.round.phase != RoundPhase::Battle {
+            return;
+        }
+        let alive = |team| {
+            self.players
+                .values()
+                .any(|p| p.team == team && !p.observer && p.tank.health > 0)
+        };
+        let winner = match (alive(1), alive(2)) {
+            (true, true) => return,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 0,
+        };
+        self.result = Some((winner, ELIMINATION));
+        self.round.finish(now);
+        self.publish_period(delivery, battle, now);
     }
 }

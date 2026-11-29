@@ -385,6 +385,23 @@ arena entry when a driver attaches to a roof-down hull. It records whether
 aim was fixed or released and counts the owner-only delivery. A failed enqueue
 marks the span as an error. Aim commands while roof-down record `vehicle_overturned`.
 
+`battles.fall_damage` retains the takeoff motion trace while the vehicle is
+airborne. The span records downward speed, airtime, HP, the module selected
+by the landing, crew injuries and the recipient count. The world-collision replication and any resulting elimination retain
+that parent through delivery. Outcomes include `no_damage`, `damaged`,
+`destroyed` and `delivery_failed`.
+
+`battles.ramming` follows the world-motion span of the vehicle with the greater
+velocity toward the other. An impact records the vehicle IDs, closing speed,
+sampled armor, modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
+driver HUD, collision effect and any resulting elimination retain that parent
+through the delivery queue. A round decided by simultaneous lethal impacts links
+its period span to the other lethal impacts in that physics step. The ramming
+span counts intended and successfully queued recipients. Outcomes are `allied_contact`, `no_damage`, `damaged` and
+`delivery_failed`. A failed enqueue marks the span as an error and disconnects
+the affected peer. Loadout projection records the three applied ramming modifiers,
+and arena preparation records the two effective damage settings.
+
 `battles.scenery` follows the world-motion or shot span for each nonempty batch
 of newly broken fragments. It counts fragments with native identities, changed
 chunks, numbered tree falls, projectile references and queued peer deliveries.

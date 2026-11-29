@@ -1355,6 +1355,18 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
     expect(playerDialog.getByText("Module weight 550 / 600 kg")).toBeVisible();
     expect(applyPlayer).toBeEnabled();
     await user.type(playerDialog.getByRole("spinbutton", { name: "Hit points" }), "700");
+    const rammingDealt = playerDialog.getByRole("spinbutton", {
+      name: "Ramming damage dealt multiplier",
+    });
+    await user.type(rammingDealt, "-1");
+    expect(applyPlayer).toBeDisabled();
+    await user.clear(rammingDealt);
+    await user.type(rammingDealt, "1.5");
+    await user.type(
+      playerDialog.getByRole("spinbutton", { name: "Ramming damage received multiplier" }),
+      "0",
+    );
+
     await user.click(applyPlayer);
     await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
     expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("209");
@@ -1503,6 +1515,8 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
             crew_perks: [],
             modules: { Chassis: 602, Turret: 702, Gun: 802 },
             hit_points: 700,
+            ramming_dealt_multiplier: 1.5,
+            ramming_received_multiplier: 0,
           },
         },
         {
@@ -1648,6 +1662,16 @@ it("restores the last battle, resets the whole form and replaces the save only a
           },
           gameplay("combat_rng", "Combat RNG", 1),
           {
+            key: "ramming_damage_per_kilojoule",
+            label: "Ramming damage (HP per kJ)",
+            group: "Ramming",
+            min: 0,
+            max: 3.4028234663852886e38,
+            default: 0.1,
+            control: "number",
+            integer: false,
+          },
+          {
             key: "countdown",
             label: "Countdown",
             group: "Timing",
@@ -1705,6 +1729,8 @@ it("restores the last battle, resets the whole form and replaces the save only a
     ).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Spotting system" })).toHaveTextContent("Arcade");
     expect(screen.getByRole("spinbutton", { name: "Horsepower multiplier" })).toHaveValue(1);
+    expect(screen.getByRole("heading", { name: "Ramming" })).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" })).toHaveValue(0.1);
     expect(screen.getByRole("spinbutton", { name: "Weight multiplier" })).toHaveValue(1);
     expect(screen.getByRole("switch", { name: "Vehicle speed limit" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Unlimited ammo" })).not.toBeChecked();
@@ -1777,6 +1803,12 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(start).toBeDisabled();
     await second.user.clear(weight);
     await second.user.type(weight, "0.5");
+    const ramming = screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" });
+    await second.user.clear(ramming);
+    await second.user.type(ramming, "-1");
+    expect(start).toBeDisabled();
+    await second.user.clear(ramming);
+    await second.user.type(ramming, "0");
     await second.user.click(start);
     expect(await screen.findByText("Launch refused")).toBeVisible();
     expect(localStorage.getItem(lastBattleKey)).toBe(stored);
@@ -1796,6 +1828,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
         regeneration: 1,
         regeneration_delay_seconds: 7,
         weight_multiplier: 0.5,
+        ramming_damage_per_kilojoule: 0,
         combat_rng: 0,
       },
       dummies: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 } }],
@@ -1820,6 +1853,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(screen.getByRole("spinbutton", { name: "Regeneration delay (seconds)" })).toHaveValue(7);
     expect(screen.getByRole("switch", { name: "Combat RNG" })).not.toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Weight multiplier" })).toHaveValue(0.5);
+    expect(screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" })).toHaveValue(0);
     await restored.user.click(restoredToggle);
     const restoredDuration = screen.getByLabelText("Battle duration (minutes)");
     const restoredStart = screen.getByRole("button", { name: "Start battle" });

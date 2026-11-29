@@ -1,3 +1,6 @@
+mod impact;
+pub(crate) use impact::ImpactArmor;
+
 use super::{
     devices::{DEVICE_STRIKE_CAPACITY, DeviceStrike, TRACKS},
     parameters::BattleParameters,

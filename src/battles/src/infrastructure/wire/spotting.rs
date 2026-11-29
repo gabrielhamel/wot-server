@@ -31,7 +31,7 @@ impl ArenaWire {
             );
         }
         state.extend([
-            ("health", WireValue::Int16(player.tank.health)),
+            ("health", WireValue::Int16(player.visible_health())),
             (
                 "isCrewActive",
                 WireValue::UInt8(u8::from(player.tank.health > 0)),

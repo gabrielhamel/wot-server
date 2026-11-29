@@ -13,9 +13,13 @@ use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld, Pose, QueryFilter, Ray, RigidBody,
     RigidBodyBuilder, RigidBodyHandle, RigidBodyType, Rotation, Vector,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod contacts;
+mod impacts;
+mod landing;
+pub(super) use impacts::VehicleImpact;
+pub(super) use landing::Landing;
 mod tracks;
 mod turret;
 
@@ -26,6 +30,7 @@ pub(super) struct ArenaPhysics {
     ground_frame: RigidBodyHandle,
     scenery: SceneryColliders,
     chassis: BTreeMap<u64, Chassis>,
+    touching_vehicles: HashSet<(u64, u64)>,
     turret_shapes: turret::ShapeCache,
     parameters: BattleParameters,
     remainder: f64,
@@ -44,6 +49,7 @@ struct Chassis {
     yaw_inertia_per_kg: f32,
     query_radius: f32,
     supported_by: [Option<ColliderHandle>; tracks::SUPPORT_POINTS],
+    airborne_steps: u64,
     support_joint: rapier3d::prelude::ImpulseJointHandle,
 }
 
@@ -60,6 +66,9 @@ pub(super) struct PhysicsMotion {
     pub scenery_support: bool,
     pub contact_peers: Vec<ParticipantId>,
     pub vehicle_contacts: u32,
+    pub impacts: Vec<VehicleImpact>,
+    pub landing: Option<Landing>,
+    pub airborne: bool,
     pub scenery_contact: bool,
     pub broken: Vec<Breakage>,
     pub fall: BreakageCause,
@@ -75,6 +84,9 @@ struct StepState {
     velocity: Vector,
     angular_velocity: Vector,
     mass_center: Vector,
+    descent_mps: f32,
+    track_landing_point: Option<Vec3>,
+    pose: Pose,
     press: Vec2,
     pivot_press: f32,
     track_contact: Option<contacts::TrackContact>,
@@ -137,6 +149,7 @@ impl ArenaPhysics {
             world,
             scenery,
             chassis: BTreeMap::new(),
+            touching_vehicles: HashSet::new(),
             turret_shapes: Default::default(),
             parameters,
             remainder: 0.0,
@@ -251,6 +264,11 @@ impl ArenaPhysics {
                         scenery,
                     );
                 }
+                state.descent_mps = self
+                    .world
+                    .bodies
+                    .get(chassis.body)
+                    .map_or(0.0, |body| (-body.linvel().y).clamp(0.0, MAX_LINEAR_SPEED));
                 let supported = tracks::drive(
                     &mut self.world,
                     &self.scenery,
@@ -261,14 +279,13 @@ impl ArenaPhysics {
                 );
                 rejected_track_impulse |= supported.rejected_impulse;
                 state.motion.grounded = supported.grounded;
+                state.track_landing_point = supported.landing_point;
                 state.motion.supported_tracks = supported.tracks;
                 state.motion.planted = supported.planted;
                 state.motion.scenery_support = supported.scenery;
                 if let Some(body) = self.world.bodies.get_mut(chassis.body) {
                     bound_solver_velocity(body);
-                    state.velocity = body.linvel();
-                    state.angular_velocity = body.angvel();
-                    state.mass_center = body.center_of_mass();
+                    state.capture_velocity(body);
                 }
             }
             self.world.step();
@@ -281,12 +298,20 @@ impl ArenaPhysics {
                     "Rapier disabled non-finite arena physics objects"
                 );
             }
+            self.record_vehicle_impacts(&mut states, substep, battle_active);
             for state in &mut states {
                 let id = state.motion.client;
-                let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get(&id.0))
+                let (Some(player), Some(chassis)) =
+                    (players.get_mut(&id), self.chassis.get_mut(&id.0))
                 else {
                     continue;
                 };
+                state.record_landing(
+                    &self.world,
+                    chassis,
+                    &self.parameters,
+                    battle_active && player.tank.health > 0,
+                );
                 state.contacts(
                     &mut self.world,
                     &mut self.scenery,
@@ -514,6 +539,7 @@ impl Chassis {
         );
         Self {
             support_joint,
+            airborne_steps: 0,
             body,
             collider,
             turret: None,
@@ -533,6 +559,13 @@ impl Chassis {
 }
 
 impl StepState {
+    fn capture_velocity(&mut self, body: &RigidBody) {
+        self.pose = *body.position();
+        self.velocity = body.linvel();
+        self.angular_velocity = body.angvel();
+        self.mass_center = body.center_of_mass();
+    }
+
     fn new(client: ParticipantId, tank: &Tank, substeps: u32) -> Self {
         let damage = SceneryMotion::new(tank.collision_inverse_mass());
         Self {
@@ -549,6 +582,9 @@ impl StepState {
                 scenery_support: false,
                 contact_peers: Vec::new(),
                 vehicle_contacts: 0,
+                impacts: Vec::new(),
+                landing: None,
+                airborne: false,
                 scenery_contact: false,
                 broken: Vec::new(),
                 fall: damage.fall,
@@ -561,6 +597,9 @@ impl StepState {
             velocity: Vector::ZERO,
             angular_velocity: Vector::ZERO,
             mass_center: Vector::ZERO,
+            descent_mps: 0.0,
+            track_landing_point: None,
+            pose: Pose::IDENTITY,
             press: Vec2::ZERO,
             pivot_press: 0.0,
             track_contact: None,

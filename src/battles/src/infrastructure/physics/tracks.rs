@@ -15,6 +15,7 @@ pub(super) struct Support {
     pub tracks: u8,
     pub planted: bool,
     pub grounded: bool,
+    pub landing_point: Option<Vec3>,
     pub scenery: bool,
     pub rejected_impulse: bool,
 }
@@ -267,6 +268,13 @@ pub(super) fn drive(
             body.wake_up(true);
         }
         return supported;
+    }
+    if chassis.airborne_steps > 0 {
+        supported.landing_point = contacts
+            .iter()
+            .flatten()
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            .map(|contact| game_vec(body.position().inverse_transform_point(contact.position)));
     }
     chassis.supported_by = contacts.map(|c| c.map(|contact| contact.collider));
     supported.tracks = supported_tracks(&chassis.supported_by);

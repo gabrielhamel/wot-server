@@ -43,6 +43,7 @@ mod avatar;
 mod controls;
 mod delivery;
 mod explosions;
+mod falling;
 mod maps;
 pub(crate) mod mercury;
 mod motion;
@@ -52,6 +53,7 @@ mod preparation;
 #[cfg(test)]
 mod projectile_tests;
 mod projectiles;
+mod ramming;
 #[cfg(test)]
 mod rapier_scenarios;
 mod scenery;
@@ -192,6 +194,9 @@ struct Participant {
     device_repair_parent: Option<tracing::Span>,
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
+    impact_armor: crate::domain::armor::ImpactArmor,
+    impact_death_reason: Option<u8>,
+    fall_parent: Option<tracing::Span>,
     damage_stickers: DamageStickers,
 }
 
@@ -422,6 +427,17 @@ impl BattleRuntime {
         input.battle.countdown.seconds = launch.parameters.countdown_seconds,
         input.battle.results.seconds = launch.parameters.results_seconds,
         input.battle.gravity.mps2 = launch.parameters.gravity_mps2,
+        input.battle.fall.minimum_airtime_seconds = launch.parameters.fall_minimum_airtime_seconds,
+        input.battle.fall.safe_speed_mps = launch.parameters.fall_safe_speed_mps,
+        input.battle.fall.damage_scale = launch.parameters.fall_damage_scale,
+        input.battle.fall.module_damage_multiplier = launch.parameters.fall_module_damage_multiplier,
+        input.battle.fall.crew_injury_threshold_percent = launch.parameters.fall_crew_injury_threshold_percent,
+        input.battle.fall.injured_crew_traverse_multiplier = launch.parameters.fall_injured_crew_traverse_multiplier,
+        input.battle.ramming.module_damage_multiplier = launch.parameters.ramming_module_damage_multiplier,
+        input.battle.ramming.crew_injury_threshold_percent = launch.parameters.ramming_crew_injury_threshold_percent,
+        input.battle.ramming.injured_crew_traverse_multiplier = launch.parameters.ramming_injured_crew_traverse_multiplier,
+        input.battle.ramming.damage_per_kilojoule = launch.parameters.ramming_damage_per_kilojoule,
+        input.battle.ramming.armor_absorption_per_mm = launch.parameters.ramming_armor_absorption_per_mm,
         input.battle.suspension.frequency.hz = launch.parameters.suspension_frequency_hz,
         input.battle.suspension.damping_ratio = launch.parameters.suspension_damping_ratio,
         input.outfits.count = tracing::field::Empty,
@@ -591,6 +607,11 @@ impl BattleRuntime {
                         device_repair_parent: None,
                         fire_roots: HashSet::new(),
                         device_hud_repair_parents: Default::default(),
+                        impact_armor: crate::domain::armor::ImpactArmor::prepare(
+                            player.vehicle.performance.as_ref(),
+                        ),
+                        impact_death_reason: None,
+                        fall_parent: None,
                         damage_stickers: DamageStickers::default(),
                     },
                 ))
@@ -813,8 +834,17 @@ impl BattleSimulation {
                             delivery,
                             client,
                             other.vehicle.entity_id,
-                            [("health", ScriptValue::Int16(other.tank.health))],
+                            [("health", ScriptValue::Int16(other.visible_health()))],
                         )?;
+                        if let Some(reason) = other.impact_death_reason {
+                            wire.publish_own_health(
+                                delivery,
+                                client,
+                                other.vehicle.entity_id,
+                                other.visible_health(),
+                                reason as i8,
+                            )?;
+                        }
                     }
                     if let Some(fire) = &other.active_fire {
                         let own = other_peer == client;
@@ -971,7 +1001,7 @@ impl BattleSimulation {
                 RoundPhase::Battle | RoundPhase::Finished
             ) && let Some(wire) = &self.wire
             {
-                movement = battle.advance_vehicles(delivery, wire, now);
+                movement = battle.advance_vehicles(delivery, wire, battle_id, now);
             }
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
