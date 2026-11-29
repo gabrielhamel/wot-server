@@ -234,6 +234,9 @@ impl Tank {
     }
 
     pub fn aim_at(&mut self, aim: Aim) -> bool {
+        if self.is_tipped() {
+            return false;
+        }
         let valid = match aim {
             Aim::WorldPoint(point) => point.is_finite() && point.abs().max_element() <= 100_000.0,
             Aim::HullAngles { yaw, pitch } => {
@@ -296,8 +299,15 @@ impl Tank {
         self.drive.speed = forward_speed;
         self.drive.yaw_rate = yaw_rate;
         self.physics_grounded = grounded;
-        self.physics_tipped =
+        let tipped =
             direction.x.cos() * direction.y.cos() <= self.parameters.tip_terrain_roll_radians.cos();
+        if tipped && !self.physics_tipped {
+            self.aim = Some(Aim::HullAngles {
+                yaw: self.gun_yaw,
+                pitch: self.gun_pitch,
+            });
+        }
+        self.physics_tipped = tipped;
     }
 
     pub fn set_stun_traverse(&mut self, factor: Option<f32>) {
@@ -313,6 +323,9 @@ impl Tank {
         seconds: f32,
         clear_yaw: impl FnOnce(f32, f32) -> f32,
     ) -> bool {
+        if self.is_tipped() {
+            return false;
+        }
         let seconds = seconds * self.stun_traverse.unwrap_or(1.0);
         let Some(gun) = self.performance.as_ref().map(|vehicle| &vehicle.gun) else {
             return false;
@@ -606,6 +619,11 @@ impl Tank {
 
     pub fn turret_yaw(&self) -> f32 {
         self.gun_yaw
+    }
+
+    pub fn fixed_aim(&self) -> Option<[f32; 2]> {
+        (self.is_tipped() && self.health > 0 && self.performance.is_some())
+            .then_some([self.gun_yaw, self.gun_pitch])
     }
 
     pub fn armor_pose(&self, part: usize, offset: Vec3) -> (Vec3, Quat) {
@@ -961,6 +979,35 @@ mod tests {
         tank.performance.as_mut().unwrap().mobility.track_lock = true;
         tank.drive(BRAKE | LEFT);
         assert!(tank.drive_demand(0.1, HARD, 8.0, 0.0).track_locked);
+    }
+
+    #[test]
+    fn overturn_holds_the_current_aim_until_a_new_upright_command() {
+        let mut tank = tank(vec![]);
+        assert!(tank.aim_at(Aim::HullAngles {
+            yaw: 1.0,
+            pitch: -0.2
+        }));
+        tank.advance_gun(0.2);
+        let packed = tank.packed_gun_angles();
+        let angles = [tank.gun_yaw, tank.gun_pitch];
+        for roll in [std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+            tank.sync_physics(Vec3::Y, Vec3::X * roll, 0.0, 0.0, false);
+            assert_eq!(tank.fixed_aim(), Some(angles));
+            assert!(!tank.aim_at(Aim::WorldPoint(Vec3::Z * 20.0)));
+            assert!(!tank.advance_gun(1.0));
+            assert_eq!(tank.packed_gun_angles(), packed);
+        }
+        tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
+        assert_eq!(tank.fixed_aim(), None);
+        tank.advance_gun(1.0);
+        assert_eq!(tank.packed_gun_angles(), packed);
+        assert!(tank.aim_at(Aim::HullAngles {
+            yaw: -1.0,
+            pitch: 0.1
+        }));
+        tank.advance_gun(1.0);
+        assert_ne!(tank.packed_gun_angles(), packed);
     }
 
     #[test]

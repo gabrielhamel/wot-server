@@ -428,6 +428,8 @@ impl ArenaWire {
         let own = dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
+        fixed_aim_value(own, Some([0.0, 0.0]))?;
+        fixed_aim_value(own, None)?;
         overturn_value(
             own,
             OverturnStatus::Countdown {
@@ -519,6 +521,51 @@ impl ArenaWire {
             );
         }
         Ok(())
+    }
+
+    #[tracing::instrument(name = "battles.fixed_aim", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.entity_id = entity_id,
+        input.participant.id = client.0, input.aim.locked = angles.is_some(),
+        output.outcome = tracing::field::Empty, output.delivered.count = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
+    ))]
+    pub(in super::super) fn publish_fixed_aim(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        entity_id: u32,
+        angles: Option<[f32; 2]>,
+    ) -> Result<()> {
+        let span = tracing::Span::current();
+        let result = (|| {
+            let component = self
+                .dispatch
+                .entity_from_id(self.own_vehicle_type)
+                .context("Missing OwnVehicle")?;
+            let value = fixed_aim_value(component, angles)?;
+            self.publish_own_properties(
+                delivery,
+                client,
+                component,
+                BTreeMap::from([("fixAngles", value)]),
+            )
+        })();
+        span.record("output.delivered.count", u8::from(result.is_ok()));
+        if let Err(error) = &result {
+            span.record("output.outcome", "delivery_failed");
+            span.record("otel.status_code", "ERROR");
+            error!(%error, "Could not publish fixed vehicle aim");
+        } else {
+            span.record(
+                "output.outcome",
+                if angles.is_some() {
+                    "locked"
+                } else {
+                    "released"
+                },
+            );
+        }
+        result
     }
 
     pub(super) fn own_component(
@@ -971,6 +1018,24 @@ fn rows(ty: &Ty) -> Result<&Ty> {
         TyKind::Array(array) => Ok(&array.ty),
         _ => anyhow::bail!("Expected array for {}", ty.name()),
     }
+}
+
+fn fixed_aim_value(component: &EntityDispatch, angles: Option<[f32; 2]>) -> Result<WireValue> {
+    let ty = property_type(component, "fixAngles")?;
+    anyhow::ensure!(
+        ty.is_instance(&WireValue::None),
+        "OwnVehicle.fixAngles must allow release"
+    );
+    let Some([yaw, pitch]) = angles else {
+        return Ok(WireValue::None);
+    };
+    dict(
+        ty,
+        [
+            ("turretYaw", WireValue::Float32(yaw)),
+            ("gunPitch", WireValue::Float32(pitch)),
+        ],
+    )
 }
 
 fn overturn_value(
