@@ -9,7 +9,7 @@ use super::{
     spotting::{Combatant, SightGeometry, local_checkpoints},
 };
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wot_shared_kernel::{ShellBallistics, ShellEffects, VehiclePerformance};
 
 pub(crate) struct Tank {
@@ -22,6 +22,7 @@ pub(crate) struct Tank {
     pub(crate) recovery: OverturnRecovery,
     pub health: i16,
     pub max_health: i16,
+    last_hp_loss: Option<Instant>,
     pub performance: Option<VehiclePerformance>,
     ammunition: Ammunition,
     drive: Drive,
@@ -92,6 +93,7 @@ impl Tank {
             health,
             performance,
             max_health: health,
+            last_hp_loss: None,
             ammunition: Ammunition::new(ammo, capacity, parameters.unlimited_ammo),
             drive: Drive::default(),
             aim: None,
@@ -610,15 +612,33 @@ impl Tank {
         (damage.round() as u16).max(1)
     }
 
-    pub fn hit(&mut self, damage: u16) -> (i16, i16) {
+    pub fn hit(&mut self, damage: u16, now: Instant) -> (i16, i16) {
         let previous = self.health;
-        let minimum = i16::from(self.parameters.unlimited_life && previous > 0);
-        self.health = previous.saturating_sub_unsigned(damage).max(minimum);
+        self.health = previous.saturating_sub_unsigned(damage).max(0);
         if self.health == 0 {
+            self.last_hp_loss = None;
             self.condition.extinguish();
             self.drive.set_flags(0);
+        } else if self.health < previous && self.parameters.regeneration {
+            self.last_hp_loss = Some(now);
         }
         (previous, self.health)
+    }
+
+    pub fn regenerate(&mut self, now: Instant) -> Option<(i16, i16)> {
+        let last_loss = self.last_hp_loss?;
+        if now.saturating_duration_since(last_loss)
+            < Duration::from_secs(self.parameters.regeneration_delay_seconds)
+        {
+            return None;
+        }
+        self.last_hp_loss = None;
+        let previous = self.health;
+        if previous <= 0 || previous >= self.max_health {
+            return None;
+        }
+        self.health = self.max_health;
+        Some((previous, self.health))
     }
 
     pub fn turret_pivot(&self) -> Vec3 {
@@ -874,14 +894,28 @@ mod tests {
     }
 
     #[test]
-    fn unlimited_life_preserves_normal_damage_until_one_hit_point() {
+    fn regeneration_waits_for_the_last_hp_loss_and_never_revives() {
         let mut tank = tank(vec![]);
-        tank.parameters.unlimited_life = true;
-        assert_eq!(tank.hit(20), (100, 80));
-        assert_eq!(tank.hit(u16::MAX), (80, 1));
-        assert_eq!(tank.hit(80), (1, 1));
-        tank.parameters.unlimited_life = false;
-        assert_eq!(tank.hit(1), (1, 0));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(tank.hit(20, start), (100, 80));
+        assert_eq!(tank.regenerate(at(10)), None);
+
+        tank.parameters.regeneration = true;
+        assert_eq!(tank.parameters.regeneration_delay_seconds, 10);
+        assert_eq!(tank.hit(10, at(10)), (80, 70));
+        assert_eq!(tank.hit(5, at(18)), (70, 65));
+        assert_eq!(tank.hit(0, at(19)), (65, 65));
+        assert_eq!(tank.regenerate(at(27)), None);
+        assert_eq!(tank.regenerate(at(28)), Some((65, 100)));
+        assert_eq!(tank.regenerate(at(28)), None);
+
+        tank.parameters.regeneration_delay_seconds = 2;
+        assert_eq!(tank.hit(30, at(29)), (100, 70));
+        assert_eq!(tank.regenerate(at(30)), None);
+        assert_eq!(tank.hit(u16::MAX, at(31)), (70, 0));
+        assert_eq!(tank.regenerate(at(31)), None);
+        assert_eq!(tank.regenerate(at(60)), None);
     }
 
     #[test]
@@ -1119,7 +1153,7 @@ mod tests {
         assert_eq!(shot.damage, 36);
         assert_eq!(shot.max_distance, 720.0);
         assert_eq!((shot.effects.kind, shot.effects.legacy_index), (2, 17));
-        assert_eq!(target.hit(shot.damage), (100, 64));
+        assert_eq!(target.hit(shot.damage, now), (100, 64));
         assert_eq!(shooter.rounds().next(), Some((10, 0, 0)));
         assert_eq!(shooter.shell_settings(), [20, 20]);
         assert_eq!(
@@ -1135,7 +1169,7 @@ mod tests {
         distant.position = shot.origin + shot.direction * 650.0 - Vec3::Y;
         assert!((distant.position - shot.origin).length() > shot.max_distance);
         assert_eq!((shot.effects.kind, shot.effects.legacy_index), (1, 19));
-        assert_eq!(target.hit(shot.damage), (64, 0));
+        assert_eq!(target.hit(shot.damage, now), (64, 0));
         assert_eq!(shooter.fire(ready).err(), Some("empty"));
     }
 

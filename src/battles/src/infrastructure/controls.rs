@@ -213,9 +213,6 @@ impl Battle {
             let Some(player) = self.players.get_mut(&client) else {
                 continue;
             };
-            if player.entry.is_none() {
-                continue;
-            }
             let movement_parent = motion.parent.as_ref();
             if player.entered {
                 player.publish_fixed_aim_if_changed(delivery, wire, client, movement_parent);
@@ -238,9 +235,10 @@ impl Battle {
             let previous_tracks = motion.previous_tracks;
 
             let tracks = player.tank.track_speeds();
-            if drive.is_some()
-                || previous_direction != player.vehicle.direction
-                || previous_tracks != tracks
+            if player.entered
+                && (drive.is_some()
+                    || previous_direction != player.vehicle.direction
+                    || previous_tracks != tracks)
             {
                 deliver_state(
                     movement_parent.cloned(),
@@ -280,7 +278,8 @@ impl Battle {
                     wire.publish_gun_angles(delivery, client, entity_id, gun)
                 });
             }
-            if player.server_marker
+            if player.entered
+                && player.server_marker
                 && let Some(dispersion) = player.tank.base_dispersion_angle()
             {
                 let ray = player.tank.gun_ray();
@@ -378,7 +377,7 @@ impl Participant {
         now: Instant,
         time: f32,
     ) {
-        if self.tank.advance_ammunition(now) {
+        if self.tank.advance_ammunition(now) && self.entered {
             let reload = if self.tank.reload_timers().iter().any(Option::is_some) {
                 self.pending_reload.clone()
             } else {

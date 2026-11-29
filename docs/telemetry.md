@@ -170,8 +170,8 @@ when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.
 The browser, HTTP handler and gateway record the count of requested battle
 parameter overrides. Arena preparation records the effective loading,
-countdown and results durations and shares the launch trace with native
-client entry. The launch response records the allocated battle ID and count
+countdown and results durations, the health switches, and the regeneration
+delay. It shares the launch trace with native client entry. The launch response records the allocated battle ID and count
 of client handoffs queued.
 
 Managed player creation traces the input lengths and validation outcome
@@ -399,8 +399,11 @@ ignition, the source module and successful replication enqueues. Each fire
 tick records the attacker, remaining ticks, HP lost and whether the fire
 ended. A round ending with a live fire emits `battles.stop_vehicle_fire`
 under the original shot. Both spans count recipients and mark failed
-deliveries as errors. Explosion spans include tree, vehicle, stun and
-fire cleanup counts. The child
+deliveries as errors. When HP loss schedules recovery, `battles.regenerate_health`
+follows the shot, explosion, or fire tick and stays open through the damage-free
+delay and health delivery. The span records restored hull HP and recipients,
+or why the pending recovery was cancelled. Explosion spans include tree, vehicle,
+stun and fire cleanup counts. The child
 `battles.resolve_armor` records the selected material and part index, nominal
 and effective thickness, remaining penetration, damage before capping to
 remaining HP, and the penetration outcome. The shot records cumulative flight

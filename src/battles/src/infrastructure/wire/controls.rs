@@ -675,6 +675,36 @@ impl ArenaWire {
         result
     }
 
+    pub(in super::super) fn publish_vehicle_health(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        peer: ParticipantId,
+        vehicle: u32,
+        (previous, health): (i16, i16),
+        attacker: u32,
+        reason: u8,
+    ) -> Result<()> {
+        self.vehicle_properties(
+            delivery,
+            peer,
+            vehicle,
+            [("health", WireValue::Int16(health))],
+        )?;
+        delivery.arena_vehicle_method(
+            peer,
+            vehicle,
+            "onHealthChanged",
+            vec![
+                WireValue::Int16(health),
+                WireValue::Int16(previous),
+                WireValue::Int32(attacker as i32),
+                WireValue::UInt8(reason),
+                WireValue::Int8(-1),
+            ],
+        )?;
+        Ok(())
+    }
+
     pub(in super::super) fn publish_own_health(
         &self,
         delivery: &mut impl ArenaDelivery,

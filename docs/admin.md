@@ -150,7 +150,7 @@ returns to their existing garage afterward. **Show owned tanks** restores
 the previous owned vehicle or Observer selection and keeps the custom draft
 available for this setup.
 
-Use **Add dummy** to fill either team with stationary targets. Each dummy starts
+Use **Add dummy** to fill either team with undriven combat tanks. Each dummy starts
 with stock modules, default ammunition and 100% perk efficiency in every crew
 seat. Custom player tanks start with the same defaults. Open **Customize Dummy** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
@@ -160,7 +160,11 @@ member at 50% contributes half the effective training for their selected perks.
 
 Set **Hit points** from 1 to 32,767 to override both starting and maximum
 HP. Leave it blank to use equipped HP, including any gain from Improved
-Hardening. Changing the turret updates compatible guns and equipped HP,
+Hardening. The battle's **Max HP** switch overrides both values with 32,767
+for every combat tank. **Regeneration** separately restores each living tank
+to its own maximum after the configured delay without hull HP loss. The delay
+defaults to 10 seconds. Review both switches when loading an older saved setup
+that had **Unlimited life** enabled. Changing the turret updates compatible guns and equipped HP,
 including applicable equipment and consumable bonuses. The selected turret
 and gun determine available shell types and the rack capacity. The first
 compatible shell type fills a custom tank's rack by default. The panel shows
@@ -168,9 +172,9 @@ the combined hull and module weight against the selected suspension's limit.
 Apply stays disabled above that limit until you pick a higher-capacity
 suspension or lighter modules. The server checks the combination at launch. An owned loadout keeps its ammunition when the new weapon
 can carry it and uses the new weapon's default when it cannot.
-Set all counts to zero to test a dummy with an empty ammo rack. Dummies remain
-in place when pushed, take hits, and have no player controls to fire or activate
-a consumable.
+Set all counts to zero to test a dummy with an empty ammo rack. Dummies use the
+same physics and combat rules as idle player tanks. Collisions can push them,
+and they carry no driver inputs.
 
 Start with at least one connected player and a combat vehicle on each team.
 A single player can face a team of dummies. The roster holds up to 30 entrants.

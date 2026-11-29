@@ -15,10 +15,26 @@ fn has(span: &SpanData, key: &str, value: &str) -> bool {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
+    powered_push_replicates_the_parked_hull(false);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn powered_push_replicates_the_dummy_hull_and_only_the_broken_wall_part() {
+    powered_push_replicates_the_parked_hull(true);
+}
+
+fn powered_push_replicates_the_parked_hull(dummy: bool) {
     let (arena_id, mut simulation) = prepare(2);
     let pusher = ParticipantId(1);
     let pushed = ParticipantId(2);
     let battle = simulation.active.get_mut(&arena_id).unwrap();
+    if dummy {
+        let target = battle.players.get_mut(&pushed).unwrap();
+        target.entry = None;
+        target.entered = false;
+    }
+    battle.parameters.spotting_system = crate::domain::parameters::SpottingSystem::EveryoneVisible;
     let skin = battle.parameters.contact_skin_metres;
     let half_length = battle.players[&pushed].tank.collision_extents().0.z;
     let pushed_z = half_length * 2.0 + 2.0 * skin;
@@ -76,6 +92,7 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("powered-push")));
     let mut pushed_replica = None;
+    let expected_recipients = if dummy { 1 } else { 2 };
     tracing::subscriber::with_default(subscriber, || {
         tracing::info_span!("game.command")
             .in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
@@ -83,7 +100,11 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
             simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
             while let Ok(message) = receiver.try_recv() {
                 if let BattleOutput::Positions(snapshot) = message
-                    && snapshot.recipients.len() == 2
+                    && snapshot.recipients.len() == expected_recipients
+                    && snapshot
+                        .recipients
+                        .iter()
+                        .any(|(peer, visible)| *peer == pusher && visible.contains(&22))
                     && let Some(vehicle) = snapshot.vehicles.iter().find(|v| v.entity_id == 22)
                 {
                     pushed_replica = Some(vehicle.position);
@@ -150,7 +171,11 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
     assert!(spans.iter().any(|span| span.name == "battles.scenery"
         && child_of(span, fracture)
         && has(span, "output.scenery.fragments.count", "1")
-        && has(span, "output.scenery.deliveries.count", "2")));
+        && has(
+            span,
+            "output.scenery.deliveries.count",
+            if dummy { "1" } else { "2" }
+        )));
     assert!(spans.iter().any(|span| span.name == "battles.replication"
         && child_of(span, fracture)
         && has(span, "input.entity_id", "22")));

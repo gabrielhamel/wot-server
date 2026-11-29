@@ -550,7 +550,11 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.spotting_system`](../src/battles/src/infrastructure/spotting.rs) | Effective spotting mode, `arcade` or `everyone_visible`, on battle preparation and each spotting pass. |
 | [`input.battle.horsepower_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.weight_multiplier` | Effective dimensionless multipliers on battle preparation, including defaults. |
 | [`input.battle.speed_limit_enabled`](../src/battles/src/infrastructure/mod.rs) | Whether vehicle speed limits are enabled on battle preparation. |
-| [`input.battle.unlimited_ammo`](../src/battles/src/infrastructure/projectiles.rs), `input.battle.unlimited_life` | Effective boolean settings on battle preparation and shot handling. |
+| [`input.battle.unlimited_ammo`](../src/battles/src/infrastructure/projectiles.rs) | Effective unlimited-ammo switch on battle preparation and shot handling. |
+| [`input.battle.max_hp`](../src/battles/src/infrastructure/mod.rs), `input.battle.regeneration` | Effective health switches on battle preparation. |
+| [`input.battle.regeneration_delay_seconds`](../src/battles/src/infrastructure/vehicle_damage.rs) | Effective delay in whole seconds on preparation and when damage schedules hull recovery. |
+| [`input.health.current`](../src/battles/src/infrastructure/vehicle_damage.rs), `input.health.maximum`, `output.health.restored` | Remaining and maximum hull HP when recovery is scheduled, and the HP restored on completion. Recovery retains its damage span as parent. |
+| [`output.recipients.count`](../src/battles/src/infrastructure/vehicle_damage.rs), `output.outcome` | Successful recovery deliveries and the recovery outcome: `restored`, `delivery_failed`, `reset`, `destroyed`, or `round_finished`. |
 | [`input.battle.combat_rng`](../src/battles/src/domain/armor.rs) | Whether combat rolls are randomized, recorded on battle preparation, shot handling and armor resolution. |
 | [`input.battle.gravity.mps2`](../src/battles/src/infrastructure/mod.rs), `input.battle.suspension.frequency.hz`, `input.battle.suspension.damping_ratio` | Effective signed gravity in metres per second squared, suspension frequency in hertz and dimensionless damping ratio. Recorded on battle preparation, including defaults. |
 | [`input.sessions.count`](../src/player-sessions/src/infrastructure/gateway/admin_battles.rs) | Number of admitted sessions inspected for available players. |
