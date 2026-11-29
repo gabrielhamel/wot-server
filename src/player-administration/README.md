@@ -15,7 +15,7 @@ operator's map, duration, teams, vehicles and overrides. The HTTP adapter
 translates those selections into the Player Sessions Training battle launch
 contract. Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form
-uses Accounts options for owned tanks, custom player tanks and stationary dummies.
+uses Accounts options for owned tanks, custom player tanks and dummies.
 
 | Layer | Responsibilities |
 | --- | --- |
@@ -31,7 +31,7 @@ uses Accounts options for owned tanks, custom player tanks and stationary dummie
 | First administrator | Account created by the setup form when the database has no players. |
 | Self-service registration | Player account creation enabled once an administrator exists. The email is the sign-in name and the username is the in-game display name. |
 | Player record | Account ID, game login, display name and role returned by the admin API. |
-| Battle setup | An administrator-selected map, duration and roster of players and stationary dummies. |
+| Battle setup | An administrator-selected map, duration and roster of players and dummies. |
 | Grant | Administrator-authorized addition of currency, inventory stock, a special recruit or a permanently owned tank. |
 
 The [admin guide](../../docs/admin.md) describes configuration and the HTTP

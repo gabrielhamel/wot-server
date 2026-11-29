@@ -26,7 +26,7 @@ resets together. As clients enable entities again, a bounded pool encodes up to
 four Account creations at a time. The gateway attaches completed Accounts to
 their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
-players and stationary dummies and applies battle-only edits to owned tanks.
+players and dummies and applies battle-only edits to owned tanks.
 Pending launches recheck the current session, entity and account
 revision before transferring players.
 

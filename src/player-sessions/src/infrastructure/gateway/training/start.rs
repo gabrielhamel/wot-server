@@ -364,7 +364,7 @@ impl Gateway {
                 team,
                 is_host: room.host() == client,
                 observer,
-                stationary_dummy: false,
+                is_dummy: false,
                 customization_display_type: session.account.snapshot.customization_display_type(),
                 vehicle,
             });

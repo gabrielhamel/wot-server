@@ -334,7 +334,7 @@ impl ArenaWire {
                         ("name", string(&player.name)),
                         (
                             "fakeName",
-                            if player.stationary_dummy {
+                            if player.is_dummy {
                                 string(&format!(
                                     "BotLoc_{} {}",
                                     player.vehicle_id,
@@ -351,7 +351,7 @@ impl ArenaWire {
                         ),
                         (
                             "avatarSessionID",
-                            if player.stationary_dummy {
+                            if player.is_dummy {
                                 string("")
                             } else {
                                 string(&player.avatar_id.to_string())

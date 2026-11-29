@@ -80,7 +80,7 @@ struct Entrant {
     team: u8,
     is_host: bool,
     observer: bool,
-    stationary_dummy: bool,
+    is_dummy: bool,
     customization_display_type: u8,
     vehicle: VehicleLoadout,
     avatar_id: u32,
@@ -115,7 +115,7 @@ impl Entrant {
             team: 1,
             is_host: true,
             observer: false,
-            stationary_dummy: false,
+            is_dummy: false,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
                 descriptor: vec![1],
@@ -188,6 +188,7 @@ struct Participant {
     pending_reload: Option<tracing::Span>,
     pending_stun: Option<(Instant, tracing::Span)>,
     active_fire: Option<vehicle_damage::ActiveFire>,
+    regeneration_span: Option<tracing::Span>,
     device_repair_parent: Option<tracing::Span>,
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
@@ -412,7 +413,9 @@ impl BattleRuntime {
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
         input.battle.speed_limit_enabled = launch.parameters.speed_limit_enabled,
         input.battle.unlimited_ammo = launch.parameters.unlimited_ammo,
-        input.battle.unlimited_life = launch.parameters.unlimited_life,
+        input.battle.max_hp = launch.parameters.max_hp,
+        input.battle.regeneration = launch.parameters.regeneration,
+        input.battle.regeneration_delay_seconds = launch.parameters.regeneration_delay_seconds,
         input.battle.weight_multiplier = launch.parameters.weight_multiplier,
         input.battle.combat_rng = launch.parameters.combat_rng,
         input.battle.load_timeout.seconds = launch.parameters.load_timeout_seconds,
@@ -494,7 +497,10 @@ impl BattleRuntime {
         );
         let mut entrants = Vec::with_capacity(launch.participants.len());
         let mut counts = [0usize; 2];
-        for (player, ids) in launch.participants.into_iter().zip(entity_ids) {
+        for (mut player, ids) in launch.participants.into_iter().zip(entity_ids) {
+            if launch.parameters.max_hp && !player.observer {
+                player.vehicle.health = i16::MAX;
+            }
             let (side, [from, to]) = if player.team == 1 {
                 (0, map.spawns)
             } else {
@@ -523,7 +529,7 @@ impl BattleRuntime {
                     team: player.team,
                     is_host: player.is_host,
                     observer: player.observer,
-                    stationary_dummy: player.stationary_dummy,
+                    is_dummy: player.is_dummy,
                     customization_display_type: player.customization_display_type,
                     vehicle: player.vehicle,
                     avatar_id: ids.avatar,
@@ -552,7 +558,7 @@ impl BattleRuntime {
                         avatar_id: player.avatar_id,
                         roster_row,
                         team: player.team,
-                        entry: (!player.stationary_dummy)
+                        entry: (!player.is_dummy)
                             .then(|| {
                                 wire.entry(battle_id, arena_type, launch.mode, player, &roster)
                                     .map(Arc::new)
@@ -560,7 +566,7 @@ impl BattleRuntime {
                             .transpose()?,
                         entry_pending: false,
                         entered: false,
-                        ready: player.stationary_dummy,
+                        ready: player.is_dummy,
                         tank: player.tank(),
                         observer: player.observer,
                         customization_display_type: player.customization_display_type,
@@ -581,6 +587,7 @@ impl BattleRuntime {
                         pending_reload: None,
                         pending_stun: None,
                         active_fire: None,
+                        regeneration_span: None,
                         device_repair_parent: None,
                         fire_roots: HashSet::new(),
                         device_hud_repair_parents: Default::default(),
@@ -940,6 +947,9 @@ impl BattleSimulation {
                 battle.expire_stuns(delivery, wire, now);
                 if battle.round.phase == RoundPhase::Battle && now < battle.round.deadline {
                     battle.advance_damage(delivery, wire, battle_id, now);
+                    if battle.round.phase == RoundPhase::Battle {
+                        battle.advance_regeneration(delivery, wire, now);
+                    }
                 }
             }
             if battle.round.advance(now, false) {
@@ -948,7 +958,7 @@ impl BattleSimulation {
             if battle.round.phase == RoundPhase::Finished
                 && let Some(wire) = &self.wire
             {
-                battle.end_round_fires(delivery, wire, battle_id);
+                battle.end_round_damage(delivery, wire, battle_id);
             }
             let tick = battle.ticks(now);
             if battle.last_snapshot_tick == Some(tick) {

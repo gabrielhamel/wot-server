@@ -45,7 +45,7 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
                             team: if i % 2 == 1 { 1 } else { 2 },
                             is_host: i == 1,
                             observer: false,
-                            stationary_dummy: false,
+                            is_dummy: false,
                             customization_display_type: 0,
                             vehicle,
                         }
