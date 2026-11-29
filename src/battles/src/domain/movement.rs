@@ -7,7 +7,7 @@ const LEFT: u8 = 4;
 const RIGHT: u8 = 8;
 const HALF_SPEED: u8 = 16;
 const QUARTER_SPEED: u8 = 32;
-const BRAKE: u8 = 64;
+pub(super) const BRAKE: u8 = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GroundContact {

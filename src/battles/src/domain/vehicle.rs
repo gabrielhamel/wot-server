@@ -2,8 +2,8 @@ use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
     ballistics::elevation,
-    devices::{Condition, Criticals, DeviceStrike},
-    movement::{Drive, DriveDemand, GroundContact, approach},
+    devices::{Condition, Criticals, DeviceStrike, TRACKS},
+    movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
     recovery::OverturnRecovery,
     spotting::{Combatant, SightGeometry, local_checkpoints},
@@ -289,7 +289,6 @@ impl Tank {
         };
         if self.health <= 0
             || self.is_tipped()
-            || self.condition.immobilized()
             || seconds <= 0.0
             || !seconds.is_finite()
             || !forward_speed.is_finite()
@@ -297,6 +296,24 @@ impl Tank {
             || !ground.pitch.is_finite()
             || ground.surfaces == [0; 3]
         {
+            return DriveDemand::default();
+        }
+        if TRACKS
+            .into_iter()
+            .any(|track| self.condition.disabled(track))
+        {
+            let mut brakes = Drive::default();
+            brakes.set_flags(BRAKE);
+            return brakes.demand(
+                performance,
+                ground,
+                seconds,
+                &self.parameters,
+                [forward_speed, yaw_rate],
+                0.0,
+            );
+        }
+        if self.condition.immobilized() {
             return DriveDemand::default();
         }
         let power_per_kg = self.effective_power_watts() / f64::from(self.effective_mass_kg());

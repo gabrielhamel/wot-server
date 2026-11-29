@@ -235,6 +235,22 @@ fn a_broken_track_holds_a_modest_grade_even_with_throttle_held() {
             < 0.03
     );
     assert!(scene.body().linvel().length() < 0.03);
+    for speed in [-12.0, 12.0] {
+        let rotation = *scene.body().rotation();
+        scene.physics.world.bodies[scene.chassis.body]
+            .set_linvel(rotation * Vector::Z * speed, true);
+        scene.physics.world.bodies[scene.chassis.body].set_angvel(rotation * Vector::Y * 0.5, true);
+        let start = scene.body().translation();
+        for _ in 0..120 {
+            scene.step();
+        }
+        assert!(scene.body().linvel().length() < 0.05, "speed={speed}");
+        assert!(scene.body().angvel().length() < 0.05, "speed={speed}");
+        assert!(
+            (scene.body().translation() - start).length() < 8.0,
+            "speed={speed}"
+        );
+    }
 }
 
 #[test]

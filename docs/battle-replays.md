@@ -72,6 +72,33 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Abbey track break capture from 2026-11-29
+
+The installed client's latest completed recording was copied from
+`replays/replay_last_battle.wotreplay` into
+`.local/replays/track-break-last-2026-11-29.wotreplay`.
+Its SHA-256 is
+`f5055eb1608bc39b2308596d2e0be7a178bd294365b711f20ec31367917247b9`.
+The header labels the battle 20:55:17, Abbey (`19_monastery`), Carro 45 t,
+EU `v.2.4.2.0 #1007`. The installed executable SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+The recorder's vehicle is `1877079920`. At 92.325 s, type `0x08`
+method 4 at stream offset 327945 reports its HP changing from 1900 to
+1608, attributed to vehicle `1877079923`. The reciprocal health update
+is at 328199. This is the collision associated with the user's reported
+track break. The decoded positions show 3.75 m travel by 93.025 s and
+another 20.54 m by 98.025 s. It still travels 4.85 m between 98.025 and
+99.025 s. The position records use the 45-byte layout documented above.
+Replay positions establish continued motion, while the precise module state
+and command timing need correlation with the native callbacks or server trace.
+
+The server's `Tank::drive_demand` returned an empty demand for an immobilized
+vehicle, suppressing braking along with engine power. Broken tracks now
+request the existing service-brake deceleration and steering stop, while
+retaining ground contact, gravity and collision forces. The moving-track
+regression covers forward and reverse momentum and existing grade holding.
+
 ## Malinovka Training capture from 2026-11-29
 
 The EU client recorded the Carro da Combattimento 45 t on `WoT Server Public`

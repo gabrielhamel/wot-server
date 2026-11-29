@@ -889,7 +889,12 @@ client-supplied meshes, pending comparison with a controlled live shot.
 
 A track that reaches the chassis's regeneration threshold is marked damaged.
 At zero HP it breaks and disables powered movement and hull steering until
-both tracks are functional. The turret and gun can still operate. Each side
+both tracks are functional. Grounded broken tracks apply the existing service
+brake response to arrest longitudinal momentum and hull rotation, including
+after a collision. The selected brake deceleration and turn response parameters
+also govern this stop. Gravity and external collision forces still apply.
+See the [Abbey replay evidence](battle-replays.md#abbey-track-break-capture-from-2026-11-29).
+The turret and gun can still operate. Each side
 repairs on its own timer and returns at its chassis regeneration HP. A damaging
 hit on a broken track restarts that side's full repair time. The countdown
 updates even when the shot deals zero hull HP damage. The
