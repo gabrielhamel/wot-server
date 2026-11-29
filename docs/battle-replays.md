@@ -718,6 +718,32 @@ Solving the lateral gun offset directly makes a stationary target independent
 of the current turret angle. The Training simulation uses a fallback gun mount
 when the equipped resource definitions have no usable geometry.
 
+## Ramming in the Mines replay
+
+The [user-supplied EU1 Mines recording](replay-samples/mines-2026-11-27.wotreplay)
+reports `v.2.4.2.0 #1007` and has SHA-256
+`a0088ae4d967b627ca018aea716af75d0bd740baccffd8bce5df3a9f7a3e5c74`.
+Use `cargo wot-replay summary` for its record inventory and
+`cargo wot-replay positions` for the vehicle trajectories. The observations
+below use type `0x08` playback records. Each begins with a recipient entity,
+method index and argument length, all little-endian `u32` values.
+
+| Replay clock | Inflated stream offset | Observation |
+| --- | ---: | --- |
+| 101.975 s | 1723864, 1724064 | Two enemies take damage in the same frame. Vehicle 9043 loses 96 HP (2,500 to 2,404), and 9025 loses 83 HP (869 to 786). Each health method names the other vehicle as attacker. |
+| 183.075 s | 3161484 | Vehicle 9027 drops from 426 HP to the destruction value −2, with attacker 9042. |
+| 285.870 and 286.270 s | 4887385, 4894122 | Vehicle 9040 loses 23 HP and then 5 HP, both attributed to 9038. Playback does not distinguish continued pressure from a second impact. |
+| 661.860 s | 9127223 | Allied vehicle 9032 receives a collision effect. Its energy is 721.319, its speed difference is 12.231, and its world point is (−58.364, 22.956, −6.996). Its HP stays unchanged. |
+
+The health records use Vehicle method 4, with ten bytes for new HP and old HP
+(`i16`), attacker (`u32`), attack reason (`u8`, 2 for ramming) and extended
+reason (`i8`, −1). The effect uses Vehicle method 6, with five little-endian
+`f32` values. The point lies between the centers of 9032 and allied 9030.
+Between 661.66 and 661.76 s, 9032 moves approximately 1.25 m and 9030 is
+stationary. This is consistent with a speed difference in m/s. The playback
+record leaves the conversion from collision energy to effect intensity
+unresolved. See the [ramming damage model](ramming.md) for the server approximation.
+
 ## Vehicle fire
 
 EU playback examples show `Vehicle.onHealthChanged` in type `0x08` records.

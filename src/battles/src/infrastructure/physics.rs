@@ -13,9 +13,11 @@ use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld, Pose, QueryFilter, Ray, RigidBody,
     RigidBodyBuilder, RigidBodyHandle, RigidBodyType, Rotation, Vector,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod contacts;
+mod impacts;
+pub(super) use impacts::VehicleImpact;
 mod tracks;
 mod turret;
 
@@ -26,6 +28,7 @@ pub(super) struct ArenaPhysics {
     ground_frame: RigidBodyHandle,
     scenery: SceneryColliders,
     chassis: BTreeMap<u64, Chassis>,
+    touching_vehicles: HashSet<(u64, u64)>,
     turret_shapes: turret::ShapeCache,
     parameters: BattleParameters,
     remainder: f64,
@@ -60,6 +63,7 @@ pub(super) struct PhysicsMotion {
     pub scenery_support: bool,
     pub contact_peers: Vec<ParticipantId>,
     pub vehicle_contacts: u32,
+    pub impacts: Vec<VehicleImpact>,
     pub scenery_contact: bool,
     pub broken: Vec<Breakage>,
     pub fall: BreakageCause,
@@ -75,6 +79,7 @@ struct StepState {
     velocity: Vector,
     angular_velocity: Vector,
     mass_center: Vector,
+    pose: Pose,
     press: Vec2,
     pivot_press: f32,
     track_contact: Option<contacts::TrackContact>,
@@ -137,6 +142,7 @@ impl ArenaPhysics {
             world,
             scenery,
             chassis: BTreeMap::new(),
+            touching_vehicles: HashSet::new(),
             turret_shapes: Default::default(),
             parameters,
             remainder: 0.0,
@@ -266,9 +272,7 @@ impl ArenaPhysics {
                 state.motion.scenery_support = supported.scenery;
                 if let Some(body) = self.world.bodies.get_mut(chassis.body) {
                     bound_solver_velocity(body);
-                    state.velocity = body.linvel();
-                    state.angular_velocity = body.angvel();
-                    state.mass_center = body.center_of_mass();
+                    state.capture_velocity(body);
                 }
             }
             self.world.step();
@@ -281,6 +285,7 @@ impl ArenaPhysics {
                     "Rapier disabled non-finite arena physics objects"
                 );
             }
+            self.record_vehicle_impacts(&mut states, substep, battle_active);
             for state in &mut states {
                 let id = state.motion.client;
                 let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get(&id.0))
@@ -533,6 +538,13 @@ impl Chassis {
 }
 
 impl StepState {
+    fn capture_velocity(&mut self, body: &RigidBody) {
+        self.pose = *body.position();
+        self.velocity = body.linvel();
+        self.angular_velocity = body.angvel();
+        self.mass_center = body.center_of_mass();
+    }
+
     fn new(client: ParticipantId, tank: &Tank, substeps: u32) -> Self {
         let damage = SceneryMotion::new(tank.collision_inverse_mass());
         Self {
@@ -549,6 +561,7 @@ impl StepState {
                 scenery_support: false,
                 contact_peers: Vec::new(),
                 vehicle_contacts: 0,
+                impacts: Vec::new(),
                 scenery_contact: false,
                 broken: Vec::new(),
                 fall: damage.fall,
@@ -561,6 +574,7 @@ impl StepState {
             velocity: Vector::ZERO,
             angular_velocity: Vector::ZERO,
             mass_center: Vector::ZERO,
+            pose: Pose::IDENTITY,
             press: Vec2::ZERO,
             pivot_press: 0.0,
             track_contact: None,

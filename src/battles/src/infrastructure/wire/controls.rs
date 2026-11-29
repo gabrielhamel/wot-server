@@ -496,6 +496,14 @@ impl ArenaWire {
                 .args(),
             ),
             (
+                "showRammingEffect",
+                vec![
+                    WireValue::Float32(0.0),
+                    WireValue::Float32(0.0),
+                    WireValue::Vector3(Vec3::ZERO),
+                ],
+            ),
+            (
                 "onHealthChanged",
                 vec![
                     WireValue::Int16(0),

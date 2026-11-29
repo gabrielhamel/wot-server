@@ -200,7 +200,7 @@ safety ceilings remain implementation details.
 Battles owns the defaults and ranges in
 [parameters.rs](../src/battles/src/domain/parameters.rs). The admin dashboard
 can override round timing, spotting, gravity and drive response, hull contacts
-and rollover, ballistic integration, armor and device damage, track repair,
+and rollover, ramming damage, ballistic integration, armor and device damage, track repair,
 fire, and tracer visibility. The validated values travel with the battle launch
 and are shared by simulation and replication for that arena. Native Training
 Rooms use the same defaults.
@@ -511,6 +511,10 @@ destruction effects.
 Rapier resolves contact between live tanks, immovable wrecks and arena
 boundaries. Installed mass determines the response to an impact. Forces from
 a moving tank can reach a breakable through an unattended tank it pushes.
+When live enemies first collide, their closing speed, mass, contact armor
+and fitted loadout determine the HP loss to each. Continued pushing does
+no additional damage until the vehicles separate. Allied contacts retain
+the collision effect. See the [ramming model and replay evidence](ramming.md).
 
 The equipped turret housing is a second collider on the same body. Its
 local transform follows the mounted turret pivot and solved traverse angle.
@@ -613,7 +617,7 @@ mobility profile to vehicle preparation and drive steps to replication.
 | Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. Eligible shells can continue on the reflected ray for up to ten calibers and can hit the same tank again or another nearby enemy tank. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. Contacts with allies or wrecks and server-only internal geometry remain open. |
 | Shell and armor damage | A penetrating hit applies rolled damage and the plate's damage factor. Some contacts produce an impact with zero vehicle HP loss. | **Partial.** The server rolls penetration and hull damage from the equipped shell definitions and caps HP loss at the target's current health. The client receives the actual part and a short component-local ray through the contact. The normal roll distribution is an approximation. |
 | Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Ground impacts can break trees. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
-| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Full crew and other module penalties and HUD feedback, active repair and first aid, damage from collisions and falls, and exact fire tuning remain open. |
+| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage. Full crew and other module penalties and HUD feedback, active repair and first aid, ramming damage to modules, damage from falls, and exact fire tuning remain open. |
 | Zero-damage hits and ghost shells | Surface contact can occur without a loss of HP. A visual shot can also miss its intended target. | **Partial.** Armor blocks, screen stops, screen penetrations, ricochets, scene impacts and range expiry have distinct results. The struck player receives a blocked directional indicator for armor blocks, screen stops and ricochets with zero HP loss. Those contacts leave a persistent surface mark when the shell defines one. The server sends health and damage-log updates only for actual HP loss. |
 | Crew voice messages | The client chooses announcements based on battle events such as penetration, ricochet and destruction. | **Partial.** The server sends the appropriate shot results and impact effects. Native cue selection and sticker placement still need a controlled client session. |
 
@@ -713,7 +717,7 @@ Deadeye adjustment. These figures describe the archive's model.
 | Ammunition rack | Damage slows reloading. Destruction can detonate a loaded rack and destroy the vehicle regardless of its remaining HP. The archive gives an exception for an empty rack. |
 | Crew | Loss of a crew member impairs the corresponding role. Loss of the full crew can end participation with hull HP remaining. First aid restores eligible incapacitated crew. |
 | Passive and active repair | Crew repair can restore a destroyed module to a functional but damaged state. Repair kits can restore modules fully, with scope and cooldown depending on the consumable. Verify module HP thresholds, timer inputs and cooldowns. |
-| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Falling and impact damage belong to the physics outcome as well. |
+| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Training and Admin Battles implement [ramming HP damage](ramming.md). Fall and static world impact damage remain open. |
 
 #### Engine fire
 

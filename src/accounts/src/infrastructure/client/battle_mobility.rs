@@ -2,7 +2,7 @@ use super::{
     CatalogVehicle, account::Vehicle, equipment::words, item_defs::read_xml, items::IntCompactDescr,
 };
 use crate::{CrewMember, CrewRoster, MAX_EFFICIENCY_XP, ModuleLoadout, perk_role};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use wot_platform::client_formats::pxml::Element;
 use wot_resources::ResourceBundle;
@@ -14,12 +14,55 @@ const FULL_CREW_REPAIRS_BONUS: f32 = 0.8;
 const BROTHERS_IN_ARMS: u8 = 9;
 const CLUTCH_BRAKING: u8 = 28;
 const OFF_ROAD_DRIVING: u8 = 30;
+const CONTROLLED_IMPACT: u8 = 31;
 const ENGINEER: u8 = 33;
 
 pub(super) struct BattleMobility {
     devices: BTreeMap<u16, Item>,
     supplies: BTreeMap<u16, Item>,
     mobility_categories: BTreeSet<String>,
+    controlled_impact: ControlledImpact,
+}
+
+struct ControlledImpact {
+    dealt: f32,
+    received: f32,
+}
+
+impl ControlledImpact {
+    fn load(fs: &ResourceBundle) -> Result<Self> {
+        let path = "scripts/item_defs/tankmen/tankmen.xml";
+        if !fs.has_file(path) {
+            return Ok(Self {
+                dealt: 1.2,
+                received: 0.75,
+            });
+        }
+        let definitions = read_xml(fs, path)?;
+        let stats = ["skills", "driver_rammingMaster", "UISettings", "kpi"]
+            .iter()
+            .try_fold(definitions.as_ref(), |node, name| {
+                node.get_child_element(name)
+            })
+            .context("Missing Controlled Impact coefficients")?;
+        let multiplier = |name| {
+            stats
+                .iter_child_elements()
+                .find_map(|(operation, stat)| {
+                    if operation == "mul" && stat.get_child_string("name") == Some(name) {
+                        stat.get_child_float("value")
+                            .filter(|value| value.is_finite() && *value >= 0.0)
+                    } else {
+                        None
+                    }
+                })
+                .with_context(|| format!("Missing Controlled Impact multiplier {name}"))
+        };
+        Ok(Self {
+            dealt: multiplier("damageEnemiesByRamming")?,
+            received: multiplier("vehicleRamDamageResistance")?,
+        })
+    }
 }
 
 struct Item {
@@ -43,6 +86,7 @@ struct Modifiers {
     health: f32,
     repair_speed: f32,
     chassis_repair_speed: f32,
+    armor_protection: f32,
 }
 
 impl Default for Modifiers {
@@ -59,6 +103,7 @@ impl Default for Modifiers {
             health: 1.0,
             repair_speed: 1.0,
             chassis_repair_speed: 1.0,
+            armor_protection: 1.0,
         }
     }
 }
@@ -76,6 +121,7 @@ impl Modifiers {
         self.health *= other.health;
         self.repair_speed *= other.repair_speed;
         self.chassis_repair_speed *= other.chassis_repair_speed;
+        self.armor_protection *= other.armor_protection;
     }
 }
 
@@ -93,6 +139,7 @@ impl BattleMobility {
             devices,
             supplies: read_items(&supplies),
             mobility_categories,
+            controlled_impact: ControlledImpact::load(fs)?,
         })
     }
 
@@ -135,6 +182,9 @@ impl BattleMobility {
         input.mobility.directive_id = vehicle.directive,
         output.vehicle.health_factor = tracing::field::Empty,
         output.tracks.repair_speed_factor = tracing::field::Empty,
+        output.ramming.damage_dealt_factor = tracing::field::Empty,
+        output.ramming.damage_received_factor = tracing::field::Empty,
+        output.ramming.armor_protection_factor = tracing::field::Empty,
         output.mobility.collision_bounds_available = performance.mobility.collision_bounds.is_some(),
         output.mobility.turret_bounds_available = performance.turret_bounds.is_some(),
         output.mobility.equipment_mass_kg = tracing::field::Empty,
@@ -214,6 +264,7 @@ impl BattleMobility {
         performance.gun.turret_traverse *= modifiers.turret_traverse;
 
         let mut repair_speed = modifiers.repair_speed * modifiers.chassis_repair_speed;
+        performance.ramming.armor_protection_factor = modifiers.armor_protection;
         if let Some(roster) = crew {
             let seats = roster.seats(inventory_id, catalog.crew_roles.len());
             let members = seats.iter().map(|id| {
@@ -248,6 +299,11 @@ impl BattleMobility {
                     .terrain_resistance
                     .map(|value| value / (1.0 + 0.43 * crew_bonus));
                 performance.hull_traverse *= 1.0 + 0.05 * perk(driver, CLUTCH_BRAKING, role);
+                let training = perk(driver, CONTROLLED_IMPACT, role);
+                performance.ramming.damage_dealt_factor =
+                    1.0 + (self.controlled_impact.dealt - 1.0) * training;
+                performance.ramming.damage_received_factor =
+                    1.0 + (self.controlled_impact.received - 1.0) * training;
                 let engineer_kmh = perk(driver, ENGINEER, role);
                 performance.forward_speed += engineer_kmh / 3.6;
                 performance.reverse_speed += engineer_kmh / 3.6;
@@ -264,6 +320,18 @@ impl BattleMobility {
         }
         let span = tracing::Span::current();
         span.record("output.tracks.repair_speed_factor", repair_speed);
+        span.record(
+            "output.ramming.damage_dealt_factor",
+            performance.ramming.damage_dealt_factor,
+        );
+        span.record(
+            "output.ramming.damage_received_factor",
+            performance.ramming.damage_received_factor,
+        );
+        span.record(
+            "output.ramming.armor_protection_factor",
+            performance.ramming.armor_protection_factor,
+        );
         span.record("output.mobility.equipment_mass_kg", equipment_mass);
         span.record("output.mobility.power_watts_per_kg", mobility.power_per_kg);
         span.record(
@@ -382,24 +450,29 @@ fn read_modifiers(item: &Element, specialized: bool) -> Modifiers {
         modifiers.traverse = factor("trackRotateSpeedFactor").unwrap_or(modifiers.traverse);
         modifiers.turning_resistance = factor("rotationFactor").unwrap_or(1.0);
         modifiers.rolling_friction = factor("rollingFrictionFactor").unwrap_or(1.0);
-        modifiers.health = script
-            .get_child_element("factors")
-            .and_then(|factors| {
-                factors.iter_child_elements().find_map(|(_, factor)| {
-                    if factor.get_child_string("attribute")?.trim() != "miscAttrs/healthFactor"
-                        || factor.get_child_string("type")?.trim() != "mul"
-                    {
-                        return None;
-                    }
-                    let value = factor.get_child("valueByLevel")?;
-                    let value = value
-                        .as_vec2()
-                        .map(|pair| pair.to_array()[usize::from(specialized)])
-                        .or_else(|| value.as_float())?;
-                    (0.01..=3.0).contains(&value).then_some(value)
+        let attribute_multiplier = |attribute| {
+            script
+                .get_child_element("factors")
+                .and_then(|factors| {
+                    factors.iter_child_elements().find_map(|(_, factor)| {
+                        if factor.get_child_string("attribute")?.trim() != attribute
+                            || factor.get_child_string("type")?.trim() != "mul"
+                        {
+                            return None;
+                        }
+                        let value = factor.get_child("valueByLevel")?;
+                        let value = value
+                            .as_vec2()
+                            .map(|pair| pair.to_array()[usize::from(specialized)])
+                            .or_else(|| value.as_float())?;
+                        (0.01..=3.0).contains(&value).then_some(value)
+                    })
                 })
-            })
-            .unwrap_or(1.0);
+                .unwrap_or(1.0)
+        };
+        modifiers.health = attribute_multiplier("miscAttrs/healthFactor");
+        modifiers.armor_protection =
+            attribute_multiplier("miscAttrs/antifragmentationLiningFactor");
     }
     modifiers
 }
@@ -489,6 +562,27 @@ mod tests {
             .unwrap()
             .unwrap()
             .performance;
+        assert_eq!(base.ramming, wot_shared_kernel::RammingModifiers::default());
+        let liner = catalog
+            .battle_mobility
+            .devices
+            .values()
+            .find(|item| item.name == "antifragmentationLining_tier2")
+            .unwrap();
+        assert_eq!(
+            catalog
+                .battle_mobility
+                .equipment_modifiers(liner, &BTreeSet::new())
+                .armor_protection,
+            1.5
+        );
+        assert_eq!(
+            catalog
+                .battle_mobility
+                .equipment_modifiers(liner, &liner.categories)
+                .armor_protection,
+            1.6
+        );
         let turbo = catalog
             .battle_mobility
             .devices
@@ -556,7 +650,13 @@ mod tests {
                     slot: driver_slot,
                 }),
                 training: CrewTraining {
-                    perks: vec![REPAIRS, CLUTCH_BRAKING, OFF_ROAD_DRIVING, ENGINEER],
+                    perks: vec![
+                        REPAIRS,
+                        CLUTCH_BRAKING,
+                        OFF_ROAD_DRIVING,
+                        CONTROLLED_IMPACT,
+                        ENGINEER,
+                    ],
                     last_perk_level: 50,
                     ..Default::default()
                 },
@@ -581,6 +681,8 @@ mod tests {
         }
 
         assert!((trained.forward_speed - equipped.forward_speed - 0.5 / 3.6).abs() < 1e-4);
+        assert_eq!(trained.ramming.damage_dealt_factor, 1.2);
+        assert_eq!(trained.ramming.damage_received_factor, 0.75);
         assert!(trained.hull_traverse > equipped.hull_traverse);
         assert!(trained.mobility.terrain_resistance[2] <= trained.mobility.terrain_resistance[1]);
     }

@@ -52,6 +52,7 @@ mod preparation;
 #[cfg(test)]
 mod projectile_tests;
 mod projectiles;
+mod ramming;
 #[cfg(test)]
 mod rapier_scenarios;
 mod scenery;
@@ -192,6 +193,8 @@ struct Participant {
     device_repair_parent: Option<tracing::Span>,
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
+    ramming_armor: crate::domain::armor::RammingArmor,
+    rammed_to_death: bool,
     damage_stickers: DamageStickers,
 }
 
@@ -422,6 +425,8 @@ impl BattleRuntime {
         input.battle.countdown.seconds = launch.parameters.countdown_seconds,
         input.battle.results.seconds = launch.parameters.results_seconds,
         input.battle.gravity.mps2 = launch.parameters.gravity_mps2,
+        input.battle.ramming.damage_per_kilojoule = launch.parameters.ramming_damage_per_kilojoule,
+        input.battle.ramming.armor_absorption_per_mm = launch.parameters.ramming_armor_absorption_per_mm,
         input.battle.suspension.frequency.hz = launch.parameters.suspension_frequency_hz,
         input.battle.suspension.damping_ratio = launch.parameters.suspension_damping_ratio,
         input.outfits.count = tracing::field::Empty,
@@ -591,6 +596,10 @@ impl BattleRuntime {
                         device_repair_parent: None,
                         fire_roots: HashSet::new(),
                         device_hud_repair_parents: Default::default(),
+                        ramming_armor: crate::domain::armor::RammingArmor::prepare(
+                            player.vehicle.performance.as_ref(),
+                        ),
+                        rammed_to_death: false,
                         damage_stickers: DamageStickers::default(),
                     },
                 ))
@@ -813,8 +822,17 @@ impl BattleSimulation {
                             delivery,
                             client,
                             other.vehicle.entity_id,
-                            [("health", ScriptValue::Int16(other.tank.health))],
+                            [("health", ScriptValue::Int16(other.visible_health()))],
                         )?;
+                        if other.rammed_to_death {
+                            wire.publish_own_health(
+                                delivery,
+                                client,
+                                other.vehicle.entity_id,
+                                other.visible_health(),
+                                avatar::RAMMING_ATTACK_REASON as i8,
+                            )?;
+                        }
                     }
                     if let Some(fire) = &other.active_fire {
                         let own = other_peer == client;
@@ -971,7 +989,7 @@ impl BattleSimulation {
                 RoundPhase::Battle | RoundPhase::Finished
             ) && let Some(wire) = &self.wire
             {
-                movement = battle.advance_vehicles(delivery, wire, now);
+                movement = battle.advance_vehicles(delivery, wire, battle_id, now);
             }
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);

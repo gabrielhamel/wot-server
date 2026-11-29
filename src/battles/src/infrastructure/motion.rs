@@ -18,6 +18,7 @@ pub(in crate::infrastructure) struct MotionUpdate {
     pub aiming: bool,
     pub broken: Vec<Breakage>,
     pub cause: BreakageCause,
+    pub impacts: Vec<physics::VehicleImpact>,
 }
 
 struct PreviousMotion {
@@ -186,6 +187,7 @@ impl Battle {
                 aiming: motion.aiming,
                 broken: motion.broken,
                 cause: motion.fall,
+                impacts: motion.impacts,
             });
         }
         updates

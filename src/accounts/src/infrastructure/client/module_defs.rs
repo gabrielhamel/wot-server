@@ -136,6 +136,7 @@ impl VehicleModules {
             reverse_speed,
             hull_traverse: traverse,
             mobility,
+            ramming: Default::default(),
             turret_pivot: self
                 .hull_positions
                 .get(chassis)

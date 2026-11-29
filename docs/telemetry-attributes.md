@@ -158,6 +158,12 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.scenery.deliveries.count`](../src/battles/src/infrastructure/scenery/mod.rs) | Number of chunk updates queued successfully across all entered viewers. |
 | [`output.scenery.snapshot_chunks.count`](../src/battles/src/infrastructure/mod.rs) | Number of broken-object chunk snapshots queued on successful arena entry. |
 | [`output.world.vehicle_contacts`](../src/battles/src/infrastructure/motion.rs) | Distinct tank pairs that applied a correction to this vehicle during the tick. |
+| [`input.ramming.first_vehicle`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.second_vehicle` | Native vehicle entity IDs for the two sides of a ramming contact. Ordered by arena participant ID. |
+| [`input.ramming.closing_speed_mps`](../src/battles/src/infrastructure/physics/impacts.rs) | Pre-solve relative velocity toward the other vehicle along the contact normal, in metres per second. |
+| [`input.ramming.allied`](../src/battles/src/infrastructure/ramming.rs) | True for a same-team contact, whose collision effect causes no HP loss. |
+| [`input.ramming.first_armor_mm`](../src/battles/src/domain/armor/ramming.rs), `input.ramming.second_armor_mm` | Nominal structural and screen thickness in millimetres. Recorded for each side when armor absorption could affect the result. Zero means no eligible plate was found. |
+| [`output.ramming.energy_kj`](../src/battles/src/domain/ramming.rs) | Modeled combined impact energy in kilojoules, before mass sharing, armor and modifiers. |
+| [`output.ramming.first_damage_hp`](../src/battles/src/infrastructure/ramming.rs), `output.ramming.second_damage_hp` | HP lost by each side of a ramming contact after armor, loadout modifiers and remaining health. |
 | [`output.world.displacement_metres`](../src/battles/src/infrastructure/motion.rs) | Horizontal distance after contact resolution, in metres, on a world-motion event. |
 | [`output.world.roll_radians`](../src/battles/src/infrastructure/motion.rs) | Resulting hull roll, in radians, on a world-motion event. |
 | [`output.world.pitch_radians`](../src/battles/src/infrastructure/motion.rs) | Final replicated hull pitch in radians on a Rapier world-motion span. Positive points the nose down. |
@@ -168,6 +174,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.mobility.directive_id`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Installed directive compact descriptor, when present. |
 | [`output.mobility.collision_bounds_available`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Whether the equipped chassis and hull have a Havok-derived contact envelope. False when Training falls back to track dimensions. |
 | [`output.mobility.turret_bounds_available`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Whether the equipped turret supplied model-local collision bounds when Accounts projected the battle loadout. |
+| [`output.ramming.damage_dealt_factor`](../src/accounts/src/infrastructure/client/battle_mobility.rs), `output.ramming.damage_received_factor` | Dimensionless outgoing and incoming HP damage multipliers from the projected driver's Controlled Impact training. Default 1. |
+| [`output.ramming.armor_protection_factor`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Dimensionless armor absorption multiplier from mounted equipment, including the effective Spall Liner slot bonus. Default 1. |
 | [`output.mobility.equipment_mass_kg`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Mounted optional-device mass from the bundle, in kilograms. |
 | [`output.mobility.power_watts_per_kg`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Effective engine power per kilogram used by Training movement. |
 | [`output.mobility.forward_speed_mps`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Effective forward powered speed limit in metres per second before downhill movement. |
@@ -557,6 +565,7 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.regeneration_delay_seconds`](../src/battles/src/infrastructure/vehicle_damage.rs) | Effective delay in whole seconds on preparation and when damage schedules hull recovery. |
 | [`input.health.current`](../src/battles/src/infrastructure/vehicle_damage.rs), `input.health.maximum`, `output.health.restored` | Remaining and maximum hull HP when recovery is scheduled, and the HP restored on completion. Recovery retains its damage span as parent. |
 | [`output.recipients.count`](../src/battles/src/infrastructure/vehicle_damage.rs), `output.outcome` | Successful recovery deliveries and the recovery outcome: `restored`, `delivery_failed`, `reset`, `destroyed`, or `round_finished`. |
+| [`input.battle.ramming.damage_per_kilojoule`](../src/battles/src/infrastructure/mod.rs), `input.battle.ramming.armor_absorption_per_mm` | Effective launch settings in HP per kilojoule of a vehicle's impact energy share and HP absorbed per millimetre of contact armor, including defaults. |
 | [`input.battle.combat_rng`](../src/battles/src/domain/armor.rs) | Whether combat rolls are randomized, recorded on battle preparation, shot handling and armor resolution. |
 | [`input.battle.gravity.mps2`](../src/battles/src/infrastructure/mod.rs), `input.battle.suspension.frequency.hz`, `input.battle.suspension.damping_ratio` | Effective signed gravity in metres per second squared, suspension frequency in hertz and dimensionless damping ratio. Recorded on battle preparation, including defaults. |
 | [`input.sessions.count`](../src/player-sessions/src/infrastructure/gateway/admin_battles.rs) | Number of admitted sessions inspected for available players. |

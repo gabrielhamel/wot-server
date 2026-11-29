@@ -187,6 +187,7 @@ impl Battle {
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
+        battle_id: u32,
         now: Instant,
     ) -> Vec<(u32, tracing::Span)> {
         let mut viewers = HashMap::<u32, Vec<ParticipantId>>::new();
@@ -200,6 +201,7 @@ impl Battle {
         let time = arena_time.as_secs_f32();
         let seconds = TICK.as_secs_f32();
         let motions = self.advance_world(seconds, arena_time.as_secs_f64());
+        self.resolve_ramming(delivery, wire, battle_id, now, &motions);
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {

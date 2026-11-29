@@ -472,3 +472,5 @@ impl ArenaPhysics {
         self.world.bodies[handle].set_angvel(Vector::Y * yaw_rate, true);
     }
 }
+
+mod impacts;

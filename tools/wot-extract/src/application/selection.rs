@@ -26,6 +26,7 @@ const GARAGE_FILES: &[&str] = &[
     "scripts/item_defs/crewBooks/crewBooks.xml",
     "scripts/item_defs/crewSkins/priceGroups.xml",
     "scripts/item_defs/crewSkins/crewSkins.xml",
+    "scripts/item_defs/tankmen/tankmen.xml",
     "scripts/item_defs/vehicles/common/equipments.xml",
     "scripts/item_defs/vehicles/common/optional_devices.xml",
     "scripts/item_defs/vehicles/common/supply_slot_types.xml",

@@ -260,6 +260,10 @@ battle_parameters! {
         settle_time_seconds: f32 = 3.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned settling time (seconds)";
         recovery_time_seconds: f32 = 15.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned recovery time (seconds)";
     }
+    "Ramming" {
+        ramming_damage_per_kilojoule: f32 = 0.1, 0.0, f32::MAX, false, "Ramming damage (HP per kJ)";
+        ramming_armor_absorption_per_mm: f32 = 1.1, 0.0, f32::MAX, false, "Ramming damage absorbed by armor (HP per mm)";
+    }
     "Projectiles and damage" {
         flight_step_seconds: f32 = 0.125, 0.0, MAX_ARENA_SECONDS as f64 / MAX_FLIGHT_SEGMENTS as f64, false, "Ballistic integration step (seconds)";
         max_flight_segments: usize = 320, 0, MAX_FLIGHT_SEGMENTS, true, "Maximum ballistic segments";

@@ -729,6 +729,7 @@ mod tests {
                 reverse_speed: 4.0,
                 hull_traverse: 0.8,
                 mobility: Default::default(),
+                ramming: Default::default(),
                 turret_bounds: None,
                 turret_pivot: None,
                 armor: Default::default(),

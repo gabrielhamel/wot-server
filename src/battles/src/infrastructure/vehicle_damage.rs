@@ -379,23 +379,35 @@ impl Battle {
                     }
                 }
                 span.record("output.recipients", recipients);
-                if self.round.phase == RoundPhase::Battle && health == 0 {
-                    let alive = |team| {
-                        self.players.values().any(|player| {
-                            player.team == team && !player.observer && player.tank.health > 0
-                        })
-                    };
-                    let winner = match (alive(1), alive(2)) {
-                        (true, true) => return,
-                        (true, false) => 1,
-                        (false, true) => 2,
-                        (false, false) => 0,
-                    };
-                    self.result = Some((winner, ELIMINATION));
-                    self.round.finish(now);
-                    self.publish_period(delivery, battle, now);
+                if health == 0 {
+                    self.finish_elimination(delivery, battle, now);
                 }
             });
         }
+    }
+
+    pub(super) fn finish_elimination(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        battle: u32,
+        now: Instant,
+    ) {
+        if self.round.phase != RoundPhase::Battle {
+            return;
+        }
+        let alive = |team| {
+            self.players
+                .values()
+                .any(|p| p.team == team && !p.observer && p.tank.health > 0)
+        };
+        let winner = match (alive(1), alive(2)) {
+            (true, true) => return,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 0,
+        };
+        self.result = Some((winner, ELIMINATION));
+        self.round.finish(now);
+        self.publish_period(delivery, battle, now);
     }
 }

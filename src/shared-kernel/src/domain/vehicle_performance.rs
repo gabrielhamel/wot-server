@@ -7,12 +7,30 @@ pub struct VehiclePerformance {
     pub reverse_speed: f32,
     pub hull_traverse: f32,
     pub mobility: Mobility,
+    pub ramming: RammingModifiers,
     pub turret_pivot: Option<Vec3>,
     pub turret_bounds: Option<[Vec3; 2]>,
     pub gun: GunPerformance,
     pub armor: [Option<MountedArmor>; 4],
     pub device_health: BTreeMap<Device, DeviceHealth>,
     pub spotting: Option<VehicleSpotting>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RammingModifiers {
+    pub damage_dealt_factor: f32,
+    pub damage_received_factor: f32,
+    pub armor_protection_factor: f32,
+}
+
+impl Default for RammingModifiers {
+    fn default() -> Self {
+        Self {
+            damage_dealt_factor: 1.0,
+            damage_received_factor: 1.0,
+            armor_protection_factor: 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

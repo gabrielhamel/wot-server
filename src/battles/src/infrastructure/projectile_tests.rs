@@ -1,6 +1,8 @@
 use super::*;
 
 mod overturn;
+mod ramming;
+mod simultaneous_ramming;
 use crate::{
     application::BattleParticipant,
     infrastructure::{
@@ -174,6 +176,11 @@ struct ImpactDelivery {
     health_changes: Vec<u32>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
+    ramming_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    ramming_effects: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
+    ramming_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
+    reject_ramming_effect: Option<ParticipantId>,
+    disconnected: Vec<ParticipantId>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
     shot_results: Vec<(ParticipantId, ShotResult)>,
@@ -185,7 +192,12 @@ struct ImpactDelivery {
 
 impl ArenaDelivery for ImpactDelivery {
     fn disconnect(&mut self, participant: ParticipantId) {
-        panic!("Unexpected disconnect for {participant:?}");
+        assert_eq!(
+            self.reject_ramming_effect,
+            Some(participant),
+            "Unexpected disconnect"
+        );
+        self.disconnected.push(participant);
     }
 
     fn bootstrap(
@@ -216,6 +228,8 @@ impl ArenaDelivery for ImpactDelivery {
                 self.damage_logs += 1;
                 if (event.details >> 17) & 255 == 1 {
                     self.fire_logs.push((recipient, event));
+                } else if (event.details >> 17) & 255 == u64::from(avatar::RAMMING_ATTACK_REASON) {
+                    self.ramming_logs.push((recipient, event));
                 }
             }
             AvatarUpdate::ShotResults(result) => {
@@ -290,11 +304,21 @@ impl ArenaDelivery for ImpactDelivery {
         name: &str,
         args: Vec<ScriptValue>,
     ) -> std::io::Result<()> {
+        if name == "showRammingEffect" {
+            let _delivery = tracing::info_span!("test.ramming_effect_delivery").entered();
+            if self.reject_ramming_effect == Some(recipient) {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            self.ramming_effects.push((recipient, entity, args));
+            return Ok(());
+        }
         if name == "onHealthChanged" {
             let _delivery = tracing::info_span!("test.health_delivery").entered();
             self.health_changes.push(entity);
             if args.get(3) == Some(&ScriptValue::UInt8(1)) {
                 self.fire_damage.push((recipient, args));
+            } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::RAMMING_ATTACK_REASON)) {
+                self.ramming_health.push((recipient, entity, args));
             } else if args.get(3) == Some(&ScriptValue::UInt8(avatar::NO_ATTACK_REASON)) {
                 self.heals.push((recipient, entity, args));
             }
@@ -849,6 +873,7 @@ pub(super) fn profile() -> VehiclePerformance {
         reverse_speed: 5.0,
         hull_traverse: 1.0,
         mobility: Default::default(),
+        ramming: Default::default(),
         turret_bounds: None,
         turret_pivot: None,
         armor: [

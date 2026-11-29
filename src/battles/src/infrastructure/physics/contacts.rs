@@ -12,6 +12,13 @@ pub(super) struct TrackContact {
     pressure: f32,
 }
 
+pub(super) fn vehicle_id(collider: &Collider) -> Option<ParticipantId> {
+    collider.parent()?;
+    Some(ParticipantId(
+        u64::try_from(collider.user_data.checked_sub(1)?).ok()?,
+    ))
+}
+
 fn apply_fracture_slowdown(body: &mut RigidBody, speed_scale: f32) {
     let velocity = body.linvel();
     body.set_linvel(
@@ -268,13 +275,7 @@ impl StepState {
             let Some(collider) = world.colliders.get(other) else {
                 continue;
             };
-            if let Some(id) = collider
-                .user_data
-                .checked_sub(1)
-                .and_then(|id| u64::try_from(id).ok())
-                .filter(|_| collider.parent().is_some())
-            {
-                let id = ParticipantId(id);
+            if let Some(id) = vehicle_id(collider) {
                 if !self.motion.contact_peers.contains(&id) {
                     self.motion.contact_peers.push(id);
                 }
