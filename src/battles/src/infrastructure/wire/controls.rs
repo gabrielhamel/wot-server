@@ -307,6 +307,24 @@ impl ArenaWire {
         Ok(())
     }
 
+    pub(in super::super) fn publish_engine_gear(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        gear: u8,
+    ) -> Result<()> {
+        delivery.send_arena_property(
+            client,
+            None,
+            self.engine_gear_element,
+            FixedEntityProperty {
+                element_id: self.engine_gear_element,
+                bytes: [gear],
+            },
+        )?;
+        Ok(())
+    }
+
     pub(in super::super) fn publish_engine_mode(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -1012,7 +1030,8 @@ pub(super) fn pack_hull_aim(direction: Vec3, tracks: [f32; 2], rpm: f32) -> u64 
     let pitch = ((direction.y / FRAC_PI_2 * 0.5 + 0.5).clamp(0.0, 1.0) * 4095.0).round() as u64;
     let [left, right] =
         tracks.map(|speed| (((speed + 15.0) / 45.0).clamp(0.0, 1.0) * 255.0).round() as u64);
-    let rpm = ((rpm / 1.2).clamp(0.0, 1.0) * 255.0).round() as u64;
+    let rpm = ((rpm / crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM).clamp(0.0, 1.0) * 255.0)
+        .round() as u64;
     rpm << 56
         | right << 48
         | left << 40

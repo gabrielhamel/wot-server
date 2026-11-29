@@ -147,7 +147,9 @@ fn approaching_solid_contact(world: &PhysicsWorld, chassis: &Chassis, body: &Rig
         .intersect_shape(
             pose,
             &sweep,
-            QueryFilter::default().exclude_rigid_body(chassis.body),
+            QueryFilter::default()
+                .exclude_sensors()
+                .exclude_rigid_body(chassis.body),
         )
         .next()
         .is_some()

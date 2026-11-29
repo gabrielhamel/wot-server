@@ -8,6 +8,7 @@ const SCENERY_BREAK_ENERGY_LOSS: f32 = 0.30;
 pub(in crate::infrastructure) struct SceneryMotion {
     inverse_mass: f32,
     pub(in crate::infrastructure) broken: Vec<Breakage>,
+    pub(in crate::infrastructure) light_fragile_fractures: usize,
     attempted: Vec<Fragment>,
     pub(in crate::infrastructure) speed_scale: f32,
     pub(in crate::infrastructure) fall: BreakageCause,
@@ -18,6 +19,7 @@ impl SceneryMotion {
         Self {
             inverse_mass,
             broken: Vec::new(),
+            light_fragile_fractures: 0,
             attempted: Vec::new(),
             speed_scale: 1.0,
             fall: BreakageCause::Contact {
@@ -35,7 +37,36 @@ impl SceneryMotion {
         speed: f32,
         pressure: f32,
     ) -> bool {
-        self.damage_fragment(scenery, fragment, normal, speed, pressure)
+        if (speed <= 0.02 && pressure <= 0.0) || !self.begin_contact(fragment) {
+            return false;
+        }
+        let (kinetic, damage) = self.impact_damage(speed, pressure);
+        let health = scenery.remaining_health(fragment) as f32;
+        if !self.record_breakage(scenery, fragment, normal, speed, damage) {
+            return false;
+        }
+        if kinetic > 0.0 {
+            let energy_share = ((health - pressure) / kinetic).clamp(0.0, 1.0);
+            self.speed_scale *= (1.0 - SCENERY_BREAK_ENERGY_LOSS * energy_share).sqrt();
+        }
+        true
+    }
+
+    pub(in crate::infrastructure) fn break_light_fragile(
+        &mut self,
+        scenery: &mut Scenery,
+        fragment: Fragment,
+        normal: Vec2,
+        speed: f32,
+    ) -> bool {
+        let health = scenery.remaining_health(fragment);
+        if self.begin_contact(fragment)
+            && self.record_breakage(scenery, fragment, normal, speed, health)
+        {
+            self.light_fragile_fractures += 1;
+            return true;
+        }
+        false
     }
 
     pub(in crate::infrastructure) fn remaining_contact_budget(&self) -> usize {
@@ -49,24 +80,24 @@ impl SceneryMotion {
         (kinetic, damage)
     }
 
-    fn damage_fragment(
+    fn begin_contact(&mut self, fragment: Fragment) -> bool {
+        if self.remaining_contact_budget() == 0
+            || self.attempted.iter().any(|part| part.same_part(fragment))
+        {
+            return false;
+        }
+        self.attempted.push(fragment);
+        true
+    }
+
+    fn record_breakage(
         &mut self,
         scenery: &mut Scenery,
         fragment: Fragment,
         normal: Vec2,
         speed: f32,
-        pressure: f32,
+        damage: u32,
     ) -> bool {
-        if self.attempted.len() >= MAX_CONTACTS_PER_STEP
-            || self.attempted.iter().any(|part| part.same_part(fragment))
-            || (speed <= 0.02 && pressure <= 0.0)
-        {
-            return false;
-        }
-        self.attempted.push(fragment);
-
-        let (kinetic, damage) = self.impact_damage(speed, pressure);
-        let health = scenery.remaining_health(fragment) as f32;
         let broken = scenery.damage(fragment, damage);
         if broken.is_empty() {
             return false;
@@ -77,11 +108,6 @@ impl SceneryMotion {
             yaw: direction.x.atan2(direction.y),
             speed,
         };
-
-        if kinetic > 0.0 {
-            let energy_share = ((health - pressure) / kinetic).clamp(0.0, 1.0);
-            self.speed_scale *= (1.0 - SCENERY_BREAK_ENERGY_LOSS * energy_share).sqrt();
-        }
         true
     }
 }

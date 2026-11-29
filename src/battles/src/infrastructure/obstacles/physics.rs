@@ -89,6 +89,7 @@ pub(in crate::infrastructure) struct SceneryColliders {
     pages: Vec<[i32; 4]>,
     next_pages: Vec<[i32; 4]>,
     broken_count: usize,
+    light_fragile_max_health: u32,
 }
 
 impl SceneryColliders {
@@ -193,6 +194,13 @@ impl SceneryColliders {
                 let enabled = !destroyed || part.retain;
                 let collider = ColliderBuilder::new(shape.clone())
                     .position(placement.pose)
+                    .sensor(
+                        !part.retain
+                            && fragment.is_some_and(|fragment| {
+                                fragment.part == FRAGILE_PART
+                                    && fragment.health <= self.light_fragile_max_health
+                            }),
+                    )
                     .enabled(enabled);
                 let handle = world.colliders.insert(collider);
                 if enabled {
@@ -214,7 +222,10 @@ impl SceneryColliders {
 }
 
 impl Scenery {
-    pub(in crate::infrastructure) fn physics_colliders(&self) -> Result<SceneryColliders> {
+    pub(in crate::infrastructure) fn physics_colliders(
+        &self,
+        light_fragile_max_health: u32,
+    ) -> Result<SceneryColliders> {
         let geometry = self
             .geometry
             .physics
@@ -234,6 +245,7 @@ impl Scenery {
             pages: Vec::new(),
             next_pages: Vec::new(),
             broken_count: self.broken_count,
+            light_fragile_max_health,
         })
     }
 }
@@ -392,7 +404,7 @@ mod tests {
         triangles[2].pass_flags = RETAIN_VEHICLE_WALL | SHELLS_PASS;
         let fresh = scene.test_new_round();
         let mut world = PhysicsWorld::default();
-        let mut physics = scene.physics_colliders().unwrap();
+        let mut physics = scene.physics_colliders(0).unwrap();
         let nearby = [(Vec3::ZERO, Vec3::splat(10.0))];
         physics.update_near(&mut world, &scene, nearby);
         let ray = Ray::new(Vector::new(0., 0.5, 0.5), Vector::X);
@@ -423,7 +435,7 @@ mod tests {
 
         let mut other = PhysicsWorld::default();
         fresh
-            .physics_colliders()
+            .physics_colliders(0)
             .unwrap()
             .update_near(&mut other, &fresh, nearby);
         assert_eq!(hits(&other.colliders).len(), 4);
@@ -443,7 +455,7 @@ mod tests {
         let terrain = terrain::Terrain::load(&resources, name).unwrap();
         let mut world = PhysicsWorld::default();
         terrain.insert_physics_colliders(&mut world.colliders);
-        let mut scenery = scene.physics_colliders().unwrap();
+        let mut scenery = scene.physics_colliders(0).unwrap();
         let point = Vec2::new(-143.73, 102.71);
         let center = Vec3::new(point.x, -5.47, point.y);
         scenery.update_near(
@@ -506,7 +518,7 @@ mod tests {
         centers.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         for spread in [false, true] {
             let mut world = PhysicsWorld::default();
-            let mut geometry = scene.physics_colliders().unwrap();
+            let mut geometry = scene.physics_colliders(0).unwrap();
             let starts: Vec<_> = centers
                 .iter()
                 .take(30)

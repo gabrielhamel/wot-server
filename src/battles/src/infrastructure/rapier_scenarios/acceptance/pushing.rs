@@ -47,7 +47,10 @@ fn powered_push_replicates_the_parked_hull(dummy: bool) {
     battle.ground = Arc::new(terrain::Terrain::flat_with_material(0));
     battle.obstacles = obstacles::Scenery::test_numbered_mesh(
         Some(0x7f7f_0002),
-        vec![(face(0.0), Some((1, 2))), (face(10.0), Some((2, 2)))],
+        vec![
+            (face(0.0), Some((obstacles::FIRST_MODULE, 2))),
+            (face(10.0), Some((obstacles::FIRST_MODULE + 1, 2))),
+        ],
     );
     battle.areas.assign(&battle.obstacles, || 100);
     battle.physics = physics::ArenaPhysics::new(

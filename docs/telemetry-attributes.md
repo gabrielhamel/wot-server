@@ -152,6 +152,9 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.turret_contact`](../src/battles/src/infrastructure/physics/contacts.rs) | True when the equipped turret collider has an active Rapier contact during any substep in this tick, including contact with the ground or another vehicle. |
 | [`output.world.scenery_support`](../src/battles/src/infrastructure/motion.rs) | Whether the hull's destination support comes from scenery geometry on a world-motion event. |
 | [`output.world.fragments_destroyed`](../src/battles/src/infrastructure/motion.rs) | Number of scenery fragments destroyed by this hull during the tick, including impacts and pressure transmitted from another tank. |
+| [`output.world.post_solve_fractures`](../src/battles/src/infrastructure/physics/contacts.rs) | Number of scenery fragments destroyed by this hull after the solver ran during this tick, including any dependent fragments. |
+| [`output.world.light_fragile_fractures`](../src/battles/src/infrastructure/motion/scenery.rs) | Number of low-durability fragile props this hull destroyed in the scenery sweep without contact forces during the current tick. |
+| [`input.battle.scenery.light_fragile_max_health`](../src/battles/src/infrastructure/mod.rs) | Maximum placed durability of drive-through fragile scenery in the prepared battle. Zero disables drive-through. |
 | [`output.world.scenery_speed_scale`](../src/battles/src/infrastructure/motion.rs) | Unitless retained longitudinal speed multiplier after breaking scenery during this tick. One indicates full retention. |
 | [`output.obstacle.fragment_destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Whether a projectile impact depleted a scenery fragment's health. Omitted for static scenery and terrain. |
 | [`input.scenery.source`](../src/battles/src/infrastructure/scenery/mod.rs) | Cause of the fracture batch, `contact` or `shot`. |
@@ -201,7 +204,10 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.aim.kind`](../src/battles/src/infrastructure/controls.rs) | Aim representation on an aim command, `world_point` or `hull_angles`. |
 | [`input.aim.locked`](../src/battles/src/infrastructure/wire/controls.rs) | True for a request to fix the turret and gun angles of a roof-down hull. False for a request to clear the fixed angles. |
 | [`input.aim.server_marker`](../src/battles/src/infrastructure/controls.rs) | Boolean supplied by the Avatar's server reticle setting command. |
-| [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation and track motion), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
+| [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation, track motion and engine audio), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
+| [`input.engine.gear`](../src/battles/src/infrastructure/controls.rs) | Driver gear on a `hull_aim` update, from 0 (neutral) to 4. |
+| [`input.engine.relative_rpm`](../src/battles/src/infrastructure/controls.rs) | Unitless driver RPM on a `hull_aim` update, before packing it into the protocol's 0–1.2 range. |
+| [`input.engine.gear_changed`](../src/battles/src/infrastructure/controls.rs) | True when the driver update also carries a gear change. |
 | [`input.arena.tick`](../src/battles/src/infrastructure/mod.rs) | Full arena tick count for a drive replication, spotting pass or Sixth Sense alert. One unit is 100 ms. |
 | [`input.arena.tick`](../src/shared-infrastructure/src/mercury/app/base/mod.rs) | Low 8 bits of the arena tick written into the snapshot's TickSync element. One unit is 100 ms. |
 | [`input.geometry`](../src/battles/src/infrastructure/terrain.rs) | Bundle geometry path when loading terrain or obstacles for the selected arena. |

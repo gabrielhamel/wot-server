@@ -238,26 +238,40 @@ impl Battle {
             let previous_tracks = motion.previous_tracks;
 
             let tracks = player.tank.track_speeds();
+            let (gear, rpm) = player.tank.engine_audio();
+            let gear_changed = gear != player.last_engine_gear;
             if player.entered
                 && (drive.is_some()
                     || previous_direction != player.vehicle.direction
-                    || previous_tracks != tracks)
+                    || previous_tracks != tracks
+                    || gear_changed)
             {
-                deliver_state(
-                    movement_parent.cloned(),
+                let delivered = deliver_state(
+                    movement_parent.cloned().or_else(|| self.launch.clone()),
                     "hull_aim",
                     player.avatar_id,
                     &[client],
                     |client| {
+                        let span = tracing::Span::current();
+                        span.record("input.engine.gear", gear);
+                        span.record("input.engine.relative_rpm", rpm);
+                        span.record("input.engine.gear_changed", gear_changed);
                         wire.publish_hull_aim(
                             delivery,
                             client,
                             player.vehicle.direction,
                             tracks,
-                            player.tank.rpm(),
-                        )
+                            rpm,
+                        )?;
+                        if gear_changed {
+                            wire.publish_engine_gear(delivery, client, gear)?;
+                        }
+                        Ok(())
                     },
                 );
+                if delivered != 0 {
+                    player.last_engine_gear = gear;
+                }
             }
             let peers = viewers
                 .get(&player.vehicle.entity_id)
@@ -457,7 +471,7 @@ fn deliver_state(
     entity_id: u32,
     peers: &[ParticipantId],
     mut send: impl FnMut(ParticipantId) -> Result<()>,
-) {
+) -> usize {
     let mut deliver = || {
         let span = tracing::Span::current();
         let mut delivered = 0;
@@ -471,14 +485,18 @@ fn deliver_state(
             }
         }
         span.record("output.delivered.count", delivered);
+        delivered
     };
     match parent {
         Some(parent) => {
             let span = tracing::info_span!(parent: &parent, "battles.replication",
                 "ddd.bounded_context.name" = "battles", "input.entity_id" = entity_id,
                 "input.replication.kind" = name, "output.recipients.count" = peers.len(),
+                "input.engine.gear" = tracing::field::Empty,
+                "input.engine.relative_rpm" = tracing::field::Empty,
+                "input.engine.gear_changed" = tracing::field::Empty,
                 "output.delivered.count" = tracing::field::Empty, "otel.status_code" = tracing::field::Empty);
-            span.in_scope(deliver);
+            span.in_scope(deliver)
         }
         None => deliver(),
     }

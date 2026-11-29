@@ -14,6 +14,7 @@ pub(crate) const MAX_PHYSICS_DISTANCE: f32 = MIN_COLLIDER_HALF_EXTENT / f32::EPS
 pub(crate) const MAX_LINEAR_SPEED: f32 = MAX_PHYSICS_DISTANCE / PHYSICS_STEP_SECONDS;
 pub(crate) const MAX_ANGULAR_SPEED: f32 = PI / PHYSICS_STEP_SECONDS;
 pub(crate) const MAX_GRAVITY: f32 = MAX_LINEAR_SPEED / PHYSICS_STEP_SECONDS;
+pub(crate) const MAX_RELATIVE_ENGINE_RPM: f32 = 1.2;
 // Keep linear momentum at the solver's speed limit within a finite squared norm.
 pub(super) const MAX_VEHICLE_MASS_KG: f32 = MAX_SQUARED_DISTANCE_METRES / MAX_LINEAR_SPEED;
 // Keep the mass-to-volume ratio normal at the largest fallback cuboid.
@@ -161,6 +162,12 @@ macro_rules! battle_parameters {
                 {
                     return Err(InvalidBattleParameters);
                 }
+                if !(parameters.engine_second_gear_speed_ratio < parameters.engine_third_gear_speed_ratio
+                    && parameters.engine_third_gear_speed_ratio < parameters.engine_fourth_gear_speed_ratio
+                    && parameters.engine_fourth_gear_speed_ratio < 1.0)
+                {
+                    return Err(InvalidBattleParameters);
+                }
                 Ok(parameters)
             }
         }
@@ -238,6 +245,15 @@ battle_parameters! {
         moving_turn_multiplier: f32 = 0.85, 0.0, f32::MAX, false, "Moving turn multiplier";
         track_lock_heading_response: f32 = 2.0, 0.0, f32::MAX, false, "Track-lock heading response (per second)";
     }
+    "Engine audio" {
+        engine_idle_rpm_ratio: f32 = 0.20, 0.0, MAX_RELATIVE_ENGINE_RPM, false, "Idle relative RPM";
+        engine_shift_rpm_ratio: f32 = 0.30, 0.0, MAX_RELATIVE_ENGINE_RPM, false, "Relative RPM at start of gear";
+        engine_peak_rpm_ratio: f32 = 1.0, 0.0, MAX_RELATIVE_ENGINE_RPM, false, "Relative RPM at end of gear";
+        engine_neutral_ratio: f32 = 0.02, 0.0, 1.0, false, "Neutral speed and turn-rate fraction";
+        engine_second_gear_speed_ratio: f32 = 0.27, 0.0, 1.0, false, "Second gear speed fraction";
+        engine_third_gear_speed_ratio: f32 = 0.52, 0.0, 1.0, false, "Third gear speed fraction";
+        engine_fourth_gear_speed_ratio: f32 = 0.80, 0.0, 1.0, false, "Fourth gear speed fraction";
+    }
     "Hull physics" {
         track_step_height_scale: f32 = 1.0, 0.0, f32::MAX, false, "Maximum obstacle height (multiple of track or wheel height)";
         fallback_track_height_metres: f32 = 1.0, 2.0 * MIN_COLLIDER_HALF_EXTENT, 2.0 * MAX_PHYSICS_DISTANCE, false, "Fallback track height (metres)";
@@ -254,6 +270,7 @@ battle_parameters! {
         fallback_mass_kg: f32 = 30_000.0, MIN_VEHICLE_MASS_KG, MAX_VEHICLE_MASS_KG, false, "Fallback vehicle mass (kg)";
         fallback_engine_power_watts: f32 = 300_000.0, 0.0, f32::MAX, false, "Fallback engine power (watts)";
         scenery_push_force_scale: f32 = 0.0002, 0.0, f32::MAX, false, "Scenery push force scale";
+        scenery_light_fragile_max_health: u32 = 10, 0, u32::MAX, true, "Maximum durability for drive-through fragile props";
         hard_surface_grip: f32 = 0.58, 0.0, f32::MAX, false, "Hard surface grip";
         medium_surface_grip: f32 = 0.50, 0.0, f32::MAX, false, "Medium surface grip";
         soft_surface_grip: f32 = 0.42, 0.0, f32::MAX, false, "Soft surface grip";

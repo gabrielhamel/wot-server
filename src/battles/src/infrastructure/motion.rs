@@ -180,6 +180,8 @@ impl Battle {
                     "output.world.planted" = motion.planted,
                     "output.world.recovery_eligible" = motion.recovery_eligible,
                     "output.world.fragments_destroyed" = motion.broken.len(),
+                    "output.world.post_solve_fractures" = motion.post_solve_fractures,
+                    "output.world.light_fragile_fractures" = motion.light_fragile_fractures,
                     "output.world.scenery_speed_scale" = motion.scenery_speed_scale,
                     "output.outcome" = outcome,
                 );

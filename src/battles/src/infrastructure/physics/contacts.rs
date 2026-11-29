@@ -6,7 +6,6 @@ use rapier3d::parry::shape::Cuboid;
 use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
 pub(super) struct TrackContact {
-    handle: ColliderHandle,
     fragment: Fragment,
     normal: Vec2,
     speed: f32,
@@ -192,6 +191,7 @@ impl StepState {
                 collider.is_enabled() && geometry.fragment(handle).is_none()
             };
             let filter = QueryFilter::default()
+                .exclude_sensors()
                 .exclude_rigid_body(tank.body)
                 .predicate(&solid);
             if vehicle_sweep(
@@ -209,11 +209,20 @@ impl StepState {
             let normal = game_vec(hit.normal1).xz().normalize_or_zero();
             let contact_velocity = motion.linvel + angular.cross(hit.witness1 - mass_center);
             let speed = (-contact_velocity.dot(hit.normal1)).clamp(0.0, 25.0);
+            if world.colliders.get(handle).is_some_and(Collider::is_sensor) {
+                if !self
+                    .damage
+                    .break_light_fragile(scenery, fragment, normal, speed)
+                {
+                    return;
+                }
+                geometry.sync(scenery, &mut world.colliders);
+                continue;
+            }
             let press = (-self.press.dot(normal)).max(self.pivot_press).max(0.0);
             if self.damage.impact_damage(speed, press).1 < scenery.remaining_health(fragment) {
                 // Let an actual hull or peer push supply its full impulse before charging partial damage.
                 self.track_contact = Some(TrackContact {
-                    handle,
                     fragment,
                     normal,
                     speed,
@@ -253,7 +262,8 @@ impl StepState {
         pressure_per_impulse: f32,
         can_damage: bool,
     ) {
-        let mut broken_contacts = Vec::new();
+        let before = self.damage.broken.len();
+        let speed_scale = self.damage.speed_scale;
         let received_push = tank
             .active_contacts(world)
             .filter_map(|(own, pair)| {
@@ -323,62 +333,22 @@ impl StepState {
                 .max(self.pivot_press)
                 .max(-game_vec(received_push).xz().dot(normal) * pressure_per_impulse)
                 .max(0.0);
-            let before = self.damage.speed_scale;
-            if scenery.remaining_health(fragment) == 0
-                || self
-                    .damage
-                    .damage_contact(scenery, fragment, normal, speed, press)
-            {
-                let mut impulse = Vector::ZERO;
-                let mut torque = Vector::ZERO;
-                for manifold in pair.solver_manifolds() {
-                    let normal = if first {
-                        manifold.data.normal
-                    } else {
-                        -manifold.data.normal
-                    };
-                    for point in &manifold.points {
-                        let reaction = normal * point.data.impulse;
-                        let arm = if first {
-                            point.data.solver_dp1
-                        } else {
-                            point.data.solver_dp2
-                        };
-                        impulse += reaction;
-                        torque += arm.cross(reaction);
-                    }
-                }
-                broken_contacts.push((other, impulse, torque, self.damage.speed_scale / before));
+            if scenery.remaining_health(fragment) > 0 {
+                self.damage
+                    .damage_contact(scenery, fragment, normal, speed, press);
             }
         }
         if let Some(hit) = self.track_contact.take() {
-            let before = self.damage.speed_scale;
-            if self.damage.damage_contact(
-                scenery,
-                hit.fragment,
-                hit.normal,
-                hit.speed,
-                hit.pressure,
-            ) {
-                broken_contacts.push((
-                    hit.handle,
-                    Vector::ZERO,
-                    Vector::ZERO,
-                    self.damage.speed_scale / before,
-                ));
-            }
+            self.damage
+                .damage_contact(scenery, hit.fragment, hit.normal, hit.speed, hit.pressure);
         }
-        if !broken_contacts.is_empty() {
+        if self.damage.broken.len() > before {
+            self.motion.post_solve_fractures += self.damage.broken.len() - before;
             geometry.sync(scenery, &mut world.colliders);
-            for (other, impulse, torque, speed_scale) in broken_contacts {
-                if !geometry.contains(other)
-                    && let Some(body) = world.bodies.get_mut(tank.body)
-                {
-                    // Contacts from another vehicle can only supply their pushing force after the solve.
-                    body.apply_impulse(impulse, true);
-                    body.apply_torque_impulse(torque, true);
-                    apply_fracture_slowdown(body, speed_scale);
-                }
+            // The solved response also includes suspension and neighbouring contacts.
+            // Replaying isolated collider impulses in reverse can add speed or spin.
+            if let Some(body) = world.bodies.get_mut(tank.body) {
+                apply_fracture_slowdown(body, self.damage.speed_scale / speed_scale);
             }
         }
     }

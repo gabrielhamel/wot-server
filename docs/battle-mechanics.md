@@ -241,7 +241,33 @@ stable range of the integrator. Track forces use wider intermediate
 arithmetic and cap the result using the per-step velocity limit.
 
 The native movement bitmask identifies commands. Shell ballistics and equipped
-vehicle performance come from the resource bundle. The tracer policy uses each recipient's known Vehicle entities.
+vehicle performance come from the resource bundle. The tracer policy uses each
+recipient's known Vehicle entities.
+
+#### Engine audio
+
+The driver receives relative RPM in `Avatar.ownVehicleAuxPhysicsData` and
+`Avatar.ownVehicleGear` whenever the gear changes. Both updates use the same
+battle tick. The server approximates gear selection from the fraction of top
+speed in the current direction. RPM rises across each gear's speed band and
+returns toward the low end on an upshift. At low travel speed, a pivot uses
+first gear and bases RPM on the fraction of maximum traverse rate. Stopping
+resets the driver to neutral. See the
+[EU replay comparison](battle-replays.md#driver-engine-audio-from-eu-replays-on-2026-11-27-and-2026-11-29).
+
+| Admin → Battles → Battle parameters → Engine audio | Default | Range |
+| --- | ---: | --- |
+| Idle relative RPM | 0.20 | 0–1.2 |
+| Relative RPM at start of gear | 0.30 | 0–1.2 |
+| Relative RPM at end of gear | 1.00 | 0–1.2 |
+| Neutral speed and turn-rate fraction | 0.02 | 0–1 |
+| Second gear speed fraction | 0.27 | 0–1 |
+| Third gear speed fraction | 0.52 | 0–1 |
+| Fourth gear speed fraction | 0.80 | 0–1 |
+
+Gear thresholds must increase strictly, and fourth gear must begin below
+1, so every active RPM ramp has a positive width. Training Rooms use the
+defaults.
 
 ### Gameplay settings
 
@@ -360,6 +386,22 @@ stroke forward and accepts only a measured rise within the configured height.
 See the [Munich replay evidence](battle-replays.md#munich-obstacle-stalls-from-2026-11-29). Taller faces
 continue to block the hull. Destructible parts keep their existing impact and
 fracture rules. See [obstacle climbing](../src/battles/src/infrastructure/physics/tracks/climbing.rs).
+
+Scenery that fractures during the collision solve keeps the solved contact
+response and applies the fracture speed loss. The solved response includes
+nearby colliders and suspension constraints. This prevents a prop that breaks
+on impact from adding speed or spin when its collider is removed. See the
+[Munich debris replay](battle-replays.md#munich-ebr-debris-impact-retest-from-2026-11-29).
+
+Vehicles drive through low-durability scenery authored as fragile. Its contact
+sweep triggers the native break effect without changing the vehicle's speed
+or heading. These props use sensor colliders, which also exclude them from
+suspension support. Solid barriers, tree trunks, structural modules and
+retained vehicle walls use the regular collision response. The **Maximum
+durability for drive-through fragile props** under **World contacts** defaults
+to 10, applies to the placed prop's durability and accepts 0 through
+4,294,967,295. Zero disables drive-through. See the
+[Munich fragile-prop replay](battle-replays.md#munich-light-fragile-props-from-2026-11-29).
 
 On impact with a tank or solid scenery, the solver transfers momentum and
 separates overlapping bodies. If that contact would bounce a grounded tank

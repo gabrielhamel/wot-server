@@ -80,6 +80,8 @@ pub(super) struct PhysicsMotion {
     pub landing: Option<Landing>,
     pub airborne: bool,
     pub scenery_contact: bool,
+    pub post_solve_fractures: usize,
+    pub light_fragile_fractures: usize,
     pub broken: Vec<Breakage>,
     pub fall: BreakageCause,
     pub scenery_speed_scale: f32,
@@ -135,7 +137,7 @@ impl ArenaPhysics {
         };
         world.integration_parameters.dt = STEP_SECONDS;
         ground.insert_physics_colliders(&mut world.colliders);
-        let scenery = scenery.physics_colliders()?;
+        let scenery = scenery.physics_colliders(parameters.scenery_light_fragile_max_health)?;
         let [min, max] = bounds;
         anyhow::ensure!(
             min.is_finite() && max.is_finite() && min.cmplt(max).all(),
@@ -402,6 +404,7 @@ impl ArenaPhysics {
             .into_iter()
             .map(|mut state| {
                 state.motion.broken = state.damage.broken;
+                state.motion.light_fragile_fractures = state.damage.light_fragile_fractures;
                 state.motion.fall = state.damage.fall;
                 state.motion.scenery_speed_scale = state.damage.speed_scale;
                 state.motion.vehicle_contacts = state.motion.contact_peers.len() as u32;
@@ -666,6 +669,8 @@ impl StepState {
                 airborne: false,
                 scenery_contact: false,
                 broken: Vec::new(),
+                post_solve_fractures: 0,
+                light_fragile_fractures: 0,
                 fall: damage.fall,
                 scenery_speed_scale: 1.0,
                 lateral_speed_mps: None,

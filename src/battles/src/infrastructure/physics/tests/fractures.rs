@@ -31,7 +31,7 @@ fn approach(walls: &[Wall], speed: f32, on_deck: bool) -> (Fixture, Scenery, Ste
         ));
     }
     let mut obstacles = Scenery::test_numbered_mesh(Some(42), faces);
-    scene.physics.scenery = obstacles.physics_colliders().unwrap();
+    scene.physics.scenery = obstacles.physics_colliders(0).unwrap();
     scene.physics.scenery.update_near(
         &mut scene.physics.world,
         &obstacles,

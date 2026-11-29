@@ -93,6 +93,73 @@ to one suspension stroke ahead gives the leading tracks enough support to start
 ascending. The final fixture verifies forward and upward progress at both stops.
 The replay records poses, and the fixture supplies controlled input.
 
+## Munich EBR spin from 2026-11-29
+
+The latest Mac LAN recording at 21:57:45 shows a Panhard EBR 105 on
+`17_munchen`. The working copy is
+`.local/replays/ebr-obstacle-2026-11-29.wotreplay`, SHA-256
+`5b78f7182d9de3f86ed9c9cc0635faafb86fff272b758dc191e40dfaa5d70428`.
+The replay reports EU `v.2.4.2.0 #1007`. The installed executable identity
+matches the Munich obstacle capture above.
+
+At 130.200 s a type `0x06` AreaDestructibles update adds one fallen tree
+(inflated offset 463956). Vehicle `1472661595` yaws from −0.61 to −1.16 rad
+between 130.300 and 130.400 s, when it is travelling horizontally at about
+17.1 m/s (type `0x0A`, offsets 464167 and 464569). Unwrapping the yaw from
+130.200 to 132.800 s gives 9.11 rad of rotation, about 522°. The last pose
+in that interval is at offset 473658. The replay establishes the timing
+of the tree fall and the hull motion. It does not identify the impulses or
+the player's exact inputs.
+
+The first change adjusted tyre grip using a flat-ground fixture seeded after
+the impact. The [native retest below](#munich-ebr-debris-impact-retest-from-2026-11-29)
+exposed the velocity change while debris was breaking.
+
+## Munich EBR debris impact retest from 2026-11-29
+
+The Mac LAN client recorded the EBR 105 on `17_munchen` at 22:10:31.
+The working copy is `.local/replays/ebr-latest.wotreplay`, SHA-256
+`dc88ba282b3e4d76a46df4a37fb1612e0364f70af6e5cec55819dd353ee3b1e7`.
+The client build and executable match the previous Munich EBR capture.
+
+Type `0x06` updates add destroyed fragments at 31.010 and 31.210 s
+(inflated offsets 113606 and 114277). Vehicle `1578700254` then travels
+about 15.4 m/s at 31.310 s and 21.9 m/s at 31.410 s while its hull turns
+1.25 rad in a tenth of a second (type `0x0A`, offsets 114517 and 114919).
+
+The [Munich debris fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+uses the recorded approach at 30.810 s, extracted Munich scenery and EBR
+collision shapes, and an approximate loadout and drive command. It reproduces
+the kick inside the server's post-solve fracture handling. The old impulse
+refund added up to 5.99 m/s and the fixture reached 7.08 rad/s of yaw. After
+keeping the solved collision response, the fixture records no speed gain
+from fracture handling and peaks at 0.67 rad/s. A fresh native pass through
+the debris is pending.
+
+## Munich light fragile props from 2026-11-29
+
+The EBR 105 recording at 22:18:09 on WoT Server Mac LAN was saved as
+`.local/replays/ebr-small-obstacles.wotreplay`, SHA-256
+`5b90021c910bbca5855303c2a0e88b632b325b6730c84e5c4618f9534e88cd9d`.
+The client build and executable match the earlier Munich recordings. Type
+`0x06` updates identify the damaged fragiles. The map's `WGDE` placements
+and collision resource paths identify the props.
+
+| Replay clock and inflated offset | Prop breakage | Nearby motion |
+| --- | --- | --- |
+| 18.105 s, 61024 | Small sandbag end `0x7e7d017b` | The EBR drops from 11.65 to 5.01 m/s by 18.205 s. |
+| 20.505 s, 70412 | Town box `0x7e7d00ba` | Speed drops from 6.83 to 0.87 m/s by 20.705 s. |
+| 34.400 s, 124171 | Park fence sections `0x7e7e004a`, `0x7e7e0089`, `0x7e7e008e` | Speed drops from 14.87 to 2.85 m/s by 34.500 s at pose offset 124411. |
+| 39.200 s, 142425 | Brick fence tiles `0x7e7e002d` and `0x7e7e0129` | Speed drops from 14.31 to 3.70 m/s by 39.400 s. |
+
+The authored fragile durability is 1 for the sandbags, boxes and park fence
+and 10 for the brick fence. The [Munich fixture](../src/battles/src/infrastructure/physics/tests/munich.rs)
+recreates the 34.200 s approach using the extracted EBR and Carro collision
+shapes. Both vehicles break three fragile props. The minimum forward speeds
+are 14.73 m/s from a 14.7 m/s approach for the EBR and 10.00 m/s from a
+10 m/s approach for the Carro. The existing curb and solid-wall fixture
+continues to exercise physical contacts.
+
 ## Munich Carro rubble recovery from 2026-11-29
 
 The Mac LAN client recorded the Carro 45 t on `17_munchen` at 21:13:06.
@@ -106,8 +173,10 @@ with about 0.54 rad of roll and 0.18 rad of pitch. The type `0x0A` record at
 The resource-backed fixture uses the recorded pose and extracted Munich
 geometry. The Carro assets supply 220 hull triangles, 2,753 chassis triangles,
 and 460 turret triangles. Rapier derives separate convex hull and track pieces
-and attaches a convex turret at the authored pivot. The fixture applies right
-steer followed by forward drive and returns to level ground. A separate 45 cm
+and attaches a convex turret at the authored pivot. With drive-through
+fragiles enabled, the metal road poles at this pose break and the hull
+settles onto the rubble below. The fixture applies right steer followed by
+reverse drive and returns to level ground. A separate 45 cm
 curb is crossed in forward and reverse from a 5 m/s start, with a minimum
 tested speed above 4.6 m/s. A 2 m wall stops the tank.
 
@@ -439,6 +508,67 @@ delivery spans. A separate two-peer check with the EBR 105 decoded eight
 wheel speeds and four steering angles on each peer and observed their
 return to neutral after releasing the controls. Native visual verification
 is pending.
+
+## Driver engine audio from EU replays on 2026-11-27 and 2026-11-29
+
+The four [Wotlytics](https://wotlytics.com/replays/) downloads below and the
+two local Training captures report EU client `v.2.4.2.0 #1007`. The installed
+`win64/WorldOfTanks.exe` SHA-256 is
+`a13b2bac5f76e5399f399f8421630730da4b02ff35f9d866f0bc36d10f8cae80`.
+The archive downloads are in `.local/replays/engine-eu-<id>.wotreplay`.
+
+| Replay | Server | Driver Avatar / Vehicle | Gear updates | RPM updates | Driver engine mode updates |
+| --- | --- | --- | ---: | ---: | ---: |
+| [1642, Karelia, Ashbringer](https://wotlytics.com/replays/ashbringer-theentehd-karelia-1642/) | EU2 | 4312794 / 4312764 | 168 | 2192 | 297 |
+| [1644, Cliff, KR-1](https://wotlytics.com/replays/kr-1-ologas2009-cliff-1644/) | EU2 | 17176543 / 17176521 | 611 | 3363 | 770 |
+| [1645, Paris, FV230 Canopener](https://wotlytics.com/replays/fv230-canopener-bucixeba7-paris-1645/) | EU1 | 546548339 / 546548309 | 238 | 2260 | 360 |
+| [1647, Airfield, T-34-2G FT](https://wotlytics.com/replays/t-34-2g-ft-nigorcina-airfield-1647/) | EU2 | 552802811 / 552802781 | 408 | 3377 | 625 |
+| [Malinovka Training](#malinovka-training-capture-from-2026-11-29) | WoT Server Public | 868169311 / 868169312 | 0 | 1293 | 75 |
+| [Munich Training](#munich-carro-rubble-recovery-from-2026-11-29) | WoT Server Mac LAN | 1387528468 / 1387528469 | 0 | 818 | 114 |
+
+Download SHA-256 values:
+
+| Replay | SHA-256 |
+| --- | --- |
+| 1642 | `2caacee7d3833edb5ec6f6550a606582f24adcd1a9a68298b041b17820f6caea` |
+| 1644 | `c3df02a41cd08afb2f97cfaf8b5d5c06ac97795030c29fbf927ff4ddfa77a069` |
+| 1645 | `8d99ac43f8c961f37f8471a003db19df9c58db66cd9a2ae6d14df007cea8d786` |
+| 1647 | `78b3ed9763539cf549dfe7063b5d7d028abb97110840bd24d64564b89e07d775` |
+
+Counts are type `0x07` property records. Each starts with entity ID, property
+index and argument length as little-endian `u32` values. The driver Avatar
+receives `ownVehicleGear` at index 10 (one byte) and
+`ownVehicleAuxPhysicsData` at index 19 (eight bytes). Its eighth argument
+byte encodes relative RPM as `code × 1.2 / 255`. Vehicle index 15 is
+`engineMode` (two bytes). These are replay indices.
+
+On Cliff the KR-1 upshifts from gear 2 to 3 at 35.925 s. The relative RPM
+code drops from 212 to 65 (about 1.00 to 0.31). The old RPM record is at
+inflated offset 509962. The new RPM and gear records are at 511992 and
+512024, respectively. Position records around the shift show steady travel
+at about 8.4 m/s. At 44.325 s the same tank shifts into gear 4, with an RPM
+code drop from 242 to 84 (offsets 638511, 639970 and 640002 for old RPM,
+new RPM and gear). In the two local Training replays the RPM code varies
+between 42 and 213. The server builds used for those captures derived RPM
+from speed and turn rate without gear shifts. They sent packed RPM and
+engine mode but omitted `ownVehicleGear` updates.
+
+The pinned client's
+[`_initDrivetrain`](references/wot-src/sources/res/scripts/client_common/vehicle_appearance/common_tank_appearance.py#L753)
+links the driven vehicle's detailed engine state to both Avatar properties
+when a client-side gearbox is absent. Its gear-up callback calls
+`VehicleAudition.onEngineGearUp`. The
+[drivetrain assembler](references/wot-src/sources/res/scripts/client/vehicle_systems/model_assembler.py#L545)
+creates a client-side gearbox for the driver's wheeled vehicles.
+[`changeEngineMode`](references/wot-src/sources/res/scripts/client_common/vehicle_appearance/common_tank_appearance.py#L1110)
+also feeds detailed engine state and track scroll. Other vehicles use
+movement-derived speed and turn rate with engine mode rather than the
+driver's private gear and RPM properties.
+
+The [server's gear and RPM model](battle-mechanics.md#engine-audio) now
+supplies both inputs to the driver. The speed bands approximate the observed
+gear shifts. A live listening test with the patched server is still needed
+to verify the audible result.
 
 ## Direct hit in replay 1344
 
