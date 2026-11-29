@@ -1355,6 +1355,18 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
     expect(playerDialog.getByText("Module weight 550 / 600 kg")).toBeVisible();
     expect(applyPlayer).toBeEnabled();
     await user.type(playerDialog.getByRole("spinbutton", { name: "Hit points" }), "700");
+    const rammingDealt = playerDialog.getByRole("spinbutton", {
+      name: "Ramming damage dealt multiplier",
+    });
+    await user.type(rammingDealt, "-1");
+    expect(applyPlayer).toBeDisabled();
+    await user.clear(rammingDealt);
+    await user.type(rammingDealt, "1.5");
+    await user.type(
+      playerDialog.getByRole("spinbutton", { name: "Ramming damage received multiplier" }),
+      "0",
+    );
+
     await user.click(applyPlayer);
     await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
     expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("209");
@@ -1503,6 +1515,8 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
             crew_perks: [],
             modules: { Chassis: 602, Turret: 702, Gun: 802 },
             hit_points: 700,
+            ramming_dealt_multiplier: 1.5,
+            ramming_received_multiplier: 0,
           },
         },
         {

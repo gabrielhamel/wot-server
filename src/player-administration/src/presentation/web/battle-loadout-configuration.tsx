@@ -1,3 +1,4 @@
+import { maxRammingMultiplier, validRammingMultiplier } from "./last-battle";
 import {
   Alert,
   Autocomplete,
@@ -63,6 +64,12 @@ export function BattleLoadoutConfiguration({
   onSave: (value: CustomBattleLoadout) => void;
 }) {
   const [loadout, setLoadout] = useState(initial);
+  const [rammingDealt, setRammingDealt] = useState(
+    initial?.ramming_dealt_multiplier?.toString() ?? "",
+  );
+  const [rammingReceived, setRammingReceived] = useState(
+    initial?.ramming_received_multiplier?.toString() ?? "",
+  );
   const [hitPoints, setHitPoints] = useState(initial?.hit_points?.toString());
   const [ammoEdits, setAmmoEdits] = useState<Record<number, string>>({});
   const [crewEdits, setCrewEdits] = useState<Record<number, number>>({});
@@ -162,6 +169,9 @@ export function BattleLoadoutConfiguration({
       ? (options?.equipped_hit_points ?? adjustedHitPoints)
       : adjustedHitPoints;
   const rounds = ammunition.reduce((sum, { value }) => sum + Number(value), 0);
+  const validRamming = [rammingDealt, rammingReceived].every(
+    (value) => !value || validRammingMultiplier(Number(value)),
+  );
   const validHealth = !hitPoints || validInteger(hitPoints, 1, maxHitPoints);
   const validAmmo = ammunition.every(({ value }) => validInteger(value, 0, capacity));
 
@@ -194,6 +204,8 @@ export function BattleLoadoutConfiguration({
     onSave({
       ...loadout,
       vehicle,
+      ramming_dealt_multiplier: rammingDealt ? Number(rammingDealt) : undefined,
+      ramming_received_multiplier: rammingReceived ? Number(rammingReceived) : undefined,
       hit_points: hitPoints ? Number(hitPoints) : undefined,
       ammunition: editedAmmo
         ? ammunition.map(({ id, value }) => [id, Number(value)])
@@ -276,6 +288,23 @@ export function BattleLoadoutConfiguration({
               slotProps={{ htmlInput: { min: 1, max: maxHitPoints, step: 1 } }}
               onChange={(event) => setHitPoints(event.target.value)}
             />
+            {(
+              [
+                ["Ramming damage dealt multiplier", rammingDealt, setRammingDealt],
+                ["Ramming damage received multiplier", rammingReceived, setRammingReceived],
+              ] as const
+            ).map(([label, value, setValue]) => (
+              <TextField
+                key={label}
+                label={label}
+                type="number"
+                value={value}
+                placeholder="1"
+                error={!!value && !validRammingMultiplier(Number(value))}
+                slotProps={{ htmlInput: { min: 0, max: maxRammingMultiplier, step: "any" } }}
+                onChange={(event) => setValue(event.target.value)}
+              />
+            ))}
             <Typography component="h3" variant="subtitle1">
               Ammunition
             </Typography>
@@ -408,7 +437,13 @@ export function BattleLoadoutConfiguration({
         <Button
           variant="contained"
           disabled={
-            !options || !weapon || !validWeight || !validHealth || !validAmmo || rounds > capacity
+            !options ||
+            !weapon ||
+            !validWeight ||
+            !validHealth ||
+            !validRamming ||
+            !validAmmo ||
+            rounds > capacity
           }
           onClick={applyLoadout}
         >

@@ -5,6 +5,7 @@ fn collision(
     teams: &[u8],
     shooter_health: i16,
     reject: Option<ParticipantId>,
+    configure: impl FnOnce(&mut Battle),
 ) -> (Battle, ImpactDelivery) {
     let parameters = BattleParameters {
         spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
@@ -33,6 +34,7 @@ fn collision(
             .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
     }
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = shooter_health;
+    configure(&mut battle);
     battle
         .physics
         .seed_vehicle_velocity(&mut battle.players, SHOOTER, Vec3::Z * 15.0, 0.0);
@@ -74,7 +76,7 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming")));
     tracing::subscriber::with_default(subscriber, || {
-        let (battle, delivery) = collision(&[1, 2], 42, None);
+        let (battle, delivery) = collision(&[1, 2], 42, None, |_| {});
         assert_eq!(battle.result, Some((0, ELIMINATION)));
         for player in battle.players.values() {
             assert_eq!(player.tank.health, 0);
@@ -169,7 +171,7 @@ fn allied_contact_preserves_health_and_delivery_failure_is_isolated() {
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("allied_ramming")));
     tracing::subscriber::with_default(subscriber, || {
-        let (battle, delivery) = collision(&[1, 1, 2], 42, Some(SHOOTER));
+        let (battle, delivery) = collision(&[1, 1, 2], 42, Some(SHOOTER), |_| {});
         assert_eq!(battle.result, None);
         assert_eq!(battle.players[&SHOOTER].tank.health, 42);
         assert_eq!(battle.players[&VICTIM].tank.health, 100);
@@ -266,4 +268,85 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
             nominal_mm
         );
     }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member() {
+    use wot_shared_kernel::{ArmorDevice, Device, DeviceHealth};
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming_criticals")));
+    let (mut battle, delivery) = tracing::subscriber::with_default(subscriber, || {
+        collision(&[1, 2], 100, None, |battle| {
+            battle.parameters.ramming_damage_per_kilojoule = 0.02;
+            let victim = battle.players.get_mut(&VICTIM).unwrap();
+            victim.vehicle.direction = Vec3::Z * std::f32::consts::PI;
+            victim.tank.sync_physics(
+                victim.vehicle.position,
+                victim.vehicle.direction,
+                0.0,
+                0.0,
+                false,
+            );
+            let profile = victim.tank.performance.as_mut().unwrap();
+            for device in [Device::TrackLeft, Device::TrackRight] {
+                profile.device_health.insert(
+                    device,
+                    DeviceHealth {
+                        maximum: 10,
+                        repaired: 5,
+                        repair_seconds: 15.0,
+                        fire_chance: 0.0,
+                    },
+                );
+            }
+            let hull = profile.armor[1].as_mut().unwrap();
+            let mut triangle = hull.mesh.triangles[0];
+            triangle.plate.device = Some(ArmorDevice {
+                device: Device::Crew(11),
+                can_ignite_engine: false,
+                projectile_chance: 0.0,
+                explosion_chance: 0.0,
+                health: None,
+            });
+            Arc::get_mut(&mut hull.mesh)
+                .unwrap()
+                .triangles
+                .push(triangle);
+            victim.ramming_armor = crate::domain::armor::RammingArmor::prepare(Some(profile));
+        })
+    });
+    let victim = battle.players.get_mut(&VICTIM).unwrap();
+    assert!(victim.tank.health > 0 && victim.tank.health <= 80);
+    assert!(victim.tank.condition.immobilized());
+    assert!(victim.tank.condition.disabled(Device::Crew(11)));
+    let yaw = victim.tank.turret_yaw();
+    victim.tank.aim_at(crate::domain::vehicle::Aim::HullAngles {
+        yaw: yaw + 1.0,
+        pitch: 0.0,
+    });
+    victim.tank.advance_gun(0.5);
+    assert!((victim.tank.turret_yaw() - yaw - 0.425).abs() < 1e-5);
+    drop(battle);
+    let spans = exporter.get_finished_spans().unwrap();
+    let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
+    for (key, expected) in [
+        ("output.devices.destroyed", "2"),
+        ("output.crew.injured", "1"),
+    ] {
+        assert!(
+            ram.attributes
+                .iter()
+                .any(|field| field.key.as_str() == key && field.value.to_string() == expected),
+            "{key}"
+        );
+    }
+    assert!(spans.iter().any(|span| span.name == "test.track_delivery"
+        && span.parent_span_id == ram.span_context.span_id()));
+
+    assert_eq!(delivery.ramming_health.len(), 4);
 }

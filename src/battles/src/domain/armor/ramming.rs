@@ -1,11 +1,13 @@
 use super::{Tank, Vec3, clip_ray, triangle_distance};
 use glam::Quat;
+use std::collections::BTreeMap;
 use wot_shared_kernel::{Device, MountedArmor, VehiclePerformance};
 
 const TRIANGLES_PER_GROUP: usize = 32;
 
 pub(crate) struct RammingArmor {
     part_bounds: [Vec<[Vec3; 2]>; 3],
+    crew_centers: [BTreeMap<Device, (Vec3, u32)>; 3],
 }
 
 impl RammingArmor {
@@ -29,7 +31,42 @@ impl RammingArmor {
                 })
                 .collect()
         });
-        Self { part_bounds }
+        let crew_centers = std::array::from_fn(|index| {
+            let mut centers = BTreeMap::new();
+            if let Some(armor) = profile.and_then(|p| p.armor[index].as_ref()) {
+                for triangle in &armor.mesh.triangles {
+                    if let Some(crew) = triangle
+                        .plate
+                        .device
+                        .filter(|d| matches!(d.device, Device::Crew(_)))
+                    {
+                        let (sum, count) = centers.entry(crew.device).or_insert((Vec3::ZERO, 0));
+                        *sum += triangle.vertices.into_iter().sum::<Vec3>() / 3.0 + armor.offset;
+                        *count += 1;
+                    }
+                }
+            }
+            centers
+        });
+        Self {
+            part_bounds,
+            crew_centers,
+        }
+    }
+
+    pub(crate) fn nearest_crew(&self, tank: &Tank, point: Vec3, turret_yaw: f32) -> Option<Device> {
+        let turret_local = Quat::from_rotation_y(-turret_yaw) * (point - tank.turret_pivot());
+        self.crew_centers
+            .iter()
+            .zip([point, point, turret_local])
+            .flat_map(|(centers, point)| {
+                centers.iter().map(move |(&device, &(sum, count))| {
+                    (device, (sum / count as f32).distance_squared(point))
+                })
+            })
+            .filter(|(device, _)| !tank.condition.disabled(*device))
+            .min_by(|(a, da), (b, db)| da.total_cmp(db).then(a.cmp(b)))
+            .map(|(device, _)| device)
     }
 }
 

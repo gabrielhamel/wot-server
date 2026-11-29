@@ -22,6 +22,12 @@ function numbers(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(integer);
 }
 
+export const maxRammingMultiplier = 3.4028234663852886e38;
+
+export function validRammingMultiplier(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= maxRammingMultiplier;
+}
+
 function loadout(value: unknown): value is CustomBattleLoadout {
   return (
     record(value) &&
@@ -29,6 +35,10 @@ function loadout(value: unknown): value is CustomBattleLoadout {
     (value.equipment == null || numbers(value.equipment)) &&
     (value.consumables == null || numbers(value.consumables)) &&
     (value.hit_points === undefined || integer(value.hit_points)) &&
+    (value.ramming_dealt_multiplier === undefined ||
+      validRammingMultiplier(value.ramming_dealt_multiplier)) &&
+    (value.ramming_received_multiplier === undefined ||
+      validRammingMultiplier(value.ramming_received_multiplier)) &&
     (value.modules === undefined ||
       (record(value.modules) && Object.values(value.modules).every(integer))) &&
     (value.crew_perks === undefined ||

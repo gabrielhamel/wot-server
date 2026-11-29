@@ -387,7 +387,7 @@ marks the span as an error. Aim commands while roof-down record `vehicle_overtur
 
 `battles.ramming` follows the world-motion span of the vehicle with the greater
 velocity toward the other. An impact records the vehicle IDs, closing speed,
-sampled armor, modeled energy and both HP losses. Damage events, visible health,
+sampled armor, modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
 driver HUD, collision effect and any resulting elimination retain that parent
 through the delivery queue. A round decided by simultaneous lethal impacts links
 its period span to the other lethal impacts in that physics step. The ramming

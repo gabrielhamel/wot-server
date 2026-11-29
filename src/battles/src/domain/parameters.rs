@@ -261,6 +261,9 @@ battle_parameters! {
         recovery_time_seconds: f32 = 15.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned recovery time (seconds)";
     }
     "Ramming" {
+        ramming_module_damage_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Ramming module damage multiplier";
+        ramming_crew_injury_threshold_percent: f32 = 20.0, 0.0, f32::MAX, false, "Ramming crew injury threshold (% of maximum HP)";
+        ramming_injured_crew_traverse_multiplier: f32 = 0.85, 0.0, f32::MAX, false, "Ramming crew injury traverse multiplier";
         ramming_damage_per_kilojoule: f32 = 0.1, 0.0, f32::MAX, false, "Ramming damage (HP per kJ)";
         ramming_armor_absorption_per_mm: f32 = 1.1, 0.0, f32::MAX, false, "Ramming damage absorbed by armor (HP per mm)";
     }

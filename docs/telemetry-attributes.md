@@ -162,6 +162,9 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.ramming.closing_speed_mps`](../src/battles/src/infrastructure/physics/impacts.rs) | Pre-solve relative velocity toward the other vehicle along the contact normal, in metres per second. |
 | [`input.ramming.allied`](../src/battles/src/infrastructure/ramming.rs) | True for a same-team contact, whose collision effect causes no HP loss. |
 | [`input.ramming.first_armor_mm`](../src/battles/src/domain/armor/ramming.rs), `input.ramming.second_armor_mm` | Nominal structural and screen thickness in millimetres. Recorded for each side when armor absorption could affect the result. Zero means no eligible plate was found. |
+| [`input.ramming.first_dealt_multiplier`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.first_received_multiplier`, `input.ramming.second_dealt_multiplier`, `input.ramming.second_received_multiplier` | Dimensionless effective outgoing and incoming factors on the two colliding loadouts. |
+| [`input.ramming.dealt_multiplier`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `input.ramming.received_multiplier` | Optional Admin loadout overrides. |
+| [`output.ramming.dealt_multiplier`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `output.ramming.received_multiplier` | Effective damage multipliers on a successfully projected loadout with Admin overrides and crew bonuses applied. |
 | [`output.ramming.energy_kj`](../src/battles/src/domain/ramming.rs) | Modeled combined impact energy in kilojoules, before mass sharing, armor and modifiers. |
 | [`output.ramming.first_damage_hp`](../src/battles/src/infrastructure/ramming.rs), `output.ramming.second_damage_hp` | HP lost by each side of a ramming contact after armor, loadout modifiers and remaining health. |
 | [`output.world.displacement_metres`](../src/battles/src/infrastructure/motion.rs) | Horizontal distance after contact resolution, in metres, on a world-motion event. |
@@ -326,7 +329,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.shell.gravity_mps2`](../src/battles/src/infrastructure/projectiles.rs) | Downward projectile acceleration in metres per second squared. Zero for straight direct fire. |
 | [`output.tracer.recipients`](../src/battles/src/infrastructure/projectiles.rs) | Number of peers queued a launch tracer. |
 | [`output.projectile.screens_pierced`](../src/battles/src/infrastructure/projectiles.rs) | Number of screen-only vehicle contacts through which the shell continued. |
-| [`output.devices.damaged`](../src/battles/src/infrastructure/projectiles.rs) | Number of device or crew strikes applied at the resolved contact. |
+| [`output.devices.damaged`](../src/battles/src/infrastructure/projectiles.rs) | Number of device or crew strikes applied at the resolved projectile or ramming contact. |
 | [`output.devices.destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Number of devices or crew hit regions reduced to zero health at contact. |
 | [`output.tracks.left_damage_hp`](../src/battles/src/domain/armor.rs), `output.tracks.right_damage_hp` | Calculated track damage in HP by side on `battles.resolve_armor`, before capping to the current track HP. Omitted for sides without a strike. |
 | [`output.engine.damage_hp`](../src/battles/src/domain/armor.rs), `output.fuel.damage_hp` | Calculated module damage in HP before capping to current HP. Omitted for modules without a strike. |
@@ -336,7 +339,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.outcome`](../src/battles/src/infrastructure/vehicle_damage.rs), `output.recipients` | Automatic track repair result (`repaired_critical` or `repaired`) and recipient count for successful repair deliveries. |
 | [`output.engine.state`](../src/battles/src/infrastructure/projectiles.rs), `output.fuel.state` | Module transitions on the shot span. Values are `damaged` and `broken`. Omitted when module HP changes within the same HUD state. |
 | [`input.device`](../src/battles/src/infrastructure/vehicle_damage.rs) | Module restored on `battles.repair_device`, either `engine` or `fuel_tank`. The span records the target entity, repair outcome and successful owner deliveries. |
-| [`output.crew.injured`](../src/battles/src/infrastructure/projectiles.rs) | Number of crew injured by the resolved contact. |
+| [`output.crew.injured`](../src/battles/src/infrastructure/projectiles.rs) | Number of crew injured by the resolved projectile or ramming contact. |
 | [`output.fire.started`](../src/battles/src/infrastructure/projectiles.rs) | Whether the impact started a vehicle fire. |
 | [`output.fire.origin`](../src/battles/src/infrastructure/projectiles.rs) | Ignition source on a shot that starts a fire. Either `engine` or `fuel_tank`. |
 | [`output.fire.ended`](../src/battles/src/infrastructure/vehicle_damage.rs) | Whether the damage tick ended the fire through burnout or loss of all hull HP. On a shot, whether the hit destroyed a burning vehicle. |
@@ -565,6 +568,8 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.regeneration_delay_seconds`](../src/battles/src/infrastructure/vehicle_damage.rs) | Effective delay in whole seconds on preparation and when damage schedules hull recovery. |
 | [`input.health.current`](../src/battles/src/infrastructure/vehicle_damage.rs), `input.health.maximum`, `output.health.restored` | Remaining and maximum hull HP when recovery is scheduled, and the HP restored on completion. Recovery retains its damage span as parent. |
 | [`output.recipients.count`](../src/battles/src/infrastructure/vehicle_damage.rs), `output.outcome` | Successful recovery deliveries and the recovery outcome: `restored`, `delivery_failed`, `reset`, `destroyed`, or `round_finished`. |
+| [`input.battle.ramming.module_damage_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.ramming.injured_crew_traverse_multiplier` | Dimensionless module damage scale and powered traverse scale after a ramming crew injury, recorded on battle preparation. |
+| [`input.battle.ramming.crew_injury_threshold_percent`](../src/battles/src/infrastructure/mod.rs) | Required HP loss for healthy crew to be injured, as a percentage of maximum HP, recorded on battle preparation. |
 | [`input.battle.ramming.damage_per_kilojoule`](../src/battles/src/infrastructure/mod.rs), `input.battle.ramming.armor_absorption_per_mm` | Effective launch settings in HP per kilojoule of a vehicle's impact energy share and HP absorbed per millimetre of contact armor, including defaults. |
 | [`input.battle.combat_rng`](../src/battles/src/domain/armor.rs) | Whether combat rolls are randomized, recorded on battle preparation, shot handling and armor resolution. |
 | [`input.battle.gravity.mps2`](../src/battles/src/infrastructure/mod.rs), `input.battle.suspension.frequency.hz`, `input.battle.suspension.damping_ratio` | Effective signed gravity in metres per second squared, suspension frequency in hertz and dimensionless damping ratio. Recorded on battle preparation, including defaults. |

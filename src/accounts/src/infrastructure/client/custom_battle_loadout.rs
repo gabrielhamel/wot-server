@@ -32,6 +32,8 @@ pub struct CustomBattleLoadout {
     #[serde(default)]
     pub crew_perk_efficiency: Vec<Option<u8>>,
     pub hit_points: Option<i16>,
+    pub ramming_dealt_multiplier: Option<f64>,
+    pub ramming_received_multiplier: Option<f64>,
     pub ammunition: Option<Vec<(i32, u32)>>,
     #[serde(default)]
     pub modules: ModuleLoadout,
@@ -190,6 +192,8 @@ impl GarageCatalog {
                 })
                 .collect(),
             hit_points: None,
+            ramming_dealt_multiplier: None,
+            ramming_received_multiplier: None,
             ammunition: Some(
                 battle_vehicle
                     .ammunition
@@ -400,6 +404,10 @@ impl GarageCatalog {
         input.crew.count = loadout.crew_perks.len(),
         input.crew.perk_efficiency_min = loadout.crew_perk_efficiency.iter().flatten().min().copied(),
         input.vehicle.hit_points = loadout.hit_points,
+        input.ramming.dealt_multiplier = loadout.ramming_dealt_multiplier,
+        input.ramming.received_multiplier = loadout.ramming_received_multiplier,
+        output.ramming.dealt_multiplier = tracing::field::Empty,
+        output.ramming.received_multiplier = tracing::field::Empty,
         input.ammunition.types = loadout.ammunition.as_ref().map(Vec::len),
         output.vehicle.hit_points = tracing::field::Empty,
         output.ammunition.rounds = tracing::field::Empty,
@@ -423,6 +431,14 @@ impl GarageCatalog {
         );
         if let Ok(Some(vehicle)) = &result {
             span.record("output.vehicle.hit_points", vehicle.health);
+            span.record(
+                "output.ramming.dealt_multiplier",
+                vehicle.performance.ramming.damage_dealt_factor,
+            );
+            span.record(
+                "output.ramming.received_multiplier",
+                vehicle.performance.ramming.damage_received_factor,
+            );
             span.record(
                 "output.ammunition.rounds",
                 vehicle
@@ -483,6 +499,10 @@ impl GarageCatalog {
         ddd.bounded_context.name = "accounts", user.id = (snapshot.id > 0).then_some(snapshot.id),
         input.inventory_id = inventory_id, input.vehicle_type = loadout.vehicle,
         input.modules.count = loadout.modules.len(), input.vehicle.hit_points = loadout.hit_points,
+        input.ramming.dealt_multiplier = loadout.ramming_dealt_multiplier,
+        input.ramming.received_multiplier = loadout.ramming_received_multiplier,
+        output.ramming.dealt_multiplier = tracing::field::Empty,
+        output.ramming.received_multiplier = tracing::field::Empty,
         input.ammunition.types = loadout.ammunition.as_ref().map(Vec::len),
         output.outcome = tracing::field::Empty, output.vehicle.hit_points = tracing::field::Empty,
         output.ammunition.rounds = tracing::field::Empty, otel.status_code = tracing::field::Empty,
@@ -500,6 +520,14 @@ impl GarageCatalog {
             Ok(Some(vehicle)) => {
                 span.record("output.outcome", "prepared");
                 span.record("output.vehicle.hit_points", vehicle.health);
+                span.record(
+                    "output.ramming.dealt_multiplier",
+                    vehicle.performance.ramming.damage_dealt_factor,
+                );
+                span.record(
+                    "output.ramming.received_multiplier",
+                    vehicle.performance.ramming.damage_received_factor,
+                );
                 span.record(
                     "output.ammunition.rounds",
                     vehicle
@@ -537,6 +565,13 @@ impl GarageCatalog {
         let template = self.vehicle(&owned.catalog_key)?;
         if template.modules.rules.vehicle != loadout.vehicle
             || loadout.hit_points.is_some_and(|hp| hp < 1)
+            || [
+                loadout.ramming_dealt_multiplier,
+                loadout.ramming_received_multiplier,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| !(0.0..=f64::from(f32::MAX)).contains(&value))
         {
             return Ok(None);
         }
@@ -626,8 +661,22 @@ impl GarageCatalog {
             return Ok(None);
         }
         let mut vehicle = self.battle_vehicle(&draft, inventory_id)?;
-        if let (Some(vehicle), Some(hit_points)) = (&mut vehicle, loadout.hit_points) {
-            vehicle.health = hit_points;
+        if let Some(vehicle) = &mut vehicle {
+            if let Some(hit_points) = loadout.hit_points {
+                vehicle.health = hit_points;
+            }
+            let scale = |base, multiplier: Option<f64>| {
+                (f64::from(base) * multiplier.unwrap_or(1.0)).min(f64::from(f32::MAX)) as f32
+            };
+            let modifiers = &mut vehicle.performance.ramming;
+            modifiers.damage_dealt_factor = scale(
+                modifiers.damage_dealt_factor,
+                loadout.ramming_dealt_multiplier,
+            );
+            modifiers.damage_received_factor = scale(
+                modifiers.damage_received_factor,
+                loadout.ramming_received_multiplier,
+            );
         }
         Ok(vehicle)
     }

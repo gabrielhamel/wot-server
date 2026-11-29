@@ -56,6 +56,34 @@ their production coefficients unspecified.
 | --- | ---: | --- |
 | Ramming damage (HP per kJ) | 0.1 | 0 to the largest finite `f32`. Zero disables HP loss. |
 | Ramming damage absorbed by armor (HP per mm) | 1.1 | 0 to the largest finite `f32`. Zero disables plate absorption. |
+| Ramming module damage multiplier | 1.0 | 0 to the largest finite `f32`. Zero disables module strikes. |
+| Ramming crew injury threshold (% of maximum HP) | 20 | 0 to the largest finite `f32`. The threshold applies to HP damage from a single impact. |
+| Ramming crew injury traverse multiplier | 0.85 | 0 to the largest finite `f32`. Zero stops powered traverse after the first ramming injury. |
+
+### Modules and crew
+
+When an enemy impact deals HP damage and the victim survives, it can also
+damage one equipped module. A turret contact strikes the gun. A rear hull
+contact strikes the engine. Other hull contacts strike the track on the
+contact side. Multiply the mitigated HP damage by the module damage
+multiplier to get module damage. The existing broken-track and engine HUD
+and passive repair paths handle the resulting state.
+
+An impact that meets the injury threshold injures the nearest uninjured
+crew member with modeled geometry. Each side can sustain one injury per
+impact. A ramming injury slows that vehicle’s powered turret and gun
+traverse for the rest of the round. Further injuries do not stack that
+penalty. These contact zones and injury rules are original server tuning.
+
+### Per-vehicle loadout overrides
+
+In **Admin → Battles**, use the vehicle’s loadout to set **Ramming damage
+dealt multiplier** and **Ramming damage received multiplier** independently
+for each player or dummy. Blank uses 1. The supported range is 0 through
+the largest finite `f32`. These multiply the equipped driver’s outgoing and
+incoming factors after plate absorption. Zero received prevents HP loss,
+module strikes and crew injuries from ramming for that vehicle. The settings
+apply only to the launched battle.
 
 Mass, speed and modifiers are combined in double precision. The result is
 bounded to the damage representation and the vehicle's remaining HP.
@@ -87,6 +115,5 @@ declares `showRammingEffect`. The [client handler](references/wot-src/sources/re
 uses its energy or, for Improved Ramming vehicles, its speed difference to
 choose the light or heavy effect. The server passes the modeled energy in
 kJ, the closing speed in m/s and the world contact point. The production
-energy scale, detailed contact solver, special-vehicle ramming bonuses and
-ramming damage to tracks, crew and other modules remain unverified or
-unimplemented.
+energy scale and detailed contact solver remain unverified. Vehicle-specific
+bonuses are set by the admin loadout.

@@ -30,6 +30,7 @@ pub(crate) struct Tank {
     gun_yaw: f32,
     gun_pitch: f32,
     stun_traverse: Option<f32>,
+    ramming_crew_injured: bool,
     last_shot: Option<Instant>,
     pub(crate) condition: Condition,
     pub(crate) parameters: BattleParameters,
@@ -100,6 +101,7 @@ impl Tank {
             gun_yaw: 0.0,
             gun_pitch: 0.0,
             stun_traverse: None,
+            ramming_crew_injured: false,
             last_shot: None,
             condition: Condition::default(),
             parameters,
@@ -336,7 +338,13 @@ impl Tank {
         if self.is_roof_down() {
             return false;
         }
-        let seconds = seconds * self.stun_traverse.unwrap_or(1.0);
+        let crew = if self.ramming_crew_injured {
+            self.parameters.ramming_injured_crew_traverse_multiplier
+        } else {
+            1.0
+        };
+        let seconds = (f64::from(seconds * self.stun_traverse.unwrap_or(1.0)) * f64::from(crew))
+            .min(f64::from(f32::MAX)) as f32;
         let Some(gun) = self.performance.as_ref().map(|vehicle| &vehicle.gun) else {
             return false;
         };
@@ -602,6 +610,16 @@ impl Tank {
             now,
             &self.parameters,
         )
+    }
+
+    pub fn apply_ramming_criticals(
+        &mut self,
+        strikes: &[Option<DeviceStrike>],
+        now: Instant,
+    ) -> Criticals {
+        let criticals = self.apply_criticals(strikes, now);
+        self.ramming_crew_injured |= criticals.crew > 0;
+        criticals
     }
 
     pub fn fire_tick_damage(&self, remaining_ticks: u8) -> u16 {

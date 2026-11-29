@@ -94,7 +94,7 @@ viewers. See the [replay and resource evidence](../../docs/battle-replays.md#per
 | Battle parameters | The validated round timing and simulation settings carried at launch and used for one arena. |
 | Loadout | The equipped vehicle descriptor, health, crew size, ammunition, locked outfit and base performance at launch. |
 | Armor plate | A projectile collision surface with a material that specifies thickness, damage factor and applicable angle rules. |
-| Ramming | A closing impact between live vehicles. Enemy contact can deplete both HP pools in the same simulation step. See the [ramming model](../../docs/ramming.md). |
+| Ramming | A closing impact between live vehicles. Enemy contact can deplete both HP pools in the same simulation step, damage modules and injure crew. See the [ramming model](../../docs/ramming.md). |
 | Engine compartment | A module collision region from authored geometry or a volume estimated from the mounted hull’s exhaust hardpoints. |
 | Vehicle fire | Attributed damage over time after eligible engine damage or fuel tank destruction. The arena replicates ignition, HP loss and cleanup. |
 | Direct spot | One living observer’s detection of an enemy through proximity or an unblocked sight ray. |

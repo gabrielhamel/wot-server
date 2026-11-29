@@ -314,6 +314,11 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(request("POST", "/battles", &cookie, wrong_module).0, 400);
         battle["dummies"][1]["loadout"]["modules"] = dummy_modules;
         battle["dummies"][1]["loadout"]["hit_points"] = json!(71);
+        let mut invalid_ramming = battle.clone();
+        invalid_ramming["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(-0.25);
+        assert_eq!(request("POST", "/battles", &cookie, invalid_ramming).0, 400);
+        battle["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(1.5);
+        battle["dummies"][1]["loadout"]["ramming_received_multiplier"] = json!(0.0);
         battle["dummies"][1]["loadout"]["equipment"] = json!([spall_liner]);
         battle["dummies"][1]["loadout"]["ammunition"] = json!([[dummy_shell, 0]]);
         battle["dummies"][1]["loadout"]["crew_perks"] = json!(perks);
@@ -848,6 +853,23 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
                 && get(s, "input.vehicle.hit_points").is_none()
         })
         .unwrap();
+    assert_eq!(
+        get(projected, "input.ramming.dealt_multiplier").as_deref(),
+        Some("1.5")
+    );
+    assert!(
+        (get(projected, "output.ramming.dealt_multiplier")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+            - 1.65)
+            .abs()
+            < 1e-5
+    );
+    assert_eq!(
+        get(projected, "output.ramming.received_multiplier").as_deref(),
+        Some("0")
+    );
     let speed = "output.mobility.forward_speed_mps";
     assert!(
         (mobility_value(projected, speed) - mobility_value(default_efficiency, speed) - 0.5 / 3.6)
