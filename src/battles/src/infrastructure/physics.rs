@@ -15,6 +15,7 @@ use rapier3d::prelude::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod bot_navigation;
 mod collision_response;
 mod contacts;
 mod impacts;

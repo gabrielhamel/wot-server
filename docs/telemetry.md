@@ -185,6 +185,12 @@ the public gameplay outcome. Projectile prediction remains internal even when
 a trace records a planned contact. Ordered delivery marks a full queue as an
 error and detaches the controller.
 
+The dashboard launch trace carries the count of QuickyBaby seats through
+the browser, HTTP handler, gateway and arena preparation. During active play
+`battles.bot.decide` records the bot, arena tick, selected target when known,
+and decision. The shared vehicle control spans are its children, and shot
+and movement delivery retain their corresponding control parents.
+
 Managed player creation traces the input lengths and validation outcome
 through `admin.players.create` and `accounts.registration.validate`. An accepted
 request continues through account provisioning and its SQL transaction.

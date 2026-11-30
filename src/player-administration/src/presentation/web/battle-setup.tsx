@@ -15,6 +15,7 @@ import { Title } from "react-admin";
 import type {
   AdminBattleSetup,
   BattleOptions,
+  BotBehavior,
   CatalogVehicle,
   CustomBattleLoadout,
 } from "../../application/admin-contracts";
@@ -42,7 +43,7 @@ type Player = {
   customLoadout: CustomBattleLoadout;
   ownedEdits: Record<number, CustomBattleLoadout>;
 };
-type Bot = { key: number; team: number; loadout: CustomBattleLoadout };
+type Bot = AdminBattleSetup["bots"][number] & { key: number };
 type ConfigureTarget = { kind: "owned" | "custom" | "bot"; id: number };
 
 function RosterCard({
@@ -274,7 +275,7 @@ export function BattleSetup() {
         arena_type: map,
         duration_seconds: minutes * 60,
         parameters,
-        bots: bots.map(({ team, loadout }) => ({ team, loadout })),
+        bots: bots.map(({ team, behavior, loadout }) => ({ team, behavior, loadout })),
       };
       const started = await startBattle({ ...setup, players: roster });
       if (saveLastBattle(setup)) {
@@ -547,14 +548,19 @@ export function BattleSetup() {
                     markEdited();
                     setBots([
                       ...bots,
-                      { key: ++nextBot.current, team: 2, loadout: emptyLoadout() },
+                      {
+                        key: ++nextBot.current,
+                        team: 2,
+                        behavior: "stationary",
+                        loadout: emptyLoadout(),
+                      },
                     ]);
                   }}
                 >
                   Add bot
                 </Button>
               </Stack>
-              {bots.map(({ key, team, loadout }, index) => (
+              {bots.map(({ key, team, behavior, loadout }, index) => (
                 <RosterCard
                   key={key}
                   title={`Bot ${index + 1}`}
@@ -572,6 +578,19 @@ export function BattleSetup() {
                         if (value !== "") updateBot(key, { team: value });
                       }}
                     />
+                    <TextField
+                      fullWidth
+                      select
+                      label={`Behavior for Bot ${index + 1}`}
+                      value={behavior}
+                      onChange={(event) =>
+                        updateBot(key, { behavior: event.target.value as BotBehavior })
+                      }
+                      slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+                    >
+                      <option value="stationary">Stationary</option>
+                      <option value="quickybaby">QuickyBaby</option>
+                    </TextField>
                     <CatalogVehiclePicker
                       label={`Vehicle for Bot ${index + 1}`}
                       vehicle={loadout.vehicle}

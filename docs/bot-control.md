@@ -2,8 +2,9 @@
 
 Launch a Training battle with at least one bot through
 [Admin → Battles](admin.md#launch-a-training-battle). Each bot starts ready with
-its configured tank. The bot keeps participating in physics, damage and team
-elimination while its controls are idle.
+its configured tank. Stationary bots participate in physics, damage and team
+elimination with idle controls. QuickyBaby bots run the built-in controller
+during active play. See the [bot AI settings](battle-mechanics.md#bot-ai).
 
 The live in-process entry point is
 [`wot_battles::contract::bots`](../src/battles/src/contract.rs).
@@ -12,7 +13,9 @@ supplies a cloneable control handle on startup. List a battle's bot seats with
 `BotControl::list(battle_id)` and call `attach(battle_id, bot_id)` to claim one.
 The bot ID is its vehicle entity ID in the arena. The battle ID comes from the
 admin launch receipt. Battles validates both IDs and allows one controller per
-bot. The runtime handle is intended for trusted in-process callers.
+bot. QuickyBaby seats are reserved by the built-in controller and attachment
+returns `AlreadyControlled`. Stationary seats are available for external
+control. The runtime handle is intended for trusted in-process callers.
 
 ## Session messages
 

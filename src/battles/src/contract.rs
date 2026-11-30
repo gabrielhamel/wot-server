@@ -1,5 +1,6 @@
 //! Rosters, decoded commands and lifecycle operations for live battles.
 
+pub use crate::application::bots::BotBehavior;
 pub use crate::application::{
     AvatarCommand, BattleEntityIds, BattleLaunch, BattleMode, BattleParticipant,
     BattlePreparationId, ParticipantId, VehicleCommand, VehicleControl, VehicleLoadout,

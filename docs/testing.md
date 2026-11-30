@@ -83,6 +83,11 @@ It checks a low wall crossing, a stop at a tall wall, and a ditch exit supported
 by the track ends. Each driver's exported trace connects its observed contact
 or climb to the replicated pose.
 
+The [bot simulation cases](../src/battles/src/infrastructure/projectile_tests/autonomous_bots.rs)
+check Stationary behavior, QuickyBaby patrol around a wall, and team
+elimination with focus retained through a reload. The combat test follows
+the exported decision, control, shot and health delivery spans.
+
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
 including the build number, to find its bundle under `extracted-client/`.

@@ -226,6 +226,19 @@ battle_parameters! {
         spotting_crown_base_fraction: f32 = 0.4, 0.0, 1.0, false, "High tree crown base (fraction of height)";
         spotting_draw_metres: f32 = 565.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Vehicle draw range (metres)";
     }
+    "Bot AI" {
+        bot_probe_metres: f32 = 10.0, 0.0, MAX_PHYSICS_DISTANCE, false, "Obstacle lookahead (metres)";
+        bot_max_grade: f32 = 0.65, 0.0, f32::MAX, false, "Maximum terrain grade (rise per metre)";
+        bot_waypoint_metres: f32 = 5.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Waypoint arrival distance (metres)";
+        bot_stuck_ticks: u32 = 30, 1, u32::MAX, true, "Time without movement before reversing (100 ms ticks)";
+        bot_reverse_ticks: u32 = 12, 0, u32::MAX, true, "Reverse attempt duration (100 ms ticks)";
+        bot_focus_ticks: u32 = 200, 1, u32::MAX, true, "Pursuit time without progress before switching targets (100 ms ticks)";
+        bot_progress_metres: f32 = 1.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Distance to count as progress (metres)";
+        bot_steering_radians: f32 = 0.16, 0.0, f32::MAX, false, "Steering alignment tolerance (radians)";
+        bot_fire_alignment_radians: f32 = 0.004, 0.0, f32::MAX, false, "Gun alignment tolerance before firing (radians)";
+        bot_fire_speed_mps: f32 = 0.35, 0.0, MAX_LINEAR_SPEED, false, "Maximum hull speed before firing (m/s)";
+        bot_fire_turn_radians_per_second: f32 = 0.08, 0.0, MAX_ANGULAR_SPEED, false, "Maximum hull turn rate before firing (rad/s)";
+    }
     "Vehicle movement" {
         gravity_mps2: f32 = 9.81, -MAX_GRAVITY, MAX_GRAVITY, false, "Gravity (m/s²)";
         coast_deceleration_mps2: f32 = 14.0, 0.0, f32::MAX, false, "Coast deceleration (m/s²)";

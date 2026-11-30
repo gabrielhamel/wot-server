@@ -303,6 +303,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         });
         assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 400);
         assert_eq!(peer.resets, 0);
+        battle["bots"][0]["behavior"] = json!("stationary");
+        let mut invalid_behavior = battle.clone();
+        invalid_behavior["bots"][0]["behavior"] = json!("unknown");
+        assert_eq!(request("POST", "/battles", &cookie, invalid_behavior).0, 422);
         battle["bots"][0]["loadout"]["equipment"] = json!([hardening]);
         battle["bots"][0]["loadout"]["consumables"] = json!([consumable]);
         battle["bots"][0]["loadout"]["crew_perks"] = json!([[9]]);
@@ -604,6 +608,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
         battle["parameters"].as_object_mut().unwrap().remove("spotting_system");
         battle["parameters"]["max_hp"] = json!(1);
+        battle["bots"][1]["behavior"] = json!("quickybaby");
         let (status, owned_battle) = request("POST", "/battles", &cookie, battle);
         assert_eq!(status, 200, "{owned_battle}");
         peer.until(&script, |p| p.resets == 3);
@@ -636,8 +641,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(health, Some(i64::from(i16::MAX)));
         peer.until(&script, |p| p.arena_tick.is_some() && p.vehicle_position_frames.len() == 3);
         let second_arena = u32::try_from(owned_battle["battle_id"].as_u64().unwrap()).unwrap();
-        let enemy_bot = runtime.block_on(bot_control.list(second_arena)).unwrap()
-            .into_iter().find(|seat| seat.team == 2).unwrap().id;
+        let seats = runtime.block_on(bot_control.list(second_arena)).unwrap();
+        let autonomous = seats.iter().find(|seat| seat.name == "Bot 2").unwrap().id;
+        assert!(matches!(
+            runtime.block_on(bot_control.attach(second_arena, autonomous)),
+            Err(BotControlError::AlreadyControlled)
+        ));
+        let enemy_bot = seats.into_iter().find(|seat| seat.team == 2).unwrap().id;
         let mut enemy_controller = runtime.block_on(bot_control.attach(second_arena, enemy_bot)).unwrap();
         let BotEvent::Snapshot(enemy_view) = next_bot_event(&runtime, &mut enemy_controller).unwrap() else {
             panic!("expected enemy bot snapshot");
@@ -850,7 +860,20 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         span.name == "battles.prepare"
             && span.parent_span_id == owned_launch.span_context.span_id()
             && get(span, "input.battle.max_hp").as_deref() == Some("true")
+            && get(span, "input.bots.quickybaby_count").as_deref() == Some("1")
     }));
+    assert_eq!(
+        get(owned_launch, "input.bots.quickybaby_count").as_deref(),
+        Some("1")
+    );
+    let owned_handler = spans
+        .iter()
+        .find(|span| span.span_context.span_id() == owned_launch.parent_span_id)
+        .unwrap();
+    assert_eq!(
+        get(owned_handler, "input.bots.quickybaby_count").as_deref(),
+        Some("1")
+    );
     let readiness = spans
         .iter()
         .find(|span| {

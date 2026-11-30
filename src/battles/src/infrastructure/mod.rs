@@ -39,6 +39,7 @@ use maps::ArenaMap;
 use projectiles::PendingImpact;
 use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
+mod autonomous_bots;
 mod avatar;
 mod bots;
 mod controls;
@@ -84,7 +85,7 @@ struct Entrant {
     team: u8,
     is_host: bool,
     observer: bool,
-    is_bot: bool,
+    bot_behavior: Option<crate::contract::BotBehavior>,
     customization_display_type: u8,
     vehicle: VehicleLoadout,
     avatar_id: u32,
@@ -119,7 +120,7 @@ impl Entrant {
             team: 1,
             is_host: true,
             observer: false,
-            is_bot: false,
+            bot_behavior: None,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
                 vehicle_type_id: None,
@@ -172,6 +173,7 @@ struct Participant {
     roster_row: usize,
     team: u8,
     entry: Option<Arc<ArenaEntry>>,
+    autonomous_bot: Option<autonomous_bots::Controller>,
     entry_pending: bool,
     entered: bool,
     ready: bool,
@@ -419,6 +421,9 @@ impl BattleRuntime {
     #[tracing::instrument(name = "battles.prepare", skip_all, fields(
         ddd.bounded_context.name = "battles", input.arena_type_id = launch.arena_type,
         input.round_length.seconds = launch.duration.as_secs(), input.players.count = launch.participants.len(),
+        input.bots.quickybaby_count = launch.participants.iter().filter(|player|
+            player.bot_behavior == Some(crate::contract::BotBehavior::QuickyBaby)
+        ).count(),
         input.battle.spotting_system = launch.parameters.spotting_system.name(),
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
         input.battle.speed_limit_enabled = launch.parameters.speed_limit_enabled,
@@ -554,7 +559,7 @@ impl BattleRuntime {
                     team: player.team,
                     is_host: player.is_host,
                     observer: player.observer,
-                    is_bot: player.is_bot,
+                    bot_behavior: player.bot_behavior,
                     customization_display_type: player.customization_display_type,
                     vehicle: player.vehicle,
                     avatar_id: ids.avatar,
@@ -585,15 +590,20 @@ impl BattleRuntime {
                         vehicle_type_id: player.vehicle.vehicle_type_id,
                         roster_row,
                         team: player.team,
-                        entry: (!player.is_bot)
+                        entry: player
+                            .bot_behavior
+                            .is_none()
                             .then(|| {
                                 wire.entry(battle_id, arena_type, launch.mode, player, &roster)
                                     .map(Arc::new)
                             })
                             .transpose()?,
+                        autonomous_bot: (player.bot_behavior
+                            == Some(crate::contract::BotBehavior::QuickyBaby))
+                        .then(autonomous_bots::Controller::default),
                         entry_pending: false,
                         entered: false,
-                        ready: player.is_bot,
+                        ready: player.bot_behavior.is_some(),
                         tank: player.tank(),
                         observer: player.observer,
                         customization_display_type: player.customization_display_type,
@@ -1013,6 +1023,7 @@ impl BattleSimulation {
                 RoundPhase::Battle | RoundPhase::Finished
             ) && let Some(wire) = &self.wire
             {
+                battle.advance_autonomous_bots(delivery, wire, battle_id, now);
                 movement = battle.advance_vehicles(delivery, wire, battle_id, now);
             }
             if let Some(wire) = &self.wire {

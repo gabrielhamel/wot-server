@@ -1,3 +1,12 @@
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotBehavior {
+    #[default]
+    Stationary,
+    #[serde(rename = "quickybaby")]
+    QuickyBaby,
+}
+
 /// Stable vehicle entity ID within a battle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BotId(pub u32);

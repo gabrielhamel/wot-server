@@ -386,6 +386,8 @@ export function startBattle(body: AdminBattleSetup) {
       "input.round_length.seconds": body.duration_seconds,
       "input.players.count": body.players.length,
       "input.bots.count": body.bots.length,
+      "input.bots.quickybaby_count": body.bots.filter(({ behavior }) => behavior === "quickybaby")
+        .length,
       "input.players.custom_loadout_count": body.players.filter(({ loadout }) => loadout).length,
       "input.players.owned_override_count": body.players.filter(
         ({ owned_overrides }) => owned_overrides,

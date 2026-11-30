@@ -395,16 +395,18 @@ impl Participant {
         now: Instant,
         time: f32,
     ) {
-        if self.tank.advance_ammunition(now) && self.entered {
+        if self.tank.advance_ammunition(now) {
             let reload = if self.tank.reload_timers().iter().any(Option::is_some) {
                 self.pending_reload.clone()
             } else {
                 self.pending_reload.take()
             };
-            let entity = self.vehicle.entity_id;
-            deliver_state(reload, "ammunition", entity, &[client], |client| {
-                wire.publish_own_state(delivery, client, entity, &self.tank, now, time)
-            });
+            if self.entered {
+                let entity = self.vehicle.entity_id;
+                deliver_state(reload, "ammunition", entity, &[client], |client| {
+                    wire.publish_own_state(delivery, client, entity, &self.tank, now, time)
+                });
+            }
         }
     }
 

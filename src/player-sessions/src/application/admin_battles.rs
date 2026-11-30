@@ -5,6 +5,7 @@ use wot_accounts::contract::{
     BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
 use wot_battles::contract::BattleParameterDefinition;
+pub use wot_battles::contract::BotBehavior;
 
 #[derive(Clone)]
 pub struct TrainingBattleLaunches(mpsc::Sender<BattleRequest>);
@@ -72,6 +73,7 @@ pub struct TrainingBattlePlayer {
 
 #[derive(Debug)]
 pub struct TrainingBattleBot {
+    pub behavior: BotBehavior,
     pub team: u8,
     pub loadout: CustomBattleLoadout,
 }
