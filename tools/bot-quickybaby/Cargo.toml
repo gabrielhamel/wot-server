@@ -1,5 +1,5 @@
 [package]
-name = "quickybaby"
+name = "bot-quickybaby"
 version.workspace = true
 edition = "2024"
 license = "MIT"

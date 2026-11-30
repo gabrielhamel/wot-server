@@ -26,7 +26,7 @@ Run the standalone reference controller using the same extracted resource
 bundle as the server.
 
 ```sh
-cargo run --locked -p quickybaby -- --resource-dir /path/to/resources
+cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 ```
 
 The tool defaults to `http://127.0.0.1:20018` and display name `QuickyBaby`.

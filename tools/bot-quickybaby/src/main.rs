@@ -10,7 +10,7 @@ use clap::Parser;
 use wot_resources::ResourceBundle;
 
 #[derive(Parser)]
-#[command(about = "Run the standalone QuickyBaby battle bot connector")]
+#[command(version, about = "Run the standalone QuickyBaby battle bot connector")]
 struct Options {
     #[arg(long, default_value = "http://127.0.0.1:20018")]
     endpoint: String,

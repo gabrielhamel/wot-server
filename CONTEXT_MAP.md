@@ -61,7 +61,7 @@ Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
-such as [QuickyBaby](tools/quickybaby/README.md). Player Administration lists
+such as [QuickyBaby](tools/bot-quickybaby/README.md). Player Administration lists
 live connectors and sends selected assignments through Player Sessions.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
