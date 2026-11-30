@@ -1737,11 +1737,7 @@ pub fn exercise_battle(
                     && args[0].as_i64() < args[1].as_i64()
             })
     };
-    host.until(script, |peer| {
-        peer.methods
-            .iter()
-            .any(|(name, _)| name == "onBattleEvents")
-    });
+    guest.until(script, received_shot);
     assert!(
         !host
             .vehicle_methods
@@ -1749,21 +1745,6 @@ pub fn exercise_battle(
             .any(|(id, name, _)| *id == second
                 && matches!(name.as_str(), "onHealthChanged" | "showDamageFromShot"))
     );
-    guest.until(script, received_shot);
-    let (_, shot_results) = host
-        .methods
-        .iter()
-        .find(|(name, _)| name == "showShotResults")
-        .expect("shooter received the result");
-    let [Value::Seq(results)] = shot_results.as_slice() else {
-        panic!("expected shot results array");
-    };
-    let [Value::Dict(hit)] = results.as_slice() else {
-        panic!("expected one target in the shot results");
-    };
-    assert_eq!(hit["vehicleID"].as_i64(), Some(i64::from(second)));
-    assert_eq!(hit["hitFlags"].as_i64(), Some(0x0010_0010));
-    assert_eq!(hit["gunInstallationIndex"].as_i64(), Some(0));
     let (_, _, health) = guest
         .vehicle_methods
         .iter()
@@ -1877,28 +1858,26 @@ pub fn exercise_battle(
             Some(rolled_damage * 255 / health[1].as_i64().unwrap())
         );
     }
-    for (peer, event_type, other_vehicle) in [(&*host, 7, second), (&*guest, 10, first)] {
-        let (_, events) = peer
-            .methods
-            .iter()
-            .find(|(name, _)| name == "onBattleEvents")
-            .unwrap();
-        let [Value::Seq(events)] = events.as_slice() else {
-            panic!("expected battle events array");
-        };
-        let [Value::Dict(event)] = events.as_slice() else {
-            panic!("expected one damage event");
-        };
-        assert_eq!(event["eventType"].as_i64(), Some(event_type));
-        assert_eq!(event["targetID"].as_i64(), Some(i64::from(other_vehicle)));
-        assert_eq!(event["count"].as_i64(), Some(1));
-        let Value::UInt64(details) = event["details"] else {
-            panic!("expected packed damage details");
-        };
-        assert_eq!(details >> 25 & 0xffff, rolled_damage as u64);
-        assert_eq!(details >> 17 & 0xff, 0);
-        assert_eq!(details >> 9 & 0x7f, if event_type == 10 { 1 } else { 127 });
-    }
+    let (_, events) = guest
+        .methods
+        .iter()
+        .find(|(name, _)| name == "onBattleEvents")
+        .unwrap();
+    let [Value::Seq(events)] = events.as_slice() else {
+        panic!("expected battle events array");
+    };
+    let [Value::Dict(event)] = events.as_slice() else {
+        panic!("expected one received damage event");
+    };
+    assert_eq!(event["eventType"].as_i64(), Some(10));
+    assert_eq!(event["targetID"].as_i64(), Some(i64::from(first)));
+    assert_eq!(event["count"].as_i64(), Some(1));
+    let Value::UInt64(details) = event["details"] else {
+        panic!("expected packed damage details");
+    };
+    assert_eq!(details >> 25 & 0xffff, rolled_damage as u64);
+    assert_eq!(details >> 17 & 0xff, 0);
+    assert_eq!(details >> 9 & 0x7f, 1);
     guest.until(script, |p| {
         p.methods
             .iter()
@@ -1971,6 +1950,10 @@ pub fn exercise_battle(
         let times = reload_times(p);
         times.last() == Some(&0.0) && times.iter().any(|&time| time > 0.0)
     });
+    assert!(!host.methods.iter().any(|(name, _)| matches!(
+        name.as_str(),
+        "onBattleEvents" | "showShotResults" | "explodeProjectile"
+    )));
 
     assert!(
         !guest
@@ -2687,8 +2670,8 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         ("mercury.arena_vehicle_method", "showDamageFromShot", 1),
         ("mercury.response", "showTracer", 1),
         ("mercury.response", "stopTracer", 1),
-        ("mercury.response", "showShotResults", 1),
-        ("mercury.response", "onBattleEvents", 2),
+        ("mercury.response", "showShotResults", 0),
+        ("mercury.response", "onBattleEvents", 1),
         ("mercury.response", "showOwnVehicleHitDirection", 1),
     ] {
         assert_eq!(
