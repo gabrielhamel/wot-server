@@ -1,13 +1,13 @@
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
-use wot_battles::contract::bots::BotMap;
-use wot_bot_protocol::{
-    Drive, DriveSpeed, Loadout, OwnVehicle, PitchLimit, Pose, Poses, RoundPhase, State, Steering,
-    Throttle, Vector3, command::Action,
-};
+use wot_battles::contract::bots::{DriveInput, DriveSpeed, Steering, Throttle};
 
-use crate::settings::Settings;
+mod observations;
+mod settings;
+
+pub(crate) use observations::*;
+pub(crate) use settings::Settings;
 
 #[derive(Default)]
 pub(crate) struct Controller {
@@ -28,15 +28,15 @@ struct Focus {
 }
 
 pub(crate) struct Decision {
-    pub drive: Drive,
-    pub aim: Option<Vector3>,
+    pub drive: DriveInput,
+    pub aim: Option<Vec3>,
     pub fire: bool,
     pub target: Option<u32>,
     pub outcome: &'static str,
 }
 
 impl Decision {
-    fn drive(drive: Drive, target: Option<u32>, outcome: &'static str) -> Self {
+    fn drive(drive: DriveInput, target: Option<u32>, outcome: &'static str) -> Self {
         Self {
             drive,
             aim: None,
@@ -44,17 +44,6 @@ impl Decision {
             target,
             outcome,
         }
-    }
-
-    pub fn into_actions(self, previous_drive: Option<Drive>) -> impl Iterator<Item = Action> {
-        [
-            (Some(self.drive) != previous_drive).then_some(Action::Drive(self.drive)),
-            self.aim.map(Action::AimWorld),
-            self.fire
-                .then_some(Action::Fire(wot_bot_protocol::Empty {})),
-        ]
-        .into_iter()
-        .flatten()
     }
 }
 
@@ -75,16 +64,6 @@ pub(crate) trait Geometry {
     fn shot_clear(&self, start: Vec3, end: Vec3) -> bool;
 }
 
-impl Geometry for BotMap {
-    fn path_clear(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> bool {
-        self.path_clear(start, end, max_grade, half_width)
-    }
-
-    fn shot_clear(&self, start: Vec3, end: Vec3) -> bool {
-        self.shot_clear(start, end)
-    }
-}
-
 struct Scene<'a> {
     env: &'a Environment<'a>,
     position: Vec2,
@@ -101,7 +80,7 @@ impl Controller {
     ) -> Option<Decision> {
         let own = poses.own.as_ref()?;
         let vehicle = state.own.as_ref()?;
-        if state.phase != RoundPhase::Active as i32 || vehicle.health <= 0 {
+        if !state.active || vehicle.health <= 0 {
             return None;
         }
         let team = state
@@ -111,7 +90,7 @@ impl Controller {
             .team;
         let scene = Scene {
             env,
-            position: vec(own.position?).xz(),
+            position: own.position?.xz(),
             yaw: own.yaw,
             poses,
         };
@@ -138,14 +117,14 @@ impl Controller {
                     .find(|pose| pose.vehicle == entity)
                     .and_then(|pose| pose.position)
                 {
-                    return Some(vec(point).xz());
+                    return Some(point.xz());
                 }
             }
             state
                 .minimap
                 .iter()
                 .find(|contact| contact.vehicle == entity && contact.health > 0)
-                .map(|contact| Vec2::new(contact.x_metres as f32, contact.z_metres as f32))
+                .map(|contact| contact.position)
         };
         let destroyed = |entity| {
             state
@@ -246,7 +225,7 @@ impl Controller {
         ))
     }
 
-    fn navigate(&mut self, scene: &Scene<'_>, goal: Vec2) -> Drive {
+    fn navigate(&mut self, scene: &Scene<'_>, goal: Vec2) -> DriveInput {
         let settings = scene.env.settings;
         let tick = scene.poses.tick;
         let delta = goal - scene.position;
@@ -255,10 +234,10 @@ impl Controller {
         let clear = |heading, distance| scene.heading_clear(heading, distance);
         let reverse = |side| {
             if clear(scene.yaw + PI, probe) {
-                Drive {
-                    throttle: Throttle::Reverse.into(),
-                    speed: DriveSpeed::Half.into(),
-                    ..Drive::default()
+                DriveInput {
+                    throttle: Throttle::Reverse,
+                    speed: DriveSpeed::Half,
+                    ..DriveInput::default()
                 }
             } else {
                 turn(side * FRAC_PI_4, settings.steering)
@@ -318,7 +297,7 @@ impl Scene<'_> {
                 .iter()
                 .filter_map(|pose| pose.position)
                 .any(|point| {
-                    let offset = vec(point).xz() - self.position;
+                    let offset = point.xz() - self.position;
                     let along = offset.dot(direction);
                     along > 0.0
                         && along < distance
@@ -336,19 +315,18 @@ fn engage(
     if scene.poses.own_tipped {
         return None;
     }
-    let origin = vec(scene.poses.own_shot_origin?);
+    let origin = scene.poses.own_shot_origin?;
     let loadout = scene.env.loadout;
     let shell = loadout
         .shell_ranges
         .iter()
         .find(|shell| shell.shell == vehicle.selected_shell)?;
     let settings = scene.env.settings;
-    let own_position = vec(own.position?);
+    let own_position = own.position?;
     let hull = Quat::from_euler(EulerRot::YXZ, own.yaw, own.pitch, own.roll);
-    let pivot = vec(loadout.gun_pivot?);
-    let shot_position = vec(loadout.shot_position?);
-    target.aim_points.iter().copied().find_map(|point| {
-        let world = vec(point);
+    let pivot = loadout.gun_pivot?;
+    let shot_position = loadout.shot_position?;
+    target.aim_points.iter().copied().find_map(|world| {
         if origin.distance(world) > shell.metres || !scene.env.map.shot_clear(origin, world) {
             return None;
         }
@@ -362,12 +340,12 @@ fn engage(
         } else {
             own.gun_yaw
         };
-        if let (Some(min), Some(max)) = (loadout.gun_yaw_min, loadout.gun_yaw_max) {
+        if let Some((min, max)) = loadout.gun_yaw_limits {
             let error = angle(yaw - (min + max) * 0.5);
             if error.abs() > (max - min) * 0.5 + settings.alignment {
                 return Some((
                     Decision {
-                        aim: Some(point),
+                        aim: Some(world),
                         ..Decision::drive(
                             turn(error, settings.steering.min((max - min) * 0.5)),
                             Some(target.vehicle),
@@ -395,19 +373,14 @@ fn engage(
             && (own.gun_pitch - pitch).abs() <= settings.alignment;
         let stopped = scene.poses.own_speed_mps <= settings.fire_speed
             && scene.poses.own_turn_radians_per_second <= settings.fire_turn;
-        let loaded = vehicle
-            .shells
-            .iter()
-            .any(|round| round.shell == shell.shell && round.remaining > 0 && round.loaded > 0);
+        let loaded = vehicle.loaded_shells.contains(&shell.shell);
         let ready = vehicle
-            .reload_timers
-            .first()
-            .and_then(|timer| timer.ends_at_ms)
+            .reload_ends_at_ms
             .is_none_or(|deadline| u64::from(scene.poses.tick) * 100 >= deadline);
         Some((
             Decision {
                 drive: stop(),
-                aim: Some(point),
+                aim: Some(world),
                 fire: aligned && stopped && loaded && ready,
                 target: Some(target.vehicle),
                 outcome: "engaging",
@@ -430,14 +403,14 @@ fn pitch_at(points: &[PitchLimit], yaw: f32) -> f32 {
     points.last().map_or(0.0, |point| point.radians)
 }
 
-fn stop() -> Drive {
-    Drive {
+fn stop() -> DriveInput {
+    DriveInput {
         brake: true,
-        ..Drive::default()
+        ..DriveInput::default()
     }
 }
 
-fn turn(error: f32, tolerance: f32) -> Drive {
+fn turn(error: f32, tolerance: f32) -> DriveInput {
     let steering = if error > tolerance {
         Steering::Right
     } else if error < -tolerance {
@@ -445,21 +418,21 @@ fn turn(error: f32, tolerance: f32) -> Drive {
     } else {
         Steering::Straight
     };
-    Drive {
-        steering: steering.into(),
-        ..Drive::default()
+    DriveInput {
+        steering,
+        ..DriveInput::default()
     }
 }
 
-fn steer(error: f32, tolerance: f32) -> Drive {
+fn steer(error: f32, tolerance: f32) -> DriveInput {
     let throttle = if error.abs() <= FRAC_PI_4 {
         Throttle::Forward
     } else {
         Throttle::Neutral
     };
-    Drive {
-        throttle: throttle.into(),
-        speed: DriveSpeed::Half.into(),
+    DriveInput {
+        throttle,
+        speed: DriveSpeed::Half,
         ..turn(error, tolerance)
     }
 }
@@ -479,10 +452,6 @@ fn patrol_point(layout: &Layout, team: u32, step: u8) -> Vec2 {
     let ratio = Vec2::new(f32::from(column + 1), f32::from(row + 1)) * 0.25;
     let [min, max] = layout.bounds;
     min + (max - min) * ratio
-}
-
-pub(crate) fn vec(value: Vector3) -> Vec3 {
-    Vec3::new(value.x, value.y, value.z)
 }
 
 fn angle(radians: f32) -> f32 {

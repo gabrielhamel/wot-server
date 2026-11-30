@@ -61,8 +61,9 @@ Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
-such as [QuickyBaby](tools/bot-quickybaby/README.md). Player Administration lists
-live connectors and sends selected assignments through Player Sessions.
+such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
+policy and uses Platform's OTLP and W3C adapters to continue command traces
+across the gRPC stream. Player Administration lists live connectors and sends selected assignments through Player Sessions.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
 membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its

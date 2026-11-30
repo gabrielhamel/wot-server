@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM rust:1.99-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS build
 ARG TARGETARCH
+ARG WOT_SERVER_VERSION
+ARG WOT_GAME_VERSION
 WORKDIR /build
 RUN test "$TARGETARCH" = arm64 && rustup target add aarch64-unknown-linux-gnu
 RUN if [ "$(dpkg --print-architecture)" != arm64 ]; then \
@@ -9,8 +11,10 @@ RUN if [ "$(dpkg --print-architecture)" != arm64 ]; then \
     fi
 COPY Cargo.toml Cargo.lock ./
 COPY tools/ tools/
+COPY bots/ bots/
 COPY src/ src/
 COPY tests/*.rs tests/
+ENV WOT_SERVER_VERSION=$WOT_SERVER_VERSION WOT_GAME_VERSION=$WOT_GAME_VERSION
 RUN --mount=type=cache,id=wot-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=wot-bot-release-target,target=/build/target,sharing=locked \
     if [ "$(dpkg --print-architecture)" != arm64 ]; then \

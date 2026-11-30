@@ -26,6 +26,7 @@ use wot_bot_protocol::{
     client_message,
     server_message::Message,
 };
+use wot_platform::observability::{set_remote_trace_parent, traceparent};
 
 use super::{Assignment, BotConnectors, MAX_CONNECTORS, Registration, wire};
 use crate::{
@@ -46,8 +47,11 @@ struct QueuedResponse {
 }
 
 impl QueuedResponse {
-    fn delivered(self) -> ServerMessage {
+    fn delivered(mut self) -> ServerMessage {
         self.delivery.record("output.outcome", "delivered");
+        if let Some(Message::CommandResult(result)) = self.message.message.as_mut() {
+            result.traceparent = traceparent(&self.delivery);
+        }
         self.message
     }
 }
@@ -249,20 +253,25 @@ fn submit(
     outbound: &ResponseSender,
 ) -> Result<(), Status> {
     let request_id = command.request_id;
-    let seat = command
-        .seat
-        .ok_or_else(|| Status::invalid_argument("Command requires a seat"))?;
     let span = tracing::info_span!(
         "battles.bot.submit",
         ddd.bounded_context.name = "battles",
         input.bot.connector_id = connector,
-        input.battle.id = seat.battle_id,
-        input.entity_id = seat.bot_id,
+        input.battle.id = command.seat.map(|seat| seat.battle_id),
+        input.entity_id = command.seat.map(|seat| seat.bot_id),
         input.request_id = request_id,
         output.outcome = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
     );
+    if let Some(parent) = command.traceparent.as_deref() {
+        set_remote_trace_parent(&span, parent);
+    }
     span.in_scope(|| {
+        let Some(seat) = command.seat else {
+            let error = Status::invalid_argument("Command requires a seat");
+            record_error(&span, "invalid_command", &error);
+            return Err(error);
+        };
         let outcome = match (
             seats.get(&(seat.battle_id, seat.bot_id)),
             wire::command(command),
@@ -279,20 +288,39 @@ fn submit(
             },
         };
         span.record("output.outcome", outcome);
+        if outcome == "invalid_command" {
+            span.record("otel.status_code", "ERROR");
+            tracing::error!("Invalid bot command");
+        }
         let message = Message::CommandResult(CommandResult {
             request_id,
             tick: None,
             outcome: outcome.into(),
+            traceparent: None,
         });
-        outbound
+        let delivery = tracing::info_span!(
+            "battles.bot.delivery",
+            ddd.bounded_context.name = "battles",
+            input.battle.id = seat.battle_id,
+            input.entity_id = seat.bot_id,
+            input.bot.event = "command_result",
+            input.request_id = request_id,
+            output.outcome = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        );
+        let result = outbound
             .try_send(Ok(QueuedResponse {
                 message: ServerMessage {
                     seat: Some(seat),
                     message: Some(message),
                 },
-                delivery: Span::none(),
+                delivery: delivery.clone(),
             }))
-            .map_err(|_| Status::resource_exhausted("Connector stopped reading command results"))
+            .map_err(|_| Status::resource_exhausted("Connector stopped reading command results"));
+        if let Err(error) = &result {
+            record_error(&delivery, "delivery_failed", error);
+        }
+        result
     })
 }
 

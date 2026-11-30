@@ -3,6 +3,7 @@ FROM rust:1.99-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d87168
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY tools/ tools/
+COPY bots/ bots/
 COPY src/ src/
 COPY tests/*.rs tests/
 

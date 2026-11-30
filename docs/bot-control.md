@@ -31,7 +31,7 @@ cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 
 The tool defaults to `http://127.0.0.1:20018` and display name `QuickyBaby`.
 Use `--endpoint` and `--name` for a different server or display name.
-The server starts with an empty connector list. See the [QuickyBaby guide](../tools/bot-quickybaby/README.md)
+The server starts with an empty connector list. See the [QuickyBaby guide](../bots/bot-quickybaby/README.md)
 for its behavior and startup options.
 
 ## Stream messages
@@ -50,6 +50,17 @@ battle. Commands can address only seats assigned to the current stream.
 | Server → Connector | `Combat` | Recipient-visible shots, tracers, hit direction, damage, own device changes and Sixth Sense. |
 | Server → Connector | `BattleEnded` | Includes the winner and reason. If the last human departs early, connected bots receive a technical draw. The connector can continue serving its other seats. |
 | Server → Connector | `SeatClosed` | A seat ended independently, for example after a successful leave command. |
+
+### Trace propagation
+
+Send a sampled W3C `traceparent` in the gRPC `Open` metadata to join
+registration to the connector trace. The metadata applies to the whole
+stream. To trace a decision independently, set `Command.traceparent` for that
+message. The server uses a valid sampled parent for submission, carries it
+through the arena worker, and sets `CommandResult.traceparent` from the
+delivery span so the connector can continue the trace on receipt. Missing,
+malformed or unsampled context falls back to local tracing without changing
+the command result.
 
 Drive holds the last accepted controls until replaced or detached. The server
 allows up to 32 connector streams and 32 assigned seats per stream, with

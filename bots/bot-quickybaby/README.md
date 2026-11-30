@@ -13,11 +13,34 @@ Select **QuickyBaby** under **Behavior** in Admin → Battles. Use `--endpoint`
 to connect to a different server, or `--name` to change the dropdown label.
 See the [bot control guide](../../docs/bot-control.md) for the stream contract.
 
-The server release workflow publishes the ARM64 container as
-`ghcr.io/gabrielhamel/wot-server:bot-quickybaby-latest` and an immutable release
-alias prefixed with `bot-quickybaby-`. The container carries the resource bundle
-used to verify the server release. Set `--endpoint` to reach the server from
-inside the container.
+## Container
+
+Tagged releases publish the ARM64 connector to
+`ghcr.io/gabrielhamel/wot-bot-quickybaby` with `latest` and release-specific
+tags. The container carries the same tested resource bundle as the server.
+Run it on a Docker network that can resolve the server address.
+
+```sh
+docker run --rm --network wot ghcr.io/gabrielhamel/wot-bot-quickybaby:latest \
+  --endpoint http://wot-server:20018
+```
+
+The previous `ghcr.io/gabrielhamel/wot-server:bot-quickybaby-latest` tag
+remains available as an alias. See the [release container guide](../../docs/container.md#quickybaby-image)
+for publication.
+
+## Architecture and telemetry
+
+The domain owns pursuit, steering and firing decisions. The application
+keeps one controller per seat, applies the chosen settings and schedules
+commands. The infrastructure adapters load local map geometry, open the gRPC
+stream and export telemetry. The shared [bot protocol](../../src/bot-protocol/README.md)
+defines the connector boundary.
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces, logs and metrics to the same
+collector as the server. QuickyBaby defaults to `wot-bot-quickybaby` as its
+telemetry service name. See the [telemetry guide](../../docs/telemetry.md#trace-structure)
+for command traces and metrics.
 
 ## Tuning
 

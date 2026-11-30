@@ -33,6 +33,10 @@ use wot_bot_protocol::{
 use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{Gateway, GatewayConfig};
 
+#[path = "quickybaby_trace.rs"]
+mod quickybaby_trace;
+use quickybaby_trace::{TracedConnector, start_traced_connector, verify_connector_traces};
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
 async fn dashboard_launches_player_and_bots_with_health_settings() {
@@ -197,7 +201,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -685,6 +689,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let queue = |seat, request_id, action| {
             grpc_commands.blocking_send(bot_api::ClientMessage {
                 message: Some(client_message::Message::Command(bot_api::Command {
+                    traceparent: (request_id == 90).then(|| "invalid traceparent".into()),
                     seat: Some(seat), request_id, action: Some(action),
                 })),
             }).unwrap();
@@ -766,6 +771,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     let request_id = sequence * 12 + offset + 1;
                     if stall_commands.send(bot_api::ClientMessage {
                         message: Some(client_message::Message::Command(bot_api::Command {
+                    traceparent: None,
                             seat: Some(stalled_seat), request_id,
                             action: Some(bot_api::command::Action::AimAngles(bot_api::Angles {
                                 yaw: 0.2, pitch: -0.05,
@@ -871,7 +877,46 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.created && p.shown);
         guest.disconnect();
         teammate.disconnect();
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar)
+
+        let TracedConnector { connector, exporter: connector_exporter, proxy_stop, proxy } =
+            start_traced_connector(&runtime, bot_address, resources.clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let connector_id = loop {
+            let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
+            if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "Traced QuickyBaby") {
+                break choice["id"].clone();
+            }
+            assert!(std::time::Instant::now() < deadline && !connector.is_finished(), "QuickyBaby failed to register");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        let (status, traced) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [{"account_id": account, "team": 1, "inventory_id": 3}],
+            "bots": [{"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}],
+            "parameters": {"countdown_seconds": 0, "results_seconds": 0},
+        }));
+        assert_eq!(status, 200, "{traced}");
+        peer.until(&script, |p| p.resets == 7);
+        peer.enable_entities();
+        peer.until(&script, |p| p.arena_roster.is_some());
+        peer.command(&script, "setClientReady", vec![]);
+        peer.until_with_diagnostics(&script, |_| {
+            let spans = connector_exporter.get_finished_spans().unwrap();
+            let received = |outcome| spans.iter().any(|span| span.name == "bot.command.receive"
+                && span.attributes.iter().any(|attribute| attribute.key.as_str() == "output.outcome"
+                    && attribute.value.as_str() == outcome));
+            received("accepted") && received("rejected")
+        }, |_| " (waiting for QuickyBaby's accepted and rejected command results)".into());
+        let connector_spans = connector_exporter.get_finished_spans().unwrap();
+        peer.command(&script, "leaveArena", vec![]);
+        peer.until(&script, |p| p.resets == 8);
+        connector.abort();
+        assert!(runtime.block_on(connector).unwrap_err().is_cancelled());
+        let _ = proxy_stop.send(());
+        runtime.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(5), proxy).await })
+            .unwrap().unwrap().unwrap();
+
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -902,6 +947,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    verify_connector_traces(&connector_spans, &spans, &get);
     let bot_command = spans
         .iter()
         .find(|span| {
@@ -1074,8 +1120,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     assert!(spans.iter().any(|span| span.name == "battles.bot.delivery"
         && span.parent_span_id == command.span_context.span_id()
         && get(span, "output.outcome").as_deref() == Some("delivered")));
-    assert!(spans.iter().any(|span| span.name == "battles.bot.submit"
-        && get(span, "output.outcome").as_deref() == Some("seat_unavailable")));
+    let session = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.connect"
+                && get(span, "input.bot.connector_id") == get(submitted, "input.bot.connector_id")
+        })
+        .unwrap();
+    for request in ["90", "91"] {
+        let span = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.bot.submit"
+                    && get(span, "input.request_id").as_deref() == Some(request)
+                    && get(span, "input.bot.connector_id")
+                        == get(submitted, "input.bot.connector_id")
+            })
+            .unwrap();
+        assert_eq!(span.parent_span_id, session.span_context.span_id());
+        assert!(!span.parent_span_is_remote);
+    }
     let readiness = spans
         .iter()
         .find(|span| {

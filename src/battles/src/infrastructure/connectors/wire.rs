@@ -124,6 +124,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             request_id,
             tick: Some(tick),
             outcome: outcome.into(),
+            traceparent: None,
         }),
         bot::BotEvent::State { tick, state } => Message::StateChanged(api::StateChanged {
             tick,

@@ -1,8 +1,10 @@
 use clap::{Args, value_parser};
 
+use crate::domain::Settings;
+
 #[derive(Args)]
 #[command(next_help_heading = "Bot AI")]
-pub(crate) struct Settings {
+pub(crate) struct SettingsArgs {
     /// Obstacle lookahead in metres.
     #[arg(long = "probe-metres", default_value_t = 10.0, value_parser = nonnegative)]
     pub(crate) probe: f32,
@@ -36,6 +38,24 @@ pub(crate) struct Settings {
     /// Maximum hull turn rate before firing, in radians per second.
     #[arg(long = "fire-turn-radians-per-second", default_value_t = 0.08, value_parser = nonnegative)]
     pub(crate) fire_turn: f32,
+}
+
+impl From<SettingsArgs> for Settings {
+    fn from(args: SettingsArgs) -> Self {
+        Self {
+            probe: args.probe,
+            max_grade: args.max_grade,
+            waypoint: args.waypoint,
+            stuck_ticks: args.stuck_ticks,
+            reverse_ticks: args.reverse_ticks,
+            focus_ticks: args.focus_ticks,
+            progress: args.progress,
+            steering: args.steering,
+            alignment: args.alignment,
+            fire_speed: args.fire_speed,
+            fire_turn: args.fire_turn,
+        }
+    }
 }
 
 fn nonnegative(input: &str) -> Result<f32, &'static str> {

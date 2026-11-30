@@ -16,6 +16,7 @@ message Seat { uint32 battle_id = 1; uint32 bot_id = 2; }
 message Command {
   Seat seat = 1;
   uint64 request_id = 2;
+  optional string traceparent = 13;
   oneof action {
     Drive drive = 3;
     Vector3 aim_world = 4;
@@ -98,7 +99,12 @@ message InstalledFittings {
 }
 message ShellRange { sint32 shell = 1; float metres = 2; float speed_mps = 3; float gravity_mps2 = 4; }
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
-message CommandResult { uint64 request_id = 1; optional uint32 tick = 2; string outcome = 3; }
+message CommandResult {
+  uint64 request_id = 1;
+  optional uint32 tick = 2;
+  string outcome = 3;
+  optional string traceparent = 4;
+}
 message StateChanged { uint32 tick = 1; State state = 2; }
 message BattleEnded { uint32 tick = 1; sint32 winner_team = 2; uint32 reason = 3; }
 message SeatClosed { string outcome = 1; }

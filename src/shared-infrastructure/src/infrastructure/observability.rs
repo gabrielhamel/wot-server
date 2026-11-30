@@ -1,5 +1,11 @@
 //! Shared diagnostic adapters for context propagation and PostgreSQL execution.
 
+mod otlp;
+mod trace_context;
+
+pub use otlp::Otlp;
+pub use trace_context::{set_remote_trace_parent, traceparent};
+
 use std::{fmt::Display, future::Future};
 use tracing::Instrument;
 

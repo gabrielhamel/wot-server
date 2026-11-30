@@ -32,6 +32,9 @@ ContextMap Server {
   Platform [U] -> [D] Social {
     implementationTechnology = "Common PostgreSQL span adapter"
   }
+  Platform [U] -> [D] BotController {
+    implementationTechnology = "Shared OpenTelemetry providers and W3C trace context adapters"
+  }
   Platform [U] -> [D] ResourceExtraction {
     implementationTechnology = "Packed XML codec reads client destruction definitions"
   }
@@ -138,5 +141,5 @@ BoundedContext Platform {
 }
 
 BoundedContext BotController {
-  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client."
+  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client. It owns decision policy, local map analysis, per-seat commands and connector telemetry."
 }
