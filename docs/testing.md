@@ -228,15 +228,16 @@ the participant ID assigned to the corresponding session. Each peer checks its o
 confirms that the distant enemy sends no Vehicle creation or live poses.
 The test verifies reverse steering, client acknowledgements and tick advancement.
 It exercises vehicle-targeted aiming, rejects cross-player targeting, and
-fires a blind shot. The shooter receives tracer and shot-result feedback,
-and the victim receives impact, health and hit-direction updates. The impact check verifies the victim's penetrating hull segment, its direction in the local frame,
-the damage fraction, the projectile's world travel yaw and the received
-damage-log AP type. The test
-checks the recipient count and exported parent span for these deliveries,
-verifies the stop is sent after the shot's scheduled flight time and verifies
-that an immediate second shot is rejected during reload. With the extracted
-damage sticker catalog, both peers decode the target's persistent sticker
-property and verify the geometry and shell effect parameters. The exported
+fires a blind shot. The shooter sees the tracer stop at the impact point and
+receives no damage log, shot result, or ground explosion. The victim receives
+impact, health, hit-direction and damage-log updates. The test verifies the
+penetrating hull segment and its direction in the local frame, the damage
+fraction, the projectile's world travel yaw and the received damage-log AP type.
+It checks the recipient counts and exported parent spans, verifies that the
+stop is sent after the scheduled flight time and that an immediate second shot
+is rejected during reload. With the extracted damage sticker catalog, the
+victim decodes the target's persistent sticker property and verifies the
+geometry and shell effect parameters. The exported
 delivery spans carry the original shot parent across the wait for contact.
 The same peers exercise [garage ammunition](ammunition.md): rejected requests
 followed by valid unload/reload/purchase, depot conservation/deletions, balances,
