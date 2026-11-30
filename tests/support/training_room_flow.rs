@@ -2387,7 +2387,8 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
         panic!("roster dictionary");
     };
     let bits = |count: usize| usize::BITS - count.saturating_sub(1).leading_zeros();
-    let mut ready = std::collections::BTreeSet::new();
+    let mut pending = None;
+    let mut generation = 0;
     let mut committed = std::collections::BTreeSet::new();
     let node = (4 + property as u16).to_be_bytes();
     for record in updates.iter().filter(|data| data.starts_with(&node)) {
@@ -2411,16 +2412,26 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
         match &*fields.properties[field].name {
             "isAvatarReady" => {
                 assert_eq!(leaf, [1]);
-                ready.insert(row);
+                assert!(pending.replace((row, true)).is_none());
+            }
+            "position" => {
+                assert_eq!(leaf.len(), 2 * size_of::<i16>());
+                assert!(pending.replace((row, false)).is_none());
             }
             "__generation" => {
-                assert_eq!(leaf, 1u32.to_le_bytes());
-                assert!(ready.contains(&row));
-                committed.insert(row);
+                let next_generation = u32::from_le_bytes(leaf.try_into().unwrap());
+                assert!(next_generation > generation);
+                generation = next_generation;
+                let (pending_row, ready) = pending.take().expect("roster update before generation");
+                assert_eq!(pending_row, row);
+                if ready {
+                    committed.insert(row);
+                }
             }
             name => panic!("Unexpected roster field {name}"),
         }
     }
+    assert!(pending.is_none());
     assert_eq!(committed, [0, 1].into_iter().collect());
 }
 
