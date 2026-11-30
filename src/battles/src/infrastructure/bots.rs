@@ -301,6 +301,10 @@ impl BotPeer {
             BotEvent::Combat { tick, .. } => ("combat", *tick),
             BotEvent::BattleEnded { tick, .. } => ("battle_ended", *tick),
         };
+        let request_id = match &event {
+            BotEvent::CommandResult { request_id, .. } => Some(*request_id),
+            _ => None,
+        };
         let span = tracing::info_span!(
             "battles.bot.delivery",
             ddd.bounded_context.name = "battles",
@@ -308,6 +312,7 @@ impl BotPeer {
             input.entity_id = self.bot.0,
             input.arena.tick = tick,
             input.bot.event = kind,
+            input.request_id = request_id,
             output.outcome = tracing::field::Empty,
             output.coalesced = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
@@ -438,7 +443,6 @@ impl BattleSimulation {
             loadout,
             bounds: battle.map.bounds.map(|point| point.to_array()),
             team_spawns: battle.map.spawns.map(|point| point.to_array()),
-            bot_parameters: battle.parameters.bot_settings(),
         })));
         delivery.bots.insert(id, peer);
         Ok(connection)
@@ -741,6 +745,7 @@ mod connector_tests {
                 reported.push((seat.battle_id, seat.bot_id));
                 outbound.send(api::ClientMessage {
                     message: Some(client_message::Message::Command(api::Command {
+                        traceparent: None,
                         seat: Some(seat), request_id: 1, action: Some(Action::Fire(api::Empty {})),
                     })),
                 }).await.unwrap();

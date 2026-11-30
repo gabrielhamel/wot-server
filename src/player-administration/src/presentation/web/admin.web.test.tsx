@@ -1657,6 +1657,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
     parameters: {
       ...previous.parameters,
       parked_vehicle_pose_interval_ticks: 5,
+      bot_waypoint_metres: 8,
       unlimited_life: 1,
     },
   });
@@ -1892,6 +1893,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
     expect(posts[1]).not.toHaveProperty("parameters.parked_vehicle_pose_interval_ticks");
+    expect(posts[1]).not.toHaveProperty("parameters.bot_waypoint_metres");
     expect(posts[1]).not.toHaveProperty("parameters.unlimited_life");
     telemetry.expectRequest(launchTraces[0], "web.admin.start_battle", "/api/admin/battles", 409);
     telemetry.expectRequest(launchTraces[1], "web.admin.start_battle", "/api/admin/battles", 200);

@@ -88,23 +88,11 @@ pub fn record_client_address(peer: SocketAddr, headers: &HeaderMap, trusted_prox
 }
 
 pub fn set_remote_trace_parent(span: &tracing::Span, headers: &HeaderMap) {
-    use opentelemetry::{propagation::TextMapPropagator, trace::TraceContextExt};
-    use opentelemetry_sdk::propagation::TraceContextPropagator;
-    use tracing_opentelemetry::OpenTelemetrySpanExt;
-
     let mut values = headers.get_all("traceparent").iter();
     let Some(value) = values.next().and_then(|value| value.to_str().ok()) else {
         return;
     };
-    if value.len() != 55 || values.next().is_some() {
-        return;
-    }
-    let parent = TraceContextPropagator::new().extract(&std::collections::HashMap::from([(
-        "traceparent".to_owned(),
-        value.to_owned(),
-    )]));
-    let context = parent.span();
-    if context.span_context().is_valid() && context.span_context().is_sampled() {
-        let _ = span.set_parent(parent.clone());
+    if values.next().is_none() {
+        super::observability::set_remote_trace_parent(span, value);
     }
 }

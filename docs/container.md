@@ -74,3 +74,19 @@ configuration and the [server guide](server.md) for the complete flag list.
 
 For a local image build, generate the bundle into `resources/` using the
 [extractor](resources.md), then run `docker build -t wot-server:local .`.
+
+## QuickyBaby image
+
+Tagged releases build the ARM64 bot with
+[`bots/bot-quickybaby/Dockerfile`](../bots/bot-quickybaby/Dockerfile) and the
+repository root as the build context. The release workflow checks that the
+image includes the tested resource bundle and registers QuickyBaby with the
+packaged server before pushing. Deploy it from
+`ghcr.io/gabrielhamel/wot-bot-quickybaby`.
+
+GitHub creates a new personal container package with private visibility.
+After the first push, set the dedicated package visibility to **Public** in
+its GitHub package settings and rerun publication verification. The workflow
+checks that the image manifests are anonymously readable. The existing
+bot tags on the public server package remain available as aliases.
+[GitHub package visibility documentation](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)

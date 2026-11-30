@@ -1,5 +1,6 @@
 use super::*;
-use wot_bot_protocol::{RosterEntry, ShellRange, Shells, VehicleContact};
+use crate::Options;
+use clap::Parser;
 
 struct GeometryFixture {
     wall: bool,
@@ -16,32 +17,28 @@ impl Geometry for GeometryFixture {
 }
 
 fn battlefield() -> (State, Poses, Layout, Loadout) {
-    let origin = Vector3::default();
+    let origin = Vec3::ZERO;
     let state = State {
-        phase: RoundPhase::Active.into(),
+        active: true,
         roster: vec![
             RosterEntry {
                 vehicle: 10,
                 team: 1,
                 ready: true,
-                ..Default::default()
+                observer: false,
             },
             RosterEntry {
                 vehicle: 11,
                 team: 2,
                 ready: true,
-                ..Default::default()
+                observer: false,
             },
         ],
         own: Some(OwnVehicle {
             health: 600,
             selected_shell: 20,
-            shells: vec![Shells {
-                shell: 20,
-                remaining: 5,
-                loaded: 1,
-            }],
-            ..Default::default()
+            loaded_shells: vec![20],
+            reload_ends_at_ms: None,
         }),
         ..Default::default()
     };
@@ -77,7 +74,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
 #[test]
 fn patrol_turns_when_the_direct_route_is_blocked() {
     let (state, poses, layout, loadout) = battlefield();
-    let settings = Settings::from_parameters(&HashMap::new());
+    let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
     let make_environment = |map| Environment {
         settings: &settings,
         layout: &layout,
@@ -91,33 +88,28 @@ fn patrol_turns_when_the_direct_route_is_blocked() {
         .decide(&make_environment(&open), &state, &poses)
         .unwrap();
     assert_eq!(straight.outcome, "searching");
-    assert_eq!(straight.drive.throttle, Throttle::Forward as i32);
-    assert_eq!(straight.drive.steering, Steering::Straight as i32);
+    assert_eq!(straight.drive.throttle, Throttle::Forward);
+    assert_eq!(straight.drive.steering, Steering::Straight);
     let detour = bot
         .decide(&make_environment(&blocked), &state, &poses)
         .unwrap();
-    assert_eq!(detour.drive.steering, Steering::Right as i32);
+    assert_eq!(detour.drive.steering, Steering::Right);
 }
 
 #[test]
 fn aims_and_fires_only_after_the_vehicle_settles() {
     let (mut state, mut poses, layout, loadout) = battlefield();
-    let settings = Settings::from_parameters(&HashMap::new());
+    let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
     let environment = Environment {
         settings: &settings,
         layout: &layout,
         loadout: &loadout,
         map: &GeometryFixture { wall: false },
     };
-    let target = Vector3 {
-        x: 0.0,
-        y: 0.0,
-        z: 30.0,
-    };
-    state.visible.push(VehicleContact {
+    let target = Vec3::new(0.0, 0.0, 30.0);
+    state.visible.push(Contact {
         vehicle: 11,
         health: 600,
-        ..Default::default()
     });
     poses.visible.push(Pose {
         vehicle: 11,
@@ -134,7 +126,35 @@ fn aims_and_fires_only_after_the_vehicle_settles() {
     assert!(!moving.fire);
     poses.own_speed_mps = 0.0;
     assert!(bot.decide(&environment, &state, &poses).unwrap().fire);
-    state.own.as_mut().unwrap().shells[0].loaded = 0;
+    state.own.as_mut().unwrap().loaded_shells.clear();
     assert!(!bot.decide(&environment, &state, &poses).unwrap().fire);
     assert_eq!(bot.focus.unwrap().entity, 11);
+}
+
+#[test]
+fn connector_waypoint_override_advances_patrol_at_the_configured_distance() {
+    let (state, poses, layout, loadout) = battlefield();
+    let default = Options::parse_from(["bot-quickybaby"]);
+    let custom = Options::parse_from(["bot-quickybaby", "--waypoint-metres", "50"]);
+    let map = GeometryFixture { wall: false };
+    let patrol_step = |options: Options| {
+        let settings = options.settings.into();
+        let environment = Environment {
+            settings: &settings,
+            layout: &layout,
+            loadout: &loadout,
+            map: &map,
+        };
+        let mut bot = Controller::default();
+        assert_eq!(
+            bot.decide(&environment, &state, &poses).unwrap().outcome,
+            "searching"
+        );
+        bot.patrol
+    };
+
+    assert_eq!(patrol_step(default), 0);
+    assert_eq!(patrol_step(custom), 1);
+    assert!(Options::try_parse_from(["bot-quickybaby", "--waypoint-metres", "NaN"]).is_err());
+    assert!(Options::try_parse_from(["bot-quickybaby", "--stuck-ticks", "0"]).is_err());
 }

@@ -33,6 +33,10 @@ use wot_bot_protocol::{
 use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{Gateway, GatewayConfig};
 
+#[path = "quickybaby_trace.rs"]
+mod quickybaby_trace;
+use quickybaby_trace::{TracedConnector, verify_connector_traces};
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
 async fn dashboard_launches_player_and_bots_with_health_settings() {
@@ -95,6 +99,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         &repository,
         &teammate_login,
         "Battle Teammate",
+        "password",
+        std::slice::from_ref(&tank),
+    )
+    .await
+    .unwrap();
+
+    let traced_login = format!("{prefix}_traced@example.test");
+    let traced_player = player_fixture::insert_player(
+        &repository,
+        &traced_login,
+        "Traced Command Driver",
         "password",
         std::slice::from_ref(&tank),
     )
@@ -197,7 +212,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -225,6 +240,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 200, "{options}");
         assert_eq!(options["players"][0]["id"], account);
         let parameters = options["parameters"].as_array().unwrap();
+        assert!(parameters.iter().all(|p| p["group"] != "Bot AI"));
         assert_eq!(parameters[0]["group"], "Gameplay");
         assert_eq!(parameters[0]["key"], "spotting_system");
         assert_eq!(parameters[0]["control"], "select");
@@ -347,7 +363,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         battle["bots"][1]["loadout"]["crew_perks"] = json!(perks);
         battle["bots"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
         for parameters in [
-            json!({"unknown_setting": 1}),
+            json!({"bot_waypoint_metres": 5}),
             json!({"unlimited_life": 1}),
             json!({"regeneration_delay_seconds": 1.5}),
             json!({"regeneration_delay_seconds": -1}),
@@ -680,10 +696,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let loadout = snapshot.loadout.unwrap();
         assert!(!loadout.vehicle_descriptor.is_empty());
         assert!(loadout.fittings.unwrap().gun.is_some());
-        assert!(snapshot.bot_parameters.contains_key("bot_probe_metres"));
+        assert_eq!(snapshot.layout.unwrap().team_spawns.len(), 2);
         let queue = |seat, request_id, action| {
             grpc_commands.blocking_send(bot_api::ClientMessage {
                 message: Some(client_message::Message::Command(bot_api::Command {
+                    traceparent: (request_id == 90).then(|| "invalid traceparent".into()),
                     seat: Some(seat), request_id, action: Some(action),
                 })),
             }).unwrap();
@@ -765,6 +782,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     let request_id = sequence * 12 + offset + 1;
                     if stall_commands.send(bot_api::ClientMessage {
                         message: Some(client_message::Message::Command(bot_api::Command {
+                    traceparent: None,
                             seat: Some(stalled_seat), request_id,
                             action: Some(bot_api::command::Action::AimAngles(bot_api::Angles {
                                 yaw: 0.2, pitch: -0.05,
@@ -870,7 +888,40 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.created && p.shown);
         guest.disconnect();
         teammate.disconnect();
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar)
+
+        let mut connector = TracedConnector::start(&runtime, bot_address);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let connector_id = loop {
+            let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
+            if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "Traced QuickyBaby") {
+                break choice["id"].clone();
+            }
+            assert!(std::time::Instant::now() < deadline && connector.running(), "QuickyBaby failed to register");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        let mut traced_peer = Peer::new(None);
+        traced_peer.connect(login, &traced_login, "password");
+        traced_peer.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut traced_peer, &script);
+        let (status, traced) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [{"account_id": traced_player, "team": 1, "inventory_id": 1}],
+            "bots": [{"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}],
+            "parameters": {"countdown_seconds": 0, "results_seconds": 0},
+        }));
+        assert_eq!(status, 200, "{traced}");
+        traced_peer.until(&script, |p| p.resets == 1);
+        traced_peer.enable_entities();
+        traced_peer.until(&script, |p| p.arena_roster.is_some());
+        traced_peer.command(&script, "setClientReady", vec![]);
+        traced_peer.until_with_diagnostics(&script, |_| connector.exported_commands(),
+            |_| " (waiting for QuickyBaby's command traces and metrics)".into());
+        let connector_spans = connector.spans();
+        traced_peer.command(&script, "leaveArena", vec![]);
+        traced_peer.until(&script, |p| p.resets == 2);
+        drop(connector);
+
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -901,6 +952,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    verify_connector_traces(&connector_spans, &spans);
     let bot_command = spans
         .iter()
         .find(|span| {
@@ -1073,8 +1125,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     assert!(spans.iter().any(|span| span.name == "battles.bot.delivery"
         && span.parent_span_id == command.span_context.span_id()
         && get(span, "output.outcome").as_deref() == Some("delivered")));
-    assert!(spans.iter().any(|span| span.name == "battles.bot.submit"
-        && get(span, "output.outcome").as_deref() == Some("seat_unavailable")));
+    let session = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.connect"
+                && get(span, "input.bot.connector_id") == get(submitted, "input.bot.connector_id")
+        })
+        .unwrap();
+    for request in ["90", "91"] {
+        let span = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.bot.submit"
+                    && get(span, "input.request_id").as_deref() == Some(request)
+                    && get(span, "input.bot.connector_id")
+                        == get(submitted, "input.bot.connector_id")
+            })
+            .unwrap();
+        assert_eq!(span.parent_span_id, session.span_context.span_id());
+        assert!(!span.parent_span_is_remote);
+    }
     let readiness = spans
         .iter()
         .find(|span| {

@@ -89,7 +89,6 @@ pub struct BotSnapshot {
     pub loadout: BotLoadout,
     pub bounds: [[f32; 2]; 2],
     pub team_spawns: [[f32; 2]; 2],
-    pub bot_parameters: std::collections::HashMap<String, f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

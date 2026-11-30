@@ -283,17 +283,22 @@ dependencies = [
 
 [[package]]
 name = "bot-quickybaby"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
  "glam 0.29.3",
+ "opentelemetry",
+ "opentelemetry-appender-tracing",
  "tokio",
  "tokio-stream",
+ "tonic",
  "tracing",
+ "tracing-opentelemetry",
  "tracing-subscriber",
  "wot-battles",
  "wot-bot-protocol",
+ "wot-platform",
  "wot-resources",
  "wot-shared-kernel",
 ]
@@ -4069,7 +4074,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wot-accounts"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4091,7 +4096,7 @@ dependencies = [
 
 [[package]]
 name = "wot-battles"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -4118,7 +4123,7 @@ dependencies = [
 
 [[package]]
 name = "wot-binary-map"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4131,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "wot-bot-protocol"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -4142,7 +4147,7 @@ dependencies = [
 
 [[package]]
 name = "wot-context-maps"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4156,7 +4161,7 @@ dependencies = [
 
 [[package]]
 name = "wot-e2e"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4171,7 +4176,7 @@ dependencies = [
 
 [[package]]
 name = "wot-extract"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -4185,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "wot-game-client"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4199,7 +4204,7 @@ dependencies = [
 
 [[package]]
 name = "wot-login-key"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4209,8 +4214,9 @@ dependencies = [
 
 [[package]]
 name = "wot-platform"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
+ "anyhow",
  "axum",
  "base64 0.22.1",
  "blowfish",
@@ -4220,6 +4226,7 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "opentelemetry",
+ "opentelemetry-otlp",
  "opentelemetry_sdk",
  "paste",
  "rsa 0.8.2",
@@ -4236,7 +4243,7 @@ dependencies = [
 
 [[package]]
 name = "wot-player-administration"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4262,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "wot-player-sessions"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4295,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "wot-replay"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "blowfish",
@@ -4307,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "wot-resources"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4315,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "wot-server"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4357,7 +4364,7 @@ dependencies = [
 
 [[package]]
 name = "wot-server-list"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4367,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "wot-server-runtime"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4375,7 +4382,6 @@ dependencies = [
  "mime_guess",
  "opentelemetry",
  "opentelemetry-appender-tracing",
- "opentelemetry-otlp",
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "prost",
@@ -4401,14 +4407,14 @@ dependencies = [
 
 [[package]]
 name = "wot-shared-kernel"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "glam 0.29.3",
 ]
 
 [[package]]
 name = "wot-social"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4421,7 +4427,7 @@ dependencies = [
 
 [[package]]
 name = "wot-store"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "axum",
  "serde",
@@ -4434,14 +4440,14 @@ dependencies = [
 
 [[package]]
 name = "wot-training-rooms"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "wot-web-build"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
 ]

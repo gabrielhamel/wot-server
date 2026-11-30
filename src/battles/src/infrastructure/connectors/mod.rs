@@ -8,6 +8,8 @@ use tracing::Span;
 use super::BotSession;
 use crate::application::bots::BotId;
 
+use wot_bot_protocol::MAX_SEATS_PER_CONNECTOR;
+
 mod grpc;
 mod socket;
 mod wire;
@@ -15,7 +17,6 @@ mod wire;
 use self::grpc::ConnectorService;
 
 const MAX_CONNECTORS: usize = 32;
-const MAX_SEATS: usize = 32;
 
 #[derive(Clone, Default)]
 pub struct BotConnectors {
@@ -100,7 +101,7 @@ impl BotConnectors {
     }
 
     fn register(&self, name: String) -> (Registration, mpsc::Receiver<Assignment>) {
-        let (sender, receiver) = mpsc::channel(MAX_SEATS);
+        let (sender, receiver) = mpsc::channel(MAX_SEATS_PER_CONNECTOR);
         let mut entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let id = loop {
             let candidate = format!("{:032x}", fastrand::u128(..));
@@ -110,7 +111,7 @@ impl BotConnectors {
                 entry.insert(Connector {
                     name,
                     assignments: sender,
-                    seats: Arc::new(Semaphore::new(MAX_SEATS)),
+                    seats: Arc::new(Semaphore::new(MAX_SEATS_PER_CONNECTOR)),
                 });
                 break candidate;
             }

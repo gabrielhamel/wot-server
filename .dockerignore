@@ -5,6 +5,8 @@
 !THIRD_PARTY_NOTICES.md
 !tools/
 !tools/**
+!bots/
+!bots/**
 !src/
 !src/**
 !tests/

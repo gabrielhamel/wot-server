@@ -1,4 +1,7 @@
-use super::{configuration::LogLevel, telemetry::Telemetry};
+use super::{
+    configuration::LogLevel,
+    telemetry::{self, Telemetry},
+};
 use anyhow::{Context, Result};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{filter::Targets, prelude::*};
@@ -25,7 +28,7 @@ pub(crate) fn initialize(
     level: LogLevel,
     resource_dir: &std::path::Path,
 ) -> Result<Option<Telemetry>> {
-    let (telemetry, export_error) = match Telemetry::from_environment(resource_dir) {
+    let (telemetry, export_error) = match telemetry::from_environment(resource_dir) {
         Ok(telemetry) => (telemetry, None),
         Err(error) => (None, Some(error)),
     };

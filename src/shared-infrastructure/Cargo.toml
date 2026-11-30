@@ -8,6 +8,7 @@ license = "MIT"
 integration-test-support = []
 
 [dependencies]
+anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 blowfish.workspace = true
@@ -17,6 +18,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 indexmap.workspace = true
 opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
 paste.workspace = true
 rsa.workspace = true

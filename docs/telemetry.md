@@ -192,7 +192,26 @@ registration lifetime and records the disconnect outcome. `battles.bot.assign`
 and snapshot delivery retain the admin launch trace. `battles.bot.submit`
 links gRPC input to the battle command, simulation and command result;
 `battles.bot.delivery` remains open until the response is polled by gRPC.
-QuickyBaby records its local decisions in the standalone client.
+
+QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
+default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search
+for `{ resource.service.name = "wot-bot-quickybaby" && name = "bot.command.receive" }`.
+Open the trace to follow `bot.decide`, `bot.command.send`,
+`battles.bot.submit`, `battles.bot.command`, `battles.bot.delivery`, and
+`bot.command.receive`. A rejection before the worker goes directly from
+submission to delivery. Registration uses its own trace across
+`bot.register` and `battles.bot.register`. See [Bot control](bot-control.md#trace-propagation)
+for the wire contract.
+
+| QuickyBaby metric | Unit | Meaning |
+| --- | --- | --- |
+| `wot.bot.registrations` | attempts | Registration attempts by `outcome` (`registered` or `failed`). |
+| `wot.bot.active_seats` | seats | Assigned seats in the process. Seats are removed on closure or stream shutdown. |
+| `wot.bot.decision.duration` | seconds | Controller evaluation duration for each processed pose, with buckets from 0.1 ms through 1 s. |
+| `wot.bot.commands` | commands | Command outcomes and bounded failure reasons. A queued command times out after 5 seconds. Closing its seat or stream marks it abandoned. Late and duplicate replies count separately as untracked results.
+| `wot.bot.command.round_trip` | seconds | Monotonic time from enqueue to a matching reply before the deadline, by accepted or rejected outcome. |
+| `wot.bot.connections` | connections | Registered streams currently open. |
+| `wot.bot.connection.events` | events | Registration, shutdown, unexpected EOF, and connection failures by bounded reason, including gRPC status categories. |
 
 Managed player creation traces the input lengths and validation outcome
 through `admin.players.create` and `accounts.registration.validate`. An accepted
