@@ -40,6 +40,13 @@ pub mod test_support {
 }
 
 pub async fn run() -> Result<()> {
+    run_with_bot_control(|_| {}).await
+}
+
+/// Start the server and supply the live bot control handle to an in-process controller.
+pub async fn run_with_bot_control(
+    on_bot_control: impl FnOnce(wot_battles::contract::bots::BotControl),
+) -> Result<()> {
     let mut config = Configuration::parse();
     config.validate()?;
     let level = config.log_level;
@@ -51,7 +58,12 @@ pub async fn run() -> Result<()> {
         .await
         .context("Join logging initialization")??;
     tracing::info!("Starting server");
-    let result = serve(config, telemetry.as_ref().map(telemetry::Telemetry::meter)).await;
+    let result = serve(
+        config,
+        telemetry.as_ref().map(telemetry::Telemetry::meter),
+        on_bot_control,
+    )
+    .await;
     if let Err(error) = &result {
         tracing::error!(error = %format!("{error:#}"), "Server stopped with an error");
     }
@@ -67,7 +79,11 @@ pub async fn run() -> Result<()> {
     result
 }
 
-async fn serve(config: Configuration, meter: Option<opentelemetry::metrics::Meter>) -> Result<()> {
+async fn serve(
+    config: Configuration,
+    meter: Option<opentelemetry::metrics::Meter>,
+    on_bot_control: impl FnOnce(wot_battles::contract::bots::BotControl),
+) -> Result<()> {
     let shutdown = shutdown_signal().context("Listen for shutdown signals")?;
     let resources = tracing::info_span!("server.load_resources", "ddd.bounded_context.name" = "server", "input.resource_dir" = %config.resource_dir.display())
         .in_scope(|| ResourceBundle::open(&config.resource_dir))?;
@@ -105,6 +121,7 @@ async fn serve(config: Configuration, meter: Option<opentelemetry::metrics::Mete
         social,
         tokio::runtime::Handle::current(),
     )?;
+    on_bot_control(gateway.bot_control());
     if let Some(meter) = &meter {
         gateway.configure_metrics(meter);
     }

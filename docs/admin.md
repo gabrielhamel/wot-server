@@ -146,7 +146,7 @@ Under **Ramming**, set the hull damage per kilojoule of impact energy and how
 much damage each millimetre of contact armor absorbs. The defaults are 0.1 HP
 per kJ and 1.1 HP per mm. Set damage per kJ to zero to disable ramming damage
 while vehicles can still push each other. The vehicle loadout also exposes
-outgoing and incoming multipliers for each player or dummy. The battle
+outgoing and incoming multipliers for each player or bot. The battle
 settings set the module damage scale, crew injury threshold, and traverse
 penalty. See [ramming damage](ramming.md).
 
@@ -158,14 +158,15 @@ season and their other garage settings.
 
 Select **Choose custom tank** to pick a vehicle from the shared battle catalog,
 including tanks the player does not own. Use **Customize tank** to open the same loadout form used
-by dummies. The player controls the configured tank for this battle and
+by bots. The player controls the configured tank for this battle and
 returns to their existing garage afterward. **Show owned tanks** restores
 the previous owned vehicle or Observer selection and keeps the custom draft
 available for this setup.
 
-Use **Add dummy** to fill either team with undriven combat tanks. Each dummy starts
+Use **Add bot** to fill either team with combat tanks. A bot remains undriven
+until an in-process [controller](bot-control.md) attaches. Each bot starts
 with stock modules, default ammunition and 100% perk efficiency in every crew
-seat. Custom player tanks start with the same defaults. Open **Customize Dummy** to select equipment, consumables and fully
+seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
 100%. The simulator scales supported perk effects by that percentage. A crew
 member at 50% contributes half the effective training for their selected perks.
@@ -185,12 +186,12 @@ the combined hull and module weight against the selected suspension's limit.
 Apply stays disabled above that limit until you pick a higher-capacity
 suspension or lighter modules. The server checks the combination at launch. An owned loadout keeps its ammunition when the new weapon
 can carry it and uses the new weapon's default when it cannot.
-Set all counts to zero to test a dummy with an empty ammo rack. Dummies use the
+Set all counts to zero to test a bot with an empty ammo rack. Bots use the
 same physics and combat rules as idle player tanks. Collisions can push them,
 and they carry no driver inputs.
 
 Start with at least one connected player and a combat vehicle on each team.
-A single player can face a team of dummies. The roster holds up to 30 entrants.
+A single player can face a team of bots. The roster holds up to 30 entrants.
 The selected game clients transition directly from the garage to the Training
 arena. Players already in a Training Room or battle become available once
 they return to the garage and leave their room.
@@ -249,10 +250,10 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `POST /api/admin/players` | `201 Created` with the new player record. The new account has the `player` role. |
 | `POST /api/admin/players/{id}/role` | Accepts `{ "role": "admin" }` or `{ "role": "player" }` and returns `204 No Content`. Self-role changes return `403 Forbidden`. |
 | `GET /api/admin/players/{id}/garage` | `200 OK` with balances, garage slot count, owned tanks, an `attachments` map from item ID to total owned copies, and a `depot` map from grantable crew book, Bounty Equipment and Experimental Equipment IDs to depot counts. The `styles_2d`, `styles_3d`, `crew_skins` and `special_recruits` maps track owned copies. Each tank also exposes its inventory ID and compatible tracker IDs mapped to owned counts. Balances are decimal strings. |
-| `GET /api/admin/battles` | Returns `maps`, connected `players` and their owned `vehicles`, with `unavailable_reason` for disabled choices, plus `observer_available`, the shared custom vehicle catalog in `dummy_vehicles` and `parameters` with each tunable field’s key, default, bounds and units in its label. |
+| `GET /api/admin/battles` | Returns `maps`, connected `players` and their owned `vehicles`, with `unavailable_reason` for disabled choices, plus `observer_available`, the shared custom vehicle catalog in `custom_vehicles` and `parameters` with each tunable field’s key, default, bounds and units in its label. |
 | `GET /api/admin/battles/vehicles/{vehicle}` | Returns equipment and consumable slot counts, compatible items, perks by crew seat, `stock_hit_points`, `ammunition_capacity` and compatible `ammunition` entries with default round counts, and the stock modules, module choices and turret/gun combinations for the catalog vehicle. |
 | `GET /api/admin/battles/players/{account}/vehicles/{inventory}` | Returns the same loadout options, the connected player's equipped loadout in `current`, and `equipped_hit_points`. |
-| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `dummies` and optional `parameters`. Returns `battle_id` and `players_handed_off` after queuing activation, `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
+| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id` and `players_handed_off` after queuing activation, `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
 | `GET /api/admin/vehicles` | `200 OK` with searchable vehicle entries containing `id`, `key`, `name` and `tier`. |
 | `GET /api/admin/crew-books`, `GET /api/admin/improved-equipment`, `GET /api/admin/bounty-equipment`, `GET /api/admin/experimental-equipment` | `200 OK` with grantable depot items containing `id` and `name`. |
 | `GET /api/admin/attachments` | `200 OK` with grantable 3D attachments containing `id`, `name`, and `max_owned` (null if the catalog sets no limit). |
@@ -306,8 +307,8 @@ snapshot. Supply a catalog `loadout` with an omitted or null `inventory_id` for 
 custom tank. With both fields omitted or null, the seat is an Observer when
 `observer_available` is true.
 
-Each dummy entry contains `team` and a `loadout`. Both custom player tanks
-and dummies use the same loadout format with a catalog `vehicle` ID.
+Each bot entry contains `team` and a `loadout`. Both custom player tanks
+and bots use the same loadout format with a catalog `vehicle` ID.
 Optional `modules` maps module positions to IDs. Omitted positions use stock
 on a custom tank and the installed module on an owned tank. Optional
 `equipment` and

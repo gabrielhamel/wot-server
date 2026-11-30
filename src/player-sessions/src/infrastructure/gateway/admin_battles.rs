@@ -73,7 +73,7 @@ impl Gateway {
                     "input.arena_type_id" = setup.arena_type,
                     "input.round_length.seconds" = setup.duration_seconds,
                     "input.players.count" = setup.players.len(),
-                    "input.dummies.count" = setup.dummies.len(),
+                    "input.bots.count" = setup.bots.len(),
                     "input.players.custom_loadout_count" =
                         setup.players.iter().filter(|p| p.loadout.is_some()).count(),
                     "input.players.owned_override_count" = setup
@@ -219,21 +219,21 @@ impl Gateway {
         let mut ids = (0..participants.len())
             .map(|_| self.reserve_battle_entity_ids())
             .collect::<Vec<_>>();
-        for (index, dummy) in setup.dummies.into_iter().enumerate() {
+        for (index, bot) in setup.bots.into_iter().enumerate() {
             let vehicle = self
                 .catalog
-                .custom_battle_vehicle(&dummy.loadout, None)
+                .custom_battle_vehicle(&bot.loadout, None)
                 .map_err(projection_failed)?
-                .ok_or(InvalidDummy)?;
+                .ok_or(InvalidBot)?;
             let entities = self.reserve_battle_entity_ids();
             participants.push(BattleParticipant {
-                id: ParticipantId::dummy(entities.vehicle),
+                id: ParticipantId::bot(entities.vehicle),
                 account_id: 0,
-                name: format!("Dummy {}", index + 1),
-                team: dummy.team,
+                name: format!("Bot {}", index + 1),
+                team: bot.team,
                 is_host: false,
                 observer: false,
-                is_dummy: true,
+                is_bot: true,
                 customization_display_type: 2,
                 vehicle: vehicle_loadout(vehicle),
             });
@@ -318,7 +318,7 @@ impl Gateway {
                 team: player.team,
                 is_host: false,
                 observer,
-                is_dummy: false,
+                is_bot: false,
                 customization_display_type: account.customization_display_type(),
                 vehicle,
             },
@@ -417,16 +417,16 @@ fn valid_roster(setup: &TrainingBattleSetup) -> bool {
     let mut accounts = HashSet::new();
     let valid_team = |team| matches!(team, 1 | 2);
     !setup.players.is_empty()
-        && setup.players.len() + setup.dummies.len() <= MAX_ENTRANTS
+        && setup.players.len() + setup.bots.len() <= MAX_ENTRANTS
         && setup
             .players
             .iter()
             .all(|player| valid_team(player.team) && accounts.insert(player.account_id))
-        && setup.dummies.iter().all(|dummy| valid_team(dummy.team))
+        && setup.bots.iter().all(|bot| valid_team(bot.team))
         && [1, 2].into_iter().all(|team| {
             setup.players.iter().any(|player| {
                 player.team == team && (player.inventory_id.is_some() || player.loadout.is_some())
-            }) || setup.dummies.iter().any(|dummy| dummy.team == team)
+            }) || setup.bots.iter().any(|bot| bot.team == team)
         })
 }
 

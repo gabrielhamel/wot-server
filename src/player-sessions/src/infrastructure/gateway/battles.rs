@@ -12,6 +12,7 @@ const PREPARATION_BUDGET: usize = 4;
 
 pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     VehicleLoadout {
+        vehicle_type_id: Some(vehicle.vehicle_type_id),
         descriptor: vehicle.descriptor,
         outfits: vehicle.outfits,
         health: vehicle.health,
@@ -26,6 +27,7 @@ impl Gateway {
         self.catalog
             .training_observer_descriptor()
             .map(|descriptor| VehicleLoadout {
+                vehicle_type_id: None,
                 descriptor: descriptor.to_vec(),
                 outfits: Default::default(),
                 health: 1,

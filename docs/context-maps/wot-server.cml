@@ -57,10 +57,10 @@ ContextMap Server {
     implementationTechnology = "Native Avatar and Vehicle control methods, arena lifecycle events and replication of vehicles and scenery destruction over Mercury"
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, undriven dummy participants, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
+    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot participants with an optional bidirectional Rust controller carrying ordered commands, filtered observations and outcomes, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and dummy loadouts"
+    implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
     implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps and battle parameter definitions and hands selected sessions to the prepared arena."
@@ -87,7 +87,7 @@ ContextMap Server {
     implementationTechnology = "Social Rust library contract for contacts/search and durable private message APIs adapted to native XMPP, game-issued chat admission, history and legacy BW/BW_CHAT2 RPCs"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and dummies with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. Sessions orders commands and delivers committed results."
+    implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and bots with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. Sessions orders commands and delivers committed results."
   }
 }
 BoundedContext GameClient {
@@ -115,7 +115,7 @@ BoundedContext Social {
 }
 
 BoundedContext PlayerAdministration {
-  domainVisionStatement = "Serve player registration, web sign-in, a personal garage view and dashboard Store access, and authorize administrators to provision players, manage roles, inspect garages, launch Training battles with dummies and grant currency, vehicles, cosmetics, crew books, Improved Equipment, Bounty Equipment or Experimental Equipment."
+  domainVisionStatement = "Serve player registration, web sign-in, a personal garage view and dashboard Store access, and authorize administrators to provision players, manage roles, inspect garages, launch Training battles with bots and grant currency, vehicles, cosmetics, crew books, Improved Equipment, Bounty Equipment or Experimental Equipment."
 }
 
 BoundedContext Store {

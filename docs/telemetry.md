@@ -162,7 +162,7 @@ Admin and Store API requests keep their own request spans.
 
 Dashboard battle launches keep the browser parent through authentication,
 `admin.start_battle`, the gateway request and the arena worker. Accounts records
-the catalog vehicle for each custom player or dummy seat, its loadout
+the catalog vehicle for each custom player or bot seat, its loadout
 counts, lowest configured perk efficiency and requested HP. The projection
 records the final HP and loaded rounds. The shared options lookup records
 stock HP, shell type count and ammunition capacity. Custom player projections
@@ -176,6 +176,14 @@ parameter overrides. Arena preparation records the effective loading,
 countdown and results durations, the health switches, and the regeneration
 delay. It shares the launch trace with native client entry. The launch response records the allocated battle ID and count
 of client handoffs queued.
+
+Bot control records discovery and attachment separately from gameplay inputs.
+The worker carries each `battles.bot.command` span across the queue and runs
+the shared `battles.control` operation as its child. Delivery spans keep their
+causal parent through the controller's receive call. Command results report
+the public gameplay outcome. Projectile prediction remains internal even when
+a trace records a planned contact. Ordered delivery marks a full queue as an
+error and detaches the controller.
 
 Managed player creation traces the input lengths and validation outcome
 through `admin.players.create` and `accounts.registration.validate`. An accepted

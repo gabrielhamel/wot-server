@@ -79,7 +79,7 @@ landing incident. These contact zones and injury rules are original server tunin
 
 In **Admin → Battles**, use the vehicle’s loadout to set **Ramming damage
 dealt multiplier** and **Ramming damage received multiplier** independently
-for each player or dummy. Blank uses 1. The supported range is 0 through
+for each player or bot. Blank uses 1. The supported range is 0 through
 the largest finite `f32`. These multiply the equipped driver’s outgoing and
 incoming factors after plate absorption. Zero received prevents HP loss,
 module strikes and crew injuries from ramming for that vehicle. The settings

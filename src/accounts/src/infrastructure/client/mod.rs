@@ -247,6 +247,7 @@ impl GarageCatalog {
         );
         span.record("output.outcome", "prepared");
         Ok(Some(crate::contract::BattleVehicle {
+            vehicle_type_id: projected.descr.int_descr().to_int(),
             descriptor,
             outfits,
             health,

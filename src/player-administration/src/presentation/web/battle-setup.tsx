@@ -42,8 +42,8 @@ type Player = {
   customLoadout: CustomBattleLoadout;
   ownedEdits: Record<number, CustomBattleLoadout>;
 };
-type Dummy = { key: number; team: number; loadout: CustomBattleLoadout };
-type ConfigureTarget = { kind: "owned" | "custom" | "dummy"; id: number };
+type Bot = { key: number; team: number; loadout: CustomBattleLoadout };
+type ConfigureTarget = { kind: "owned" | "custom" | "bot"; id: number };
 
 function RosterCard({
   title,
@@ -103,9 +103,9 @@ function emptyLoadout(vehicle = 0): CustomBattleLoadout {
   return { vehicle, equipment: [], consumables: [], crew_perks: [] };
 }
 
-function isReady(options: BattleOptions, map: number | "", players: Player[], dummies: Dummy[]) {
+function isReady(options: BattleOptions, map: number | "", players: Player[], bots: Bot[]) {
   const hasCatalogVehicle = ({ vehicle }: CustomBattleLoadout) =>
-    options.dummy_vehicles.some(({ id }) => id === vehicle);
+    options.custom_vehicles.some(({ id }) => id === vehicle);
   return (
     options.maps.some(({ id }) => id === map) &&
     players.length > 0 &&
@@ -118,7 +118,7 @@ function isReady(options: BattleOptions, map: number | "", players: Player[], du
         ({ id, unavailable_reason }) => id === player.vehicle && !unavailable_reason,
       );
     }) &&
-    dummies.every(({ loadout }) => hasCatalogVehicle(loadout)) &&
+    bots.every(({ loadout }) => hasCatalogVehicle(loadout)) &&
     [1, 2].every(
       (team) =>
         players.some(
@@ -126,7 +126,7 @@ function isReady(options: BattleOptions, map: number | "", players: Player[], du
             player.team === team &&
             (player.vehicleSource === "custom" ||
               (player.vehicle !== OBSERVER && player.vehicle !== "")),
-        ) || dummies.some((dummy) => dummy.team === team),
+        ) || bots.some((bot) => bot.team === team),
     )
   );
 }
@@ -138,14 +138,14 @@ export function BattleSetup() {
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
   const [players, setPlayers] = useState<Player[]>([]);
   const [playerSearch, setPlayerSearch] = useState("");
-  const [dummies, setDummies] = useState<Dummy[]>([]);
+  const [bots, setBots] = useState<Bot[]>([]);
   const [configuring, setConfiguring] = useState<ConfigureTarget>();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ joined: number; requested: number }>();
-  const nextDummy = useRef(0);
+  const nextBot = useRef(0);
 
   const initialized = useRef(false);
   const [expanded, setExpanded] = useState(false);
@@ -168,7 +168,7 @@ export function BattleSetup() {
     setParameterDrafts({});
     setPlayers([]);
     setPlayerSearch("");
-    setDummies([]);
+    setBots([]);
     setConfiguring(undefined);
     setReceipt(undefined);
     setError("");
@@ -189,7 +189,7 @@ export function BattleSetup() {
             setMap(saved.map);
             setDuration(saved.duration);
             setParameterDrafts(saved.parameters);
-            setDummies(saved.dummies.map((dummy) => ({ ...dummy, key: ++nextDummy.current })));
+            setBots(saved.bots.map((bot) => ({ ...bot, key: ++nextBot.current })));
             setWarnings(saved.warnings);
             setSource("restored");
           }
@@ -219,11 +219,9 @@ export function BattleSetup() {
     );
   }
 
-  function updateDummy(key: number, edit: Partial<Dummy>) {
+  function updateBot(key: number, edit: Partial<Bot>) {
     markEdited();
-    setDummies((roster) =>
-      roster.map((dummy) => (dummy.key === key ? { ...dummy, ...edit } : dummy)),
-    );
+    setBots((roster) => roster.map((bot) => (bot.key === key ? { ...bot, ...edit } : bot)));
   }
 
   const parameterFields = (options?.parameters ?? []).map((definition) => {
@@ -247,7 +245,7 @@ export function BattleSetup() {
     !saving &&
     !loading &&
     options !== undefined &&
-    isReady(options, map, players, dummies);
+    isReady(options, map, players, bots);
 
   async function launch() {
     if (!canLaunch) return;
@@ -276,7 +274,7 @@ export function BattleSetup() {
         arena_type: map,
         duration_seconds: minutes * 60,
         parameters,
-        dummies: dummies.map(({ team, loadout }) => ({ team, loadout })),
+        bots: bots.map(({ team, loadout }) => ({ team, loadout })),
       };
       const started = await startBattle({ ...setup, players: roster });
       if (saveLastBattle(setup)) {
@@ -296,10 +294,10 @@ export function BattleSetup() {
     }
   }
 
-  const selectedDummyIndex =
-    configuring?.kind === "dummy" ? dummies.findIndex(({ key }) => key === configuring.id) : -1;
+  const selectedBotIndex =
+    configuring?.kind === "bot" ? bots.findIndex(({ key }) => key === configuring.id) : -1;
   const selectedPlayer =
-    configuring && configuring.kind !== "dummy"
+    configuring && configuring.kind !== "bot"
       ? players.find(({ account_id }) => account_id === configuring.id)
       : undefined;
   const ownedVehicle =
@@ -312,13 +310,13 @@ export function BattleSetup() {
   const catalogLoadout =
     configuring?.kind === "custom"
       ? selectedPlayer?.customLoadout
-      : dummies[selectedDummyIndex]?.loadout;
+      : bots[selectedBotIndex]?.loadout;
   const selectedLoadout = ownedVehicle
     ? selectedPlayer?.ownedEdits[ownedVehicle.inventory]
     : catalogLoadout;
   const selectedName = selectedPlayer
     ? (options?.players.find(({ id }) => id === selectedPlayer.account_id)?.name ?? "Player tank")
-    : `Dummy ${selectedDummyIndex + 1}`;
+    : `Bot ${selectedBotIndex + 1}`;
   const status = {
     initial: "",
     restored: "Loaded from your last launched battle",
@@ -326,7 +324,7 @@ export function BattleSetup() {
     reset: "Battle setup reset to defaults.",
     saved: "Settings saved for your next battle.",
   }[source];
-  const full = players.length + dummies.length >= MAX_ENTRANTS;
+  const full = players.length + bots.length >= MAX_ENTRANTS;
   return (
     <Stack spacing={2}>
       <Title title="Start battle" />
@@ -453,7 +451,7 @@ export function BattleSetup() {
                 const vehicles = available?.vehicles ?? [];
                 const selectingCustom = player.vehicleSource === "custom";
                 const editableVehicle = selectingCustom
-                  ? options.dummy_vehicles.some(({ id }) => id === player.customLoadout.vehicle)
+                  ? options.custom_vehicles.some(({ id }) => id === player.customLoadout.vehicle)
                   : vehicles.some(
                       ({ id, unavailable_reason }) => id === player.vehicle && !unavailable_reason,
                     );
@@ -480,7 +478,7 @@ export function BattleSetup() {
                         <CatalogVehiclePicker
                           label={`Custom vehicle for ${name}`}
                           vehicle={player.customLoadout.vehicle}
-                          vehicles={options.dummy_vehicles}
+                          vehicles={options.custom_vehicles}
                           disabled={Boolean(playerUnavailable)}
                           onChange={(vehicle) =>
                             updatePlayer(player.account_id, {
@@ -510,7 +508,7 @@ export function BattleSetup() {
                         }
                         disabled={
                           Boolean(playerUnavailable) ||
-                          (!selectingCustom && options.dummy_vehicles.length === 0)
+                          (!selectingCustom && options.custom_vehicles.length === 0)
                         }
                         onClick={() =>
                           updatePlayer(player.account_id, {
@@ -541,52 +539,52 @@ export function BattleSetup() {
             <Stack spacing={2}>
               <Stack direction="row" justifyContent="space-between" alignItems="center">
                 <Typography component="h3" variant="h6">
-                  Stationary dummies
+                  Bots
                 </Typography>
                 <Button
                   disabled={full}
                   onClick={() => {
                     markEdited();
-                    setDummies([
-                      ...dummies,
-                      { key: ++nextDummy.current, team: 2, loadout: emptyLoadout() },
+                    setBots([
+                      ...bots,
+                      { key: ++nextBot.current, team: 2, loadout: emptyLoadout() },
                     ]);
                   }}
                 >
-                  Add dummy
+                  Add bot
                 </Button>
               </Stack>
-              {dummies.map(({ key, team, loadout }, index) => (
+              {bots.map(({ key, team, loadout }, index) => (
                 <RosterCard
                   key={key}
-                  title={`Dummy ${index + 1}`}
+                  title={`Bot ${index + 1}`}
                   remove={() => {
                     markEdited();
-                    setDummies(dummies.filter((dummy) => dummy.key !== key));
+                    setBots(bots.filter((bot) => bot.key !== key));
                   }}
                 >
                   <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
                     <ChoiceSelect
-                      label={`Team for Dummy ${index + 1}`}
+                      label={`Team for Bot ${index + 1}`}
                       value={team}
                       choices={TEAM_OPTIONS}
                       onChange={(value) => {
-                        if (value !== "") updateDummy(key, { team: value });
+                        if (value !== "") updateBot(key, { team: value });
                       }}
                     />
                     <CatalogVehiclePicker
-                      label={`Vehicle for Dummy ${index + 1}`}
+                      label={`Vehicle for Bot ${index + 1}`}
                       vehicle={loadout.vehicle}
-                      vehicles={options.dummy_vehicles}
-                      onChange={(vehicle) => updateDummy(key, { loadout: emptyLoadout(vehicle) })}
+                      vehicles={options.custom_vehicles}
+                      onChange={(vehicle) => updateBot(key, { loadout: emptyLoadout(vehicle) })}
                     />
                   </Stack>
                   <Button
                     variant="outlined"
                     disabled={!loadout.vehicle}
-                    onClick={() => setConfiguring({ kind: "dummy", id: key })}
+                    onClick={() => setConfiguring({ kind: "bot", id: key })}
                   >
-                    Customize Dummy {index + 1}
+                    Customize Bot {index + 1}
                   </Button>
                 </RosterCard>
               ))}
@@ -619,7 +617,7 @@ export function BattleSetup() {
             } else if (configuring.kind === "custom") {
               updatePlayer(configuring.id, { customLoadout: loadout });
             } else {
-              updateDummy(configuring.id, { loadout });
+              updateBot(configuring.id, { loadout });
             }
             setConfiguring(undefined);
           }}

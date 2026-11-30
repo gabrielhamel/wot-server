@@ -1,6 +1,6 @@
 //! Operations published to Player Administration.
 pub use crate::application::admin_battles::{
-    BattleLaunchReceipt, BattleOptions, TrainingBattleDummy, TrainingBattleError,
+    BattleLaunchReceipt, BattleOptions, TrainingBattleBot, TrainingBattleError,
     TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
 };
 pub use crate::application::store::{

@@ -21,7 +21,8 @@ impl BattleSimulation {
         let request = tracing::Span::current();
         let now = Instant::now();
         battle.advance_projectiles(delivery, wire, *id, now);
-        battle.control(delivery, wire, *id, event, now, &request);
+        let outcome = battle.control(delivery, wire, *id, event, now, &request);
+        request.record("output.outcome", outcome);
     }
 }
 
@@ -35,7 +36,7 @@ impl Battle {
         input.aim.server_marker = tracing::field::Empty, output.outcome = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ))]
-    fn control(
+    pub(super) fn control(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
@@ -43,10 +44,10 @@ impl Battle {
         event: VehicleControl,
         now: Instant,
         request: &tracing::Span,
-    ) {
+    ) -> &'static str {
         let operation = tracing::Span::current();
         let Some(player) = self.players.get_mut(&event.participant) else {
-            return;
+            return "vehicle_unavailable";
         };
         let avatar_target = event.entity_id == player.avatar_id;
         let vehicle_target = event.entity_id == player.vehicle.entity_id;
@@ -169,7 +170,6 @@ impl Battle {
             }
         };
         operation.record("output.outcome", outcome);
-        request.record("output.outcome", outcome);
         if matches!(
             outcome,
             "unimplemented"
@@ -181,6 +181,7 @@ impl Battle {
             operation.record("otel.status_code", "ERROR");
             request.record("otel.status_code", "ERROR");
         }
+        outcome
     }
 
     pub(super) fn advance_vehicles(

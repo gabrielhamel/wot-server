@@ -421,7 +421,7 @@ counts, bytes, ACK timing and retransmissions.
 
 An initial native client experiment on WoT Server Mac LAN used a 500 ms
 parked refresh for all recipients, including their own hull, with one player
-and two Leopard 1 dummies. The EU client reported
+and two Leopard 1 bots. The EU client reported
 `v.2.4.2.0 #1000` and the launcher identified game build `2.4.2.5524`.
 The launched `win64/WorldOfTanks.exe` SHA-256 was
 `0547c40d8f55bb94437ba54603ddb7cec0075aca1a0d5a51cf181f1e044496f5`.
@@ -430,7 +430,7 @@ The working replay `.local/parked-poses-500ms.wotreplay` has SHA-256
 
 Use `cargo wot-replay positions` and remove duplicate timestamps for each
 entity. The 45-byte type-`0x0a` records give a median interval of 100 ms for
-640 Avatar samples (entity `490780339`, relative to `490780340)). Each dummy
+640 Avatar samples (entity `490780339`, relative to `490780340)). Each bot
 (`490780343` and `490780346`) has 128 samples with a 500 ms median interval.
 Leopard 1 `490780340` has 20 samples in the 26–28 s window while pivoting in
 place, and four identical samples per two seconds from 52 through 64 s after

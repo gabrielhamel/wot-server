@@ -1,15 +1,16 @@
 use std::time::{Duration, Instant};
 
+pub(crate) mod bots;
 mod commands;
 
 pub use commands::{AvatarCommand, VehicleCommand, VehicleControl};
 
-/// Identifies a live admission generation or a dummy in the battle worker.
+/// Identifies a live admission generation or a bot in the battle worker.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ParticipantId(pub u64);
 
 impl ParticipantId {
-    pub fn dummy(vehicle_entity: u32) -> Self {
+    pub fn bot(vehicle_entity: u32) -> Self {
         Self(u64::MAX - u64::from(vehicle_entity))
     }
 }
@@ -47,12 +48,13 @@ pub struct BattleParticipant {
     pub team: u8,
     pub is_host: bool,
     pub observer: bool,
-    pub is_dummy: bool,
+    pub is_bot: bool,
     pub customization_display_type: u8,
     pub vehicle: VehicleLoadout,
 }
 
 pub struct VehicleLoadout {
+    pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
     pub outfits: wot_shared_kernel::BattleOutfits,
     pub health: i16,
@@ -66,7 +68,7 @@ impl BattleLaunch {
         !self.duration.is_zero()
             && Instant::now().checked_add(self.duration).is_some()
             && self.participants.len() <= 256
-            && self.participants.iter().any(|player| !player.is_dummy)
+            && self.participants.iter().any(|player| !player.is_bot)
             && self.participants.iter().all(|player| {
                 matches!(player.team, 1 | 2)
                     && (player.observer || player.vehicle.performance.is_some())

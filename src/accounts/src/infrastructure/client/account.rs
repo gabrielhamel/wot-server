@@ -273,7 +273,7 @@ impl AccountData {
             "applyAdditionalWoTPlusXPCount": 0,
             "dailyPlayHours": [0],
             "playLimits": ((172800, ""), (1209600, "")),
-            "dummySessionStats": {
+            "botSessionStats": {
                 "base": {"credits": 0, "xp": 0},
                 "premium": {"credits": 0, "xp": 0},
                 "totalDailyAppliedAdditionalXP": 0,

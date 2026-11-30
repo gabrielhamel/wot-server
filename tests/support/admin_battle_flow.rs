@@ -21,12 +21,16 @@ use wot_accounts::test_support::{
     self as accounts, Accounts, CosmeticState, GarageCatalog, OutfitSeason, PostgresAccounts,
     PostgresPlayers, VehicleAmmunition, VehicleOutfit,
 };
+use wot_battles::contract::bots::{
+    BotAction, BotCombatEvent, BotCommand, BotControlError, BotEvent, BotId, BotSession,
+    DriveInput, Throttle,
+};
 use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{Gateway, GatewayConfig};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
-async fn dashboard_launches_player_and_dummies_with_health_settings() {
+async fn dashboard_launches_player_and_bots_with_health_settings() {
     let exporter = telemetry_capture::exporter();
     let resources =
         wot_resources::ResourceBundle::open(Path::new(&std::env::var("WOT_RESOURCE_DIR").unwrap()))
@@ -158,6 +162,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     )
     .unwrap();
     let metrics = telemetry_capture::GatewayMetrics::attach(&mut gateway);
+    let bot_control = gateway.bot_control();
     let (login, _) = gateway.addresses().unwrap();
     let api = TowerToHyperService::new(router(
         access,
@@ -261,9 +266,9 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         let arena = (1 << 16) | 5;
         let maps = options["maps"].as_array().unwrap();
         assert!(maps.iter().any(|map| map["id"] == arena && map["name"].as_str().unwrap().contains("Encounter")));
-        let dummy = options["dummy_vehicles"].as_array().unwrap().iter()
+        let bot = options["custom_vehicles"].as_array().unwrap().iter()
             .find(|entry| entry["key"] == tank).unwrap()["id"].as_i64().unwrap();
-        let (status, loadout) = request("GET", &format!("/battles/vehicles/{dummy}"), &cookie, Json::Null);
+        let (status, loadout) = request("GET", &format!("/battles/vehicles/{bot}"), &cookie, Json::Null);
         assert_eq!(status, 200, "{loadout}");
         let hardening = loadout["equipment"].as_array().unwrap().iter()
             .find(|entry| entry["name"].as_str().unwrap().contains("Improved Hardening")).unwrap()["id"].clone();
@@ -290,17 +295,17 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         let mut battle = json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": account, "team": 1, "inventory_id": 1}],
-            "dummies": [
-                {"team": 1, "loadout": {"vehicle": dummy, "equipment": [hardening.clone(), hardening]}},
-                {"team": 1, "loadout": {"vehicle": dummy}},
-                {"team": 2, "loadout": {"vehicle": dummy}},
+            "bots": [
+                {"team": 1, "loadout": {"vehicle": bot, "equipment": [hardening.clone(), hardening]}},
+                {"team": 1, "loadout": {"vehicle": bot}},
+                {"team": 2, "loadout": {"vehicle": bot}},
             ],
         });
         assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 400);
         assert_eq!(peer.resets, 0);
-        battle["dummies"][0]["loadout"]["equipment"] = json!([hardening]);
-        battle["dummies"][0]["loadout"]["consumables"] = json!([consumable]);
-        battle["dummies"][0]["loadout"]["crew_perks"] = json!([[9]]);
+        battle["bots"][0]["loadout"]["equipment"] = json!([hardening]);
+        battle["bots"][0]["loadout"]["consumables"] = json!([consumable]);
+        battle["bots"][0]["loadout"]["crew_perks"] = json!([[9]]);
         for (field, value) in [
             ("crew_perk_efficiency", json!([101])),
             ("hit_points", json!(0)),
@@ -309,24 +314,24 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             ("ammunition", json!([[0, 1]])),
         ] {
             let mut invalid = battle.clone();
-            invalid["dummies"][1]["loadout"][field] = value;
+            invalid["bots"][1]["loadout"][field] = value;
             assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400, "{field}");
         }
-        let (dummy_modules, dummy_shell, _) = alternative_gun(&garage, &loadout, dummy);
+        let (bot_modules, bot_shell, _) = alternative_gun(&garage, &loadout, bot);
         let mut wrong_module = battle.clone();
-        wrong_module["dummies"][1]["loadout"]["modules"] = json!({"Engine": loadout["stock_modules"]["Gun"]});
+        wrong_module["bots"][1]["loadout"]["modules"] = json!({"Engine": loadout["stock_modules"]["Gun"]});
         assert_eq!(request("POST", "/battles", &cookie, wrong_module).0, 400);
-        battle["dummies"][1]["loadout"]["modules"] = dummy_modules;
-        battle["dummies"][1]["loadout"]["hit_points"] = json!(71);
+        battle["bots"][1]["loadout"]["modules"] = bot_modules;
+        battle["bots"][1]["loadout"]["hit_points"] = json!(71);
         let mut invalid_ramming = battle.clone();
-        invalid_ramming["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(-0.25);
+        invalid_ramming["bots"][1]["loadout"]["ramming_dealt_multiplier"] = json!(-0.25);
         assert_eq!(request("POST", "/battles", &cookie, invalid_ramming).0, 400);
-        battle["dummies"][1]["loadout"]["ramming_dealt_multiplier"] = json!(1.5);
-        battle["dummies"][1]["loadout"]["ramming_received_multiplier"] = json!(0.0);
-        battle["dummies"][1]["loadout"]["equipment"] = json!([spall_liner]);
-        battle["dummies"][1]["loadout"]["ammunition"] = json!([[dummy_shell, 0]]);
-        battle["dummies"][1]["loadout"]["crew_perks"] = json!(perks);
-        battle["dummies"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
+        battle["bots"][1]["loadout"]["ramming_dealt_multiplier"] = json!(1.5);
+        battle["bots"][1]["loadout"]["ramming_received_multiplier"] = json!(0.0);
+        battle["bots"][1]["loadout"]["equipment"] = json!([spall_liner]);
+        battle["bots"][1]["loadout"]["ammunition"] = json!([[bot_shell, 0]]);
+        battle["bots"][1]["loadout"]["crew_perks"] = json!(perks);
+        battle["bots"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
         for parameters in [
             json!({"unknown_setting": 1}),
             json!({"unlimited_life": 1}),
@@ -382,7 +387,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(status, 409);
         assert!(rejected["message"].as_str().unwrap().contains("Crew incomplete"));
 
-        let custom_tank = options["dummy_vehicles"].as_array().unwrap().iter()
+        let custom_tank = options["custom_vehicles"].as_array().unwrap().iter()
             .find(|vehicle| vehicle["key"] == "usa:A01_T1_Cunningham").unwrap()["id"].as_i64().unwrap();
         let (status, custom_options) =
             request("GET", &format!("/battles/vehicles/{custom_tank}"), &cookie, Json::Null);
@@ -422,7 +427,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             .filter(|entity| entity.type_id == vehicle_type).count() == 4);
         use wot_platform::mercury::net::codec::Codec;
         let own = peer.cell.as_ref().unwrap().vehicle_id;
-        let mut dummy_health = peer.arena_entities.iter()
+        let mut bot_health = peer.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type)
             .map(|entity| {
                 let mut properties = entity.properties.as_slice();
@@ -457,15 +462,15 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
                     Some(health)
                 }
             }).collect::<Vec<_>>();
-        dummy_health.sort_unstable();
-        assert_eq!(dummy_health.len(), 3);
-        assert_eq!(dummy_health[0], 71);
-        assert_eq!(dummy_health[1], stock_hp);
-        assert!(dummy_health[2] > stock_hp, "Hardening must increase dummy HP: {dummy_health:?}");
-        let dummies = peer.arena_entities.iter()
+        bot_health.sort_unstable();
+        assert_eq!(bot_health.len(), 3);
+        assert_eq!(bot_health[0], 71);
+        assert_eq!(bot_health[1], stock_hp);
+        assert!(bot_health[2] > stock_hp, "Hardening must increase bot HP: {bot_health:?}");
+        let bots = peer.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type && entity.entity_id != own)
             .map(|entity| entity.entity_id).collect::<Vec<_>>();
-        assert_eq!(dummies.len(), 3);
+        assert_eq!(bots.len(), 3);
         peer.command(&script, "setClientReady", vec![]);
         peer.until(&script, |p| p.methods.iter().any(|(name, args)| {
             if name != "updateArena" || args[0].as_i64() != Some(3) { return false; }
@@ -485,10 +490,78 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(peer.avatar_position_frames - pose_frames.avatar, 15);
         assert_eq!(peer.vehicle_position_frames[&own] - pose_frames.vehicles[&own], 15);
         assert!(peer.snapshot_ack_through.is_some_and(|ack| ack.wrapping_cmp(ready_ack).is_ge()));
-        for id in dummies {
+        for &id in &bots {
             assert!(peer.positions[&id].is_finite());
             assert_eq!(peer.vehicle_position_frames[&id] - pose_frames.vehicles[&id], 15);
         }
+        let arena_id = u32::try_from(battle_id).unwrap();
+        let seats = runtime.block_on(bot_control.list(arena_id)).unwrap();
+        assert_eq!(seats.len(), 3);
+        assert_eq!(seats[0].name, "Bot 1");
+        let controlled = seats[0].id;
+        assert!(bots.contains(&controlled.0));
+        assert!(matches!(
+            runtime.block_on(bot_control.attach(arena_id, BotId(own))),
+            Err(BotControlError::BotUnavailable)
+        ));
+        let mut controller = runtime.block_on(bot_control.attach(arena_id, controlled)).unwrap();
+        assert!(matches!(
+            runtime.block_on(bot_control.attach(arena_id, controlled)),
+            Err(BotControlError::AlreadyControlled)
+        ));
+        let BotEvent::Snapshot(snapshot) = next_bot_event(&runtime, &mut controller).unwrap() else {
+            panic!("bot snapshot must arrive first");
+        };
+        assert_eq!(snapshot.bot_id, controlled);
+        assert_eq!(snapshot.state.visible.len(), 3);
+        assert_eq!(snapshot.map_id, arena);
+        assert!(resources.read_dir(&format!("{}/terrain", snapshot.map_resource))
+            .is_ok_and(|mut tiles| tiles.next().is_some()));
+        let start = glam::Vec3::from_array(snapshot.poses.own.position);
+        let issue = |controller: &mut BotSession, request_id, action| {
+            controller.try_command(BotCommand { request_id, action }).unwrap();
+            let BotEvent::CommandResult { request_id: echoed, outcome, .. } =
+                wait_bot_event(&runtime, controller, |event| matches!(event, BotEvent::CommandResult { .. }))
+            else { unreachable!() };
+            assert_eq!(echoed, request_id);
+            outcome
+        };
+        assert_eq!(issue(&mut controller, 1, BotAction::Drive(DriveInput {
+            throttle: Throttle::Forward, ..Default::default()
+        })), "accepted");
+        assert_eq!(issue(&mut controller, 1, BotAction::Fire), "stale_request");
+        assert_eq!(issue(&mut controller, 2, BotAction::AimWorld([f32::NAN, 0.0, 0.0])), "invalid_aim");
+        assert_eq!(issue(&mut controller, 3, BotAction::AimAngles { yaw: 0.0, pitch: -0.01 }), "accepted");
+        assert_eq!(issue(&mut controller, 4, BotAction::SelectShell(snapshot.state.own.selected_shell)), "shell_selected");
+        assert_eq!(issue(&mut controller, 5, BotAction::Reload), "manual_reload_unavailable");
+        peer.until(&script, |p| p.positions[&controlled.0].distance(start) > 0.2);
+        wait_bot_event(&runtime, &mut controller, |event| {
+            matches!(event, BotEvent::Poses(poses)
+                if glam::Vec3::from_array(poses.own.position).distance(start) > 0.2)
+        });
+        assert_eq!(issue(&mut controller, 6, BotAction::Drive(DriveInput::default())), "accepted");
+        controller.try_command(BotCommand { request_id: 7, action: BotAction::Fire }).unwrap();
+        let mut shot = false;
+        wait_bot_event(&runtime, &mut controller, |event| match event {
+            BotEvent::Combat { event: BotCombatEvent::ShotFired { vehicle, .. }, .. } => {
+                assert_eq!(*vehicle, controlled.0);
+                shot = true;
+                false
+            }
+            BotEvent::CommandResult { request_id: 7, outcome, .. } => {
+                assert_eq!(*outcome, "fired");
+                true
+            }
+            _ => false,
+        });
+        assert!(shot);
+        peer.until(&script, |p| p.vehicle_methods.iter().any(|(entity, name, _)| {
+            *entity == controlled.0 && name == "showShooting"
+        }));
+        drop(controller);
+        let mut controller = runtime.block_on(bot_control.attach(arena_id, controlled)).unwrap();
+        assert!(matches!(next_bot_event(&runtime, &mut controller), Some(BotEvent::Snapshot(_))));
+
         let own_position = peer.positions[&own];
         peer.cell_command(&script, "vehicle_moveWith", vec![Value::UInt8(1)]);
         peer.until(&script, |p| p.positions[&own].distance(own_position) > 0.2);
@@ -500,6 +573,11 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         }));
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 2);
+        let BotEvent::BattleEnded { winner_team, .. } =
+            wait_bot_event(&runtime, &mut controller, |event| matches!(event, BotEvent::BattleEnded { .. }))
+        else { unreachable!() };
+        assert_eq!(winner_team, 0);
+        assert!(next_bot_event(&runtime, &mut controller).is_none());
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
         peer.clear_resource(617);
@@ -557,6 +635,18 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         assert_eq!(public["maxHealth"].as_i64(), Some(i64::from(i16::MAX)));
         assert_eq!(health, Some(i64::from(i16::MAX)));
         peer.until(&script, |p| p.arena_tick.is_some() && p.vehicle_position_frames.len() == 3);
+        let second_arena = u32::try_from(owned_battle["battle_id"].as_u64().unwrap()).unwrap();
+        let enemy_bot = runtime.block_on(bot_control.list(second_arena)).unwrap()
+            .into_iter().find(|seat| seat.team == 2).unwrap().id;
+        let mut enemy_controller = runtime.block_on(bot_control.attach(second_arena, enemy_bot)).unwrap();
+        let BotEvent::Snapshot(enemy_view) = next_bot_event(&runtime, &mut enemy_controller).unwrap() else {
+            panic!("expected enemy bot snapshot");
+        };
+        assert!(enemy_view.state.roster.iter().any(|entry| entry.vehicle == styled_vehicle));
+        assert!(enemy_view.poses.visible.is_empty());
+        assert!(enemy_view.state.visible.is_empty());
+        assert!(enemy_view.state.minimap.is_empty());
+        drop(enemy_controller);
         let counts = peer.observe_consecutive_arena_ticks(&script, 5).vehicles;
         assert_eq!(counts.len(), 3);
         for (id, count) in counts {
@@ -597,7 +687,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
                 {"account_id": guest_account, "team": 2, "inventory_id": 1},
                 {"account_id": teammate_account, "team": 1, "inventory_id": 1},
             ],
-            "dummies": [],
+            "bots": [],
             "parameters": {"results_seconds": 0},
         }));
         assert_eq!(status, 200, "{launched}");
@@ -652,6 +742,45 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let bot_command = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.command"
+                && get(span, "input.request_id").as_deref() == Some("7")
+        })
+        .unwrap();
+    assert_eq!(get(bot_command, "output.outcome").as_deref(), Some("fired"));
+    let bot_control = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.control"
+                && span.parent_span_id == bot_command.span_context.span_id()
+        })
+        .unwrap();
+    assert_eq!(get(bot_control, "rpc.method").as_deref(), Some("fire"));
+    let shot = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.shot" && span.parent_span_id == bot_control.span_context.span_id()
+        })
+        .unwrap();
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.bot.delivery"
+            && span.parent_span_id == shot.span_context.span_id()
+            && get(span, "input.bot.event").as_deref() == Some("combat")
+            && get(span, "output.outcome").as_deref() == Some("delivered")
+    }));
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.bot.delivery"
+            && span.parent_span_id == bot_command.span_context.span_id()
+            && get(span, "input.bot.event").as_deref() == Some("command_result")
+            && get(span, "output.outcome").as_deref() == Some("delivered")
+    }));
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.bot.command"
+            && get(span, "input.request_id").as_deref() == Some("2")
+            && get(span, "output.outcome").as_deref() == Some("invalid_aim")
+    }));
     let closed = spans
         .iter()
         .find(|span| {
@@ -760,7 +889,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         http.parent_span_id,
         SpanId::from_hex("2a70f170c9056666").unwrap()
     );
-    assert_eq!(get(launch, "input.dummies.count").as_deref(), Some("3"));
+    assert_eq!(get(launch, "input.bots.count").as_deref(), Some("3"));
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.players.custom_loadout_count").as_deref(),
@@ -831,12 +960,12 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
         get(projected, "output.ammunition.rounds").as_deref(),
         Some("0")
     );
-    let mobility_value = |dummy: &opentelemetry_sdk::trace::SpanData, key: &str| {
+    let mobility_value = |bot: &opentelemetry_sdk::trace::SpanData, key: &str| {
         let edits = spans
             .iter()
             .find(|span| {
                 span.name == "accounts.edit_battle_loadout"
-                    && span.parent_span_id == dummy.span_context.span_id()
+                    && span.parent_span_id == bot.span_context.span_id()
             })
             .unwrap();
         let vehicle = spans
@@ -894,7 +1023,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     assert!(
         (mobility_value(projected, "output.ramming.armor_protection_factor") - 1.5).abs() < 1e-5
     );
-    let dummy_options = spans
+    let bot_options = spans
         .iter()
         .find(|s| {
             s.name == "accounts.custom_battle_loadout_options"
@@ -904,7 +1033,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
     assert!(get(default_efficiency, "input.ammunition.types").is_none());
     assert_eq!(
         get(default_efficiency, "output.ammunition.rounds").unwrap(),
-        get(dummy_options, "output.ammunition.capacity").unwrap(),
+        get(bot_options, "output.ammunition.capacity").unwrap(),
     );
     let rejected_ammunition = spans
         .iter()
@@ -919,7 +1048,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             .iter()
             .any(|s| s.name == "player_sessions.start_admin_battle"
                 && s.span_context.span_id() == rejected_ammunition.parent_span_id
-                && get(s, "output.outcome").as_deref() == Some("invalid_dummy"))
+                && get(s, "output.outcome").as_deref() == Some("invalid_bot"))
     );
     let preparation = spans
         .iter()
@@ -1005,7 +1134,7 @@ async fn dashboard_launches_player_and_dummies_with_health_settings() {
             })
     }));
     for expected in [
-        "invalid_dummy",
+        "invalid_bot",
         "invalid_parameters",
         "invalid_player_loadout",
         "player_unavailable",
@@ -1055,4 +1184,31 @@ fn alternative_gun(
         }
     }
     panic!("fixture has no compatible alternative gun");
+}
+
+fn next_bot_event(runtime: &tokio::runtime::Handle, session: &mut BotSession) -> Option<BotEvent> {
+    runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), session.recv())
+            .await
+            .expect("bot event arrived")
+    })
+}
+
+fn wait_bot_event(
+    runtime: &tokio::runtime::Handle,
+    session: &mut BotSession,
+    mut matches: impl FnMut(&BotEvent) -> bool,
+) -> BotEvent {
+    runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = session.recv().await.expect("open bot session");
+                if matches(&event) {
+                    return event;
+                }
+            }
+        })
+        .await
+        .expect("expected bot event arrived")
+    })
 }

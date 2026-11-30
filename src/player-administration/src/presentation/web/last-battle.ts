@@ -57,18 +57,19 @@ function read(): LastBattle | undefined {
   try {
     const raw = localStorage.getItem(lastBattleKey);
     if (!raw) return;
-    const data = JSON.parse(raw) as unknown;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!record(parsed)) return;
+    const { dummies: legacyBots, ...setup } = parsed;
+    const data: Record<string, unknown> = { ...setup, bots: setup.bots ?? legacyBots };
     if (
-      !record(data) ||
       !integer(data.arena_type) ||
       !integer(data.duration_seconds) ||
       !record(data.parameters) ||
       !Object.values(data.parameters).every(Number.isFinite) ||
-      !Array.isArray(data.dummies) ||
-      data.dummies.length >= 30 ||
-      !data.dummies.every(
-        (dummy) =>
-          record(dummy) && (dummy.team === 1 || dummy.team === 2) && loadout(dummy.loadout),
+      !Array.isArray(data.bots) ||
+      data.bots.length >= 30 ||
+      !data.bots.every(
+        (bot) => record(bot) && (bot.team === 1 || bot.team === 2) && loadout(bot.loadout),
       )
     )
       return;
@@ -115,10 +116,10 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
     }
   }
   const catalogs = new Map<number, ReturnType<typeof getBattleLoadout>>();
-  const dummies = await Promise.all(
-    saved.dummies.map(async ({ team, loadout }, index) => {
-      const name = `Dummy ${index + 1}`;
-      if (!options.dummy_vehicles.some((choice) => choice.id === loadout.vehicle)) {
+  const bots = await Promise.all(
+    saved.bots.map(async ({ team, loadout }, index) => {
+      const name = `Bot ${index + 1}`;
+      if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
         warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
         return { team, loadout: { vehicle: 0 } };
       }
@@ -149,5 +150,5 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
       return { team, loadout };
     }),
   );
-  return { map, duration: String(saved.duration_seconds / 60), parameters, dummies, warnings };
+  return { map, duration: String(saved.duration_seconds / 60), parameters, bots, warnings };
 }

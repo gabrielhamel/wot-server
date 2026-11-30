@@ -14,7 +14,7 @@ pub(super) struct Ammunition {
 #[derive(Clone, Copy)]
 pub(crate) struct Reload {
     pub seconds: f32,
-    deadline: Instant,
+    pub(crate) deadline: Instant,
 }
 
 impl Reload {

@@ -8,6 +8,7 @@ use wot_platform::client_formats::pickle::Value;
 
 /// The equipped vehicle data needed to enter a battle.
 pub struct BattleVehicle {
+    pub vehicle_type_id: i64,
     pub descriptor: Vec<u8>,
     /// Encoded garage appearance for each arena season.
     pub outfits: wot_shared_kernel::BattleOutfits,

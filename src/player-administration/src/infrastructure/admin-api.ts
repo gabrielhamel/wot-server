@@ -385,7 +385,7 @@ export function startBattle(body: AdminBattleSetup) {
       "input.arena_type_id": body.arena_type,
       "input.round_length.seconds": body.duration_seconds,
       "input.players.count": body.players.length,
-      "input.dummies.count": body.dummies.length,
+      "input.bots.count": body.bots.length,
       "input.players.custom_loadout_count": body.players.filter(({ loadout }) => loadout).length,
       "input.players.owned_override_count": body.players.filter(
         ({ owned_overrides }) => owned_overrides,

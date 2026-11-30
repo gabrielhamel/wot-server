@@ -57,7 +57,7 @@ pub struct TrainingBattleSetup {
     pub arena_type: i32,
     pub duration_seconds: i32,
     pub players: Vec<TrainingBattlePlayer>,
-    pub dummies: Vec<TrainingBattleDummy>,
+    pub bots: Vec<TrainingBattleBot>,
     pub parameters: BTreeMap<String, f64>,
 }
 
@@ -71,7 +71,7 @@ pub struct TrainingBattlePlayer {
 }
 
 #[derive(Debug)]
-pub struct TrainingBattleDummy {
+pub struct TrainingBattleBot {
     pub team: u8,
     pub loadout: CustomBattleLoadout,
 }
@@ -94,8 +94,8 @@ pub enum TrainingBattleError {
     InvalidPlayerLoadout,
     #[error("{0}. Refresh the player list and try again.")]
     VehicleUnavailable(BattleVehicleUnavailable),
-    #[error("A dummy has an unavailable vehicle or incompatible loadout.")]
-    InvalidDummy,
+    #[error("A bot has an unavailable vehicle or incompatible loadout.")]
+    InvalidBot,
     #[error("The battle server is busy or unavailable. Try again shortly.")]
     Unavailable,
     #[error("The arena could not be prepared.")]
@@ -110,7 +110,7 @@ impl TrainingBattleError {
             Self::PlayerUnavailable => "player_unavailable",
             Self::InvalidPlayerLoadout => "invalid_player_loadout",
             Self::VehicleUnavailable(reason) => reason.outcome(),
-            Self::InvalidDummy => "invalid_dummy",
+            Self::InvalidBot => "invalid_bot",
             Self::Unavailable => "unavailable",
             Self::PreparationFailed => "preparation_failed",
         }

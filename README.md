@@ -209,8 +209,9 @@ See the [server guide](docs/server.md) for more configuration options or the
   3D attachments, stat trackers, crew skins, and special recruits.
 - Launch Training battles directly from players' garages. Choose the map and
   teams, assign owned tanks or Observer seats where available, and add
-  stationary dummy tanks with custom equipment, consumables, and crew perks.
-  [Dashboard guide](docs/admin.md)
+  bots with custom equipment, consumables, and crew perks. An in-process
+  controller can drive a bot through the Battles API.
+  [Dashboard guide](docs/admin.md) · [Bot control](docs/bot-control.md)
 
 ![Admin dashboard showing a player's balances, resource grants and garage](docs/images/dashboard.png)
 

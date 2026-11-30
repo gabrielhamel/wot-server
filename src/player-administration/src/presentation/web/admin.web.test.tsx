@@ -1110,7 +1110,7 @@ describe("Server Administration", () => {
   });
 });
 
-it("starts Training with players and a customized dummy", { timeout: 15_000 }, async () => {
+it("starts Training with players and a customized bot", { timeout: 15_000 }, async () => {
   localStorage.setItem(lastBattleKey, "{invalid");
   const telemetry = captureTraces();
   const posts: { trace: string | null; body: unknown }[] = [];
@@ -1197,7 +1197,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
           { id: 125, name: "Scout", unavailable_reason: "In battle", vehicles: [] },
         ],
         observer_available: true,
-        dummy_vehicles: [{ id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 }],
+        custom_vehicles: [{ id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 }],
         parameters: [
           {
             key: "spotting_retention_ticks",
@@ -1409,13 +1409,13 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
       "Upgraded engine",
     );
     await user.click(ownedDialog.getByRole("button", { name: "Apply loadout" }));
-    await user.click(screen.getByRole("button", { name: "Add dummy" }));
-    await user.click(screen.getByRole("combobox", { name: "Vehicle for Dummy 1" }));
+    await user.click(screen.getByRole("button", { name: "Add bot" }));
+    await user.click(screen.getByRole("combobox", { name: "Vehicle for Bot 1" }));
     await user.click(
       within(await screen.findByRole("listbox")).getByRole("option", { name: "T-34" }),
     );
-    await user.click(screen.getByRole("button", { name: "Customize Dummy 1" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Customize Dummy 1" }));
+    await user.click(screen.getByRole("button", { name: "Customize Bot 1" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Customize Bot 1" }));
     await user.selectOptions(
       await dialog.findByLabelText("Equipment slot 1"),
       "Improved Hardening",
@@ -1452,8 +1452,8 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
     await user.click(dialog.getByRole("combobox", { name: "Commander perks (seat 1)" }));
     await user.click(await screen.findByRole("option", { name: "Brothers in Arms" }));
     await user.click(apply);
-    await user.click(screen.getByRole("button", { name: "Customize Dummy 1" }));
-    const saved = within(await screen.findByRole("dialog", { name: "Customize Dummy 1" }));
+    await user.click(screen.getByRole("button", { name: "Customize Bot 1" }));
+    const saved = within(await screen.findByRole("dialog", { name: "Customize Bot 1" }));
     expect(await saved.findByRole("spinbutton", { name: "Hit points" })).toHaveValue(650);
     expect(
       saved.getByRole("slider", { name: "Commander perk efficiency (seat 1)" }),
@@ -1543,7 +1543,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
           },
         },
       ],
-      dummies: [
+      bots: [
         {
           team: 2,
           loadout: {
@@ -1567,7 +1567,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
       arena_type: accepted.arena_type,
       duration_seconds: accepted.duration_seconds,
       parameters: accepted.parameters,
-      dummies: accepted.dummies,
+      bots: accepted.bots,
     });
     telemetry.expectRequest(optionsTrace, "web.admin.battle_options", "/api/admin/battles", 200);
     expect(loadoutTraces).toHaveLength(3);
@@ -1606,7 +1606,7 @@ it("starts Training with players and a customized dummy", { timeout: 15_000 }, a
       "input.players.count": 2,
       "input.players.custom_loadout_count": 1,
       "input.players.owned_override_count": 1,
-      "input.dummies.count": 1,
+      "input.bots.count": 1,
       "output.battle.id": 7,
     });
   } finally {
@@ -1620,10 +1620,12 @@ it("restores the last battle, resets the whole form and replaces the save only a
     arena_type: 5,
     duration_seconds: 600,
     parameters: { countdown: 2 },
-    dummies: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 999], hit_points: 650 } }],
+    bots: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 999], hit_points: 650 } }],
   };
   const stored = JSON.stringify({
-    ...previous,
+    arena_type: previous.arena_type,
+    duration_seconds: previous.duration_seconds,
+    dummies: previous.bots,
     parameters: {
       ...previous.parameters,
       parked_vehicle_pose_interval_ticks: 5,
@@ -1696,7 +1698,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
           },
         ],
         players: [{ id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] }],
-        dummy_vehicles: [{ id: 81, name: "T-34" }],
+        custom_vehicles: [{ id: 81, name: "T-34" }],
         observer_available: false,
       }),
     ),
@@ -1758,8 +1760,8 @@ it("restores the last battle, resets the whole form and replaces the save only a
     await first.user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("Loaded from your last launched battle")).toBeVisible();
-    expect(screen.getByText(/Dummy 1: review equipment/)).toBeVisible();
-    expect(screen.getByLabelText("Vehicle for Dummy 1")).toHaveValue("T-34");
+    expect(screen.getByText(/Bot 1: review equipment/)).toBeVisible();
+    expect(screen.getByLabelText("Vehicle for Bot 1")).toHaveValue("T-34");
     expect(screen.queryByLabelText("Vehicle for Commander")).toBeNull();
     await addPlayer(first.user);
     await first.user.click(screen.getByRole("button", { name: "Reset battle setup" }));
@@ -1769,7 +1771,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
     await first.user.click(toggle);
     expect(screen.getByLabelText("Countdown")).toHaveValue(10);
     expect(screen.getByLabelText("Battle duration (minutes)")).toHaveValue(15);
-    expect(screen.queryByLabelText("Vehicle for Dummy 1")).toBeNull();
+    expect(screen.queryByLabelText("Vehicle for Bot 1")).toBeNull();
     expect(screen.queryByLabelText("Vehicle for Commander")).toBeNull();
     expect(localStorage.getItem(lastBattleKey)).toBe(stored);
     await first.user.click(screen.getByRole("button", { name: "Refresh players" }));
@@ -1845,7 +1847,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
         ramming_damage_per_kilojoule: 0,
         combat_rng: 0,
       },
-      dummies: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 } }],
+      bots: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 } }],
     };
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
