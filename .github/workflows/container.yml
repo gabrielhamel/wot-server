@@ -322,13 +322,14 @@ jobs:
           fi
           if [[ "$BOT_BUILD" == success ]]; then
             # Run the static emulator directly in the ARM64 root filesystem.
-            # The runner kernel does not provide binfmt_misc.
+            # This pinned QEMU build expects the preserved guest argv[0].
             docker create --platform linux/amd64 --name "$smoke-qemu" "$QEMU_IMAGE" --version
             docker cp "$smoke-qemu:/usr/bin/qemu-aarch64" "$qemu_temp/qemu-aarch64"
             chmod 755 "$qemu_temp/qemu-aarch64"
             docker create --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
               --entrypoint /tmp/wot-qemu-aarch64 "$BOT_IMAGE" \
-              /opt/bot-quickybaby/bot-quickybaby --endpoint http://server:20018
+              /opt/bot-quickybaby/bot-quickybaby /opt/bot-quickybaby/bot-quickybaby \
+              --endpoint=http://server:20018
             docker cp "$qemu_temp/qemu-aarch64" "$smoke-bot:/tmp/wot-qemu-aarch64"
             docker start "$smoke-bot"
             for attempt in {1..60}; do
