@@ -106,7 +106,7 @@ An existing image produces no Discord notification.
 
 The admin battle E2E case drives an authenticated dashboard launch through
 PostgreSQL, the gateway and an encrypted Mercury peer. It checks stationary
-dummy replication in Everyone visible and Arcade, the default Rapier solver,
+bot replication in Everyone visible and Arcade, the default Rapier solver,
 equipped and overridden HP, perk scaling at partial
 efficiency, and ammunition projected into the arena loadout. The player
 enters in a catalog tank they do not own, drives and fires it, then returns
@@ -118,7 +118,7 @@ return, and the exported HTTP-to-arena trace for rejected loadouts, rejected
 Gameplay settings, and the effective settings after launch.
 
 Pose cadence assertions count one frame per visible vehicle per received tick,
-including each parked dummy. If an unreliable snapshot is skipped, the peer
+including each parked bot. If an unreliable snapshot is skipped, the peer
 restarts its consecutive-tick window within the receive deadline.
 
 The default suite does not require PostgreSQL or game resources. To run

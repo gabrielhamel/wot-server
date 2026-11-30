@@ -82,7 +82,7 @@ struct Entrant {
     team: u8,
     is_host: bool,
     observer: bool,
-    is_dummy: bool,
+    is_bot: bool,
     customization_display_type: u8,
     vehicle: VehicleLoadout,
     avatar_id: u32,
@@ -117,7 +117,7 @@ impl Entrant {
             team: 1,
             is_host: true,
             observer: false,
-            is_dummy: false,
+            is_bot: false,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
                 descriptor: vec![1],
@@ -550,7 +550,7 @@ impl BattleRuntime {
                     team: player.team,
                     is_host: player.is_host,
                     observer: player.observer,
-                    is_dummy: player.is_dummy,
+                    is_bot: player.is_bot,
                     customization_display_type: player.customization_display_type,
                     vehicle: player.vehicle,
                     avatar_id: ids.avatar,
@@ -579,7 +579,7 @@ impl BattleRuntime {
                         avatar_id: player.avatar_id,
                         roster_row,
                         team: player.team,
-                        entry: (!player.is_dummy)
+                        entry: (!player.is_bot)
                             .then(|| {
                                 wire.entry(battle_id, arena_type, launch.mode, player, &roster)
                                     .map(Arc::new)
@@ -587,7 +587,7 @@ impl BattleRuntime {
                             .transpose()?,
                         entry_pending: false,
                         entered: false,
-                        ready: player.is_dummy,
+                        ready: player.is_bot,
                         tank: player.tank(),
                         observer: player.observer,
                         customization_display_type: player.customization_display_type,

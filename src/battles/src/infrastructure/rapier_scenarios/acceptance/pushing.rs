@@ -8,16 +8,16 @@ fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn powered_push_replicates_the_dummy_hull_and_only_the_broken_wall_part() {
+fn powered_push_replicates_the_bot_hull_and_only_the_broken_wall_part() {
     powered_push_replicates_the_parked_hull(true);
 }
 
-fn powered_push_replicates_the_parked_hull(dummy: bool) {
+fn powered_push_replicates_the_parked_hull(bot: bool) {
     let (arena_id, mut simulation) = prepare(2);
     let pusher = ParticipantId(1);
     let pushed = ParticipantId(2);
     let battle = simulation.active.get_mut(&arena_id).unwrap();
-    if dummy {
+    if bot {
         let target = battle.players.get_mut(&pushed).unwrap();
         target.entry = None;
         target.entered = false;
@@ -83,7 +83,7 @@ fn powered_push_replicates_the_parked_hull(dummy: bool) {
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("powered-push")));
     let mut pushed_replica = None;
-    let expected_recipients = if dummy { 1 } else { 2 };
+    let expected_recipients = if bot { 1 } else { 2 };
     tracing::subscriber::with_default(subscriber, || {
         tracing::info_span!("game.command")
             .in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
@@ -165,7 +165,7 @@ fn powered_push_replicates_the_parked_hull(dummy: bool) {
         && has(
             span,
             "output.scenery.deliveries.count",
-            if dummy { "1" } else { "2" }
+            if bot { "1" } else { "2" }
         )));
     assert!(spans.iter().any(|span| span.name == "battles.replication"
         && child_of(span, fracture)

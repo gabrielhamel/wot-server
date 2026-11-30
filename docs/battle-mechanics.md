@@ -18,8 +18,8 @@ observed client behavior and wire evidence.
 ## Battle flow and progression
 
 An [admin launch](admin.md#launch-a-training-battle) uses the Training arena
-with an assigned roster. Stationary dummies start ready, appear in the arena
-roster and participate in collision, damage and team elimination. Dummies
+with an assigned roster. Bots start ready, appear in the arena
+roster and participate in collision, damage and team elimination. Bots
 have fixed hull positions and stay in the arena until the round ends or all
 connected participants leave. The native roster marks them as bots with an
 empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client reference.
@@ -185,7 +185,7 @@ current official PC battle server are open.
 
 After a successful admin launch, the browser replaces its last battle setup
 in local storage with the map, duration, simulation overrides and stationary
-dummies (including teams and loadouts). Players and their tank configurations
+bots (including teams and loadouts). Players and their tank configurations
 are selected afresh for each launch. Reopening the panel restores the setup
 with **Battle parameters** collapsed. The setup status and **Reset battle setup**
 button appear below the map and duration.
@@ -272,12 +272,12 @@ defaults.
 ### Gameplay settings
 
 In **Admin → Battles → Battle parameters**, **Gameplay** appears above the
-technical settings. These controls apply to players and dummies
+technical settings. These controls apply to players and bots
 where the mechanic applies. Native Training Rooms use the defaults.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| Spotting system | Arcade | Arcade uses direct detection, concealment, radio sharing, and the vehicle draw radius. Everyone visible delivers every present combat vehicle across the map, including dummies, regardless of range, cover, or radio links. It skips detection and Sixth Sense. Fog of war is disabled in the menu and rejected by the server. |
+| Spotting system | Arcade | Arcade uses direct detection, concealment, radio sharing, and the vehicle draw radius. Everyone visible delivers every present combat vehicle across the map, including bots, regardless of range, cover, or radio links. It skips detection and Sixth Sense. Fog of war is disabled in the menu and rejected by the server. |
 | Horsepower multiplier | 1 | Scales equipped engine power for acceleration and scenery pushing. Zero disables engine power. Accepts finite values from zero through the largest finite `f32`. |
 | Vehicle speed limit | On | Turning it off bypasses the forward and reverse governors at full throttle. Half- and quarter-speed commands still use their configured cruise speeds. Traction, drag, and the solver's velocity ceiling still apply. |
 | Unlimited ammo | Off | Shell types with a positive starting count have a fixed in-arena stock of at least one full magazine. Shots consume loaded rounds and follow the fitted gun's normal reload, magazine, and autoreload timing. Counts in the garage are independent of the arena. |
@@ -287,8 +287,8 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Weight multiplier | 1 | Scales mass for Rapier contacts and the drive power-to-weight calculation. Accepts positive finite `f32` values. Effective mass is clamped to the solver's mass range described above. |
 | Combat RNG | On | Turning it off uses nominal shell penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
 
-Dummies share the simulation and replication of idle player tanks. Living
-dummies are dynamic bodies, so contacts, traction, slopes, and obstacles affect
+Bots share the simulation and replication of idle player tanks. Living
+bots are dynamic bodies, so contacts, traction, slopes, and obstacles affect
 them. Destroyed tanks become fixed wrecks under the same rules.
 
 ### Vehicle position snapshots

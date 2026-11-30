@@ -39,7 +39,7 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
 fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
-    last_is_dummy: bool,
+    last_is_bot: bool,
 ) -> (u32, Battle, Arc<ArenaWire>) {
     let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
@@ -62,10 +62,10 @@ fn prepare_projectile_battle(
                         let player = index as u64 + 1;
                         let mut vehicle = Entrant::sample().vehicle;
                         vehicle.performance = Some(profile());
-                        let is_dummy = last_is_dummy && index + 1 == teams.len();
+                        let is_bot = last_is_bot && index + 1 == teams.len();
                         BattleParticipant {
-                            id: if is_dummy {
-                                ParticipantId::dummy(player as u32 * 10 + 2)
+                            id: if is_bot {
+                                ParticipantId::bot(player as u32 * 10 + 2)
                             } else {
                                 ParticipantId(player)
                             },
@@ -74,7 +74,7 @@ fn prepare_projectile_battle(
                             team,
                             is_host: index == 0,
                             observer: false,
-                            is_dummy,
+                            is_bot,
                             customization_display_type: 0,
                             vehicle,
                         }
@@ -1524,7 +1524,7 @@ fn engine_fire_battle() -> (u32, Battle, Arc<ArenaWire>) {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn max_hp_and_regeneration_apply_independently_to_players_and_dummies() {
+fn max_hp_and_regeneration_apply_independently_to_players_and_bots() {
     for (max_hp, regeneration) in [(false, false), (true, false), (false, true), (true, true)] {
         let parameters = BattleParameters {
             max_hp,
@@ -1533,8 +1533,8 @@ fn max_hp_and_regeneration_apply_independently_to_players_and_dummies() {
             ..BattleParameters::default()
         };
         let (_, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters, true);
-        let dummy = ParticipantId::dummy(32);
-        assert!(battle.players[&dummy].entry.is_none());
+        let bot = ParticipantId::bot(32);
+        assert!(battle.players[&bot].entry.is_none());
         let expected = if max_hp { i16::MAX } else { 100 };
         let (_, vehicle) = wire.dispatch.entity_from_name("Vehicle").unwrap();
         let now = battle.started_at;
@@ -1580,7 +1580,7 @@ fn max_hp_and_regeneration_apply_independently_to_players_and_dummies() {
             delivery.heals.iter().any(|(_, entity, _)| *entity == 32),
             regeneration
         );
-        assert!(delivery.heals.iter().all(|(peer, _, _)| *peer != dummy));
+        assert!(delivery.heals.iter().all(|(peer, _, _)| *peer != bot));
     }
 }
 

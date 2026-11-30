@@ -119,7 +119,7 @@ export type BattleOptions = {
   maps: BattleChoice[];
   players: (BattleChoice & { vehicles: BattleChoice[] })[];
   observer_available: boolean;
-  dummy_vehicles: CatalogVehicle[];
+  custom_vehicles: CatalogVehicle[];
   parameters: BattleParameterDefinition[];
 };
 
@@ -177,6 +177,6 @@ export type AdminBattleSetup = {
     loadout?: CustomBattleLoadout;
     owned_overrides?: CustomBattleLoadout;
   }[];
-  dummies: { team: number; loadout: CustomBattleLoadout }[];
+  bots: { team: number; loadout: CustomBattleLoadout }[];
   parameters?: Record<string, number>;
 };

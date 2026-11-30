@@ -10,7 +10,7 @@ use wot_accounts::contract::{
     BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
 use wot_player_sessions::contract::{
-    BattleLaunchReceipt, BattleOptions, TrainingBattleDummy, TrainingBattleError,
+    BattleLaunchReceipt, BattleOptions, TrainingBattleBot, TrainingBattleError,
     TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
 };
 
@@ -18,7 +18,7 @@ use wot_player_sessions::contract::{
 pub(super) struct Options {
     #[serde(flatten)]
     arena: BattleOptions,
-    dummy_vehicles: Vec<VehicleRecord>,
+    custom_vehicles: Vec<VehicleRecord>,
 }
 
 #[derive(Deserialize)]
@@ -27,7 +27,7 @@ pub(super) struct AdminBattleSetup {
     arena_type: i32,
     duration_seconds: i32,
     players: Vec<PlayerSetup>,
-    dummies: Vec<DummySetup>,
+    bots: Vec<BotSetup>,
     #[serde(default)]
     parameters: BTreeMap<String, f64>,
 }
@@ -44,7 +44,7 @@ struct PlayerSetup {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DummySetup {
+struct BotSetup {
     team: u8,
     loadout: CustomBattleLoadout,
 }
@@ -65,12 +65,12 @@ impl From<AdminBattleSetup> for TrainingBattleSetup {
                     owned_overrides: player.owned_overrides,
                 })
                 .collect(),
-            dummies: setup
-                .dummies
+            bots: setup
+                .bots
                 .into_iter()
-                .map(|dummy| TrainingBattleDummy {
-                    team: dummy.team,
-                    loadout: dummy.loadout,
+                .map(|bot| TrainingBattleBot {
+                    team: bot.team,
+                    loadout: bot.loadout,
                 })
                 .collect(),
             parameters: setup.parameters,
@@ -90,7 +90,7 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
         TrainingBattleError::InvalidSetup
         | TrainingBattleError::InvalidParameters
         | TrainingBattleError::InvalidPlayerLoadout
-        | TrainingBattleError::InvalidDummy
+        | TrainingBattleError::InvalidBot
         | TrainingBattleError::VehicleUnavailable(BattleVehicleUnavailable::InvalidLoadout) => {
             StatusCode::BAD_REQUEST
         }
@@ -117,7 +117,7 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
 ), err)]
 pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Options>, ApiError> {
     let arena = service(&state)?.options().await.map_err(battle_error)?;
-    let dummy_vehicles: Vec<_> = state
+    let custom_vehicles: Vec<_> = state
         .catalog
         .grantable_vehicles()
         .map(VehicleRecord::from)
@@ -125,11 +125,11 @@ pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Opti
     let span = tracing::Span::current();
     span.record("output.maps.count", arena.maps.len());
     span.record("output.players.count", arena.players.len());
-    span.record("output.vehicles.count", dummy_vehicles.len());
+    span.record("output.vehicles.count", custom_vehicles.len());
     span.record("output.outcome", "loaded");
     Ok(Json(Options {
         arena,
-        dummy_vehicles,
+        custom_vehicles,
     }))
 }
 
@@ -192,7 +192,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 #[tracing::instrument(name = "admin.start_battle", skip_all, fields(
     ddd.bounded_context.name = "player_administration", input.arena_type_id = tracing::field::Empty,
     input.round_length.seconds = tracing::field::Empty, input.players.count = tracing::field::Empty,
-    input.dummies.count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
+    input.bots.count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
     output.players.handoff_count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
@@ -208,7 +208,7 @@ pub(super) async fn start(
     span.record("input.arena_type_id", setup.arena_type);
     span.record("input.round_length.seconds", setup.duration_seconds);
     span.record("input.players.count", setup.players.len());
-    span.record("input.dummies.count", setup.dummies.len());
+    span.record("input.bots.count", setup.bots.len());
     span.record(
         "input.players.custom_loadout_count",
         setup

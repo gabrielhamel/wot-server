@@ -12,10 +12,10 @@ invitations, membership and team confirmation. Player Sessions delivers room
 updates and handles the handoff between the garage and the arena. When the room
 is ready, Player Sessions resolves equipped vehicles through Accounts and
 submits the map, duration and assigned roster to Battles. A dashboard launch submits
-the same Training battle mode and can include dummies. Battles
-gives dummies a vehicle and a roster row, pre-marks them as ready and keeps
+the same Training battle mode and can include bots. Battles
+gives bots a vehicle and a roster row, pre-marks them as ready and keeps
 their hulls fixed in vehicle contact resolution. The last player's departure
-releases the arena and its dummies.
+releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
 game's rules to the current Training implementation and identifies open work.
@@ -85,7 +85,7 @@ viewers. See the [replay and resource evidence](../../docs/battle-replays.md#per
 
 | Term | Meaning |
 | --- | --- |
-| Dummy | An undriven combat tank and roster entry. It shares player tank physics and combat rules. |
+| Bot | An undriven combat tank and roster entry. It shares player tank physics and combat rules. |
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |
