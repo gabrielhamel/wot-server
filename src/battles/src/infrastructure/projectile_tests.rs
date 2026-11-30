@@ -1,5 +1,6 @@
 use super::*;
 
+mod autonomous_bots;
 mod engine_audio;
 mod falling;
 mod overturn;
@@ -33,13 +34,13 @@ const VICTIM: ParticipantId = ParticipantId(2);
 const NEARBY_VICTIM: ParticipantId = ParticipantId(3);
 
 fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
-    prepare_projectile_battle(teams, BattleParameters::default(), false)
+    prepare_projectile_battle(teams, BattleParameters::default(), None)
 }
 
 fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
-    last_is_bot: bool,
+    last_bot: Option<crate::contract::BotBehavior>,
 ) -> (u32, Battle, Arc<ArenaWire>) {
     let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
@@ -62,9 +63,9 @@ fn prepare_projectile_battle(
                         let player = index as u64 + 1;
                         let mut vehicle = Entrant::sample().vehicle;
                         vehicle.performance = Some(profile());
-                        let is_bot = last_is_bot && index + 1 == teams.len();
+                        let bot_behavior = last_bot.filter(|_| index + 1 == teams.len());
                         BattleParticipant {
-                            id: if is_bot {
+                            id: if bot_behavior.is_some() {
                                 ParticipantId::bot(player as u32 * 10 + 2)
                             } else {
                                 ParticipantId(player)
@@ -74,7 +75,7 @@ fn prepare_projectile_battle(
                             team,
                             is_host: index == 0,
                             observer: false,
-                            is_bot,
+                            bot_behavior,
                             customization_display_type: 0,
                             vehicle,
                         }
@@ -1529,7 +1530,11 @@ fn max_hp_and_regeneration_apply_independently_to_players_and_bots() {
             regeneration_delay_seconds: 2,
             ..BattleParameters::default()
         };
-        let (_, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters, true);
+        let (_, mut battle, wire) = prepare_projectile_battle(
+            &[1, 2, 2],
+            parameters,
+            Some(crate::contract::BotBehavior::Stationary),
+        );
         let bot = ParticipantId::bot(32);
         assert!(battle.players[&bot].entry.is_none());
         let expected = if max_hp { i16::MAX } else { 100 };
@@ -2301,7 +2306,11 @@ fn bot_visibility_reaps_stalled_controllers_and_preserves_uncontrolled_vehicles(
         spotting_retention_ticks: 0,
         ..BattleParameters::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, true);
+    let (id, mut battle, wire) = prepare_projectile_battle(
+        &[1, 2],
+        parameters,
+        Some(crate::contract::BotBehavior::Stationary),
+    );
     let bot = ParticipantId::bot(22);
     let start = battle.started_at + Duration::from_secs(1);
     for player in battle.players.values_mut() {

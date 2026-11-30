@@ -53,7 +53,13 @@ function loadout(value: unknown): value is CustomBattleLoadout {
   );
 }
 
-function read(): LastBattle | undefined {
+type StoredBot = Omit<LastBattle["bots"][number], "behavior"> & {
+  behavior?: LastBattle["bots"][number]["behavior"];
+};
+
+type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
+
+function read(): StoredBattle | undefined {
   try {
     const raw = localStorage.getItem(lastBattleKey);
     if (!raw) return;
@@ -69,11 +75,17 @@ function read(): LastBattle | undefined {
       !Array.isArray(data.bots) ||
       data.bots.length >= 30 ||
       !data.bots.every(
-        (bot) => record(bot) && (bot.team === 1 || bot.team === 2) && loadout(bot.loadout),
+        (bot) =>
+          record(bot) &&
+          (bot.team === 1 || bot.team === 2) &&
+          (bot.behavior === undefined ||
+            bot.behavior === "stationary" ||
+            bot.behavior === "quickybaby") &&
+          loadout(bot.loadout),
       )
     )
       return;
-    return data as LastBattle;
+    return data as StoredBattle;
   } catch {
     return undefined;
   }
@@ -117,11 +129,11 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
   }
   const catalogs = new Map<number, ReturnType<typeof getBattleLoadout>>();
   const bots = await Promise.all(
-    saved.bots.map(async ({ team, loadout }, index) => {
+    saved.bots.map(async ({ team, behavior = "stationary", loadout }, index) => {
       const name = `Bot ${index + 1}`;
       if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
         warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
-        return { team, loadout: { vehicle: 0 } };
+        return { team, behavior, loadout: { vehicle: 0 } };
       }
       if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
         let request = catalogs.get(loadout.vehicle);
@@ -147,7 +159,7 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
           warnings.push(`${name}: could not verify saved equipment and consumables.`);
         }
       }
-      return { team, loadout };
+      return { team, behavior, loadout };
     }),
   );
   return { map, duration: String(saved.duration_seconds / 60), parameters, bots, warnings };

@@ -163,10 +163,13 @@ returns to their existing garage afterward. **Show owned tanks** restores
 the previous owned vehicle or Observer selection and keeps the custom draft
 available for this setup.
 
-Use **Add bot** to fill either team with combat tanks. A bot remains undriven
-until an in-process [controller](bot-control.md) attaches. Each bot starts
-with stock modules, default ammunition and 100% perk efficiency in every crew
-seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
+Use **Add bot** to fill either team with combat tanks. Select a **Behavior**
+for each bot. **Stationary** is the default and leaves the controls idle.
+**QuickyBaby** searches for enemies, tries to steer around obstacles, and
+stops to aim and fire. The bot sticks with one enemy while it can aim at it
+or make progress toward it. Saved battle setups retain each bot's behavior.
+Each bot starts with stock modules, default ammunition and 100% perk
+efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
 100%. The simulator scales supported perk effects by that percentage. A crew
 member at 50% contributes half the effective training for their selected perks.
@@ -307,8 +310,10 @@ snapshot. Supply a catalog `loadout` with an omitted or null `inventory_id` for 
 custom tank. With both fields omitted or null, the seat is an Observer when
 `observer_available` is true.
 
-Each bot entry contains `team` and a `loadout`. Both custom player tanks
-and bots use the same loadout format with a catalog `vehicle` ID.
+Each bot entry contains `team`, a `loadout`, and an optional `behavior` of
+`stationary` or `quickybaby`. Omit `behavior` to select Stationary. Both
+custom player tanks and bots use the same loadout format with a catalog
+`vehicle` ID.
 Optional `modules` maps module positions to IDs. Omitted positions use stock
 on a custom tank and the installed module on an owned tank. Optional
 `equipment` and

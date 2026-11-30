@@ -14,7 +14,8 @@ is ready, Player Sessions resolves equipped vehicles through Accounts and
 submits the map, duration and assigned roster to Battles. A dashboard launch submits
 the same Training battle mode and can include bots. Battles
 gives bots a vehicle and a roster row and marks them ready. Bots share the
-player simulation and can be controlled through the [bot contract](../../docs/bot-control.md).
+player simulation. QuickyBaby uses the built-in controller and Stationary
+seats can be driven through the [bot contract](../../docs/bot-control.md).
 The last connected player's departure releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
@@ -85,7 +86,7 @@ viewers. See the [replay and resource evidence](../../docs/battle-replays.md#per
 
 | Term | Meaning |
 | --- | --- |
-| Bot | A combat tank and roster entry controlled by an optional in-process session. It shares player tank physics, combat and spotting rules. |
+| Bot | A combat tank and roster entry with Stationary or QuickyBaby behavior and an optional controller for Stationary seats. It shares player tank physics, combat and spotting rules. |
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |

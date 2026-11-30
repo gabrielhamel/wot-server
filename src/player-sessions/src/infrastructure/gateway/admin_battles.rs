@@ -74,6 +74,11 @@ impl Gateway {
                     "input.round_length.seconds" = setup.duration_seconds,
                     "input.players.count" = setup.players.len(),
                     "input.bots.count" = setup.bots.len(),
+                    "input.bots.quickybaby_count" = setup
+                        .bots
+                        .iter()
+                        .filter(|bot| bot.behavior == crate::contract::BotBehavior::QuickyBaby)
+                        .count(),
                     "input.players.custom_loadout_count" =
                         setup.players.iter().filter(|p| p.loadout.is_some()).count(),
                     "input.players.owned_override_count" = setup
@@ -233,7 +238,7 @@ impl Gateway {
                 team: bot.team,
                 is_host: false,
                 observer: false,
-                is_bot: true,
+                bot_behavior: Some(bot.behavior),
                 customization_display_type: 2,
                 vehicle: vehicle_loadout(vehicle),
             });
@@ -318,7 +323,7 @@ impl Gateway {
                 team: player.team,
                 is_host: false,
                 observer,
-                is_bot: false,
+                bot_behavior: None,
                 customization_display_type: account.customization_display_type(),
                 vehicle,
             },

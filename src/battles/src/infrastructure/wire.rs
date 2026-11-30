@@ -347,7 +347,7 @@ impl ArenaWire {
                         ("name", string(&player.name)),
                         (
                             "fakeName",
-                            if player.is_bot {
+                            if player.bot_behavior.is_some() {
                                 string(&format!(
                                     "BotLoc_{} {}",
                                     player.vehicle_id,
@@ -364,7 +364,7 @@ impl ArenaWire {
                         ),
                         (
                             "avatarSessionID",
-                            if player.is_bot {
+                            if player.bot_behavior.is_some() {
                                 string("")
                             } else {
                                 string(&player.avatar_id.to_string())

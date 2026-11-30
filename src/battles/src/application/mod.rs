@@ -48,7 +48,7 @@ pub struct BattleParticipant {
     pub team: u8,
     pub is_host: bool,
     pub observer: bool,
-    pub is_bot: bool,
+    pub bot_behavior: Option<bots::BotBehavior>,
     pub customization_display_type: u8,
     pub vehicle: VehicleLoadout,
 }
@@ -68,7 +68,10 @@ impl BattleLaunch {
         !self.duration.is_zero()
             && Instant::now().checked_add(self.duration).is_some()
             && self.participants.len() <= 256
-            && self.participants.iter().any(|player| !player.is_bot)
+            && self
+                .participants
+                .iter()
+                .any(|player| player.bot_behavior.is_none())
             && self.participants.iter().all(|player| {
                 matches!(player.team, 1 | 2)
                     && (player.observer || player.vehicle.performance.is_some())

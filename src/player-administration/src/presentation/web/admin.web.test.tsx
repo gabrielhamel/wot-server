@@ -1410,6 +1410,14 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     );
     await user.click(ownedDialog.getByRole("button", { name: "Apply loadout" }));
     await user.click(screen.getByRole("button", { name: "Add bot" }));
+    const behavior = screen.getByRole("combobox", { name: "Behavior for Bot 1" });
+    expect(behavior).toHaveDisplayValue("Stationary");
+    expect(
+      within(behavior)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Stationary", "QuickyBaby"]);
+    await user.selectOptions(behavior, "QuickyBaby");
     await user.click(screen.getByRole("combobox", { name: "Vehicle for Bot 1" }));
     await user.click(
       within(await screen.findByRole("listbox")).getByRole("option", { name: "T-34" }),
@@ -1546,6 +1554,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       bots: [
         {
           team: 2,
+          behavior: "quickybaby",
           loadout: {
             vehicle: 81,
             equipment: [120],
@@ -1607,6 +1616,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "input.players.custom_loadout_count": 1,
       "input.players.owned_override_count": 1,
       "input.bots.count": 1,
+      "input.bots.quickybaby_count": 1,
       "output.battle.id": 7,
     });
   } finally {
@@ -1825,6 +1835,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
     expect(start).toBeDisabled();
     await second.user.clear(ramming);
     await second.user.type(ramming, "0");
+    const behavior = screen.getByRole("combobox", { name: "Behavior for Bot 1" });
+    expect(behavior).toHaveDisplayValue("Stationary");
+    await second.user.selectOptions(behavior, "QuickyBaby");
     await second.user.click(start);
     expect(await screen.findByText("Launch refused")).toBeVisible();
     expect(localStorage.getItem(lastBattleKey)).toBe(stored);
@@ -1847,7 +1860,13 @@ it("restores the last battle, resets the whole form and replaces the save only a
         ramming_damage_per_kilojoule: 0,
         combat_rng: 0,
       },
-      bots: [{ team: 2, loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 } }],
+      bots: [
+        {
+          team: 2,
+          behavior: "quickybaby",
+          loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 },
+        },
+      ],
     };
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
@@ -1857,6 +1876,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
     telemetry.expectRequest(launchTraces[1], "web.admin.start_battle", "/api/admin/battles", 200);
     second.unmount();
     const restored = await open();
+    expect(await screen.findByRole("combobox", { name: "Behavior for Bot 1" })).toHaveDisplayValue(
+      "QuickyBaby",
+    );
     const restoredToggle = screen.getByRole("button", { name: "Battle parameters" });
     expect(restoredToggle).toHaveAttribute("aria-expanded", "false");
     await restored.user.click(restoredToggle);

@@ -12,7 +12,7 @@ fn collision(
         gravity_mps2: 0.0,
         ..Default::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, false);
+    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
     battle.physics = physics::ArenaPhysics::new(
         &battle.ground,
         &battle.obstacles,

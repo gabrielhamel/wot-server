@@ -10,7 +10,7 @@ use wot_accounts::contract::{
     BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
 use wot_player_sessions::contract::{
-    BattleLaunchReceipt, BattleOptions, TrainingBattleBot, TrainingBattleError,
+    BattleLaunchReceipt, BattleOptions, BotBehavior, TrainingBattleBot, TrainingBattleError,
     TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
 };
 
@@ -45,6 +45,8 @@ struct PlayerSetup {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BotSetup {
+    #[serde(default)]
+    behavior: BotBehavior,
     team: u8,
     loadout: CustomBattleLoadout,
 }
@@ -70,6 +72,7 @@ impl From<AdminBattleSetup> for TrainingBattleSetup {
                 .into_iter()
                 .map(|bot| TrainingBattleBot {
                     team: bot.team,
+                    behavior: bot.behavior,
                     loadout: bot.loadout,
                 })
                 .collect(),
@@ -192,7 +195,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 #[tracing::instrument(name = "admin.start_battle", skip_all, fields(
     ddd.bounded_context.name = "player_administration", input.arena_type_id = tracing::field::Empty,
     input.round_length.seconds = tracing::field::Empty, input.players.count = tracing::field::Empty,
-    input.bots.count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
+    input.bots.count = tracing::field::Empty, input.bots.quickybaby_count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
     output.players.handoff_count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
@@ -209,6 +212,14 @@ pub(super) async fn start(
     span.record("input.round_length.seconds", setup.duration_seconds);
     span.record("input.players.count", setup.players.len());
     span.record("input.bots.count", setup.bots.len());
+    span.record(
+        "input.bots.quickybaby_count",
+        setup
+            .bots
+            .iter()
+            .filter(|bot| bot.behavior == BotBehavior::QuickyBaby)
+            .count(),
+    );
     span.record(
         "input.players.custom_loadout_count",
         setup

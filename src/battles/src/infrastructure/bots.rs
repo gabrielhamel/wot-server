@@ -351,7 +351,7 @@ impl BattleSimulation {
             .get_mut(&id)
             .filter(|player| player.entry.is_none())
             .ok_or(BotControlError::BotUnavailable)?;
-        if delivery.bot(id).is_some_and(|peer| !peer.closed()) {
+        if viewer.autonomous_bot.is_some() || delivery.bot(id).is_some_and(|peer| !peer.closed()) {
             return Err(BotControlError::AlreadyControlled);
         }
         viewer.reset_bot_input();
@@ -499,7 +499,11 @@ impl BotAction {
         }
     }
 
-    fn vehicle_control(self, participant: ParticipantId, entity_id: u32) -> Option<VehicleControl> {
+    pub(super) fn vehicle_control(
+        self,
+        participant: ParticipantId,
+        entity_id: u32,
+    ) -> Option<VehicleControl> {
         let (command, argument_count) = match self {
             Self::Drive(input) => {
                 let throttle = match input.throttle {

@@ -8,7 +8,7 @@ fn two_opponents_hitting_one_tank_on_the_same_substep_can_eliminate_both_teams()
         spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
         ..Default::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters, false);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters, None);
     battle.physics = physics::ArenaPhysics::new(
         &battle.ground,
         &battle.obstacles,

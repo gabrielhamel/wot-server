@@ -378,28 +378,7 @@ impl Tank {
             return false;
         };
         let (desired_yaw, desired_pitch) = match self.aim {
-            Some(Aim::WorldPoint(target)) => {
-                let (pivot, shot_position) = self.gun_mount();
-                let target = self.hull_rotation().inverse() * (target - self.position) - pivot;
-                let horizontal = target.xz().length();
-                let yaw = if horizontal > f32::EPSILON {
-                    // At the final yaw, the target and the shot origin share the same lateral coordinate.
-                    let offset = (shot_position.x / horizontal).clamp(-1.0, 1.0).asin();
-                    angle(target.x.atan2(target.z) - offset)
-                } else {
-                    self.gun_yaw
-                };
-                let from_gun = Quat::from_rotation_y(-yaw) * target - shot_position;
-                let horizontal = from_gun.z.max(0.0);
-                let pitch = gun
-                    .shell_ballistics
-                    .get(&self.ammunition.settings()[0])
-                    .map_or_else(
-                        || from_gun.y.atan2(horizontal),
-                        |shell| elevation(horizontal, from_gun.y, shell.speed, shell.gravity),
-                    );
-                (yaw, -pitch)
-            }
+            Some(Aim::WorldPoint(target)) => self.world_aim_angles(target, gun),
             Some(Aim::HullAngles { yaw, pitch }) => (angle(yaw), pitch),
             None => (0.0, 0.0),
         };
@@ -417,9 +396,7 @@ impl Tank {
             self.gun_yaw = angle(self.gun_yaw);
         }
 
-        let revolution = self.gun_yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-        let min = pitch_at(&gun.min_pitch, revolution);
-        let max = pitch_at(&gun.max_pitch, revolution).max(min);
+        let (min, max) = pitch_limits(gun, self.gun_yaw);
         let desired_pitch = desired_pitch.clamp(min, max);
         self.gun_pitch = if gun.gun_traverse > 0.0 {
             approach(self.gun_pitch, desired_pitch, gun.gun_traverse * seconds)
@@ -429,6 +406,51 @@ impl Tank {
         .clamp(min, max);
 
         yaw_pending || self.gun_pitch != desired_pitch
+    }
+
+    pub fn target_angles(&self, point: Vec3) -> Option<(f32, f32)> {
+        Some(self.world_aim_angles(point, &self.performance.as_ref()?.gun))
+    }
+
+    pub fn gun_pitch_limits(&self, yaw: f32) -> Option<(f32, f32)> {
+        Some(pitch_limits(&self.performance.as_ref()?.gun, yaw))
+    }
+
+    pub fn selected_shell_range(&self) -> Option<f32> {
+        let gun = &self.performance.as_ref()?.gun;
+        let shell = self.ammunition.settings()[0];
+        Some(
+            gun.shell_ranges
+                .get(&shell)?
+                .min(gun.shell_ballistics.get(&shell)?.damage_limited_range),
+        )
+    }
+
+    fn world_aim_angles(
+        &self,
+        target: Vec3,
+        gun: &wot_shared_kernel::GunPerformance,
+    ) -> (f32, f32) {
+        let (pivot, shot_position) = self.gun_mount();
+        let target = self.hull_rotation().inverse() * (target - self.position) - pivot;
+        let horizontal = target.xz().length();
+        let yaw = if horizontal > f32::EPSILON {
+            // At the final yaw, the target and the shot origin share the same lateral coordinate.
+            let offset = (shot_position.x / horizontal).clamp(-1.0, 1.0).asin();
+            angle(target.x.atan2(target.z) - offset)
+        } else {
+            self.gun_yaw
+        };
+        let from_gun = Quat::from_rotation_y(-yaw) * target - shot_position;
+        let horizontal = from_gun.z.max(0.0);
+        let pitch = gun
+            .shell_ballistics
+            .get(&self.ammunition.settings()[0])
+            .map_or_else(
+                || from_gun.y.atan2(horizontal),
+                |shell| elevation(horizontal, from_gun.y, shell.speed, shell.gravity),
+            );
+        (yaw, -pitch)
     }
 
     pub fn packed_gun_angles(&self) -> u16 {
@@ -742,8 +764,15 @@ impl Tank {
     }
 }
 
-pub(super) fn angle(radians: f32) -> f32 {
+pub(crate) fn angle(radians: f32) -> f32 {
     (radians + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+fn pitch_limits(gun: &wot_shared_kernel::GunPerformance, yaw: f32) -> (f32, f32) {
+    use std::f32::consts::TAU;
+    let revolution = yaw.rem_euclid(TAU) / TAU;
+    let min = pitch_at(&gun.min_pitch, revolution);
+    (min, pitch_at(&gun.max_pitch, revolution).max(min))
 }
 
 fn pitch_at(points: &[(f32, f32)], yaw: f32) -> f32 {
