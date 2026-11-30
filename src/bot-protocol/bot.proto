@@ -63,8 +63,6 @@ message BattleStarted {
   Poses poses = 4;
   Loadout loadout = 5;
   MapLayout layout = 6;
-  reserved 7;
-  reserved "bot_parameters";
 }
 message MapLayout {
   Vector3 min = 1;
