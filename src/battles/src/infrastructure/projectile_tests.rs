@@ -131,10 +131,10 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
         wire: Some(wire),
     };
     let (outbox, mut outputs) = tokio::sync::mpsc::channel(4);
-    let mut delivery = QueuedDelivery {
-        address: std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+    let mut delivery = QueuedDelivery::new(
+        std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
         outbox,
-    };
+    );
     assert_eq!(simulation.tick_with_delivery(&mut delivery, now), [id]);
     simulation.return_round(&mut delivery, id);
     assert!(simulation.active.is_empty());
@@ -789,10 +789,7 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
         obstacle_penetration_loss: 0.0,
     };
     let (outbox, mut receiver) = tokio::sync::mpsc::channel(256);
-    let mut delivery = QueuedDelivery {
-        address: "127.0.0.1:20010".parse().unwrap(),
-        outbox,
-    };
+    let mut delivery = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())
@@ -2293,4 +2290,67 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
                 field.key.as_str() == "output.outcome" && field.value.to_string() == "enqueued"
             })
     }));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn bot_visibility_reaps_stalled_controllers_and_preserves_uncontrolled_vehicles() {
+    use crate::contract::bots::{BotCombatEvent, BotId};
+
+    let parameters = BattleParameters {
+        spotting_retention_ticks: 0,
+        ..BattleParameters::default()
+    };
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, true);
+    let bot = ParticipantId::bot(22);
+    let start = battle.started_at + Duration::from_secs(1);
+    for player in battle.players.values_mut() {
+        player.vehicle.position = player.tank.position;
+        player.visible_vehicles.clear();
+    }
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(SHOOTER, id)].into(),
+        wire: Some(wire.clone()),
+    };
+    let (outbox, _outputs) = tokio::sync::mpsc::channel(256);
+    let mut delivery = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
+    let controller = simulation
+        .attach_bot(&mut delivery, id, BotId(22), start)
+        .unwrap();
+    let battle = simulation.active.get_mut(&id).unwrap();
+    assert_eq!(battle.players[&bot].visible_vehicles, HashSet::from([22]));
+    battle.advance_spotting(&mut delivery, &wire, id, start, &[]);
+    assert!(battle.players[&bot].visible_vehicles.contains(&12));
+    let human = battle.players.get_mut(&SHOOTER).unwrap();
+    human.tank.position = Vec3::Z * 800.0;
+    human.vehicle.position = human.tank.position;
+    battle.advance_spotting(
+        &mut delivery,
+        &wire,
+        id,
+        start + Duration::from_secs(1),
+        &[],
+    );
+    assert!(!battle.players[&bot].visible_vehicles.contains(&12));
+    assert!(!battle.players[&bot].minimap_positions.contains_key(&12));
+
+    let driver = battle.players.get_mut(&bot).unwrap();
+    assert!(driver.tank.drive(1));
+    for _ in 0..256 {
+        delivery.bot_combat(bot, BotCombatEvent::SixthSense);
+    }
+    assert!(delivery.bot(bot).unwrap().closed());
+    simulation.reap_bots(&mut delivery);
+    assert!(delivery.bot(bot).is_none());
+    let driver = &simulation.active[&id].players[&bot];
+    assert!(!driver.entered);
+    assert!(driver.ready);
+    assert!(!driver.tank.is_driving());
+    drop(controller);
+    assert!(
+        simulation
+            .attach_bot(&mut delivery, id, BotId(22), start)
+            .is_ok()
+    );
 }

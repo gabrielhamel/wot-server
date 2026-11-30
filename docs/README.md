@@ -39,6 +39,7 @@ establish compatibility with the current client.
 | Seasonal camouflage, paint, decals, inscriptions, effects and 3D attachments | [Garage camouflage and exterior customization](camouflage.md) |
 | Buying and mounting equipment and crew directives | [Garage directives](directives.md) |
 | Arena lifecycle, round state and battle ownership | [Battles](../src/battles/README.md) |
+| In-process bot lifecycle, commands and battle observations | [Bot control](bot-control.md) |
 | Hosted lobbies, invitations, rosters and team readiness | [Training Rooms](../src/training-rooms/README.md) |
 | World of Tanks gameplay rules and current server coverage | [Battle mechanics](battle-mechanics.md) |
 | Vehicle ramming damage, contact armor and loadout modifiers | [Vehicle ramming](ramming.md) |

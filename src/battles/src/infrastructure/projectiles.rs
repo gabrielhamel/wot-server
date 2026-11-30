@@ -216,6 +216,13 @@ impl Battle {
                     tracer_peers.push(peer);
                 }
                 if participant.visible_vehicles.contains(&entity_id) {
+                    delivery.bot_combat(
+                        peer,
+                        crate::application::bots::BotCombatEvent::ShotFired {
+                            vehicle: entity_id,
+                            shell_effect: shot.effects.kind,
+                        },
+                    );
                     delivery.arena_vehicle_method(
                         peer,
                         entity_id,

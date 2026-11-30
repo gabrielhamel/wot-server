@@ -1,13 +1,13 @@
 use super::parameters::{BattleParameters, MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
 use wot_shared_kernel::VehiclePerformance;
 
-const FORWARD: u8 = 1;
-const REVERSE: u8 = 2;
-const LEFT: u8 = 4;
-const RIGHT: u8 = 8;
-const HALF_SPEED: u8 = 16;
-const QUARTER_SPEED: u8 = 32;
-pub(super) const BRAKE: u8 = 64;
+pub(crate) const FORWARD: u8 = 1;
+pub(crate) const REVERSE: u8 = 2;
+pub(crate) const LEFT: u8 = 4;
+pub(crate) const RIGHT: u8 = 8;
+pub(crate) const HALF_SPEED: u8 = 16;
+pub(crate) const QUARTER_SPEED: u8 = 32;
+pub(crate) const BRAKE: u8 = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GroundContact {

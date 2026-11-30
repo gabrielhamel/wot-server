@@ -1,10 +1,16 @@
 //! Delivery port used by the arena's Mercury encoders.
 
 use super::{
-    AvatarUpdate, ParticipantId, ScriptValue, mercury::MercuryArena, wire::EntryBootstrap,
-    worker::BattleOutput,
+    AvatarUpdate, ParticipantId, ScriptValue, bots::BotPeer, mercury::MercuryArena,
+    wire::EntryBootstrap, worker::BattleOutput,
 };
-use std::{collections::HashSet, io, net::SocketAddrV4};
+use crate::application::bots::{BotCombatEvent, BotEvent};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    net::SocketAddrV4,
+    time::Instant,
+};
 use tokio::sync::mpsc;
 use tracing::{Span, error};
 use wot_platform::mercury::{
@@ -13,6 +19,18 @@ use wot_platform::mercury::{
 };
 
 pub(super) trait ArenaDelivery {
+    fn bot(&mut self, _participant: ParticipantId) -> Option<&mut BotPeer> {
+        None
+    }
+    fn close_bot(&mut self, _participant: ParticipantId) {}
+    fn bot_combat(&mut self, participant: ParticipantId, event: BotCombatEvent) {
+        if let Some(peer) = self.bot(participant) {
+            peer.send(BotEvent::Combat {
+                tick: peer.tick(Instant::now()),
+                event,
+            });
+        }
+    }
     fn disconnect(&mut self, participant: ParticipantId);
     fn bootstrap(
         &mut self,
@@ -147,14 +165,26 @@ impl BattlePositions {
 pub(super) struct QueuedDelivery {
     pub(super) address: SocketAddrV4,
     pub(super) outbox: mpsc::Sender<BattleOutput>,
+    pub(super) bots: HashMap<ParticipantId, BotPeer>,
 }
 
 impl QueuedDelivery {
+    pub(super) fn new(address: SocketAddrV4, outbox: mpsc::Sender<BattleOutput>) -> Self {
+        Self {
+            address,
+            outbox,
+            bots: HashMap::new(),
+        }
+    }
+
     fn send(
         &self,
         participant: ParticipantId,
         action: impl FnOnce(&mut MercuryArena<'_>) -> io::Result<()> + Send + 'static,
     ) -> io::Result<()> {
+        if self.bots.contains_key(&participant) {
+            return Ok(());
+        }
         self.outbox
             .blocking_send(BattleOutput::Deliver(BattleDelivery {
                 participant,
@@ -166,7 +196,19 @@ impl QueuedDelivery {
 }
 
 impl ArenaDelivery for QueuedDelivery {
+    fn bot(&mut self, participant: ParticipantId) -> Option<&mut BotPeer> {
+        self.bots.get_mut(&participant)
+    }
+
+    fn close_bot(&mut self, participant: ParticipantId) {
+        self.bots.remove(&participant);
+    }
+
     fn disconnect(&mut self, participant: ParticipantId) {
+        if let Some(peer) = self.bot(participant) {
+            peer.stop();
+            return;
+        }
         let _ = self.send(participant, move |adapter| {
             adapter.disconnect(participant);
             Ok(())
@@ -192,6 +234,12 @@ impl ArenaDelivery for QueuedDelivery {
     }
 
     fn send_avatar(&mut self, participant: ParticipantId, update: AvatarUpdate) -> io::Result<()> {
+        if self.bots.contains_key(&participant) {
+            if let Some(event) = update.bot_combat() {
+                self.bot_combat(participant, event);
+            }
+            return Ok(());
+        }
         self.send(participant, move |adapter| {
             adapter.send_avatar(participant, update)
         })
@@ -249,10 +297,8 @@ mod tests {
     #[test]
     fn full_output_queue_drops_only_the_unreliable_snapshot() {
         let (outbox, mut outputs) = mpsc::channel(1);
-        let mut delivery = QueuedDelivery {
-            address: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
-            outbox,
-        };
+        let mut delivery =
+            QueuedDelivery::new(SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0), outbox);
         let participant = ParticipantId(3);
         delivery.disconnect(participant);
         let snapshot = || BattlePositions {

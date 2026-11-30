@@ -3,11 +3,15 @@
 use super::{
     AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, ParticipantDeparture,
     ParticipantId, PreparedBattle, TICK,
+    bots::{BotConnection, BotInput},
     delivery::{BattleDelivery, BattlePositions, QueuedDelivery},
     preparation::{BattlePrepared, PreparationWorker},
     wire::{ArenaWire, EntryBootstrap},
 };
-use crate::application::{BattleEntityIds, BattleLaunch, BattlePreparationId, VehicleControl};
+use crate::application::{
+    BattleEntityIds, BattleLaunch, BattlePreparationId, VehicleControl,
+    bots::{BotId, BotSeat},
+};
 use std::{
     collections::BTreeMap,
     net::SocketAddrV4,
@@ -34,15 +38,25 @@ enum SimulationWork {
     Tick,
 }
 
-enum Command {
+pub(super) enum BattleCommand {
     Start(Box<PreparedBattle>),
     Enter(ParticipantId),
     Avatar(ParticipantId, u32, AvatarCommand),
     Vehicle(VehicleControl),
     Disconnect(ParticipantId),
+    ListBots {
+        battle: u32,
+        reply: tokio::sync::oneshot::Sender<Result<Vec<BotSeat>, super::BotControlError>>,
+    },
+    AttachBot {
+        battle: u32,
+        bot: BotId,
+        reply: tokio::sync::oneshot::Sender<Result<BotConnection, super::BotControlError>>,
+    },
+    BotInput(BotInput),
 }
 
-type TracedCommand = (Span, Command);
+pub(super) type TracedCommand = (Span, BattleCommand);
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum BattleQueueError {
@@ -66,7 +80,7 @@ pub struct BattleStart(mpsc::OwnedPermit<TracedCommand>);
 impl BattleStart {
     pub fn start(self, battle: PreparedBattle) {
         self.0
-            .send((Span::current(), Command::Start(Box::new(battle))));
+            .send((Span::current(), BattleCommand::Start(Box::new(battle))));
     }
 }
 
@@ -144,7 +158,7 @@ impl BattleWorker {
         let task = runtime.spawn_blocking(move || {
             simulation.run(
                 inbox,
-                QueuedDelivery { address, outbox },
+                QueuedDelivery::new(address, outbox),
                 &worker_active,
                 &handle,
             );
@@ -157,6 +171,10 @@ impl BattleWorker {
             maps,
             task,
         }
+    }
+
+    pub fn bot_control(&self) -> super::BotControl {
+        super::BotControl(self.commands.downgrade())
     }
 
     pub fn has_maps(&self) -> bool {
@@ -198,7 +216,7 @@ impl BattleWorker {
     }
 
     pub fn enter(&self, participant: ParticipantId) -> Result<(), BattleQueueError> {
-        self.send(Command::Enter(participant))
+        self.send(BattleCommand::Enter(participant))
     }
 
     pub fn avatar_command(
@@ -207,18 +225,18 @@ impl BattleWorker {
         entity_id: u32,
         command: AvatarCommand,
     ) -> Result<(), BattleQueueError> {
-        self.send(Command::Avatar(participant, entity_id, command))
+        self.send(BattleCommand::Avatar(participant, entity_id, command))
     }
 
     pub fn vehicle_control(&self, control: VehicleControl) -> Result<(), BattleQueueError> {
-        self.send(Command::Vehicle(control))
+        self.send(BattleCommand::Vehicle(control))
     }
 
     pub fn disconnect(&self, participant: ParticipantId) -> Result<(), BattleQueueError> {
-        self.send(Command::Disconnect(participant))
+        self.send(BattleCommand::Disconnect(participant))
     }
 
-    fn send(&self, command: Command) -> Result<(), BattleQueueError> {
+    fn send(&self, command: BattleCommand) -> Result<(), BattleQueueError> {
         Ok(self.commands.try_send((Span::current(), command))?)
     }
 
@@ -261,6 +279,7 @@ impl BattleSimulation {
         while !delivery.outbox.is_closed() {
             let now = Instant::now();
             if now >= deadline {
+                self.reap_bots(&mut delivery);
                 if !self.active.is_empty() {
                     for battle_id in self.tick_with_delivery(&mut delivery, now) {
                         self.return_round(&mut delivery, battle_id);
@@ -314,29 +333,42 @@ impl BattleSimulation {
         delivery: &mut QueuedDelivery,
         entries: &EntryJobs,
         runtime: &Handle,
-        command: Command,
+        command: BattleCommand,
     ) {
         match command {
-            Command::Start(battle) => self.start(*battle),
-            Command::Enter(participant) => {
+            BattleCommand::Start(battle) => self.start(*battle),
+            BattleCommand::Enter(participant) => {
                 self.queue_entry(delivery, entries, runtime, participant);
             }
-            Command::Avatar(participant, entity, command) => {
+            BattleCommand::Avatar(participant, entity, command) => {
                 if let AvatarAction::Leave =
                     self.avatar_command_with_delivery(delivery, participant, entity, command)
                 {
                     self.return_participant(delivery, participant);
                 }
             }
-            Command::Vehicle(control) => self.vehicle_control_with_delivery(delivery, control),
-            Command::Disconnect(participant) => {
+            BattleCommand::Vehicle(control) => {
+                self.vehicle_control_with_delivery(delivery, control)
+            }
+            BattleCommand::Disconnect(participant) => {
                 self.remove_participant_with_delivery(delivery, participant);
+            }
+            BattleCommand::ListBots { battle, reply } => {
+                let _ = reply.send(self.list_bots(battle));
+            }
+            BattleCommand::AttachBot { battle, bot, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.attach_bot(delivery, battle, bot, Instant::now()));
+                }
+            }
+            BattleCommand::BotInput(input) => {
+                self.apply_bot_input(delivery, input, Instant::now());
             }
         }
     }
 
     pub(super) fn return_round(&mut self, delivery: &mut QueuedDelivery, battle_id: u32) {
-        let Some(battle) = self.active.remove(&battle_id) else {
+        let Some(mut battle) = self.active.remove(&battle_id) else {
             return;
         };
         let span = tracing::info_span!(
@@ -350,6 +382,8 @@ impl BattleSimulation {
             "otel.status_code" = tracing::field::Empty,
         );
         span.in_scope(|| {
+            let result = battle.result.unwrap_or((0, super::TIME_LIMIT));
+            battle.finish_bots(delivery, Instant::now(), result);
             let participants: Vec<_> = battle
                 .players
                 .into_iter()
@@ -424,7 +458,7 @@ mod tests {
             worker.reserve_start(),
             Err(BattleQueueError::Full)
         ));
-        assert!(matches!(inbox.try_recv(), Ok((_, Command::Enter(id))) if id == participant));
+        assert!(matches!(inbox.try_recv(), Ok((_, BattleCommand::Enter(id))) if id == participant));
 
         drop(inbox);
         assert!(matches!(

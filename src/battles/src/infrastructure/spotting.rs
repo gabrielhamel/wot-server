@@ -4,11 +4,69 @@ use crate::domain::parameters::SpottingSystem;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct MinimapContact {
     row: usize,
-    position: [i16; 2],
-    health: i16,
+    pub(super) position: [i16; 2],
+    pub(super) health: i16,
 }
 
 impl Battle {
+    pub(super) fn project_visibility(
+        &self,
+        viewer: &Participant,
+    ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
+        let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
+        let own = viewer.vehicle.entity_id;
+        let visible: HashSet<_> = self
+            .players
+            .values()
+            .filter(|target| {
+                let id = target.vehicle.entity_id;
+                if id == own || target.observer {
+                    return id == own;
+                }
+                if everyone_visible {
+                    return target.entered || target.entry.is_none();
+                }
+                viewer.tank.position.distance_squared(target.tank.position)
+                    <= self.parameters.spotting_draw_metres.powi(2)
+                    && (viewer.observer
+                        || (target.team == viewer.team && self.spotting.linked(own, id))
+                        || (target.team != viewer.team && self.spotting.knows_enemy(own, id))
+                        || (target.tank.health <= 0 && viewer.visible_vehicles.contains(&id)))
+            })
+            .map(|target| target.vehicle.entity_id)
+            .collect();
+        let mut minimap = HashMap::new();
+        for target in self
+            .players
+            .values()
+            // Visible entities already provide minimap positions and health.
+            .filter(|target| {
+                !everyone_visible && target.vehicle.entity_id != own && !target.observer
+            })
+        {
+            let id = target.vehicle.entity_id;
+            let allied = target.team == viewer.team;
+            let linked = self.spotting.linked(own, id);
+            if allied && !linked && !viewer.observer {
+                if let Some(&last_position) = viewer.minimap_positions.get(&id) {
+                    minimap.insert(id, last_position);
+                }
+            } else if viewer.observer || linked || self.spotting.knows_enemy(own, id) {
+                let pack = |coordinate: f32| coordinate.round().clamp(-32767.0, 32767.0) as i16;
+                let position = target.vehicle.position;
+                minimap.insert(
+                    id,
+                    MinimapContact {
+                        row: target.roster_row,
+                        position: [pack(position.x), pack(position.z)],
+                        health: target.tank.health,
+                    },
+                );
+            }
+        }
+        (visible, minimap)
+    }
+
     pub(super) fn advance_spotting(
         &mut self,
         delivery: &mut impl ArenaDelivery,
@@ -18,7 +76,6 @@ impl Battle {
         movement: &[(u32, tracing::Span)],
     ) {
         let tick = self.ticks(now);
-        let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
         let mut combatants = Vec::new();
         let mut causes: Vec<_> = movement.iter().map(|(_, span)| span.clone()).collect();
         for player in self.players.values_mut() {
@@ -107,54 +164,7 @@ impl Battle {
             let mut projections = Vec::new();
             for (&peer, viewer) in self.players.iter().filter(|(_, player)| player.entered) {
                 let own = viewer.vehicle.entity_id;
-                let visible: HashSet<_> = self
-                    .players
-                    .values()
-                    .filter(|target| {
-                        let id = target.vehicle.entity_id;
-                        if id == own || target.observer {
-                            return id == own;
-                        }
-                        if everyone_visible {
-                            return target.entered || target.entry.is_none();
-                        }
-                        viewer.tank.position.distance_squared(target.tank.position)
-                            <= self.parameters.spotting_draw_metres.powi(2)
-                            && (viewer.observer
-                                || (target.team == viewer.team && self.spotting.linked(own, id))
-                                || (target.team != viewer.team && self.spotting.knows_enemy(own, id))
-                                || (target.tank.health <= 0 && viewer.visible_vehicles.contains(&id)))
-                    })
-                    .map(|target| target.vehicle.entity_id)
-                    .collect();
-                let mut minimap = HashMap::new();
-                for target in self
-                    .players
-                    .values()
-                    // Visible entities already provide minimap positions and health.
-                    .filter(|target| !everyone_visible && target.vehicle.entity_id != own && !target.observer)
-                {
-                    let id = target.vehicle.entity_id;
-                    let allied = target.team == viewer.team;
-                    let linked = self.spotting.linked(own, id);
-                    if allied && !linked && !viewer.observer {
-                        if let Some(&last_position) = viewer.minimap_positions.get(&id) {
-                            minimap.insert(id, last_position);
-                        }
-                    } else if viewer.observer || linked || self.spotting.knows_enemy(own, id) {
-                        let pack =
-                            |coordinate: f32| coordinate.round().clamp(-32767.0, 32767.0) as i16;
-                        let position = target.vehicle.position;
-                        minimap.insert(
-                            id,
-                            MinimapContact {
-                                row: target.roster_row,
-                                position: [pack(position.x), pack(position.z)],
-                                health: target.tank.health,
-                            },
-                        );
-                    }
-                }
+                let (visible, minimap) = self.project_visibility(viewer);
                 let mut fire_roots = viewer.fire_roots.clone();
                 let result = (|| -> Result<()> {
                     for (&id, contact) in &minimap {
@@ -231,6 +241,7 @@ impl Battle {
                             input.entity_id = own, input.arena.tick = tick,
                             output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                         alert.in_scope(|| {
+                            delivery.bot_combat(peer, crate::application::bots::BotCombatEvent::SixthSense);
                             let result = wire.publish_sixth_sense(delivery, peer);
                             if let Err(error) = &result {
                                 alert.record("otel.status_code", "ERROR");

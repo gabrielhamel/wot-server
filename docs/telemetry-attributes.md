@@ -693,3 +693,13 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | [`output.outcome`](../src/battles/src/infrastructure/spotting.rs) | Sixth Sense delivery enqueue result, `enqueued` or `delivery_failed`. |
 | [`output.obstacles.foliage`](../src/battles/src/infrastructure/obstacles/foliage.rs) | Number of foliage placements loaded during arena preparation. Zero when the file is missing or has no placements. |
 | [`output.obstacles.foliage.available`](../src/battles/src/infrastructure/obstacles/foliage.rs) | Whether the extracted map has a foliage file. |
+
+
+## Bot control
+
+| Attributes | Emission and meaning |
+| --- | --- |
+| `input.battle.id`, `output.bots.count`, `output.outcome` | [Bot discovery](../src/battles/src/infrastructure/bots.rs) records the requested arena and the discoverable bot count on success. |
+| `input.battle.id`, `input.entity_id`, `output.outcome` | [Bot attachment](../src/battles/src/infrastructure/bots.rs) records the arena and bot vehicle entity ID and the result of claiming the seat. |
+| `input.battle.id`, `input.entity_id`, `input.request_id`, `input.bot.action`, `output.outcome` | [Bot command](../src/battles/src/infrastructure/bots.rs) records the controller's request ID and typed action name. Outcomes include the gameplay result, repeated request, closed session and queue pressure. |
+| `input.battle.id`, `input.entity_id`, `input.arena.tick`, `input.bot.event`, `output.outcome` | [Bot stream delivery](../src/battles/src/infrastructure/bots.rs) records the recipient vehicle entity ID, arena tick and event kind. The receive call marks an event delivered. A full reliable queue records `delivery_failed` and error status. |

@@ -112,6 +112,13 @@ efficiency, and ammunition projected into the arena loadout. The player
 enters in a catalog tank they do not own, drives and fires it, then returns
 to their existing garage. A second launch changes the modules and HP of an
 owned tank and verifies that the native vehicle carries its saved 3D style.
+The same flow attaches a scripted controller through the live Battles contract.
+It drives, aims, selects ammunition and fires in front of a Mercury peer,
+checks rejected inputs and hidden contacts, reattaches, and receives the
+terminal event. It checks exported span parent IDs from bot command through
+worker control and delivery. A resource-backed Battles test verifies contact
+loss and that a stalled controller leaves the bot ready with neutral drive.
+
 The garage still reports the original modules and ammunition afterward. It also checks
 the overridden countdown in a decoded native period update, the garage
 return, and the exported HTTP-to-arena trace for rejected loadouts, rejected

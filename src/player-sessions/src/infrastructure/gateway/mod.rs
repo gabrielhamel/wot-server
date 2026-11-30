@@ -302,6 +302,10 @@ impl Gateway {
         Ok((self.login.addr()?, self.base.addr()?))
     }
 
+    pub fn bot_control(&self) -> wot_battles::contract::bots::BotControl {
+        self.battle_worker.bot_control()
+    }
+
     pub fn training_battle_launches(&self) -> crate::contract::TrainingBattleLaunches {
         self.admin_battles.clone()
     }

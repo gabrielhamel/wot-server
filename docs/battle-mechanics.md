@@ -18,12 +18,12 @@ observed client behavior and wire evidence.
 ## Battle flow and progression
 
 An [admin launch](admin.md#launch-a-training-battle) uses the Training arena
-with an assigned roster. Bots start ready, appear in the arena
-roster and participate in collision, damage and team elimination. Bots
-have fixed hull positions and stay in the arena until the round ends or all
-connected participants leave. The native roster marks them as bots with an
-empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client reference.
-
+with an assigned roster. Bots start ready, appear in the arena roster and
+participate in collision, damage and team elimination. An undriven bot can
+still be pushed by other vehicles. A [bot controller](bot-control.md) can drive
+the same tank through the Battles contract. The native roster marks bots with
+an empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client
+reference.
 
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |

@@ -698,6 +698,10 @@ impl Tank {
         self.gun_mount().0
     }
 
+    pub fn gun_angles(&self) -> [f32; 2] {
+        [self.gun_yaw, self.gun_pitch]
+    }
+
     pub fn turret_yaw(&self) -> f32 {
         self.gun_yaw
     }

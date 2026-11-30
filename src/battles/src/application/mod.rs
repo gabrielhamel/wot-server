@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+pub(crate) mod bots;
 mod commands;
 
 pub use commands::{AvatarCommand, VehicleCommand, VehicleControl};
@@ -53,6 +54,7 @@ pub struct BattleParticipant {
 }
 
 pub struct VehicleLoadout {
+    pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
     pub outfits: wot_shared_kernel::BattleOutfits,
     pub health: i16,

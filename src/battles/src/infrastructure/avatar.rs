@@ -237,3 +237,64 @@ impl AvatarUpdate {
         }
     }
 }
+
+impl AvatarUpdate {
+    pub(super) fn bot_combat(self) -> Option<crate::application::bots::BotCombatEvent> {
+        use crate::application::bots::BotCombatEvent;
+        match self {
+            Self::HitDirection {
+                yaw,
+                attacker,
+                damage,
+                criticals,
+                blocked,
+                explosive,
+                victim,
+            } => Some(BotCombatEvent::HitDirection {
+                yaw,
+                attacker: (attacker != 0).then_some(attacker),
+                damage,
+                criticals,
+                blocked,
+                explosive,
+                victim,
+            }),
+            Self::Tracer {
+                shooter,
+                ricochet,
+                id,
+                start,
+                velocity,
+                gravity,
+                range,
+                ..
+            } => Some(BotCombatEvent::Tracer {
+                shooter,
+                ricochet,
+                id,
+                start: start.to_array(),
+                velocity: velocity.to_array(),
+                gravity,
+                range,
+            }),
+            Self::Impact { id, endpoint, .. } | Self::StopTracer { id, endpoint } => {
+                Some(BotCombatEvent::ProjectileEnded {
+                    id,
+                    endpoint: endpoint.to_array(),
+                    exploded: matches!(self, Self::Impact { .. }),
+                })
+            }
+            Self::ShotResults(result) => Some(BotCombatEvent::ShotResult {
+                vehicle: result.vehicleID,
+                hit_flags: result.hitFlags,
+            }),
+            Self::BattleEvents(event) => Some(BotCombatEvent::Damage {
+                vehicle: event.targetID.0,
+                damage: ((event.details >> 25) & u64::from(u16::MAX)) as u16,
+                received: event.eventType == 10,
+                reason: ((event.details >> 17) & 0xff) as u8,
+            }),
+            Self::Arena { .. } | Self::RoundFinished { .. } | Self::ContactHealth { .. } => None,
+        }
+    }
+}

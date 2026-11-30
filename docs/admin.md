@@ -163,7 +163,8 @@ returns to their existing garage afterward. **Show owned tanks** restores
 the previous owned vehicle or Observer selection and keeps the custom draft
 available for this setup.
 
-Use **Add bot** to fill either team with undriven combat tanks. Each bot starts
+Use **Add bot** to fill either team with combat tanks. A bot remains undriven
+until an in-process [controller](bot-control.md) attaches. Each bot starts
 with stock modules, default ammunition and 100% perk efficiency in every crew
 seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to

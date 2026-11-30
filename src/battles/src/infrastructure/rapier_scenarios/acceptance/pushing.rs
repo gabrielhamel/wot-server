@@ -72,10 +72,7 @@ fn powered_push_replicates_the_parked_hull(bot: bool) {
     assert!(wall_present(battle, 0.0) && wall_present(battle, 10.0));
     let start = battle.started_at;
     let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
-    let mut delivery = QueuedDelivery {
-        address: "127.0.0.1:0".parse().unwrap(),
-        outbox,
-    };
+    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())

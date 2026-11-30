@@ -40,6 +40,7 @@ use projectiles::PendingImpact;
 use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
 mod avatar;
+mod bots;
 mod controls;
 mod delivery;
 mod explosions;
@@ -63,6 +64,7 @@ mod vehicle_damage;
 mod wire;
 mod worker;
 
+pub use bots::{BotControl, BotControlError, BotSession};
 pub use delivery::BattleDelivery;
 pub use preparation::BattlePrepared;
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
@@ -120,6 +122,7 @@ impl Entrant {
             is_bot: false,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
+                vehicle_type_id: None,
                 descriptor: vec![1],
                 outfits: Default::default(),
                 health: 100,
@@ -164,6 +167,8 @@ struct Participant {
     minimap_positions: HashMap<u32, spotting::MinimapContact>,
     last_spotting_pose: Option<(Vec3, Vec3)>,
     avatar_id: u32,
+    name: String,
+    vehicle_type_id: Option<i64>,
     roster_row: usize,
     team: u8,
     entry: Option<Arc<ArenaEntry>>,
@@ -229,8 +234,7 @@ impl Battle {
     }
 
     fn ticks(&self, now: Instant) -> u32 {
-        let ticks = now.saturating_duration_since(self.started_at).as_millis() / TICK.as_millis();
-        u32::try_from(ticks).unwrap_or(u32::MAX)
+        bots::battle_tick(self.started_at, now)
     }
 
     fn finish_if_team_left(&mut self, now: Instant) -> bool {
@@ -577,6 +581,8 @@ impl BattleRuntime {
                         minimap_positions: HashMap::new(),
                         last_spotting_pose: None,
                         avatar_id: player.avatar_id,
+                        name: player.name.clone(),
+                        vehicle_type_id: player.vehicle.vehicle_type_id,
                         roster_row,
                         team: player.team,
                         entry: (!player.is_bot)
@@ -1012,6 +1018,7 @@ impl BattleSimulation {
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
             }
+            battle.publish_bot_observations(delivery, now, &movement);
             let movement: Vec<_> = movement
                 .into_iter()
                 .map(|(entity_id, command)| {
@@ -1032,7 +1039,7 @@ impl BattleSimulation {
                     position: player.vehicle.position,
                     direction: player.vehicle.direction,
                 });
-                if player.entered {
+                if player.entered && player.entry.is_some() {
                     recipients.push((id, player.visible_vehicles.clone()));
                 } else if player.entry.is_some()
                     && now >= battle.started_at + battle.round.load_timeout
@@ -1060,12 +1067,31 @@ impl BattleSimulation {
         client: ParticipantId,
     ) -> Option<ParticipantDeparture> {
         let id = self.engagements.remove(&client)?;
+        self.remove_battle_participant(delivery, id, client)
+    }
+
+    fn remove_battle_participant(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        id: u32,
+        client: ParticipantId,
+    ) -> Option<ParticipantDeparture> {
         let battle = self.active.get_mut(&id)?;
         let removed = battle.players.remove(&client)?;
         let span = tracing::Span::current();
         span.record("output.battle.id", id);
         span.record("output.players.count", battle.players.len());
         if battle.players.values().all(|player| player.entry.is_none()) {
+            let reason = if battle.round.phase == RoundPhase::Finished {
+                TIME_LIMIT
+            } else {
+                TECHNICAL
+            };
+            battle.finish_bots(
+                delivery,
+                Instant::now(),
+                battle.result.unwrap_or((0, reason)),
+            );
             self.active.remove(&id);
         } else {
             if removed.ready

@@ -13,9 +13,9 @@ updates and handles the handoff between the garage and the arena. When the room
 is ready, Player Sessions resolves equipped vehicles through Accounts and
 submits the map, duration and assigned roster to Battles. A dashboard launch submits
 the same Training battle mode and can include bots. Battles
-gives bots a vehicle and a roster row, pre-marks them as ready and keeps
-their hulls fixed in vehicle contact resolution. The last player's departure
-releases the arena and its bots.
+gives bots a vehicle and a roster row and marks them ready. Bots share the
+player simulation and can be controlled through the [bot contract](../../docs/bot-control.md).
+The last connected player's departure releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
 game's rules to the current Training implementation and identifies open work.
@@ -23,7 +23,7 @@ game's rules to the current Training implementation and identifies open work.
 | Layer | Responsibilities |
 | --- | --- |
 | `domain/` | Round timing and phase transitions, vehicle movement and world contact, aim, ammunition, hit resolution, fire progression, direct detection and radio sharing. |
-| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar and vehicle commands. |
+| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 
 Callers use [the published contract](src/contract.rs). Player Sessions assigns each
@@ -85,7 +85,7 @@ viewers. See the [replay and resource evidence](../../docs/battle-replays.md#per
 
 | Term | Meaning |
 | --- | --- |
-| Bot | An undriven combat tank and roster entry. It shares player tank physics and combat rules. |
+| Bot | A combat tank and roster entry controlled by an optional in-process session. It shares player tank physics, combat and spotting rules. |
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |

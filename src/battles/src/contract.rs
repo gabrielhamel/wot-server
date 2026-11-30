@@ -11,3 +11,9 @@ pub use crate::infrastructure::{
     BattleDelivery, BattleOutput, BattlePrepared, BattleQueueError, BattleRuntime, BattleStart,
     BattleWorker, ParticipantDeparture, PreparedBattle, TICK,
 };
+
+/// Bidirectional player input and observations for an in-process bot controller.
+pub mod bots {
+    pub use crate::application::bots::*;
+    pub use crate::infrastructure::{BotControl, BotControlError, BotSession};
+}

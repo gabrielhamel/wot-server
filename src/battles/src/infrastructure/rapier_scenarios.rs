@@ -224,10 +224,7 @@ mod acceptance {
         }
         let start = battle.started_at;
         let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
-        let mut delivery = QueuedDelivery {
-            address: "127.0.0.1:0".parse().unwrap(),
-            outbox,
-        };
+        let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
             .with_simple_exporter(exporter.clone())
@@ -365,10 +362,7 @@ fn benchmark_arena_ticks(dispersed: bool) {
     }
     let start = simulation.active[&id].started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(2048);
-    let mut delivery = QueuedDelivery {
-        address: "127.0.0.1:0".parse().unwrap(),
-        outbox,
-    };
+    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
     for id in 1..=30 {
         drive(&mut simulation, &mut delivery, id, 1);
     }

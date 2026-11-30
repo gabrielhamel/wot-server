@@ -43,10 +43,7 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
     }
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
-    let mut delivery = QueuedDelivery {
-        address: "127.0.0.1:0".parse().unwrap(),
-        outbox,
-    };
+    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())
@@ -218,10 +215,7 @@ fn verify_brake_motion(broken: bool) {
     }
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
-    let mut delivery = QueuedDelivery {
-        address: "127.0.0.1:0".parse().unwrap(),
-        outbox,
-    };
+    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())

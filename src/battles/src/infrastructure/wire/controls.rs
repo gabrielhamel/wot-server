@@ -710,6 +710,16 @@ impl ArenaWire {
         attacker: u32,
         reason: u8,
     ) -> Result<()> {
+        delivery.bot_combat(
+            peer,
+            crate::application::bots::BotCombatEvent::HealthChanged {
+                vehicle,
+                previous,
+                health,
+                attacker: (attacker != 0).then_some(attacker),
+                reason,
+            },
+        );
         self.vehicle_properties(
             delivery,
             peer,
@@ -838,6 +848,34 @@ impl ArenaWire {
         attacker: u32,
         clock: (Instant, f32),
     ) -> Result<()> {
+        use crate::application::bots::{BotCombatEvent, BotDevice, BotDeviceChange};
+        for (device, event) in [
+            BotDevice::LeftTrack,
+            BotDevice::RightTrack,
+            BotDevice::Engine,
+            BotDevice::FuelTank,
+        ]
+        .into_iter()
+        .zip(events)
+        {
+            if let Some(event) = event {
+                let change = match event {
+                    DeviceEvent::Damaged => BotDeviceChange::Damaged,
+                    DeviceEvent::Broken => BotDeviceChange::Broken,
+                    DeviceEvent::RepairRestarted => BotDeviceChange::RepairRestarted,
+                    DeviceEvent::RepairedCritical => BotDeviceChange::RepairedCritical,
+                    DeviceEvent::Repaired => BotDeviceChange::Repaired,
+                };
+                delivery.bot_combat(
+                    client,
+                    BotCombatEvent::DeviceChanged {
+                        device,
+                        change,
+                        attacker: (attacker != 0).then_some(attacker),
+                    },
+                );
+            }
+        }
         let component = self
             .dispatch
             .entity_from_id(self.own_vehicle_type)
