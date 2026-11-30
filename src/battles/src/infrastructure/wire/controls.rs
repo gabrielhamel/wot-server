@@ -448,6 +448,7 @@ impl ArenaWire {
             .context("Missing OwnVehicle")?;
         fixed_aim_value(own, Some([0.0, 0.0]))?;
         fixed_aim_value(own, None)?;
+        drown_level(own, 2, [0.0, 1.0])?;
         overturn_value(
             own,
             OverturnStatus::Countdown {
@@ -602,7 +603,7 @@ impl ArenaWire {
         let component = dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        let tank = player.tank();
+        let tank = player.configured_tank(self);
         let gun = tank.performance.as_ref().map(|profile| &profile.gun);
         let mut fields = own_state(component, player.vehicle_id, &tank, Instant::now(), 0.0)?;
         for name in ["vehicleDamageInfoList", "destroyedDevicesIsRepairing"] {
@@ -741,6 +742,26 @@ impl ArenaWire {
         Ok(())
     }
 
+    pub(in super::super) fn publish_drowning(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        level: u8,
+        times: [f64; 2],
+    ) -> Result<()> {
+        let own = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        let state = drown_level(own, level, times)?;
+        self.publish_own_properties(
+            delivery,
+            client,
+            own,
+            BTreeMap::from([("drownLevel", state)]),
+        )
+    }
+
     pub(in super::super) fn publish_own_health(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -837,6 +858,49 @@ impl ArenaWire {
             .map(|(_, extra)| WireValue::UInt8(extra))
             .collect();
         WireValue::Seq(extras)
+    }
+
+    pub(in super::super) fn publish_crew_damage(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        crew: impl IntoIterator<Item = u32>,
+        attacker: u32,
+        restored: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
+        let updates = crew
+            .into_iter()
+            .filter_map(|id| self.crew_extras.get(&id))
+            .map(|&extra| {
+                dict(
+                    damage,
+                    [
+                        ("extraIndex", WireValue::UInt8(extra)),
+                        (
+                            "damageIndex",
+                            WireValue::UInt8(if restored { 19 } else { 7 }),
+                        ),
+                        ("entityID", WireValue::Int32(attacker as i32)),
+                        ("equipmentID", WireValue::UInt16(0)),
+                        ("damageExtIndex", WireValue::Int8(-1)),
+                    ],
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if updates.is_empty() {
+            return Ok(());
+        }
+        self.publish_own_properties(
+            delivery,
+            client,
+            component,
+            BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(updates))]),
+        )
     }
 
     pub(in super::super) fn publish_device_damage(
@@ -1170,7 +1234,7 @@ fn own_state(
         .as_ref()
         .map(|profile| &profile.gun.loading);
     let has_magazine = gun.is_some_and(|gun| gun.capacity > 1);
-    let ammo = tank
+    let mut ammo = tank
         .rounds()
         .map(|(shell, count, loaded)| {
             dict(
@@ -1186,6 +1250,39 @@ fn own_state(
             )
         })
         .collect::<Result<Vec<_>>>()?;
+    for item in &tank.consumables {
+        const READY: u16 = 3;
+        const COOLDOWN: u16 = 6;
+        const EXHAUSTED: u16 = 255;
+        let (stage, end_time) = match item.ready_at {
+            Some(deadline) => (
+                COOLDOWN,
+                time + deadline.saturating_duration_since(now).as_secs_f32(),
+            ),
+            None if item.quantity == 0 => (EXHAUSTED, 0.0),
+            None => (READY, 0.0),
+        };
+        let previous_stage = if stage == COOLDOWN || stage == EXHAUSTED {
+            READY
+        } else {
+            stage
+        };
+        ammo.push(dict(
+            ammunition,
+            [
+                ("compactDescr", WireValue::Int32(item.descriptor)),
+                ("quantity", WireValue::UInt16(item.quantity)),
+                ("quantityInClip", WireValue::UInt16(stage)),
+                ("previousStage", WireValue::UInt16(previous_stage)),
+                ("endTime", WireValue::Float32(end_time)),
+                (
+                    "totalTime",
+                    WireValue::Int16(i16::try_from(item.definition.cooldown)?),
+                ),
+                ("index", WireValue::UInt8(item.slot)),
+            ],
+        )?);
+    }
     let setting = rows(property_type(component, "vehicleSettings")?)?;
     let settings = [0, 1]
         .into_iter()
@@ -1245,6 +1342,19 @@ fn own_state(
         ("vehicleClipReloadTime", clip_time_value),
         ("vehicleHealthInfo", health),
     ]))
+}
+
+fn drown_level(component: &EntityDispatch, level: u8, times: [f64; 2]) -> Result<WireValue> {
+    dict(
+        property_type(component, "drownLevel")?,
+        [
+            ("level", WireValue::UInt8(level)),
+            (
+                "times",
+                WireValue::Seq(times.into_iter().map(WireValue::Float64).collect()),
+            ),
+        ],
+    )
 }
 
 fn own_health(

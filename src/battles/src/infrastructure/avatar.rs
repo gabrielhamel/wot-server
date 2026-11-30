@@ -18,6 +18,9 @@ wot_platform::script_dict! {
     }
 }
 
+pub(super) const SHOT_ATTACK_REASON: u8 = 0;
+pub(super) const DROWNING_ATTACK_REASON: u8 = 5;
+pub(super) const ABANDONED_ATTACK_REASON: u8 = SHOT_ATTACK_REASON;
 pub(super) const FIRE_ATTACK_REASON: u8 = 1;
 pub(super) const RAMMING_ATTACK_REASON: u8 = 2;
 pub(super) const IMPACT_DESTRUCTION_HEALTH: i16 = -2;
@@ -40,6 +43,31 @@ impl BattleEvent {
             shell_type,
             shell.premium,
         )
+    }
+
+    pub(super) fn critical_hit(
+        other_vehicle: u32,
+        criticals: u8,
+        received: bool,
+        shell: ShellEffects,
+    ) -> Self {
+        let shell_type = shell.damage_log_type.filter(|_| received);
+        Self {
+            eventType: if received { 9 } else { 6 },
+            targetID: EntityId(other_vehicle),
+            details: (u64::from(criticals) << 24)
+                | (u64::from(shell_type.unwrap_or(127)) << 9)
+                | (u64::from(shell_type.is_some() && shell.premium) << 8)
+                | u64::from(NO_ATTACK_REASON)
+                | (255 << 41),
+            count: 1,
+        }
+    }
+
+    pub(super) fn blocked_shot(attacker: u32, damage: u16, shell: ShellEffects) -> Self {
+        let mut event = Self::shot_damage(attacker, damage, true, shell);
+        event.eventType = 5;
+        event
     }
 
     pub(super) fn fire_damage(other_vehicle: u32, damage: u16, received: bool) -> Self {
@@ -96,6 +124,7 @@ entity_schema! {
     pub Avatar {
         client {
             fn updateArena(update_type: u8, data: Bytes);
+            fn onSwitchViewpoint(vehicle: EntityId, position: glam::Vec3);
             fn onRoundFinished(winner_team: i8, reason: u8);
             fn showOwnVehicleHitDirection(yaw: f32, attacker: EntityId, damage: u16, criticals: u32, blocked: bool, explosive: bool, victim: EntityId, reason: u8);
             fn showTracer(shooter: EntityId, shot: i32, ricochet: u8, effects: u8, prefab: u8, shell: u8, caliber: f32, start: glam::Vec3, velocity: glam::Vec3, gravity: f32, range: f32, gun: u8, installation: u8);
@@ -152,6 +181,10 @@ pub(crate) enum AvatarUpdate {
     StopTracer {
         id: i32,
         endpoint: glam::Vec3,
+    },
+    Viewpoint {
+        vehicle: u32,
+        position: glam::Vec3,
     },
     ShotResults(ShotResult),
     BattleEvents(BattleEvent),
@@ -229,6 +262,9 @@ impl AvatarUpdate {
                 destructibles,
             ),
             Self::StopTracer { id, endpoint } => avatar.stopTracer(id, endpoint),
+            Self::Viewpoint { vehicle, position } => {
+                avatar.onSwitchViewpoint(EntityId(vehicle), position)
+            }
             Self::ShotResults(result) => avatar.showShotResults(vec![result]),
             Self::BattleEvents(event) => avatar.onBattleEvents(vec![event]),
             Self::ContactHealth { vehicle, health } => {
@@ -288,13 +324,19 @@ impl AvatarUpdate {
                 vehicle: result.vehicleID,
                 hit_flags: result.hitFlags,
             }),
-            Self::BattleEvents(event) => Some(BotCombatEvent::Damage {
-                vehicle: event.targetID.0,
-                damage: ((event.details >> 25) & u64::from(u16::MAX)) as u16,
-                received: event.eventType == 10,
-                reason: ((event.details >> 17) & 0xff) as u8,
-            }),
-            Self::Arena { .. } | Self::RoundFinished { .. } | Self::ContactHealth { .. } => None,
+            Self::BattleEvents(event) if matches!(event.eventType, 7 | 10) => {
+                Some(BotCombatEvent::Damage {
+                    vehicle: event.targetID.0,
+                    damage: ((event.details >> 25) & u64::from(u16::MAX)) as u16,
+                    received: event.eventType == 10,
+                    reason: ((event.details >> 17) & 0xff) as u8,
+                })
+            }
+            Self::Arena { .. }
+            | Self::RoundFinished { .. }
+            | Self::ContactHealth { .. }
+            | Self::BattleEvents(_)
+            | Self::Viewpoint { .. } => None,
         }
     }
 }

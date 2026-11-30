@@ -96,14 +96,13 @@ variable to an absolute executable path when running the garage test directly.
 
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
-including the build number, to find its bundle under `extracted-client/`.
-A build without a cached bundle runs the checked-out extractor. The directory
-is published only after its manifest matches the client version. Extraction
-and client updates share a lock. The run summary reports the version,
-executable SHA-256, and whether the bundle was created or reused. Changes to
-the extractor alone reuse the current version's existing bundle. To test an
-extractor change against that same game version, run it locally with a fresh
-output directory.
+including the build number, and the resource layout revision to find its
+bundle under `extracted-client/`. A cache miss runs the checked-out extractor.
+The directory is published only after its manifest matches the client version.
+Extraction and client updates share a lock. The run summary reports the version,
+executable SHA-256, and whether the bundle was created or reused. Increase the
+[layout revision](../tools/wot-e2e/src/resources.rs) when extraction changes the
+bundle for an existing client build.
 
 All PR, daily, and release E2E jobs and image publishing use the dedicated
 Talos runner. They share the client at `/cache/wot/eu-sd-en`, the versioned
@@ -229,15 +228,16 @@ the participant ID assigned to the corresponding session. Each peer checks its o
 confirms that the distant enemy sends no Vehicle creation or live poses.
 The test verifies reverse steering, client acknowledgements and tick advancement.
 It exercises vehicle-targeted aiming, rejects cross-player targeting, and
-fires a blind shot. The shooter receives tracer and shot-result feedback,
-and the victim receives impact, health and hit-direction updates. The impact check verifies the victim's penetrating hull segment, its direction in the local frame,
-the damage fraction, the projectile's world travel yaw and the received
-damage-log AP type. The test
-checks the recipient count and exported parent span for these deliveries,
-verifies the stop is sent after the shot's scheduled flight time and verifies
-that an immediate second shot is rejected during reload. With the extracted
-damage sticker catalog, both peers decode the target's persistent sticker
-property and verify the geometry and shell effect parameters. The exported
+fires a blind shot. The shooter sees the tracer stop at the impact point and
+receives no damage log, shot result, or ground explosion. The victim receives
+impact, health, hit-direction and damage-log updates. The test verifies the
+penetrating hull segment and its direction in the local frame, the damage
+fraction, the projectile's world travel yaw and the received damage-log AP type.
+It checks the recipient counts and exported parent spans, verifies that the
+stop is sent after the scheduled flight time and that an immediate second shot
+is rejected during reload. With the extracted damage sticker catalog, the
+victim decodes the target's persistent sticker property and verifies the
+geometry and shell effect parameters. The exported
 delivery spans carry the original shot parent across the wait for contact.
 The same peers exercise [garage ammunition](ammunition.md): rejected requests
 followed by valid unload/reload/purchase, depot conservation/deletions, balances,

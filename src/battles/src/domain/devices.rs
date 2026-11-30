@@ -100,6 +100,7 @@ pub(crate) struct Criticals {
     pub fuel: Option<DeviceDamage>,
     pub detonated: bool,
     pub fire_started: Option<FireOrigin>,
+    pub injured_crew: Vec<u32>,
 }
 
 impl Criticals {
@@ -212,8 +213,9 @@ impl Condition {
             if state.health == 0 {
                 result.destroyed += u8::from(previous > 0);
                 let detonates = strike.device == Device::AmmoRack && armed;
-                if crew {
+                if let Device::Crew(id) = strike.device {
                     result.crew += 1;
+                    result.injured_crew.push(id);
                 } else if !detonates {
                     let time_scale = if track.is_some() {
                         parameters.track_repair_time_scale
@@ -306,6 +308,18 @@ impl Condition {
             }
         }
         (repairs, burn, events)
+    }
+
+    pub(crate) fn restore(&mut self, crew: bool) -> Vec<Device> {
+        let mut restored = Vec::new();
+        for (&device, state) in &mut self.devices {
+            if matches!(device, Device::Crew(_)) == crew && state.health < state.profile.maximum {
+                state.health = state.profile.maximum;
+                state.repair = None;
+                restored.push(device);
+            }
+        }
+        restored
     }
 
     pub fn extinguish(&mut self) {

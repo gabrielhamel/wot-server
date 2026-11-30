@@ -9,28 +9,94 @@ pub(super) struct MinimapContact {
 }
 
 impl Battle {
+    pub(super) fn spectate(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        vehicle: u32,
+    ) -> &'static str {
+        let Some(viewer) = self
+            .players
+            .get(&peer)
+            .filter(|player| player.entered && (player.observer || player.tank.health <= 0))
+        else {
+            return "spectator_unavailable";
+        };
+        let own = viewer.vehicle.entity_id;
+        let target = if vehicle == 0 { own } else { vehicle };
+        let Some(player) = self.players.values().find(|player| {
+            player.vehicle.entity_id == target
+                && (target == own || self.can_spectate(viewer, player))
+        }) else {
+            return "spectator_target_unavailable";
+        };
+        let visible = viewer.visible_vehicles.contains(&target);
+        let result = (|| -> Result<()> {
+            if !visible {
+                wire.publish_visible_vehicle(delivery, peer, player, self.started_at)?;
+            }
+            delivery.send_avatar(
+                peer,
+                AvatarUpdate::Viewpoint {
+                    vehicle: target,
+                    position: player.vehicle.position,
+                },
+            )?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            error!(%error, "Could not switch spectator viewpoint");
+            delivery.disconnect(peer);
+            return "delivery_failed";
+        }
+        if let Some(viewer) = self.players.get_mut(&peer) {
+            viewer.visible_vehicles.insert(target);
+            viewer.spectating = (target != own).then_some(target);
+        }
+        "spectating"
+    }
+
+    fn can_spectate(&self, viewer: &Participant, target: &Participant) -> bool {
+        !target.observer
+            && target.tank.health > 0
+            && (viewer.observer || viewer.team == target.team)
+    }
+
     pub(super) fn project_visibility(
         &self,
         viewer: &Participant,
     ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
         let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
         let own = viewer.vehicle.entity_id;
+        let viewpoint = viewer
+            .spectating
+            .and_then(|id| {
+                self.players.values().find(|target| {
+                    target.vehicle.entity_id == id && self.can_spectate(viewer, target)
+                })
+            })
+            .unwrap_or(viewer);
+        let origin = viewpoint.vehicle.entity_id;
         let visible: HashSet<_> = self
             .players
             .values()
             .filter(|target| {
                 let id = target.vehicle.entity_id;
-                if id == own || target.observer {
-                    return id == own;
+                if id == own || id == origin || target.observer {
+                    return id == own || id == origin;
                 }
                 if everyone_visible {
-                    return target.entered || target.entry.is_none();
+                    return target.entered || target.entry.is_none() || target.departed;
                 }
-                viewer.tank.position.distance_squared(target.tank.position)
+                viewpoint
+                    .tank
+                    .position
+                    .distance_squared(target.tank.position)
                     <= self.parameters.spotting_draw_metres.powi(2)
                     && (viewer.observer
-                        || (target.team == viewer.team && self.spotting.linked(own, id))
-                        || (target.team != viewer.team && self.spotting.knows_enemy(own, id))
+                        || (target.team == viewer.team && self.spotting.linked(origin, id))
+                        || (target.team != viewer.team && self.spotting.knows_enemy(origin, id))
                         || (target.tank.health <= 0 && viewer.visible_vehicles.contains(&id)))
             })
             .map(|target| target.vehicle.entity_id)
@@ -41,17 +107,20 @@ impl Battle {
             .values()
             // Visible entities already provide minimap positions and health.
             .filter(|target| {
-                !everyone_visible && target.vehicle.entity_id != own && !target.observer
+                !everyone_visible
+                    && target.vehicle.entity_id != own
+                    && !target.observer
+                    && target.tank.health > 0
             })
         {
             let id = target.vehicle.entity_id;
             let allied = target.team == viewer.team;
-            let linked = self.spotting.linked(own, id);
+            let linked = self.spotting.linked(origin, id);
             if allied && !linked && !viewer.observer {
                 if let Some(&last_position) = viewer.minimap_positions.get(&id) {
                     minimap.insert(id, last_position);
                 }
-            } else if viewer.observer || linked || self.spotting.knows_enemy(own, id) {
+            } else if viewer.observer || linked || self.spotting.knows_enemy(origin, id) {
                 let pack = |coordinate: f32| coordinate.round().clamp(-32767.0, 32767.0) as i16;
                 let position = target.vehicle.position;
                 minimap.insert(
@@ -81,7 +150,7 @@ impl Battle {
         for player in self.players.values_mut() {
             if player.observer
                 || player.tank.health <= 0
-                || (!player.entered && player.entry.is_some())
+                || (!player.entered && player.entry.is_some() && !player.departed)
             {
                 continue;
             }

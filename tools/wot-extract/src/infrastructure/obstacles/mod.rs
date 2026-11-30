@@ -44,6 +44,22 @@ pub(crate) fn extract(
         let (directory, _) = path.rsplit_once('/').context("Missing map directory")?;
         let map_root = root.join(directory);
         create_dir_all(&map_root)?;
+        if !space.water.is_empty() {
+            let path = map_root.join("water.bin");
+            let mut output = BufWriter::new(File::create(&path)?);
+            output.write_all(b"WWB1")?;
+            for value in space
+                .water
+                .iter()
+                .flatten()
+                .flat_map(|point| point.to_array())
+            {
+                output.write_f32::<LE>(value)?;
+            }
+            output.flush()?;
+            files += 1;
+            bytes += path.metadata()?.len();
+        }
         if let Some(size) = trees::extract(&space, &destructibles, &map_root.join("trees.bin"))? {
             files += 1;
             bytes += size;

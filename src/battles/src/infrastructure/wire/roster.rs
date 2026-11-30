@@ -1,4 +1,6 @@
+use super::super::vehicle_damage::VehicleDeath;
 use super::*;
+use std::sync::atomic::Ordering;
 
 pub(super) const ROSTER_ENTITY_NODE: u16 = 2;
 
@@ -16,10 +18,7 @@ impl ArenaWire {
             client,
             count,
             row,
-            [
-                ("isAvatarReady", WireValue::UInt8(u8::from(ready))),
-                ("__generation", WireValue::UInt32(if ready { 1 } else { 2 })),
-            ],
+            [("isAvatarReady", WireValue::UInt8(u8::from(ready)))],
         )
     }
 
@@ -40,6 +39,53 @@ impl ArenaWire {
                 "position",
                 WireValue::Seq(position.into_iter().map(WireValue::Int16).collect()),
             )],
+        )
+    }
+
+    pub(in super::super) fn roster_death(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        count: usize,
+        row: usize,
+        death: VehicleDeath,
+    ) -> Result<()> {
+        let schema = self
+            .dispatch
+            .entity_from_id(self.roster_component)
+            .context("Missing roster component")?;
+        let roster = schema
+            .properties
+            .iter()
+            .find(|property| &*property.name == "vehiclesInfo")
+            .context("Missing vehiclesInfo")?;
+        let TyKind::Array(array) = unalias(&roster.ty) else {
+            anyhow::bail!("vehiclesInfo is not an array");
+        };
+        let ty = field(&array.ty, "deathInfo")?;
+        let death_info = dict(
+            ty,
+            [
+                ("victimID", id(ty, "victimID", death.victim)?),
+                ("killerID", id(ty, "killerID", death.attacker)?),
+                ("reasonID", WireValue::Int8(i8::try_from(death.reason)?)),
+                ("equipmentID", WireValue::Int16(0)),
+                ("numVehiclesAffected", WireValue::Int16(1)),
+            ],
+        )?;
+        self.roster_fields(
+            delivery,
+            client,
+            count,
+            row,
+            [
+                ("deathInfo", death_info),
+                ("isAlive", WireValue::UInt8(0)),
+                (
+                    "position",
+                    WireValue::Seq(vec![WireValue::Int16(i16::MIN); 2]),
+                ),
+            ],
         )
     }
 
@@ -70,7 +116,11 @@ impl ArenaWire {
         anyhow::ensure!(row < count, "Invalid roster row");
         let node = ROSTER_ENTITY_NODE + 2 + u16::try_from(index)?;
         let mut records = Vec::new();
-        for (name, value) in values {
+        let generation = self.roster_generation.fetch_add(1, Ordering::Relaxed);
+        for (name, value) in values
+            .into_iter()
+            .chain([("__generation", WireValue::UInt32(generation))])
+        {
             let (field, def) = fields
                 .properties
                 .iter()

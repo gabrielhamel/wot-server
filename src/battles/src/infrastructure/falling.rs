@@ -115,6 +115,15 @@ impl Battle {
                             visible_health,
                             WORLD_COLLISION_ATTACK_REASON as i8,
                         )?;
+                        if !criticals.injured_crew.is_empty() {
+                            wire.publish_crew_damage(
+                                delivery,
+                                peer,
+                                criticals.injured_crew.iter().copied(),
+                                entity,
+                                false,
+                            )?;
+                        }
                         if events.iter().any(Option::is_some) {
                             wire.publish_device_damage(
                                 delivery,
@@ -142,6 +151,15 @@ impl Battle {
             span.record("output.delivered.count", delivered);
             span.record("output.outcome", outcome);
             if health == 0 {
+                span.in_scope(|| {
+                    self.publish_death(
+                        delivery,
+                        wire,
+                        motion.client,
+                        entity,
+                        WORLD_COLLISION_ATTACK_REASON,
+                    )
+                });
                 lethal.push(span.clone());
             }
         }

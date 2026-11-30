@@ -1,6 +1,7 @@
 use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
+    consumables::Consumable,
     devices::{Condition, Criticals, DeviceStrike, TRACKS},
     movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
@@ -24,6 +25,7 @@ pub(crate) struct Tank {
     last_hp_loss: Option<Instant>,
     pub performance: Option<VehiclePerformance>,
     ammunition: Ammunition,
+    pub(crate) consumables: Vec<Consumable>,
     drive: Drive,
     aim: Option<Aim>,
     gun_yaw: f32,
@@ -95,6 +97,7 @@ impl Tank {
             max_health: health,
             last_hp_loss: None,
             ammunition: Ammunition::new(ammo, capacity, parameters.unlimited_ammo),
+            consumables: Vec::new(),
             drive: Drive::default(),
             aim: None,
             gun_yaw: 0.0,
@@ -117,8 +120,29 @@ impl Tank {
         true
     }
 
+    pub(crate) fn stop_control(&mut self) {
+        self.drive.set_flags(BRAKE);
+        self.aim = None;
+    }
+
+    pub(crate) fn restore_crew(&mut self) -> Vec<wot_shared_kernel::Device> {
+        let healed = self.condition.restore(true);
+        self.impact_crew_traverse = None;
+        healed
+    }
+
     pub fn set_hull_tilt(&mut self, direction: Vec3) {
         self.hull_tilt = direction.xy();
+    }
+
+    pub(crate) fn engine_immersion_point(&self) -> Vec3 {
+        let (min, max) = self.collision_extents();
+        let local = Vec3::new(
+            (min.x + max.x) * 0.5,
+            min.y + (max.y - min.y) * self.parameters.engine_compartment_height,
+            min.z + (max.z - min.z) * self.parameters.engine_compartment_length * 0.5,
+        );
+        self.position + self.hull_rotation() * local
     }
 
     pub fn collision_extents(&self) -> (Vec3, Vec3) {

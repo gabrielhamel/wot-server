@@ -202,6 +202,19 @@ impl Battle {
                 now.saturating_duration_since(self.started_at).as_secs_f32(),
             ),
         );
+        for (victim, attacker) in [(&hits[0], &hits[1]), (&hits[1], &hits[0])] {
+            if victim.lost > 0 && victim.visible_health == IMPACT_DESTRUCTION_HEALTH {
+                span.in_scope(|| {
+                    self.publish_death(
+                        delivery,
+                        wire,
+                        victim.participant,
+                        attacker.entity,
+                        RAMMING_ATTACK_REASON,
+                    )
+                });
+            }
+        }
         span.record("output.recipients.count", recipients);
         span.record("output.delivered.count", delivered);
         span.record(
@@ -315,6 +328,15 @@ impl VehicleImpact {
                                 &player.tank,
                             )?;
                         }
+                        if peer == victim.participant && !victim.criticals.injured_crew.is_empty() {
+                            wire.publish_crew_damage(
+                                delivery,
+                                peer,
+                                victim.criticals.injured_crew.iter().copied(),
+                                attacker.entity,
+                                false,
+                            )?;
+                        }
                         if peer == victim.participant && events.iter().any(Option::is_some) {
                             wire.publish_device_damage(
                                 delivery,
@@ -377,7 +399,7 @@ impl RammedVehicle {
                 RAMMING_ATTACK_REASON as i8,
             )?;
         }
-        if own || peer == attacker.participant {
+        if own || (peer == attacker.participant && viewer.visible_vehicles.contains(&self.entity)) {
             let other = if own { attacker.entity } else { self.entity };
             delivery.send_avatar(
                 peer,

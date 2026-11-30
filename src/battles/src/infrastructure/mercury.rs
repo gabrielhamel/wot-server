@@ -115,6 +115,23 @@ impl<'a> MercuryArena<'a> {
                 pitch: *pitch,
             },
             ("vehicle_shoot", []) => VehicleCommand::Shoot,
+            ("switchViewPointOrBindToVehicle", [Value::UInt8(viewpoint @ (0 | 1)), vehicle]) => {
+                match vehicle {
+                    Value::UInt32(id) => VehicleCommand::Spectate {
+                        vehicle: *id,
+                        fixed_viewpoint: *viewpoint != 0,
+                    },
+                    Value::Int32(id) if *id >= 0 => VehicleCommand::Spectate {
+                        vehicle: *id as u32,
+                        fixed_viewpoint: *viewpoint != 0,
+                    },
+                    _ => VehicleCommand::Unsupported,
+                }
+            }
+            ("bindToVehicle", [Value::UInt32(0) | Value::Int32(0)]) => VehicleCommand::Spectate {
+                vehicle: 0,
+                fixed_viewpoint: false,
+            },
             ("vehicle_changeSetting", [Value::UInt8(setting), Value::Int32(value)]) => {
                 VehicleCommand::ChangeSetting {
                     setting: *setting,

@@ -43,8 +43,10 @@ mod avatar;
 mod bot_map;
 mod bots;
 mod connectors;
+mod consumables;
 mod controls;
 mod delivery;
+mod drowning;
 mod explosions;
 mod falling;
 mod maps;
@@ -108,6 +110,12 @@ impl Entrant {
             self.vehicle.ammunition.clone(),
             self.vehicle.performance.clone(),
         )
+    }
+
+    fn configured_tank(&self, wire: &ArenaWire) -> Tank {
+        let mut tank = self.tank();
+        tank.consumables = wire.installed_consumables(&self.vehicle.fittings.consumables);
+        tank
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
@@ -215,10 +223,14 @@ struct Participant {
     connector_seat: bool,
     bot_loadout: Option<crate::application::bots::BotLoadout>,
     entry_pending: bool,
+    departed: bool,
+    death: Option<vehicle_damage::VehicleDeath>,
+    drowning: Option<drowning::Drowning>,
     entered: bool,
     ready: bool,
     tank: Tank,
     observer: bool,
+    spectating: Option<u32>,
     customization_display_type: u8,
     last_overturn_status: OverturnStatus,
     overturn_parent: Option<tracing::Span>,
@@ -237,6 +249,7 @@ struct Participant {
     pending_aim: Option<tracing::Span>,
     pending_reload: Option<tracing::Span>,
     pending_stun: Option<(Instant, tracing::Span)>,
+    consumable_activations: HashMap<u16, tracing::Span>,
     active_fire: Option<vehicle_damage::ActiveFire>,
     regeneration_span: Option<tracing::Span>,
     device_repair_parent: Option<tracing::Span>,
@@ -246,6 +259,12 @@ struct Participant {
     impact_death_reason: Option<u8>,
     fall_parent: Option<tracing::Span>,
     damage_stickers: DamageStickers,
+}
+
+impl Participant {
+    fn has_combat_vehicle(&self) -> bool {
+        !self.observer && (self.ready || self.departed)
+    }
 }
 
 impl Battle {
@@ -642,10 +661,14 @@ impl BattleRuntime {
                             == Some(crate::contract::BotBehavior::Connector),
                         bot_loadout: player.bot_behavior.map(|_| player.bot_loadout()),
                         entry_pending: false,
+                        departed: false,
+                        death: None,
+                        drowning: None,
                         entered: false,
                         ready: player.bot_behavior.is_some(),
-                        tank: player.tank(),
+                        tank: player.configured_tank(wire),
                         observer: player.observer,
+                        spectating: None,
                         customization_display_type: player.customization_display_type,
                         last_overturn_status: OverturnStatus::Safe,
                         overturn_parent: None,
@@ -664,6 +687,7 @@ impl BattleRuntime {
                         pending_aim: None,
                         pending_reload: None,
                         pending_stun: None,
+                        consumable_activations: HashMap::new(),
                         active_fire: None,
                         regeneration_span: None,
                         device_repair_parent: None,
@@ -932,7 +956,19 @@ impl BattleSimulation {
                         )?;
                     }
                 }
-                for other in battle.players.values().filter(|player| player.ready) {
+                for other in battle.players.values() {
+                    if let Some(death) = other.death {
+                        wire.roster_death(
+                            delivery,
+                            client,
+                            battle.roster_count,
+                            other.roster_row,
+                            death,
+                        )?;
+                    }
+                    if !other.ready {
+                        continue;
+                    }
                     wire.roster_ready(
                         delivery,
                         client,
@@ -960,7 +996,7 @@ impl BattleSimulation {
                 if battle
                     .players
                     .values()
-                    .all(|player| player.entered || player.entry.is_none())
+                    .all(|player| player.entered || player.entry.is_none() || player.departed)
                 {
                     battle.launch = None;
                 }
@@ -1012,7 +1048,11 @@ impl BattleSimulation {
                     "output.outcome",
                     if was_ready { "already_ready" } else { "ready" },
                 );
-                if battle.players.values().all(|participant| participant.ready) {
+                if battle
+                    .players
+                    .values()
+                    .all(|participant| participant.ready || participant.departed)
+                {
                     let now = Instant::now();
                     if battle.round.advance(now, true) {
                         battle.publish_period(delivery, battle_id, now);
@@ -1038,6 +1078,7 @@ impl BattleSimulation {
                 battle.advance_projectiles(delivery, wire, battle_id, now);
                 battle.expire_stuns(delivery, wire, now);
                 if battle.round.phase == RoundPhase::Battle && now < battle.round.deadline {
+                    battle.advance_consumables(delivery, wire, now);
                     battle.advance_damage(delivery, wire, battle_id, now);
                     if battle.round.phase == RoundPhase::Battle {
                         battle.advance_regeneration(delivery, wire, now);
@@ -1092,6 +1133,7 @@ impl BattleSimulation {
                 if player.entered && player.entry.is_some() {
                     recipients.push((id, player.visible_vehicles.clone()));
                 } else if player.entry.is_some()
+                    && !player.departed
                     && now >= battle.started_at + battle.round.load_timeout
                 {
                     delivery.disconnect(id);
@@ -1117,7 +1159,71 @@ impl BattleSimulation {
         client: ParticipantId,
     ) -> Option<ParticipantDeparture> {
         let id = self.engagements.remove(&client)?;
-        self.remove_battle_participant(delivery, id, client)
+        let battle = self.active.get_mut(&id)?;
+        let player = battle.players.get_mut(&client)?;
+        let entered = player.entered;
+        let ready = player.ready;
+        let row = player.roster_row;
+        let team = player.team;
+        let observer = player.observer;
+        player.departed = true;
+        player.entered = false;
+        player.ready = false;
+        player.entry_pending = false;
+        player.tank.stop_control();
+        player.pending_drive = None;
+        player.held_drive = None;
+        player.pending_aim = None;
+        player.pending_marker = None;
+        player.pending_reload = None;
+        player.consumable_activations.clear();
+        player.server_marker = false;
+        player.visible_vehicles.clear();
+        player.minimap_positions.clear();
+        player.fire_roots.clear();
+        let span = tracing::Span::current();
+        let connected = battle
+            .players
+            .values()
+            .filter(|p| p.entry.is_some() && !p.departed)
+            .count();
+        span.record("output.battle.id", id);
+        span.record("output.players.count", connected);
+        let now = Instant::now();
+        if let Some(wire) = &self.wire {
+            if ready {
+                battle.publish_roster_ready(delivery, wire, id, row, false);
+            }
+            if !observer
+                && battle.round.phase != RoundPhase::Finished
+                && !battle
+                    .players
+                    .values()
+                    .any(|p| p.team == team && !p.observer && p.entry.is_some() && !p.departed)
+            {
+                battle.abandon_team(delivery, wire, id, team, now);
+            }
+        }
+        if connected == 0 {
+            let reason = if battle.round.phase == RoundPhase::Finished {
+                TIME_LIMIT
+            } else {
+                TECHNICAL
+            };
+            battle.finish_bots(delivery, now, battle.result.unwrap_or((0, reason)));
+            self.active.remove(&id);
+        } else if battle
+            .players
+            .values()
+            .all(|p| p.entered || p.entry.is_none() || p.departed)
+        {
+            battle.launch = None;
+        }
+        Some(if entered {
+            ParticipantDeparture::Entered
+        } else {
+            ParticipantDeparture::Loading
+        })
     }
 
     fn remove_battle_participant(
@@ -1131,7 +1237,11 @@ impl BattleSimulation {
         let span = tracing::Span::current();
         span.record("output.battle.id", id);
         span.record("output.players.count", battle.players.len());
-        if battle.players.values().all(|player| player.entry.is_none()) {
+        if battle
+            .players
+            .values()
+            .all(|player| player.entry.is_none() || player.departed)
+        {
             let reason = if battle.round.phase == RoundPhase::Finished {
                 TIME_LIMIT
             } else {
@@ -1166,7 +1276,7 @@ impl BattleSimulation {
             if battle
                 .players
                 .values()
-                .all(|p| p.entered || p.entry.is_none())
+                .all(|p| p.entered || p.entry.is_none() || p.departed)
             {
                 battle.launch = None;
             }

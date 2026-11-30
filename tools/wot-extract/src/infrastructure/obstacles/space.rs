@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use byteorder::{LE, ReadBytesExt};
-use glam::{Affine3A, Mat4};
+use glam::{Affine3A, Mat4, Vec3};
 use std::{collections::HashMap, io::Read};
 
 pub(super) struct Placement {
@@ -22,6 +22,7 @@ pub(super) struct Space<'a> {
     pub paths: HashMap<u32, &'a str>,
     pub placements: Vec<Placement>,
     pub trees: Vec<PlacedTree>,
+    pub water: Vec<[Vec3; 2]>,
 }
 
 impl<'a> Space<'a> {
@@ -39,6 +40,7 @@ impl<'a> Space<'a> {
         let mut instances = None;
         let mut destruction = None;
         let mut trees = None;
+        let mut water = None;
         for _ in 0..sections {
             let mut id = [0; 4];
             bytes.read_exact(&mut id)?;
@@ -51,6 +53,7 @@ impl<'a> Space<'a> {
                 b"BSMI" => (&mut instances, 3),
                 b"WGDE" => (&mut destruction, 1),
                 b"SpTr" => (&mut trees, 3),
+                b"BWWa" if version == 3 => (&mut water, 3),
                 _ => continue,
             };
             ensure!(version == target.1, "Unsupported {id:?} format {version}");
@@ -116,6 +119,7 @@ impl<'a> Space<'a> {
         }
 
         Ok(Some(Self {
+            water: water.map(water_bounds).transpose()?.unwrap_or_default(),
             paths: paths(strings)?,
             placements,
             trees: trees
@@ -124,6 +128,35 @@ impl<'a> Space<'a> {
                 .unwrap_or_default(),
         }))
     }
+}
+
+fn water_bounds(mut section: &[u8]) -> Result<Vec<[Vec3; 2]>> {
+    const WATER_ROW_BYTES: usize = 340;
+    const MAX_WATER_SURFACES: usize = 256;
+    let stride = usize::try_from(section.read_u32::<LE>()?)?;
+    let count = usize::try_from(section.read_u32::<LE>()?)?;
+    ensure!(
+        stride == WATER_ROW_BYTES && count <= MAX_WATER_SURFACES,
+        "Unsupported water bounds layout"
+    );
+    let rows = section
+        .get(..count * WATER_ROW_BYTES)
+        .context("Truncated water bounds")?;
+    let mut surfaces = Vec::new();
+    for row in rows.as_chunks::<WATER_ROW_BYTES>().0 {
+        let mut row = row.as_slice();
+        let mut values = [0.0; 6];
+        row.read_f32_into::<LE>(&mut values)?;
+        let [x0, y0, z0, x1, y1, z1] = values;
+        let min = Vec3::new(x0, y0, z0);
+        let max = Vec3::new(x1, y1, z1);
+        ensure!(
+            min.is_finite() && max.is_finite() && x0 < x1 && z0 < z1 && y0 == y1,
+            "Invalid horizontal water bounds"
+        );
+        surfaces.push([min, max]);
+    }
+    Ok(surfaces)
 }
 
 fn placed_trees(mut section: &[u8], numbers: &HashMap<u32, u32>) -> Result<Vec<PlacedTree>> {

@@ -603,10 +603,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         }));
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 2);
-        let BotEvent::BattleEnded { winner_team, .. } =
+        let BotEvent::BattleEnded { winner_team, reason, .. } =
             wait_bot_event(&runtime, &mut controller, |event| matches!(event, BotEvent::BattleEnded { .. }))
         else { unreachable!() };
-        assert_eq!(winner_team, 0);
+        assert_eq!(winner_team, 2);
+        assert_eq!(reason, 1);
         assert!(next_bot_event(&runtime, &mut controller).is_none());
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
@@ -824,7 +825,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.resets == 4);
         let (ended_seat, GrpcEvent::BattleEnded(ended)) = wait_grpc_event(&runtime, &mut grpc, |event| matches!(event, GrpcEvent::BattleEnded(_))) else { unreachable!() };
         assert_eq!(ended_seat, Some(seat));
-        assert_eq!(ended.winner_team, 0);
+        assert_eq!(ended.winner_team, 2);
+        assert_eq!(ended.reason, 1);
         drop(grpc_commands);
         drop(grpc);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

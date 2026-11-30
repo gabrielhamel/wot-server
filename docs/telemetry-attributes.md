@@ -714,3 +714,18 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | `input.battle.id`, `input.entity_id`, `output.outcome` | [Bot attachment](../src/battles/src/infrastructure/bots.rs) records the arena and bot vehicle entity ID and the result of claiming the seat. |
 | `input.battle.id`, `input.entity_id`, `input.request_id`, `input.bot.action`, `output.outcome` | [Bot command](../src/battles/src/infrastructure/bots.rs) records the controller's request ID and typed action name. Outcomes include the gameplay result, repeated request, closed session and queue pressure. |
 | `input.battle.id`, `input.entity_id`, `input.arena.tick`, `input.bot.event`, `output.outcome` | [Bot stream delivery](../src/battles/src/infrastructure/bots.rs) records the recipient vehicle entity ID, arena tick and event kind. The receive call marks an event delivered. A full reliable queue records `delivery_failed` and error status. |
+
+### Battle lifecycle and equipment
+
+| Field | Meaning |
+| --- | --- |
+| [`input.spectator.target_id`](../src/battles/src/infrastructure/controls.rs) | Requested arena entity ID for a camera switch. Zero requests a return to the player's own vehicle. `output.outcome` records `spectating`, `spectator_unavailable`, `spectator_target_unavailable`, `unimplemented` or `delivery_failed`. |
+| [`input.equipment.id`](../src/battles/src/infrastructure/consumables.rs) | Compact item ID within the equipment type, without type or nation bits. Emitted for activation and cooldown completion. |
+| [`input.equipment.automatic`](../src/battles/src/infrastructure/consumables.rs) | True for fire-triggered activation. False for a player command. |
+| [`output.devices.count`](../src/battles/src/infrastructure/consumables.rs) | Number of modules or crew restored by a successful consumable activation. Extinguishing a fire or clearing only stun records zero. |
+| [`output.outcome`](../src/battles/src/infrastructure/consumables.rs) | Activation records `consumable_activated`, `consumable_unavailable`, `consumable_not_ready`, `consumable_no_effect`, `vehicle_unavailable` or `delivery_failed`. The control span records `invalid_equipment_id` and `round_inactive` for pre-activation rejections. |
+| [`input.drowning.seconds`](../src/battles/src/infrastructure/drowning.rs) | Configured seconds of continuous submersion required to destroy the vehicle. `output.outcome` records `surfaced`, `destroyed`, `vehicle_destroyed` or `round_finished`. |
+| [`input.attacker.entity_id`](../src/battles/src/infrastructure/vehicle_damage.rs) | Arena entity credited by the roster death update. Self-attributed environmental and abandonment deaths use the victim entity. |
+| [`input.damage.reason`](../src/battles/src/infrastructure/vehicle_damage.rs) | Native attack-reason index in the roster death update. |
+| [`output.vehicles.count`](../src/battles/src/infrastructure/vehicle_damage.rs) | Living combat vehicles destroyed after the last human combatant leaves the team. |
+| [`output.players.count`](../src/battles/src/infrastructure/mod.rs) | During human departure, the count of human sessions still engaged in the arena. |
