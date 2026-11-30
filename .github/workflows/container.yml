@@ -4,6 +4,11 @@ on:
   push:
     tags: ['**']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish missing images for the latest tagged release.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       publish:
@@ -261,13 +266,6 @@ jobs:
             tar -xO | jq -er '.game_version')
           test "$image_version" = "$BUNDLE_VERSION"
 
-      - name: Enable ARM64 emulation for the packaged bot
-        if: steps.build-bot.outcome == 'success'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        with:
-          platforms: arm64
-          cache-image: false
-
       - name: Check packaged server startup and bot registration
         if: steps.build.outcome == 'success' || steps.build-bot.outcome == 'success'
         env:
@@ -276,11 +274,14 @@ jobs:
           SERVER_BUILD: ${{ steps.build.outcome }}
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_BUILD: ${{ steps.build-bot.outcome }}
+          QEMU_IMAGE: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           POSTGRES_IMAGE: docker.io/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
         run: |
           smoke="wot-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          qemu_temp=$(mktemp -d "$RUNNER_TEMP/wot-qemu.XXXXXX")
           cleanup() {
-            docker rm -fv "$smoke-bot" "$smoke-server" "$smoke-db" >/dev/null 2>&1 || true
+            rm -rf -- "$qemu_temp"
+            docker rm -fv "$smoke-qemu" "$smoke-bot" "$smoke-server" "$smoke-db" >/dev/null 2>&1 || true
             docker network rm "$smoke" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
@@ -320,8 +321,16 @@ jobs:
             exit 1
           fi
           if [[ "$BOT_BUILD" == success ]]; then
-            docker run -d --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
-              "$BOT_IMAGE" --endpoint http://server:20018
+            # Run the static emulator directly in the ARM64 root filesystem.
+            # The runner kernel does not provide binfmt_misc.
+            docker create --platform linux/amd64 --name "$smoke-qemu" "$QEMU_IMAGE" --version
+            docker cp "$smoke-qemu:/usr/bin/qemu-aarch64" "$qemu_temp/qemu-aarch64"
+            chmod 755 "$qemu_temp/qemu-aarch64"
+            docker create --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
+              --entrypoint /tmp/wot-qemu-aarch64 "$BOT_IMAGE" \
+              /opt/bot-quickybaby/bot-quickybaby --endpoint http://server:20018
+            docker cp "$qemu_temp/qemu-aarch64" "$smoke-bot:/tmp/wot-qemu-aarch64"
+            docker start "$smoke-bot"
             for attempt in {1..60}; do
               if docker logs "$smoke-bot" 2>&1 | grep -F 'Registered QuickyBaby' >/dev/null; then
                 break
