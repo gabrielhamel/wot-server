@@ -457,7 +457,7 @@ fn patrol_point(map: &ArenaMap, team: u8, step: u8) -> Vec2 {
     }
     let index = step - 1;
     let row = index / 3;
-    let column = if row % 2 == 0 {
+    let column = if row.is_multiple_of(2) {
         index % 3
     } else {
         2 - index % 3
