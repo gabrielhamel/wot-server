@@ -244,39 +244,6 @@ The native movement bitmask identifies commands. Shell ballistics and equipped
 vehicle performance come from the resource bundle. The tracer policy uses each
 recipient's known Vehicle entities.
 
-#### Bot AI
-
-[QuickyBaby](bot-control.md#register-and-launch) runs as an external connector.
-It searches toward the opposing spawn and then patrols the map when
-it has no contact. It acquires the nearest live enemy known through the
-battle's spotting rules and keeps that target through reloads and temporary
-loss of contact. It pursues the last known position after losing sight. It
-looks for a new target when the current one is eliminated, the last known
-position is reached without regaining contact, or pursuit stalls.
-
-Steering probes local static scenery, visible vehicles, arena boundaries and
-terrain grade. The client receives the selected Bot AI settings at launch.
-If the direct route is blocked, the bot tries alternate headings and can
-reverse to free itself. This local approach can stall in enclosed terrain or
-on routes that require a long detour. The bot uses the fitted gun's range,
-turret limits, ammunition and reload timing. It checks for clear terrain and
-scenery before braking, aims at the visible tank and fires after the gun and
-hull settle. It aims at the target's current position.
-
-| Admin → Battles → Battle parameters → Bot AI | Default | Range |
-| --- | ---: | --- |
-| Obstacle lookahead (metres) | 10 | 0 to the physics distance limit |
-| Maximum terrain grade (rise per metre) | 0.65 | 0 to the largest finite `f32` |
-| Waypoint arrival distance (metres) | 5 | 0 to the largest squared-safe distance |
-| Time without movement before reversing (100 ms ticks) | 30 | 1 to 4,294,967,295 |
-| Reverse attempt duration (100 ms ticks) | 12 | 0 to 4,294,967,295 |
-| Pursuit time without progress before switching targets (100 ms ticks) | 200 | 1 to 4,294,967,295 |
-| Distance to count as progress (metres) | 1 | 0 to the largest squared-safe distance |
-| Steering alignment tolerance (radians) | 0.16 | 0 to the largest finite `f32` |
-| Gun alignment tolerance before firing (radians) | 0.004 | 0 to the largest finite `f32` |
-| Maximum hull speed before firing (m/s) | 0.35 | 0 to the physics linear speed limit |
-| Maximum hull turn rate before firing (rad/s) | 0.08 | 0 to the physics angular speed limit |
-
 #### Engine audio
 
 The driver receives relative RPM in `Avatar.ownVehicleAuxPhysicsData` and

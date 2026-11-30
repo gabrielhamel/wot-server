@@ -438,7 +438,6 @@ impl BattleSimulation {
             loadout,
             bounds: battle.map.bounds.map(|point| point.to_array()),
             team_spawns: battle.map.spawns.map(|point| point.to_array()),
-            bot_parameters: battle.parameters.bot_settings(),
         })));
         delivery.bots.insert(id, peer);
         Ok(connection)

@@ -12,12 +12,20 @@ use wot_bot_protocol::{
 };
 use wot_resources::ResourceBundle;
 
-use crate::controller::{Controller, Environment, Layout, Settings, vec};
+use crate::{
+    controller::{Controller, Environment, Layout, vec},
+    settings::Settings,
+};
 
 type SeatKey = (u32, u32);
 type MapKey = (i32, String);
 
-pub(crate) async fn run(endpoint: String, name: String, resources: ResourceBundle) -> Result<()> {
+pub(crate) async fn run(
+    endpoint: String,
+    name: String,
+    resources: ResourceBundle,
+    settings: Settings,
+) -> Result<()> {
     let mut client = BotConnectorClient::connect(endpoint).await?;
     let (outbound, receiver) = mpsc::channel(128);
     outbound
@@ -70,7 +78,7 @@ pub(crate) async fn run(endpoint: String, name: String, resources: ResourceBundl
                         if let Some(bot) = seats.get_mut(&key)
                             && let Some(MapGeometry::Ready(map)) = maps.get(&bot.map)
                         {
-                            bot.update(seat, map.as_ref(), poses, &outbound);
+                            bot.update(seat, map.as_ref(), poses, &settings, &outbound);
                         }
                     }
                     Message::BattleEnded(_) | Message::SeatClosed(_) => {
@@ -116,7 +124,6 @@ struct Bot {
     map: MapKey,
     layout: Layout,
     loadout: Loadout,
-    settings: Settings,
     state: State,
     controller: Controller,
     previous_drive: Option<Drive>,
@@ -144,7 +151,6 @@ impl Bot {
             loadout: started
                 .loadout
                 .context("Bot assignment is missing its loadout")?,
-            settings: Settings::from_parameters(&started.bot_parameters),
             state: started
                 .state
                 .context("Bot assignment is missing its initial state")?,
@@ -160,6 +166,7 @@ impl Bot {
         seat: Seat,
         map: &BotMap,
         poses: Poses,
+        settings: &Settings,
         outbound: &mpsc::Sender<ClientMessage>,
     ) {
         let span = tracing::debug_span!(
@@ -173,7 +180,7 @@ impl Bot {
         );
         span.in_scope(|| {
             let env = Environment {
-                settings: &self.settings,
+                settings,
                 layout: &self.layout,
                 map,
                 loadout: &self.loadout,

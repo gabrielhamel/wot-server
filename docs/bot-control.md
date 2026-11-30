@@ -31,7 +31,8 @@ cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 
 The tool defaults to `http://127.0.0.1:20018` and display name `QuickyBaby`.
 Use `--endpoint` and `--name` for a different server or display name.
-The server starts with an empty connector list.
+The server starts with an empty connector list. See the [QuickyBaby guide](../tools/bot-quickybaby/README.md)
+for its behavior and startup options.
 
 ## Stream messages
 
@@ -41,7 +42,7 @@ battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition, gun limits, effective Bot AI settings and initial observations. |
+| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition, gun limits and initial observations. |
 | Connector → Server | `Command` | Submit driving, world or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
 | Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |

@@ -2,6 +2,7 @@
 
 mod controller;
 mod session;
+mod settings;
 
 use std::path::PathBuf;
 
@@ -20,6 +21,9 @@ struct Options {
 
     #[arg(long, default_value = "resources")]
     resource_dir: PathBuf,
+
+    #[command(flatten)]
+    settings: settings::Settings,
 }
 
 #[tokio::main]
@@ -30,7 +34,7 @@ async fn main() -> Result<()> {
     let options = Options::parse();
     let resources = ResourceBundle::open(&options.resource_dir)?;
     tokio::select! {
-        result = session::run(options.endpoint, options.name, resources) => result,
+        result = session::run(options.endpoint, options.name, resources, options.settings) => result,
         result = tokio::signal::ctrl_c() => Ok(result?),
     }
 }

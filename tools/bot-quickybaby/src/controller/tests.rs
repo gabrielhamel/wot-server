@@ -1,4 +1,6 @@
 use super::*;
+use crate::Options;
+use clap::Parser;
 use wot_bot_protocol::{RosterEntry, ShellRange, Shells, VehicleContact};
 
 struct GeometryFixture {
@@ -77,7 +79,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
 #[test]
 fn patrol_turns_when_the_direct_route_is_blocked() {
     let (state, poses, layout, loadout) = battlefield();
-    let settings = Settings::from_parameters(&HashMap::new());
+    let settings = Options::parse_from(["bot-quickybaby"]).settings;
     let make_environment = |map| Environment {
         settings: &settings,
         layout: &layout,
@@ -102,7 +104,7 @@ fn patrol_turns_when_the_direct_route_is_blocked() {
 #[test]
 fn aims_and_fires_only_after_the_vehicle_settles() {
     let (mut state, mut poses, layout, loadout) = battlefield();
-    let settings = Settings::from_parameters(&HashMap::new());
+    let settings = Options::parse_from(["bot-quickybaby"]).settings;
     let environment = Environment {
         settings: &settings,
         layout: &layout,
@@ -137,4 +139,31 @@ fn aims_and_fires_only_after_the_vehicle_settles() {
     state.own.as_mut().unwrap().shells[0].loaded = 0;
     assert!(!bot.decide(&environment, &state, &poses).unwrap().fire);
     assert_eq!(bot.focus.unwrap().entity, 11);
+}
+
+#[test]
+fn connector_waypoint_override_advances_patrol_at_the_configured_distance() {
+    let (state, poses, layout, loadout) = battlefield();
+    let default = Options::parse_from(["bot-quickybaby"]);
+    let custom = Options::parse_from(["bot-quickybaby", "--waypoint-metres", "50"]);
+    let map = GeometryFixture { wall: false };
+    let patrol_step = |options: Options| {
+        let environment = Environment {
+            settings: &options.settings,
+            layout: &layout,
+            loadout: &loadout,
+            map: &map,
+        };
+        let mut bot = Controller::default();
+        assert_eq!(
+            bot.decide(&environment, &state, &poses).unwrap().outcome,
+            "searching"
+        );
+        bot.patrol
+    };
+
+    assert_eq!(patrol_step(default), 0);
+    assert_eq!(patrol_step(custom), 1);
+    assert!(Options::try_parse_from(["bot-quickybaby", "--waypoint-metres", "NaN"]).is_err());
+    assert!(Options::try_parse_from(["bot-quickybaby", "--stuck-ticks", "0"]).is_err());
 }

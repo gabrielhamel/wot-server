@@ -1,14 +1,13 @@
-use std::{
-    collections::HashMap,
-    f32::consts::{FRAC_PI_4, PI, TAU},
-};
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
-use wot_battles::contract::{BattleParameters, bots::BotMap};
+use wot_battles::contract::bots::BotMap;
 use wot_bot_protocol::{
     Drive, DriveSpeed, Loadout, OwnVehicle, PitchLimit, Pose, Poses, RoundPhase, State, Steering,
     Throttle, Vector3, command::Action,
 };
+
+use crate::settings::Settings;
 
 #[derive(Default)]
 pub(crate) struct Controller {
@@ -56,50 +55,6 @@ impl Decision {
         ]
         .into_iter()
         .flatten()
-    }
-}
-
-pub(crate) struct Settings {
-    probe: f32,
-    max_grade: f32,
-    waypoint: f32,
-    stuck_ticks: u32,
-    reverse_ticks: u32,
-    focus_ticks: u32,
-    progress: f32,
-    steering: f32,
-    alignment: f32,
-    fire_speed: f32,
-    fire_turn: f32,
-}
-
-impl Settings {
-    pub fn from_parameters(values: &HashMap<String, f64>) -> Self {
-        let get = |key| {
-            BattleParameters::definitions()
-                .iter()
-                .find(|definition| definition.key == key)
-                .map_or(0.0, |definition| {
-                    values
-                        .get(key)
-                        .copied()
-                        .filter(|value| (definition.min..=definition.max).contains(value))
-                        .unwrap_or(definition.default)
-                })
-        };
-        Self {
-            probe: get("bot_probe_metres") as f32,
-            max_grade: get("bot_max_grade") as f32,
-            waypoint: get("bot_waypoint_metres") as f32,
-            stuck_ticks: get("bot_stuck_ticks") as u32,
-            reverse_ticks: get("bot_reverse_ticks") as u32,
-            focus_ticks: get("bot_focus_ticks") as u32,
-            progress: get("bot_progress_metres") as f32,
-            steering: get("bot_steering_radians") as f32,
-            alignment: get("bot_fire_alignment_radians") as f32,
-            fire_speed: get("bot_fire_speed_mps") as f32,
-            fire_turn: get("bot_fire_turn_radians_per_second") as f32,
-        }
     }
 }
 

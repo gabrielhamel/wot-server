@@ -225,6 +225,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 200, "{options}");
         assert_eq!(options["players"][0]["id"], account);
         let parameters = options["parameters"].as_array().unwrap();
+        assert!(parameters.iter().all(|p| p["group"] != "Bot AI"));
         assert_eq!(parameters[0]["group"], "Gameplay");
         assert_eq!(parameters[0]["key"], "spotting_system");
         assert_eq!(parameters[0]["control"], "select");
@@ -347,7 +348,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         battle["bots"][1]["loadout"]["crew_perks"] = json!(perks);
         battle["bots"][1]["loadout"]["crew_perk_efficiency"] = json!(efficiency);
         for parameters in [
-            json!({"unknown_setting": 1}),
+            json!({"bot_waypoint_metres": 5}),
             json!({"unlimited_life": 1}),
             json!({"regeneration_delay_seconds": 1.5}),
             json!({"regeneration_delay_seconds": -1}),
@@ -680,7 +681,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let loadout = snapshot.loadout.unwrap();
         assert!(!loadout.vehicle_descriptor.is_empty());
         assert!(loadout.fittings.unwrap().gun.is_some());
-        assert!(snapshot.bot_parameters.contains_key("bot_probe_metres"));
+        assert_eq!(snapshot.layout.unwrap().team_spawns.len(), 2);
         let queue = |seat, request_id, action| {
             grpc_commands.blocking_send(bot_api::ClientMessage {
                 message: Some(client_message::Message::Command(bot_api::Command {

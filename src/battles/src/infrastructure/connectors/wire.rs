@@ -61,7 +61,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                 loadout,
                 bounds,
                 team_spawns,
-                bot_parameters,
                 ..
             } = *snapshot;
             let [min, max] = bounds;
@@ -74,7 +73,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             Message::BattleStarted(api::BattleStarted {
                 map_id,
                 map_resource,
-                bot_parameters,
                 state: Some(state_message(state)),
                 poses: Some(poses_message(poses)),
                 loadout: Some(api::Loadout {
