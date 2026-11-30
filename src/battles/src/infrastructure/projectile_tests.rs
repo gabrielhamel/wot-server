@@ -1,6 +1,5 @@
 use super::*;
 
-mod autonomous_bots;
 mod engine_audio;
 mod falling;
 mod overturn;

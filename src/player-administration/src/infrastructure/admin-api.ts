@@ -11,6 +11,7 @@ import type {
   AdminSession,
   AdminBattleSetup,
   BattleOptions,
+  BotConnectorChoice,
   CustomBattleLoadoutOptions,
   CatalogVehicle,
   Cosmetic,
@@ -347,6 +348,16 @@ export function getBattleOptions(signal: AbortSignal) {
   });
 }
 
+export function getBotConnectors(signal: AbortSignal) {
+  return webOperation(owner, "web.admin.bot_connectors", {}, async (parent, span) => {
+    const connectors = await adminRequest<BotConnectorChoice[]>(parent, "/battles/bot-connectors", {
+      signal,
+    });
+    span.setAttribute("output.bots.connector_count", connectors.length);
+    return connectors;
+  });
+}
+
 export function getBattleLoadout(vehicle: number, signal: AbortSignal) {
   return webOperation(
     owner,
@@ -386,7 +397,7 @@ export function startBattle(body: AdminBattleSetup) {
       "input.round_length.seconds": body.duration_seconds,
       "input.players.count": body.players.length,
       "input.bots.count": body.bots.length,
-      "input.bots.quickybaby_count": body.bots.filter(({ behavior }) => behavior === "quickybaby")
+      "input.bots.connector_count": body.bots.filter(({ behavior }) => behavior === "connector")
         .length,
       "input.players.custom_loadout_count": body.players.filter(({ loadout }) => loadout).length,
       "input.players.owned_override_count": body.players.filter(

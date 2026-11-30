@@ -80,6 +80,7 @@ pub fn router(
                 .post(battles::start)
                 .layer(DefaultBodyLimit::max(32 * 1024)),
         )
+        .route("/battles/bot-connectors", get(battles::connectors))
         .route("/battles/vehicles/{vehicle}", get(battles::loadout))
         .route(
             "/battles/players/{account}/vehicles/{inventory}",

@@ -10,8 +10,8 @@ use wot_accounts::contract::{
     BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
 use wot_player_sessions::contract::{
-    BattleLaunchReceipt, BattleOptions, BotBehavior, TrainingBattleBot, TrainingBattleError,
-    TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
+    BattleLaunchReceipt, BattleOptions, BotBehavior, BotConnectorChoice, TrainingBattleBot,
+    TrainingBattleError, TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
 };
 
 #[derive(Serialize)]
@@ -19,6 +19,7 @@ pub(super) struct Options {
     #[serde(flatten)]
     arena: BattleOptions,
     custom_vehicles: Vec<VehicleRecord>,
+    bot_connectors: Vec<BotConnectorChoice>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +48,7 @@ struct PlayerSetup {
 struct BotSetup {
     #[serde(default)]
     behavior: BotBehavior,
+    connector_id: Option<String>,
     team: u8,
     loadout: CustomBattleLoadout,
 }
@@ -73,6 +75,7 @@ impl From<AdminBattleSetup> for TrainingBattleSetup {
                 .map(|bot| TrainingBattleBot {
                     team: bot.team,
                     behavior: bot.behavior,
+                    connector_id: bot.connector_id,
                     loadout: bot.loadout,
                 })
                 .collect(),
@@ -97,9 +100,9 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
         | TrainingBattleError::VehicleUnavailable(BattleVehicleUnavailable::InvalidLoadout) => {
             StatusCode::BAD_REQUEST
         }
-        TrainingBattleError::PlayerUnavailable | TrainingBattleError::VehicleUnavailable(_) => {
-            StatusCode::CONFLICT
-        }
+        TrainingBattleError::PlayerUnavailable
+        | TrainingBattleError::VehicleUnavailable(_)
+        | TrainingBattleError::BotConnectorUnavailable(_) => StatusCode::CONFLICT,
         TrainingBattleError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         TrainingBattleError::PreparationFailed => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -119,7 +122,8 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
     otel.status_code = tracing::field::Empty,
 ), err)]
 pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Options>, ApiError> {
-    let arena = service(&state)?.options().await.map_err(battle_error)?;
+    let battles = service(&state)?;
+    let arena = battles.options().await.map_err(battle_error)?;
     let custom_vehicles: Vec<_> = state
         .catalog
         .grantable_vehicles()
@@ -133,7 +137,22 @@ pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Opti
     Ok(Json(Options {
         arena,
         custom_vehicles,
+        bot_connectors: battles.bot_connectors(),
     }))
+}
+
+#[tracing::instrument(name = "admin.bot_connectors", skip_all, fields(
+    ddd.bounded_context.name = "player_administration", input.operation = "list_connectors",
+    output.bots.connector_count = tracing::field::Empty, output.outcome = tracing::field::Empty,
+), err)]
+pub(super) async fn connectors(
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<BotConnectorChoice>>, ApiError> {
+    let choices = service(&state)?.bot_connectors();
+    let span = tracing::Span::current();
+    span.record("output.bots.connector_count", choices.len());
+    span.record("output.outcome", "listed");
+    Ok(Json(choices))
 }
 
 #[tracing::instrument(name = "admin.battle_loadout", skip_all, fields(
@@ -195,7 +214,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 #[tracing::instrument(name = "admin.start_battle", skip_all, fields(
     ddd.bounded_context.name = "player_administration", input.arena_type_id = tracing::field::Empty,
     input.round_length.seconds = tracing::field::Empty, input.players.count = tracing::field::Empty,
-    input.bots.count = tracing::field::Empty, input.bots.quickybaby_count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
+    input.bots.count = tracing::field::Empty, input.bots.connector_count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
     output.players.handoff_count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
@@ -213,11 +232,11 @@ pub(super) async fn start(
     span.record("input.players.count", setup.players.len());
     span.record("input.bots.count", setup.bots.len());
     span.record(
-        "input.bots.quickybaby_count",
+        "input.bots.connector_count",
         setup
             .bots
             .iter()
-            .filter(|bot| bot.behavior == BotBehavior::QuickyBaby)
+            .filter(|bot| bot.behavior == BotBehavior::Connector)
             .count(),
     );
     span.record(

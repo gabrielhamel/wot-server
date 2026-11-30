@@ -175,6 +175,33 @@ macro_rules! battle_parameters {
 }
 
 impl BattleParameters {
+    pub(crate) fn bot_settings(&self) -> std::collections::HashMap<String, f64> {
+        [
+            ("bot_probe_metres", f64::from(self.bot_probe_metres)),
+            ("bot_max_grade", f64::from(self.bot_max_grade)),
+            ("bot_waypoint_metres", f64::from(self.bot_waypoint_metres)),
+            ("bot_stuck_ticks", f64::from(self.bot_stuck_ticks)),
+            ("bot_reverse_ticks", f64::from(self.bot_reverse_ticks)),
+            ("bot_focus_ticks", f64::from(self.bot_focus_ticks)),
+            ("bot_progress_metres", f64::from(self.bot_progress_metres)),
+            ("bot_steering_radians", f64::from(self.bot_steering_radians)),
+            (
+                "bot_fire_alignment_radians",
+                f64::from(self.bot_fire_alignment_radians),
+            ),
+            ("bot_fire_speed_mps", f64::from(self.bot_fire_speed_mps)),
+            (
+                "bot_fire_turn_radians_per_second",
+                f64::from(self.bot_fire_turn_radians_per_second),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+    }
+}
+
+impl BattleParameters {
     pub fn validate_round_length(
         &self,
         duration_seconds: u64,

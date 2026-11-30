@@ -16,6 +16,7 @@ use wot_resources::ResourceBundle;
 mod infrastructure;
 
 use infrastructure::{
+    bot_listener::BotListener,
     browser_telemetry,
     configuration::{self, Configuration},
     database::connect_database,
@@ -122,6 +123,8 @@ async fn serve(
         tokio::runtime::Handle::current(),
     )?;
     on_bot_control(gateway.bot_control());
+    let bot_listener = BotListener::bind(config.bot_bind)?;
+    let bot_connectors = gateway.bot_connectors();
     if let Some(meter) = &meter {
         gateway.configure_metrics(meter);
     }
@@ -196,13 +199,23 @@ async fn serve(
     } else {
         None
     };
+    let (bot_stop, bot_shutdown) = tokio::sync::watch::channel(false);
+    let mut bot_worker = bot_listener.start(bot_connectors, bot_shutdown);
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let mut worker =
         tokio::task::spawn_blocking(wot_platform::observability::in_current_span(move || {
             gateway.run(worker_stop)
         }));
+    let mut bot_stopped = false;
     let result = tokio::select! {
+        result = &mut bot_worker => {
+            bot_stopped = true;
+            stop.store(true, Ordering::Relaxed);
+            let result = result.context("Join bot gRPC listener").and_then(|result| result);
+            let gateway = worker.await.context("Join game gateway").and_then(|result| result);
+            result.and(gateway)
+        }
         result = &mut worker => result.context("Join game gateway").and_then(|result| result),
         signal = shutdown => {
             stop.store(true, Ordering::Relaxed);
@@ -210,9 +223,13 @@ async fn serve(
             signal.context("Wait for shutdown signal").and(result)
         }
     };
+    let _ = bot_stop.send(true);
     let _ = web_stop.send(());
     if let Some(web_worker) = web_worker {
         web_worker.await.context("Join web HTTP listener")?;
+    }
+    if !bot_stopped {
+        bot_worker.await.context("Join bot gRPC listener")??;
     }
     result
 }

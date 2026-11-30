@@ -54,7 +54,7 @@ function loadout(value: unknown): value is CustomBattleLoadout {
 }
 
 type StoredBot = Omit<LastBattle["bots"][number], "behavior"> & {
-  behavior?: LastBattle["bots"][number]["behavior"];
+  behavior?: LastBattle["bots"][number]["behavior"] | "quickybaby";
 };
 
 type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
@@ -80,7 +80,10 @@ function read(): StoredBattle | undefined {
           (bot.team === 1 || bot.team === 2) &&
           (bot.behavior === undefined ||
             bot.behavior === "stationary" ||
-            bot.behavior === "quickybaby") &&
+            bot.behavior === "quickybaby" ||
+            (bot.behavior === "connector" &&
+              typeof bot.connector_id === "string" &&
+              /^[a-f0-9]{32}$/.test(bot.connector_id))) &&
           loadout(bot.loadout),
       )
     )
@@ -129,38 +132,48 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
   }
   const catalogs = new Map<number, ReturnType<typeof getBattleLoadout>>();
   const bots = await Promise.all(
-    saved.bots.map(async ({ team, behavior = "stationary", loadout }, index) => {
-      const name = `Bot ${index + 1}`;
-      if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
-        warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
-        return { team, behavior, loadout: { vehicle: 0 } };
-      }
-      if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
-        let request = catalogs.get(loadout.vehicle);
-        if (!request) {
-          request = getBattleLoadout(loadout.vehicle, signal);
-          catalogs.set(loadout.vehicle, request);
+    saved.bots.map(
+      async ({ team, behavior: savedBehavior = "stationary", connector_id, loadout }, index) => {
+        const behavior = savedBehavior === "quickybaby" ? "connector" : savedBehavior;
+        const name = `Bot ${index + 1}`;
+        if (
+          behavior === "connector" &&
+          !options.bot_connectors.some(({ id }) => id === connector_id)
+        ) {
+          warnings.push(`${name}: select a behavior. The saved connector is unavailable.`);
         }
-        try {
-          const catalog = await request;
-          for (const kind of ["equipment", "consumables"] as const) {
-            const items = loadout[kind];
-            if (!items) continue;
-            const slots = kind === "equipment" ? catalog.equipment_slots : catalog.consumable_slots;
-            const current = items
-              .slice(0, slots)
-              .map((id) => (catalog[kind].some((choice) => choice.id === id) ? id : 0));
-            if (items.some((id, i) => id !== 0 && id !== current[i])) {
-              warnings.push(`${name}: review ${kind}. A saved selection is unavailable.`);
-            }
-            loadout[kind] = current;
+        if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
+          warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
+          return { team, behavior, connector_id, loadout: { vehicle: 0 } };
+        }
+        if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
+          let request = catalogs.get(loadout.vehicle);
+          if (!request) {
+            request = getBattleLoadout(loadout.vehicle, signal);
+            catalogs.set(loadout.vehicle, request);
           }
-        } catch {
-          warnings.push(`${name}: could not verify saved equipment and consumables.`);
+          try {
+            const catalog = await request;
+            for (const kind of ["equipment", "consumables"] as const) {
+              const items = loadout[kind];
+              if (!items) continue;
+              const slots =
+                kind === "equipment" ? catalog.equipment_slots : catalog.consumable_slots;
+              const current = items
+                .slice(0, slots)
+                .map((id) => (catalog[kind].some((choice) => choice.id === id) ? id : 0));
+              if (items.some((id, i) => id !== 0 && id !== current[i])) {
+                warnings.push(`${name}: review ${kind}. A saved selection is unavailable.`);
+              }
+              loadout[kind] = current;
+            }
+          } catch {
+            warnings.push(`${name}: could not verify saved equipment and consumables.`);
+          }
         }
-      }
-      return { team, behavior, loadout };
-    }),
+        return { team, behavior, connector_id, loadout };
+      },
+    ),
   );
   return { map, duration: String(saved.duration_seconds / 60), parameters, bots, warnings };
 }

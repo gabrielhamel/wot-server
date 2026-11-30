@@ -17,6 +17,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use tokio_stream::wrappers::ReceiverStream;
 use wot_accounts::test_support::{
     self as accounts, Accounts, CosmeticState, GarageCatalog, OutfitSeason, PostgresAccounts,
     PostgresPlayers, VehicleAmmunition, VehicleOutfit,
@@ -24,6 +25,10 @@ use wot_accounts::test_support::{
 use wot_battles::contract::bots::{
     BotAction, BotCombatEvent, BotCommand, BotControlError, BotEvent, BotId, BotSession,
     DriveInput, Throttle,
+};
+use wot_bot_protocol::{
+    self as bot_api, bot_connector_client::BotConnectorClient, client_message,
+    server_message::Message as GrpcEvent,
 };
 use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{Gateway, GatewayConfig};
@@ -163,6 +168,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     .unwrap();
     let metrics = telemetry_capture::GatewayMetrics::attach(&mut gateway);
     let bot_control = gateway.bot_control();
+    let registry = gateway.bot_connectors();
+    let bot_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bot_address = bot_listener.local_addr().unwrap();
+    let (bot_stop, bot_shutdown) = tokio::sync::watch::channel(false);
+    let bot_server = tokio::spawn(registry.serve(bot_listener, bot_shutdown));
     let (login, _) = gateway.addresses().unwrap();
     let api = TowerToHyperService::new(router(
         access,
@@ -608,7 +618,20 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
         battle["parameters"].as_object_mut().unwrap().remove("spotting_system");
         battle["parameters"]["max_hp"] = json!(1);
-        battle["bots"][1]["behavior"] = json!("quickybaby");
+        assert_eq!(request("GET", "/battles/bot-connectors", "", Json::Null).0, 401);
+        assert_eq!(request("GET", "/battles/bot-connectors", &cookie, Json::Null).1, json!([]));
+        battle["bots"][1]["behavior"] = json!("connector");
+        battle["bots"][1]["connector_id"] = json!("0123456789abcdef0123456789abcdef");
+        let (status, stale_connector) = request("POST", "/battles", &cookie, battle.clone());
+        assert_eq!(status, 409, "{stale_connector}");
+        assert!(stale_connector["message"].as_str().unwrap().contains("Bot 2"));
+        let (grpc_commands, mut grpc, registration) = connect_bot(&runtime, bot_address, "QuickyBaby", None);
+
+        assert_eq!(request("GET", "/battles/bot-connectors", &cookie, Json::Null).1, json!([
+            {"id": registration.session_id, "name": "QuickyBaby"},
+        ]));
+        battle["bots"][1]["connector_id"] = json!(registration.session_id);
+        let stress_loadout = battle["bots"][0]["loadout"].clone();
         let (status, owned_battle) = request("POST", "/battles", &cookie, battle);
         assert_eq!(status, 200, "{owned_battle}");
         peer.until(&script, |p| p.resets == 3);
@@ -647,6 +670,31 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             runtime.block_on(bot_control.attach(second_arena, autonomous)),
             Err(BotControlError::AlreadyControlled)
         ));
+        let (seat, GrpcEvent::BattleStarted(snapshot)) = wait_grpc_event(&runtime, &mut grpc, |event| matches!(event, GrpcEvent::BattleStarted(_))) else { unreachable!() };
+        let seat = seat.unwrap();
+        assert_eq!(seat.battle_id, second_arena);
+        assert_eq!(seat.bot_id, autonomous.0);
+        let observed_state = snapshot.state.unwrap();
+        assert!(observed_state.roster.iter().any(|entry| entry.vehicle == styled_vehicle));
+        assert!(observed_state.visible.is_empty());
+        let loadout = snapshot.loadout.unwrap();
+        assert!(!loadout.vehicle_descriptor.is_empty());
+        assert!(loadout.fittings.unwrap().gun.is_some());
+        assert!(snapshot.bot_parameters.contains_key("bot_probe_metres"));
+        let queue = |seat, request_id, action| {
+            grpc_commands.blocking_send(bot_api::ClientMessage {
+                message: Some(client_message::Message::Command(bot_api::Command {
+                    seat: Some(seat), request_id, action: Some(action),
+                })),
+            }).unwrap();
+        };
+        queue(bot_api::Seat { battle_id: seat.battle_id, bot_id: styled_vehicle }, 90, bot_api::command::Action::Fire(bot_api::Empty {}));
+        let (_, GrpcEvent::CommandResult(result)) = wait_grpc_event(&runtime, &mut grpc, |event| matches!(event, GrpcEvent::CommandResult(result) if result.request_id == 90)) else { unreachable!() };
+        assert_eq!(result.outcome, "seat_unavailable");
+        queue(seat, 91, bot_api::command::Action::ServerGunMarker(true));
+        let (_, GrpcEvent::CommandResult(result)) = wait_grpc_event(&runtime, &mut grpc, |event| matches!(event, GrpcEvent::CommandResult(result) if result.request_id == 91)) else { unreachable!() };
+        assert_eq!(result.outcome, "accepted");
+        assert!(result.tick.is_some());
         let enemy_bot = seats.into_iter().find(|seat| seat.team == 2).unwrap().id;
         let mut enemy_controller = runtime.block_on(bot_control.attach(second_arena, enemy_bot)).unwrap();
         let BotEvent::Snapshot(enemy_view) = next_bot_event(&runtime, &mut enemy_controller).unwrap() else {
@@ -662,8 +710,110 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         for (id, count) in counts {
             assert_eq!(peer.vehicle_position_frames[&id] - count, 5);
         }
+        let mut guest = Peer::new(None);
+        guest.connect(login, &guest_login, "password");
+        guest.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut guest, &script);
+        let (stall_commands, mut stalled, stall_registration) = connect_bot(&runtime, bot_address, "Slow reader", Some(1024));
+        let (status, parallel) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [{"account_id": guest_account, "team": 1, "inventory_id": 1}],
+            "bots": [{"team": 2, "behavior": "connector", "connector_id": stall_registration.session_id,
+                      "loadout": stress_loadout}],
+        }));
+        assert_eq!(status, 200, "{parallel}");
+        let (stalled_seat, _) = wait_grpc_event(&runtime, &mut stalled, |event| matches!(event, GrpcEvent::BattleStarted(_)));
+        let stalled_seat = stalled_seat.unwrap();
+        let (pause_reads, mut reads_paused) = tokio::sync::oneshot::channel();
+        let reading = runtime.spawn(async move {
+            loop {
+                tokio::select! {
+                    result = &mut reads_paused => {
+                        result.unwrap();
+                        break stalled;
+                    }
+                    event = stalled.message() => {
+                        assert!(event.unwrap().is_some());
+                    }
+                }
+            }
+        });
+        assert_ne!(stalled_seat.battle_id, second_arena);
+        guest.until(&script, |p| p.resets == 1);
+        guest.enable_entities();
+        guest.until(&script, |p| p.arena_roster.is_some());
+        metrics.assert_snapshot(2, 2, true);
+
+        let observe_updates = |peer: &mut Peer, frames| {
+            let baseline = peer.vehicle_position_frames[&styled_vehicle];
+            let start = std::time::Instant::now();
+            peer.until(&script, |peer| peer.vehicle_position_frames[&styled_vehicle] >= baseline + frames);
+            start.elapsed()
+        };
+        observe_updates(&mut peer, 3);
+        let metrics_start = metrics.battle_tick_totals();
+        let normal_updates = observe_updates(&mut peer, 20);
+        let metrics_normal = metrics.battle_tick_totals();
+        pause_reads.send(()).unwrap();
+        let stalled = runtime.block_on(reading).unwrap();
+        let flood = runtime.spawn(async move {
+            let mut cadence = tokio::time::interval(std::time::Duration::from_millis(20));
+            cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            for sequence in 0..240_u64 {
+                cadence.tick().await;
+                for offset in 0..12 {
+                    let request_id = sequence * 12 + offset + 1;
+                    if stall_commands.send(bot_api::ClientMessage {
+                        message: Some(client_message::Message::Command(bot_api::Command {
+                            seat: Some(stalled_seat), request_id,
+                            action: Some(bot_api::command::Action::AimAngles(bot_api::Angles {
+                                yaw: 0.2, pitch: -0.05,
+                            })),
+                        })),
+                    }).await.is_err() {
+                        return request_id;
+                    }
+                }
+            }
+            2880
+        });
+        let stressed_updates = observe_updates(&mut peer, 20);
+        let metrics_stressed = metrics.battle_tick_totals();
+        let average_ms = |a: (u64, f64, f64), b: (u64, f64, f64)| {
+            let count = (b.0 - a.0) as f64;
+            ((b.1 - a.1) * 1000.0 / count, (b.2 - a.2) * 1000.0 / count)
+        };
+        eprintln!("Native pose window (20 updates): {normal_updates:?} normal, {stressed_updates:?} with a stalled connector. Mean worker duration and delay in ms: {:?} normal, {:?} stressed",
+            average_ms(metrics_start, metrics_normal), average_ms(metrics_normal, metrics_stressed));
+        assert!(stressed_updates <= normal_updates * 2, "native updates stalled");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
+            if choices.as_array().unwrap().iter().all(|choice| choice["id"] != stall_registration.session_id) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "slow reader remained registered");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(runtime.block_on(flood).unwrap() >= 80);
+        drop(stalled);
+        guest.command(&script, "leaveArena", vec![]);
+        guest.until(&script, |p| p.resets == 2);
+        guest.enable_entities();
+        guest.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut guest, &script);
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 4);
+        let (ended_seat, GrpcEvent::BattleEnded(ended)) = wait_grpc_event(&runtime, &mut grpc, |event| matches!(event, GrpcEvent::BattleEnded(_))) else { unreachable!() };
+        assert_eq!(ended_seat, Some(seat));
+        assert_eq!(ended.winner_team, 0);
+        drop(grpc_commands);
+        drop(grpc);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while request("GET", "/battles/bot-connectors", &cookie, Json::Null).1 != json!([]) {
+            assert!(std::time::Instant::now() < deadline, "connector remained listed");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
         peer.clear_resource(617);
@@ -681,15 +831,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 200);
         let vehicles = after_crew_change["players"][0]["vehicles"].as_array().unwrap();
         assert_eq!(vehicles.iter().find(|vehicle| vehicle["id"] == 1).unwrap()["unavailable_reason"], "Crew incomplete");
-        metrics.assert_snapshot(1, 0, true);
+        metrics.assert_snapshot(2, 0, true);
 
-        let mut guest = Peer::new(None);
         let mut teammate = Peer::new(None);
-        for (client, name) in [(&mut guest, &guest_login), (&mut teammate, &teammate_login)] {
-            client.connect(login, name, "password");
-            client.until(&script, |p| p.created && p.shown);
-            equipment_flow::full_cache(client, &script);
-        }
+        teammate.connect(login, &teammate_login, "password");
+        teammate.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut teammate, &script);
         let (status, launched) = request("POST", "/battles", &cookie, json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [
@@ -702,7 +849,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         }));
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 3);
-        for (client, reset) in [(&mut peer, 5), (&mut guest, 1), (&mut teammate, 1)] {
+        for (client, reset) in [(&mut peer, 5), (&mut guest, 3), (&mut teammate, 1)] {
             client.until(&script, |p| p.resets == reset);
             client.enable_entities();
             client.until(&script, |p| p.arena_roster.is_some());
@@ -710,7 +857,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let host_avatar = peer.player_entity_id;
         let teammate_avatar = teammate.player_entity_id;
         guest.command(&script, "leaveArena", vec![]);
-        guest.until(&script, |p| p.resets == 2);
+        guest.until(&script, |p| p.resets == 4);
         peer.until(&script, |p| p.resets == 6);
         teammate.until(&script, |p| p.resets == 2);
 
@@ -725,6 +872,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         teammate.disconnect();
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar)
     }).await.unwrap();
+    bot_stop.send(true).unwrap();
+    bot_server.await.unwrap().unwrap();
     drop(stop);
     gateway.await.unwrap().unwrap();
 
@@ -860,10 +1009,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         span.name == "battles.prepare"
             && span.parent_span_id == owned_launch.span_context.span_id()
             && get(span, "input.battle.max_hp").as_deref() == Some("true")
-            && get(span, "input.bots.quickybaby_count").as_deref() == Some("1")
+            && get(span, "input.bots.connector_count").as_deref() == Some("1")
     }));
     assert_eq!(
-        get(owned_launch, "input.bots.quickybaby_count").as_deref(),
+        get(owned_launch, "input.bots.connector_count").as_deref(),
         Some("1")
     );
     let owned_handler = spans
@@ -871,9 +1020,61 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         .find(|span| span.span_context.span_id() == owned_launch.parent_span_id)
         .unwrap();
     assert_eq!(
-        get(owned_handler, "input.bots.quickybaby_count").as_deref(),
+        get(owned_handler, "input.bots.connector_count").as_deref(),
         Some("1")
     );
+    let assignment = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.assign"
+                && span.parent_span_id == owned_launch.span_context.span_id()
+                && get(span, "output.outcome").as_deref() == Some("assigned")
+        })
+        .unwrap();
+    assert_eq!(
+        assignment.parent_span_id,
+        owned_launch.span_context.span_id()
+    );
+    let start = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.delivery"
+                && span.parent_span_id == assignment.span_context.span_id()
+                && get(span, "input.bot.event").as_deref() == Some("snapshot")
+        })
+        .unwrap();
+    assert_eq!(get(start, "output.outcome").as_deref(), Some("delivered"));
+    let registered = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.register"
+                && get(span, "output.outcome").as_deref() == Some("registered")
+        })
+        .unwrap();
+    assert_eq!(
+        registered.parent_span_id,
+        SpanId::from_hex("3a70f170c9056666").unwrap()
+    );
+    let submitted = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.submit"
+                && get(span, "input.request_id").as_deref() == Some("91")
+                && get(span, "input.battle.id") == get(owned_launch, "output.battle.id")
+        })
+        .unwrap();
+    let command = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.bot.command"
+                && span.parent_span_id == submitted.span_context.span_id()
+        })
+        .unwrap();
+    assert!(spans.iter().any(|span| span.name == "battles.bot.delivery"
+        && span.parent_span_id == command.span_context.span_id()
+        && get(span, "output.outcome").as_deref() == Some("delivered")));
+    assert!(spans.iter().any(|span| span.name == "battles.bot.submit"
+        && get(span, "output.outcome").as_deref() == Some("seat_unavailable")));
     let readiness = spans
         .iter()
         .find(|span| {
@@ -1234,4 +1435,69 @@ fn wait_bot_event(
         .await
         .expect("expected bot event arrived")
     })
+}
+
+fn wait_grpc_event(
+    runtime: &tokio::runtime::Handle,
+    stream: &mut tonic::Streaming<bot_api::ServerMessage>,
+    predicate: impl Fn(&GrpcEvent) -> bool,
+) -> (Option<bot_api::Seat>, GrpcEvent) {
+    runtime
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let message = stream.message().await.unwrap().expect("bot stream closed");
+                    let event = message.message.unwrap();
+                    if predicate(&event) {
+                        break (message.seat, event);
+                    }
+                }
+            })
+            .await
+        })
+        .expect("bot event timed out")
+}
+
+fn connect_bot(
+    runtime: &tokio::runtime::Handle,
+    address: std::net::SocketAddr,
+    name: &str,
+    stream_window: Option<u32>,
+) -> (
+    tokio::sync::mpsc::Sender<bot_api::ClientMessage>,
+    tonic::Streaming<bot_api::ServerMessage>,
+    bot_api::Registered,
+) {
+    let (outbox, mut grpc) = runtime.block_on(async {
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+            .unwrap()
+            .initial_stream_window_size(stream_window)
+            .connect()
+            .await
+            .unwrap();
+        let mut client = BotConnectorClient::new(channel);
+        let (outbox, input) = tokio::sync::mpsc::channel(16);
+        outbox
+            .send(bot_api::ClientMessage {
+                message: Some(client_message::Message::Register(bot_api::Register {
+                    display_name: name.into(),
+                })),
+            })
+            .await
+            .unwrap();
+        let mut request = tonic::Request::new(ReceiverStream::new(input));
+        request.metadata_mut().insert(
+            "traceparent",
+            "00-38c2a78c107b11efaef448210f071ee0-3a70f170c9056666-01"
+                .parse()
+                .unwrap(),
+        );
+        (outbox, client.open(request).await.unwrap().into_inner())
+    });
+    let (_, GrpcEvent::Registered(registered)) = wait_grpc_event(runtime, &mut grpc, |event| {
+        matches!(event, GrpcEvent::Registered(_))
+    }) else {
+        unreachable!()
+    };
+    (outbox, grpc, registered)
 }

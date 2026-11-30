@@ -32,6 +32,28 @@ impl GatewayMetrics {
         Self { provider, exporter }
     }
 
+    pub fn battle_tick_totals(&self) -> (u64, f64, f64) {
+        self.exporter.reset();
+        self.provider.force_flush().unwrap();
+        let snapshots = self.exporter.get_finished_metrics().unwrap();
+        let latest = snapshots.last().unwrap();
+        let sample = |name| {
+            let metric = latest
+                .scope_metrics()
+                .flat_map(|scope| scope.metrics())
+                .find(|metric| metric.name() == name)
+                .unwrap();
+            let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+                panic!("expected histogram {name}");
+            };
+            let point = histogram.data_points().next().unwrap();
+            (point.count(), point.sum())
+        };
+        let (count, duration) = sample("wot.battle.tick.duration");
+        let (_, delay) = sample("wot.battle.tick.delay");
+        (count, duration, delay)
+    }
+
     pub fn assert_snapshot(&self, players: u64, battles: u64, has_battle_ticks: bool) {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {

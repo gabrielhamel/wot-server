@@ -165,9 +165,11 @@ available for this setup.
 
 Use **Add bot** to fill either team with combat tanks. Select a **Behavior**
 for each bot. **Stationary** is the default and leaves the controls idle.
-**QuickyBaby** searches for enemies, tries to steer around obstacles, and
-stops to aim and fire. The bot sticks with one enemy while it can aim at it
-or make progress toward it. Saved battle setups retain each bot's behavior.
+The dropdown lists active bot connectors after **Stationary**. Run the
+standalone [QuickyBaby client](bot-control.md#register-and-launch) to make that
+behavior available. Saved battle setups retain connector selections while the
+original session stays connected. If a session ends, choose a currently
+available behavior before launching again.
 Each bot starts with stock modules, default ammunition and 100% perk
 efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
@@ -311,9 +313,12 @@ custom tank. With both fields omitted or null, the seat is an Observer when
 `observer_available` is true.
 
 Each bot entry contains `team`, a `loadout`, and an optional `behavior` of
-`stationary` or `quickybaby`. Omit `behavior` to select Stationary. Both
-custom player tanks and bots use the same loadout format with a catalog
-`vehicle` ID.
+`stationary` or `connector`. Omit `behavior` to select Stationary. For
+`connector`, supply `connector_id` from the authenticated
+`GET /api/admin/battles/bot-connectors` response. The initial battle-options
+response also includes `bot_connectors`. A disconnected or full connector
+returns HTTP 409 with the affected bot number. Custom player tanks and bots
+use the same loadout format with a catalog `vehicle` ID.
 Optional `modules` maps module positions to IDs. Omitted positions use stock
 on a custom tank and the installed module on an owned tank. Optional
 `equipment` and

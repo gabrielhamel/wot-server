@@ -6,9 +6,11 @@ pub use domain::vehicle_performance::{
     ArmorDevice, ArmorMesh, ArmorPlate, ArmorTriangle, Device, DeviceHealth, EngineCompartment,
     ExplosiveShell, GunLoading, GunPerformance, Mobility, MountedArmor, RammingModifiers,
     ShellBallistics, ShellEffects, ShellKind, ShellStun, TrackDamageProfile, VehiclePerformance,
-    VehicleSpotting, Wheel, WheelDimensions, shell_value_at_distance, shell_zero_distance,
+    VehicleSpotting, Wheel, WheelDimensions, projectile_elevation, shell_value_at_distance,
+    shell_zero_distance,
 };
 pub use domain::{
     AccountId,
+    battle_fittings::BattleFittings,
     battle_outfits::{ArenaSeason, BattleOutfits},
 };

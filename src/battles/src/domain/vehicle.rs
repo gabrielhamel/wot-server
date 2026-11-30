@@ -1,7 +1,6 @@
 use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
-    ballistics::elevation,
     devices::{Condition, Criticals, DeviceStrike, TRACKS},
     movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
@@ -408,24 +407,6 @@ impl Tank {
         yaw_pending || self.gun_pitch != desired_pitch
     }
 
-    pub fn target_angles(&self, point: Vec3) -> Option<(f32, f32)> {
-        Some(self.world_aim_angles(point, &self.performance.as_ref()?.gun))
-    }
-
-    pub fn gun_pitch_limits(&self, yaw: f32) -> Option<(f32, f32)> {
-        Some(pitch_limits(&self.performance.as_ref()?.gun, yaw))
-    }
-
-    pub fn selected_shell_range(&self) -> Option<f32> {
-        let gun = &self.performance.as_ref()?.gun;
-        let shell = self.ammunition.settings()[0];
-        Some(
-            gun.shell_ranges
-                .get(&shell)?
-                .min(gun.shell_ballistics.get(&shell)?.damage_limited_range),
-        )
-    }
-
     fn world_aim_angles(
         &self,
         target: Vec3,
@@ -448,7 +429,14 @@ impl Tank {
             .get(&self.ammunition.settings()[0])
             .map_or_else(
                 || from_gun.y.atan2(horizontal),
-                |shell| elevation(horizontal, from_gun.y, shell.speed, shell.gravity),
+                |shell| {
+                    wot_shared_kernel::projectile_elevation(
+                        horizontal,
+                        from_gun.y,
+                        shell.speed,
+                        shell.gravity,
+                    )
+                },
             );
         (yaw, -pitch)
     }

@@ -83,10 +83,10 @@ It checks a low wall crossing, a stop at a tall wall, and a ditch exit supported
 by the track ends. Each driver's exported trace connects its observed contact
 or climb to the replicated pose.
 
-The [bot simulation cases](../src/battles/src/infrastructure/projectile_tests/autonomous_bots.rs)
-check Stationary behavior, QuickyBaby patrol around a wall, and team
-elimination with focus retained through a reload. The combat test follows
-the exported decision, control, shot and health delivery spans.
+The [bot connector cases](../src/battles/src/infrastructure/bots.rs) check
+gRPC registration, routing across battles and seats, stream cleanup, and
+bounded delivery. The admin battle E2E additionally runs the real connector
+listener alongside the gateway and inspects command and notification traces.
 
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
@@ -123,6 +123,13 @@ checks rejected inputs and hidden contacts, reattaches, and receives the
 terminal event. It checks exported span parent IDs from bot command through
 worker control and delivery. A resource-backed Battles test verifies contact
 loss and that a stalled controller leaves the bot ready with neutral drive.
+The gRPC flow covers empty connector discovery, rejection after a connector
+becomes unavailable, late registration, assignment with own loadout and
+filtered contacts, command routing and a terminal event. It also launches a
+parallel battle with a gRPC client that stops reading while submitting up to
+600 commands per second. The test checks that the slow client is removed and
+compares native pose cadence and average worker tick timing before and during
+the load.
 
 The garage still reports the original modules and ammunition afterward. It also checks
 the overridden countdown in a decoded native period update, the garage

@@ -1,60 +1,81 @@
 # Bot control
 
-Launch a Training battle with at least one bot through
-[Admin → Battles](admin.md#launch-a-training-battle). Each bot starts ready with
-its configured tank. Stationary bots participate in physics, damage and team
-elimination with idle controls. QuickyBaby bots run the built-in controller
-during active play. See the [bot AI settings](battle-mechanics.md#bot-ai).
+The server listens for gRPC bot connectors on TCP `0.0.0.0:20018`. Set
+`--bot-bind` to change the address or port. The listener uses plaintext HTTP/2
+and accepts unauthenticated registrations. Keep it on a network reachable only
+by intended controllers, or bind it to loopback for a local controller.
 
-The live in-process entry point is
-[`wot_battles::contract::bots`](../src/battles/src/contract.rs).
-[`wot_server_runtime::run_with_bot_control`](../src/server-runtime/src/lib.rs)
-supplies a cloneable control handle on startup. List a battle's bot seats with
-`BotControl::list(battle_id)` and call `attach(battle_id, bot_id)` to claim one.
-The bot ID is its vehicle entity ID in the arena. The battle ID comes from the
-admin launch receipt. Battles validates both IDs and allows one controller per
-bot. QuickyBaby seats are reserved by the built-in controller and attachment
-returns `AlreadyControlled`. Stationary seats are available for external
-control. The runtime handle is intended for trusted in-process callers.
+## Register and launch
 
-## Session messages
+Generate a client from [bot.proto](../src/bot-protocol/bot.proto) and call
+`wot.bot.v1.BotConnector/Open` with a bidirectional stream. Send `Register`
+first with a display name of 1 to 64 UTF-8 bytes after trimming. Keep the request
+and response streams open. The first response, `Registered`, carries the
+session ID used by the admin dashboard. Registration is available throughout the
+server's lifetime. A reconnect creates a fresh session ID.
+
+In [Admin → Battles](admin.md#launch-a-training-battle), add bots and select
+**Stationary** or a connected client in **Behavior**. A single connector can
+control multiple tanks across concurrent battles. Each seat starts ready with
+its configured vehicle. If a connector disappears between selection and
+launch, the launch reports the affected seat. If it disconnects during a
+battle, the server clears its held movement and the tanks settle under normal
+physics. They stay in the battle with idle controls.
+
+Run the standalone reference controller using the same extracted resource
+bundle as the server.
+
+```sh
+cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
+```
+
+The tool defaults to `http://127.0.0.1:20018` and display name `QuickyBaby`.
+Use `--endpoint` and `--name` for a different server or display name.
+The server starts with an empty connector list.
+
+## Stream messages
+
+Every seat event and command carries `(battle_id, bot_id)`. The battle ID is
+the admin launch receipt's ID. The bot ID is the vehicle entity ID in the
+battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Controller → Battles | Attach | Claims one bot seat and opens the session. |
-| Battles → Controller | `Snapshot` | The first event contains the arena and map resource identifiers, current roster, round phase and deadline, own state, and the bot's current contacts and poses. |
-| Controller → Battles | `BotCommand` | Submit driving, world or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. |
-| Battles → Controller | `CommandResult` | Echoes the request ID and reports the outcome and processing tick. Request IDs increase within each attachment. A repeated or lower ID receives `stale_request`. A fire result of `fired` acknowledges the shot. The player-visible impact and damage arrive as separate events. |
-| Battles → Controller | `State` | Replaces the previous state when the roster, round, own vehicle status or contact view changes. It includes only recipient-visible contact health and minimap information. |
-| Battles → Controller | `Poses` | The most recent authoritative own pose, currently visible vehicle poses and enabled server gun marker. Intermediate poses can be coalesced. |
-| Battles → Controller | `Combat` | Delivers recipient-visible events such as shot, tracer, hit direction, damage, own device changes and Sixth Sense. |
-| Battles → Controller | `BattleEnded` | Delivers the result and closes the stream. If the last human departs and the arena is released early, connected bots receive a technical draw. An explicit leave command delivers its result and then closes that bot's session. |
+| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition, gun limits, effective Bot AI settings and initial observations. |
+| Connector → Server | `Command` | Submit driving, world or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
+| Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
+| Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
+| Server → Connector | `Poses` | Latest authoritative own and visible vehicle poses and enabled server gun marker. Intermediate poses may be coalesced. |
+| Server → Connector | `Combat` | Recipient-visible shots, tracers, hit direction, damage, own device changes and Sixth Sense. |
+| Server → Connector | `BattleEnded` | Includes the winner and reason. If the last human departs early, connected bots receive a technical draw. The connector can continue serving its other seats. |
+| Server → Connector | `SeatClosed` | A seat ended independently, for example after a successful leave command. |
 
-Drive holds the last accepted input until it is replaced. Queue pressure can
-reject a submission synchronously. Once accepted into the worker queue, the
-outcome arrives on the stream while the attachment remains active. Ordered
-events use a bounded FIFO. If that FIFO fills, Battles detaches the controller
-and clears held driving input on the worker. Dropping the session has the same
-effect. The tank settles under normal physics. Reattaching to an available bot
-starts with a fresh snapshot and a new request ID sequence.
+Drive holds the last accepted controls until replaced or detached. The server
+allows up to 32 connector streams and 32 assigned seats per stream, with
+bounded input size, message rates and queues. Bot commands use a queue
+separate from native commands. Serialization and network writes run on a dedicated Tokio runtime outside
+the simulation worker and game gateway. Slow readers can lose intermediate pose frames. If
+ordered deliveries exceed the queue or delivery deadline, the server closes the
+affected seat or stream and clears its held controls.
 
-The Rust message types use application data. A future transport adapter can
-map them to a gRPC bidirectional stream.
+Trusted in-process callers can still list seats and attach to **Stationary**
+bots using [`wot_battles::contract::bots`](../src/battles/src/contract.rs).
+`run_with_bot_control` supplies the handle when starting the runtime.
 
 ## Map alignment and visibility
 
-Load local map resources using `map_resource`, the arena definition's
-geometry resource name, and `map_id`, which identifies the arena and gameplay
-variant. Positions use the resource's world coordinate origin and are expressed
-in metres as `[x, y, z]`, with `y` up and `x/z` on the ground plane. Angles
-are in radians. Hull yaw is zero facing positive `z` and increases toward
-positive `x`. Apply hull rotation in Y-X-Z order using yaw, pitch and roll.
-Gun angles are relative to the hull. Minimap coordinates use the same
-`x/z` axes, rounded to metres as in the native update. The bot uses its own
-map resources to locate obstacles.
+Use the `map_resource` geometry name to load local resources and `map_id`
+to identify the gameplay variant. Positions are metres in `[x, y, z]`, with
+`y` up. Angles are radians. Hull yaw is zero facing positive `z` and
+increases toward positive `x`. Use Y-X-Z hull rotation order for yaw, pitch and
+roll. Gun angles are relative to the hull. Minimap coordinates are rounded to
+metres.
 
-Battles builds contact lists with the same spotting and minimap projection
-used for native players. The roster can identify a seat even when its location
-is hidden. When a contact drops out of both contact lists, its former pose
-and health are stale. The stream excludes map geometry, colliders and
-navigation data.
+The roster follows the native player's current roster rules. Contact poses,
+health, minimap updates and combat events use the existing per-viewer spotting
+and combat projections. A disappeared contact's last pose and health are
+stale. A connector controlling several tanks receives each tank's own view.
+The stream carries map identifiers and bounds. QuickyBaby uses local terrain
+and static scenery, plus its visible contacts, for steering and shot checks.
+Scenery destroyed during the battle can still affect the client’s local
+geometry checks.

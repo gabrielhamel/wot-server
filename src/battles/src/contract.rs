@@ -16,5 +16,8 @@ pub use crate::infrastructure::{
 /// Bidirectional player input and observations for an in-process bot controller.
 pub mod bots {
     pub use crate::application::bots::*;
-    pub use crate::infrastructure::{BotControl, BotControlError, BotSession};
+    pub use crate::infrastructure::{
+        BotAssignment, BotConnectorChoice, BotConnectors, BotControl, BotControlError, BotMap,
+        BotSession,
+    };
 }

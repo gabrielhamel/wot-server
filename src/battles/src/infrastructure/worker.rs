@@ -1,8 +1,8 @@
 //! Owns the live simulation and queues work for the Mercury adapter.
 
 use super::{
-    AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, ParticipantDeparture,
-    ParticipantId, PreparedBattle, TICK,
+    AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, BotAssignment, BotConnectors,
+    ParticipantDeparture, ParticipantId, PreparedBattle, TICK,
     bots::{BotConnection, BotInput},
     delivery::{BattleDelivery, BattlePositions, QueuedDelivery},
     preparation::{BattlePrepared, PreparationWorker},
@@ -26,6 +26,7 @@ use tracing::{Span, error};
 use wot_platform::work::{Completion, ParallelJobs};
 
 const COMMAND_CAPACITY: usize = 1024;
+const BOT_COMMAND_CAPACITY: usize = 128;
 const DELIVERY_CAPACITY: usize = 4096;
 const ENTRY_CAPACITY: usize = 256;
 const ENTRY_CONCURRENCY: usize = 4;
@@ -34,12 +35,13 @@ pub(super) type EntryJobs = ParallelJobs<(ParticipantId, u32), anyhow::Result<En
 
 enum SimulationWork {
     Command(Option<TracedCommand>),
+    BotInput(Span, BotInput),
     Entry(Completion<(ParticipantId, u32), anyhow::Result<EntryBootstrap>>),
     Tick,
 }
 
 pub(super) enum BattleCommand {
-    Start(Box<PreparedBattle>),
+    Start(Box<PreparedBattle>, Vec<BotAssignment>),
     Enter(ParticipantId),
     Avatar(ParticipantId, u32, AvatarCommand),
     Vehicle(VehicleControl),
@@ -53,7 +55,6 @@ pub(super) enum BattleCommand {
         bot: BotId,
         reply: tokio::sync::oneshot::Sender<Result<BotConnection, super::BotControlError>>,
     },
-    BotInput(BotInput),
 }
 
 pub(super) type TracedCommand = (Span, BattleCommand);
@@ -79,8 +80,14 @@ pub struct BattleStart(mpsc::OwnedPermit<TracedCommand>);
 
 impl BattleStart {
     pub fn start(self, battle: PreparedBattle) {
-        self.0
-            .send((Span::current(), BattleCommand::Start(Box::new(battle))));
+        self.start_with_connectors(battle, Vec::new());
+    }
+
+    pub fn start_with_connectors(self, battle: PreparedBattle, assignments: Vec<BotAssignment>) {
+        self.0.send((
+            Span::current(),
+            BattleCommand::Start(Box::new(battle), assignments),
+        ));
     }
 }
 
@@ -104,6 +111,8 @@ pub enum BattleOutput {
 
 pub struct BattleWorker {
     commands: mpsc::Sender<TracedCommand>,
+    bot_commands: mpsc::Sender<(Span, BotInput)>,
+    connectors: BotConnectors,
     outputs: mpsc::Receiver<BattleOutput>,
     preparation: PreparationWorker,
     active: Arc<AtomicUsize>,
@@ -146,6 +155,8 @@ impl BattleWorker {
         preparation: PreparationWorker,
     ) -> Self {
         let (commands, inbox) = mpsc::channel(COMMAND_CAPACITY);
+        let (bot_commands, bot_inbox) = mpsc::channel(BOT_COMMAND_CAPACITY);
+        let bot_control = super::BotControl(commands.downgrade(), bot_commands.downgrade());
         let (outbox, outputs) = mpsc::channel(DELIVERY_CAPACITY);
         let active = Arc::new(AtomicUsize::new(0));
         let worker_active = Arc::clone(&active);
@@ -157,7 +168,7 @@ impl BattleWorker {
         let handle = runtime.clone();
         let task = runtime.spawn_blocking(move || {
             simulation.run(
-                inbox,
+                (inbox, bot_inbox, bot_control),
                 QueuedDelivery::new(address, outbox),
                 &worker_active,
                 &handle,
@@ -165,6 +176,8 @@ impl BattleWorker {
         });
         Self {
             commands,
+            bot_commands,
+            connectors: BotConnectors::default(),
             outputs,
             preparation,
             active,
@@ -174,7 +187,11 @@ impl BattleWorker {
     }
 
     pub fn bot_control(&self) -> super::BotControl {
-        super::BotControl(self.commands.downgrade())
+        super::BotControl(self.commands.downgrade(), self.bot_commands.downgrade())
+    }
+
+    pub fn bot_connectors(&self) -> BotConnectors {
+        self.connectors.clone()
     }
 
     pub fn has_maps(&self) -> bool {
@@ -269,7 +286,11 @@ impl BattleWorker {
 impl BattleSimulation {
     fn run(
         mut self,
-        mut commands: mpsc::Receiver<TracedCommand>,
+        (mut commands, mut bot_commands, bot_control): (
+            mpsc::Receiver<TracedCommand>,
+            mpsc::Receiver<(Span, BotInput)>,
+            super::BotControl,
+        ),
         mut delivery: QueuedDelivery,
         active: &AtomicUsize,
         runtime: &Handle,
@@ -297,14 +318,21 @@ impl BattleSimulation {
             }
             let work = runtime.block_on(async {
                 tokio::select! {
+                    biased;
                     command = commands.recv() => SimulationWork::Command(command),
                     Some(completion) = entries.recv() => SimulationWork::Entry(completion),
                     _ = tokio::time::sleep_until(deadline.into()) => SimulationWork::Tick,
+                    Some((parent, input)) = bot_commands.recv() => SimulationWork::BotInput(parent, input),
                 }
             });
             match work {
                 SimulationWork::Command(Some((parent, command))) => {
-                    parent.in_scope(|| self.apply(&mut delivery, &entries, runtime, command));
+                    parent.in_scope(|| {
+                        self.apply(&mut delivery, &entries, runtime, &bot_control, command)
+                    });
+                }
+                SimulationWork::BotInput(parent, input) => {
+                    parent.in_scope(|| self.apply_bot_input(&mut delivery, input, Instant::now()));
                 }
                 SimulationWork::Command(None) => break,
                 SimulationWork::Entry(completion) => {
@@ -333,10 +361,42 @@ impl BattleSimulation {
         delivery: &mut QueuedDelivery,
         entries: &EntryJobs,
         runtime: &Handle,
+        bot_control: &super::BotControl,
         command: BattleCommand,
     ) {
         match command {
-            BattleCommand::Start(battle) => self.start(*battle),
+            BattleCommand::Start(battle, assignments) => {
+                let battle_id = battle.id();
+                self.start(*battle);
+                for assignment in assignments {
+                    let bot = assignment.bot();
+                    let span = tracing::info_span!(
+                        "battles.bot.assign",
+                        ddd.bounded_context.name = "battles",
+                        input.battle.id = battle_id,
+                        input.entity_id = bot.0,
+                        input.bot.connector_id = assignment.connector(),
+                        output.outcome = tracing::field::Empty,
+                        otel.status_code = tracing::field::Empty,
+                    );
+                    span.in_scope(|| {
+                        match self.attach_bot_seat(delivery, battle_id, bot, Instant::now(), true) {
+                            Ok(connection) => {
+                                span.record("output.outcome", "assigned");
+                                assignment.deliver(
+                                    battle_id,
+                                    bot_control.session(battle_id, bot, connection),
+                                );
+                            }
+                            Err(error) => {
+                                span.record("output.outcome", "assignment_failed");
+                                span.record("otel.status_code", "ERROR");
+                                error!(%error, "Could not assign bot seat");
+                            }
+                        }
+                    });
+                }
+            }
             BattleCommand::Enter(participant) => {
                 self.queue_entry(delivery, entries, runtime, participant);
             }
@@ -360,9 +420,6 @@ impl BattleSimulation {
                 if !reply.is_closed() {
                     let _ = reply.send(self.attach_bot(delivery, battle, bot, Instant::now()));
                 }
-            }
-            BattleCommand::BotInput(input) => {
-                self.apply_bot_input(delivery, input, Instant::now());
             }
         }
     }
@@ -436,9 +493,12 @@ mod tests {
     #[tokio::test]
     async fn commands_respect_reserved_capacity_without_waiting() {
         let (commands, mut inbox) = mpsc::channel(1);
+        let (bot_commands, _bot_inbox) = mpsc::channel(1);
         let (_outbox, outputs) = mpsc::channel(1);
         let worker = BattleWorker {
             commands,
+            bot_commands,
+            connectors: BotConnectors::default(),
             outputs,
             preparation: PreparationWorker::spawn(&Handle::current(), |_, _| Ok(None)),
             active: Arc::new(AtomicUsize::new(0)),

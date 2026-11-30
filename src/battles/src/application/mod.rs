@@ -56,6 +56,7 @@ pub struct BattleParticipant {
 pub struct VehicleLoadout {
     pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
+    pub fittings: wot_shared_kernel::BattleFittings,
     pub outfits: wot_shared_kernel::BattleOutfits,
     pub health: i16,
     pub crew_size: usize,

@@ -15,11 +15,11 @@ import { Title } from "react-admin";
 import type {
   AdminBattleSetup,
   BattleOptions,
-  BotBehavior,
+  BotConnectorChoice,
   CatalogVehicle,
   CustomBattleLoadout,
 } from "../../application/admin-contracts";
-import { getBattleOptions, startBattle } from "../../infrastructure/admin-api";
+import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/admin-api";
 import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
 import { restoreLastBattle, saveLastBattle } from "./last-battle";
 import { BattleParameterEditor } from "./battle-parameters";
@@ -104,7 +104,13 @@ function emptyLoadout(vehicle = 0): CustomBattleLoadout {
   return { vehicle, equipment: [], consumables: [], crew_perks: [] };
 }
 
-function isReady(options: BattleOptions, map: number | "", players: Player[], bots: Bot[]) {
+function isReady(
+  options: BattleOptions,
+  map: number | "",
+  players: Player[],
+  bots: Bot[],
+  connectors: BotConnectorChoice[],
+) {
   const hasCatalogVehicle = ({ vehicle }: CustomBattleLoadout) =>
     options.custom_vehicles.some(({ id }) => id === vehicle);
   return (
@@ -119,7 +125,11 @@ function isReady(options: BattleOptions, map: number | "", players: Player[], bo
         ({ id, unavailable_reason }) => id === player.vehicle && !unavailable_reason,
       );
     }) &&
-    bots.every(({ loadout }) => hasCatalogVehicle(loadout)) &&
+    bots.every(
+      ({ behavior, connector_id, loadout }) =>
+        hasCatalogVehicle(loadout) &&
+        (behavior === "stationary" || connectors.some(({ id }) => id === connector_id)),
+    ) &&
     [1, 2].every(
       (team) =>
         players.some(
@@ -134,6 +144,7 @@ function isReady(options: BattleOptions, map: number | "", players: Player[], bo
 
 export function BattleSetup() {
   const [options, setOptions] = useState<BattleOptions>();
+  const [connectors, setConnectors] = useState<BotConnectorChoice[]>([]);
   const [map, setMap] = useState<number | "">("");
   const [duration, setDuration] = useState("15");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
@@ -197,6 +208,7 @@ export function BattleSetup() {
         }
         if (controller.signal.aborted) return;
         setOptions(data);
+        setConnectors(data.bot_connectors);
         setLoading(false);
       },
       (failure) => {
@@ -207,6 +219,32 @@ export function BattleSetup() {
     );
     return () => controller.abort();
   }, [attempt]);
+
+  const hasBots = bots.length > 0;
+  useEffect(() => {
+    if (!hasBots) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = () => {
+      void getBotConnectors(controller.signal)
+        .then(
+          (choices) => {
+            if (!controller.signal.aborted) setConnectors(choices);
+          },
+          () => {
+            // Keep the last list during a transient request failure. Launch revalidates it.
+          },
+        )
+        .finally(() => {
+          if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
+        });
+    };
+    poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [hasBots]);
 
   function refresh() {
     setError("");
@@ -246,7 +284,7 @@ export function BattleSetup() {
     !saving &&
     !loading &&
     options !== undefined &&
-    isReady(options, map, players, bots);
+    isReady(options, map, players, bots, connectors);
 
   async function launch() {
     if (!canLaunch) return;
@@ -275,7 +313,12 @@ export function BattleSetup() {
         arena_type: map,
         duration_seconds: minutes * 60,
         parameters,
-        bots: bots.map(({ team, behavior, loadout }) => ({ team, behavior, loadout })),
+        bots: bots.map(({ team, behavior, connector_id, loadout }) => ({
+          team,
+          behavior,
+          connector_id,
+          loadout,
+        })),
       };
       const started = await startBattle({ ...setup, players: roster });
       if (saveLastBattle(setup)) {
@@ -560,53 +603,72 @@ export function BattleSetup() {
                   Add bot
                 </Button>
               </Stack>
-              {bots.map(({ key, team, behavior, loadout }, index) => (
-                <RosterCard
-                  key={key}
-                  title={`Bot ${index + 1}`}
-                  remove={() => {
-                    markEdited();
-                    setBots(bots.filter((bot) => bot.key !== key));
-                  }}
-                >
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                    <ChoiceSelect
-                      label={`Team for Bot ${index + 1}`}
-                      value={team}
-                      choices={TEAM_OPTIONS}
-                      onChange={(value) => {
-                        if (value !== "") updateBot(key, { team: value });
-                      }}
-                    />
-                    <TextField
-                      fullWidth
-                      select
-                      label={`Behavior for Bot ${index + 1}`}
-                      value={behavior}
-                      onChange={(event) =>
-                        updateBot(key, { behavior: event.target.value as BotBehavior })
-                      }
-                      slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
-                    >
-                      <option value="stationary">Stationary</option>
-                      <option value="quickybaby">QuickyBaby</option>
-                    </TextField>
-                    <CatalogVehiclePicker
-                      label={`Vehicle for Bot ${index + 1}`}
-                      vehicle={loadout.vehicle}
-                      vehicles={options.custom_vehicles}
-                      onChange={(vehicle) => updateBot(key, { loadout: emptyLoadout(vehicle) })}
-                    />
-                  </Stack>
-                  <Button
-                    variant="outlined"
-                    disabled={!loadout.vehicle}
-                    onClick={() => setConfiguring({ kind: "bot", id: key })}
+              {bots.map(({ key, team, behavior, connector_id, loadout }, index) => {
+                const value = behavior === "stationary" ? "stationary" : (connector_id ?? "");
+                const unavailable =
+                  behavior === "connector" && !connectors.some(({ id }) => id === value);
+                return (
+                  <RosterCard
+                    key={key}
+                    title={`Bot ${index + 1}`}
+                    remove={() => {
+                      markEdited();
+                      setBots(bots.filter((bot) => bot.key !== key));
+                    }}
                   >
-                    Customize Bot {index + 1}
-                  </Button>
-                </RosterCard>
-              ))}
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                      <ChoiceSelect
+                        label={`Team for Bot ${index + 1}`}
+                        value={team}
+                        choices={TEAM_OPTIONS}
+                        onChange={(value) => {
+                          if (value !== "") updateBot(key, { team: value });
+                        }}
+                      />
+                      <TextField
+                        fullWidth
+                        select
+                        label={`Behavior for Bot ${index + 1}`}
+                        value={value}
+                        error={unavailable}
+                        onChange={({ target }) => {
+                          const stationary = target.value === "stationary";
+                          updateBot(key, {
+                            behavior: stationary ? "stationary" : "connector",
+                            connector_id: stationary ? undefined : target.value,
+                          });
+                        }}
+                        slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+                      >
+                        <option value="stationary">Stationary</option>
+                        {unavailable && (
+                          <option value={value} disabled>
+                            Connector unavailable
+                          </option>
+                        )}
+                        {connectors.map(({ id, name }) => (
+                          <option key={id} value={id}>
+                            {name}
+                          </option>
+                        ))}
+                      </TextField>
+                      <CatalogVehiclePicker
+                        label={`Vehicle for Bot ${index + 1}`}
+                        vehicle={loadout.vehicle}
+                        vehicles={options.custom_vehicles}
+                        onChange={(vehicle) => updateBot(key, { loadout: emptyLoadout(vehicle) })}
+                      />
+                    </Stack>
+                    <Button
+                      variant="outlined"
+                      disabled={!loadout.vehicle}
+                      onClick={() => setConfiguring({ kind: "bot", id: key })}
+                    >
+                      Customize Bot {index + 1}
+                    </Button>
+                  </RosterCard>
+                );
+              })}
             </Stack>
             <Stack spacing={1} alignItems="start">
               <Typography variant="body2" color="text.secondary">

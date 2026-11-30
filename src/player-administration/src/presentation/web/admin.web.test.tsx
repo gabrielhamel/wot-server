@@ -11,6 +11,7 @@ import { lastBattleKey } from "./last-battle";
 import Admin from "./admin-page";
 
 const origin = "http://localhost:8080/api/admin";
+const quickyBabyConnector = { id: "0123456789abcdef0123456789abcdef", name: "QuickyBaby" };
 const password = "private-admin-password";
 const admin: PlayerRecord = {
   id: "1",
@@ -1114,6 +1115,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   localStorage.setItem(lastBattleKey, "{invalid");
   const telemetry = captureTraces();
   const posts: { trace: string | null; body: unknown }[] = [];
+  let connectorTrace: string | null = null;
+  let connected = false;
   let optionsTrace: string | null = null;
   const loadoutTraces: (string | null)[] = [];
   let wingmateBusy = false;
@@ -1197,6 +1200,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
           { id: 125, name: "Scout", unavailable_reason: "In battle", vehicles: [] },
         ],
         observer_available: true,
+        bot_connectors: connected ? [quickyBabyConnector] : [],
         custom_vehicles: [{ id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 }],
         parameters: [
           {
@@ -1246,6 +1250,10 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
           },
         ],
       });
+    }),
+    http.get(`${origin}/battles/bot-connectors`, ({ request }) => {
+      connectorTrace = request.headers.get("traceparent");
+      return HttpResponse.json(connected ? [quickyBabyConnector] : []);
     }),
     http.get(`${origin}/battles/vehicles/81`, ({ request }) => {
       loadoutTraces.push(request.headers.get("traceparent"));
@@ -1416,7 +1424,9 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       within(behavior)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Stationary", "QuickyBaby"]);
+    ).toEqual(["Stationary"]);
+    connected = true;
+    await within(behavior).findByRole("option", { name: "QuickyBaby" }, { timeout: 4500 });
     await user.selectOptions(behavior, "QuickyBaby");
     await user.click(screen.getByRole("combobox", { name: "Vehicle for Bot 1" }));
     await user.click(
@@ -1554,7 +1564,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       bots: [
         {
           team: 2,
-          behavior: "quickybaby",
+          behavior: "connector",
+          connector_id: quickyBabyConnector.id,
           loadout: {
             vehicle: 81,
             equipment: [120],
@@ -1578,6 +1589,13 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       parameters: accepted.parameters,
       bots: accepted.bots,
     });
+    const connectorRequest = telemetry.expectRequest(
+      connectorTrace,
+      "web.admin.bot_connectors",
+      "/api/admin/battles/bot-connectors",
+      200,
+    );
+    expect(connectorRequest.parent?.attributes["output.bots.connector_count"]).toBe(1);
     telemetry.expectRequest(optionsTrace, "web.admin.battle_options", "/api/admin/battles", 200);
     expect(loadoutTraces).toHaveLength(3);
     telemetry.expectRequest(
@@ -1616,7 +1634,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "input.players.custom_loadout_count": 1,
       "input.players.owned_override_count": 1,
       "input.bots.count": 1,
-      "input.bots.quickybaby_count": 1,
+      "input.bots.connector_count": 1,
       "output.battle.id": 7,
     });
   } finally {
@@ -1708,10 +1726,12 @@ it("restores the last battle, resets the whole form and replaces the save only a
           },
         ],
         players: [{ id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] }],
+        bot_connectors: [quickyBabyConnector],
         custom_vehicles: [{ id: 81, name: "T-34" }],
         observer_available: false,
       }),
     ),
+    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([quickyBabyConnector])),
     http.get(`${origin}/battles/vehicles/81`, () =>
       HttpResponse.json({
         equipment_slots: 3,
@@ -1863,7 +1883,8 @@ it("restores the last battle, resets the whole form and replaces the save only a
       bots: [
         {
           team: 2,
-          behavior: "quickybaby",
+          behavior: "connector",
+          connector_id: quickyBabyConnector.id,
           loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 },
         },
       ],

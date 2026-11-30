@@ -38,6 +38,6 @@ COPY --from=server-build /build/src/server-runtime/src/infrastructure/web/dist/ 
 RUN ln -s web dashboard
 COPY resources/ ./resources/
 USER 10001:10001
-EXPOSE 20016/udp 20017/udp 20017/tcp 8080/tcp
+EXPOSE 20016/udp 20017/udp 20017/tcp 20018/tcp 8080/tcp
 STOPSIGNAL SIGINT
 ENTRYPOINT ["/opt/wot-server/wot-server"]

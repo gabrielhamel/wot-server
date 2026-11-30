@@ -39,9 +39,10 @@ use maps::ArenaMap;
 use projectiles::PendingImpact;
 use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
-mod autonomous_bots;
 mod avatar;
+mod bot_map;
 mod bots;
+mod connectors;
 mod controls;
 mod delivery;
 mod explosions;
@@ -65,7 +66,9 @@ mod vehicle_damage;
 mod wire;
 mod worker;
 
+pub use bot_map::BotMap;
 pub use bots::{BotControl, BotControlError, BotSession};
+pub use connectors::{BotAssignment, BotConnectorChoice, BotConnectors};
 pub use delivery::BattleDelivery;
 pub use preparation::BattlePrepared;
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
@@ -107,6 +110,41 @@ impl Entrant {
         )
     }
 
+    fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
+        let performance = self.vehicle.performance.as_ref();
+        crate::application::bots::BotLoadout {
+            vehicle_type_id: self.vehicle.vehicle_type_id,
+            descriptor: self.vehicle.descriptor.clone(),
+            fittings: self.vehicle.fittings.clone(),
+            outfit: self.vehicle.outfits.for_season(self.season).to_vec(),
+            crew_size: u32::try_from(self.vehicle.crew_size).unwrap_or_default(),
+            gun_yaw_limits: performance.and_then(|value| value.gun.yaw_limits),
+            gun_min_pitch: performance.map_or_else(Vec::new, |value| value.gun.min_pitch.clone()),
+            gun_max_pitch: performance.map_or_else(Vec::new, |value| value.gun.max_pitch.clone()),
+            gun_pivot: performance
+                .and_then(|value| value.turret_pivot)
+                .unwrap_or(Vec3::Y * self.parameters.fallback_turret_height_metres)
+                .to_array(),
+            shot_position: performance
+                .and_then(|value| value.gun.shot_position)
+                .unwrap_or_default()
+                .to_array(),
+            track_half_width: performance.map_or(1.0, |value| value.mobility.track_half_width),
+            shell_ranges: performance.map_or_else(Vec::new, |value| {
+                self.vehicle
+                    .ammunition
+                    .iter()
+                    .filter_map(|(id, _)| {
+                        let gun = &value.gun;
+                        let shell = gun.shell_ballistics.get(id)?;
+                        let range = gun.shell_ranges.get(id)?.min(shell.damage_limited_range);
+                        Some((*id, range, shell.speed, shell.gravity))
+                    })
+                    .collect()
+            }),
+        }
+    }
+
     fn initial_gun_angles(&self) -> u16 {
         self.tank().packed_gun_angles()
     }
@@ -123,6 +161,7 @@ impl Entrant {
             bot_behavior: None,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
+                fittings: Default::default(),
                 vehicle_type_id: None,
                 descriptor: vec![1],
                 outfits: Default::default(),
@@ -173,7 +212,8 @@ struct Participant {
     roster_row: usize,
     team: u8,
     entry: Option<Arc<ArenaEntry>>,
-    autonomous_bot: Option<autonomous_bots::Controller>,
+    connector_seat: bool,
+    bot_loadout: Option<crate::application::bots::BotLoadout>,
     entry_pending: bool,
     entered: bool,
     ready: bool,
@@ -421,8 +461,8 @@ impl BattleRuntime {
     #[tracing::instrument(name = "battles.prepare", skip_all, fields(
         ddd.bounded_context.name = "battles", input.arena_type_id = launch.arena_type,
         input.round_length.seconds = launch.duration.as_secs(), input.players.count = launch.participants.len(),
-        input.bots.quickybaby_count = launch.participants.iter().filter(|player|
-            player.bot_behavior == Some(crate::contract::BotBehavior::QuickyBaby)
+        input.bots.connector_count = launch.participants.iter().filter(|player|
+            player.bot_behavior == Some(crate::contract::BotBehavior::Connector)
         ).count(),
         input.battle.spotting_system = launch.parameters.spotting_system.name(),
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
@@ -598,9 +638,9 @@ impl BattleRuntime {
                                     .map(Arc::new)
                             })
                             .transpose()?,
-                        autonomous_bot: (player.bot_behavior
-                            == Some(crate::contract::BotBehavior::QuickyBaby))
-                        .then(autonomous_bots::Controller::default),
+                        connector_seat: player.bot_behavior
+                            == Some(crate::contract::BotBehavior::Connector),
+                        bot_loadout: player.bot_behavior.map(|_| player.bot_loadout()),
                         entry_pending: false,
                         entered: false,
                         ready: player.bot_behavior.is_some(),
@@ -1023,7 +1063,6 @@ impl BattleSimulation {
                 RoundPhase::Battle | RoundPhase::Finished
             ) && let Some(wire) = &self.wire
             {
-                battle.advance_autonomous_bots(delivery, wire, battle_id, now);
                 movement = battle.advance_vehicles(delivery, wire, battle_id, now);
             }
             if let Some(wire) = &self.wire {

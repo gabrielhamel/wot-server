@@ -28,6 +28,12 @@ impl Participant {
             yaw,
             gun_yaw,
             gun_pitch,
+            aim_points: [1, 2].map(|part| {
+                let mounted = self.tank.performance.as_ref()?.armor.get(part)?.as_ref()?;
+                let [min, max] = mounted.mesh.bounds;
+                let (position, rotation) = self.tank.armor_pose(part, mounted.offset);
+                Some((position + rotation * ((min + max) * 0.5)).to_array())
+            }),
         }
     }
 }
@@ -145,7 +151,15 @@ impl Battle {
             .collect::<Vec<_>>();
         visible.sort_unstable_by_key(|pose| pose.vehicle);
         let (own_engine_gear, own_engine_relative_rpm) = viewer.tank.engine_audio();
+        let (own_speed_mps, own_turn_radians_per_second) = self
+            .physics
+            .bot_motion(ParticipantId::bot(viewer.vehicle.entity_id))
+            .unwrap_or_default();
         BotPoses {
+            own_speed_mps,
+            own_turn_radians_per_second,
+            own_tipped: viewer.tank.is_tipped(),
+            own_shot_origin: viewer.tank.gun_ray().origin.to_array(),
             tick,
             own: viewer.bot_pose(),
             own_track_speeds_mps: viewer.tank.track_speeds(),

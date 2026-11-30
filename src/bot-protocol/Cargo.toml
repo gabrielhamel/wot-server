@@ -1,0 +1,14 @@
+[package]
+name = "wot-bot-protocol"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+prost.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-prost-build = "0.14"

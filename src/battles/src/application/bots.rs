@@ -3,8 +3,7 @@
 pub enum BotBehavior {
     #[default]
     Stationary,
-    #[serde(rename = "quickybaby")]
-    QuickyBaby,
+    Connector,
 }
 
 /// Stable vehicle entity ID within a battle.
@@ -87,6 +86,26 @@ pub struct BotSnapshot {
     pub map_resource: String,
     pub state: BotState,
     pub poses: BotPoses,
+    pub loadout: BotLoadout,
+    pub bounds: [[f32; 2]; 2],
+    pub team_spawns: [[f32; 2]; 2],
+    pub bot_parameters: std::collections::HashMap<String, f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotLoadout {
+    pub vehicle_type_id: Option<i64>,
+    pub descriptor: Vec<u8>,
+    pub fittings: wot_shared_kernel::BattleFittings,
+    pub outfit: Vec<u8>,
+    pub crew_size: u32,
+    pub gun_yaw_limits: Option<[f32; 2]>,
+    pub shell_ranges: Vec<(i32, f32, f32, f32)>,
+    pub gun_min_pitch: Vec<(f32, f32)>,
+    pub gun_max_pitch: Vec<(f32, f32)>,
+    pub gun_pivot: [f32; 3],
+    pub shot_position: [f32; 3],
+    pub track_half_width: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,6 +184,7 @@ pub struct BotPose {
     pub yaw: f32,
     pub gun_yaw: f32,
     pub gun_pitch: f32,
+    pub aim_points: [Option<[f32; 3]>; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +203,10 @@ pub struct BotPoses {
     pub own_engine_gear: u8,
     pub own_engine_relative_rpm: f32,
     pub own_fixed_aim: Option<[f32; 2]>,
+    pub own_speed_mps: f32,
+    pub own_turn_radians_per_second: f32,
+    pub own_tipped: bool,
+    pub own_shot_origin: [f32; 3],
     pub visible: Vec<BotPose>,
     pub gun_marker: Option<BotGunMarker>,
 }

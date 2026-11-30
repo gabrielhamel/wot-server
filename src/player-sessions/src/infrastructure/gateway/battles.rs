@@ -14,6 +14,7 @@ pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     VehicleLoadout {
         vehicle_type_id: Some(vehicle.vehicle_type_id),
         descriptor: vehicle.descriptor,
+        fittings: vehicle.fittings,
         outfits: vehicle.outfits,
         health: vehicle.health,
         crew_size: vehicle.crew_size,
@@ -29,6 +30,7 @@ impl Gateway {
             .map(|descriptor| VehicleLoadout {
                 vehicle_type_id: None,
                 descriptor: descriptor.to_vec(),
+                fittings: Default::default(),
                 outfits: Default::default(),
                 health: 1,
                 crew_size: 0,
