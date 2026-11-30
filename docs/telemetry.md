@@ -207,8 +207,11 @@ for the wire contract.
 | --- | --- | --- |
 | `wot.bot.registrations` | attempts | Registration attempts by `outcome` (`registered` or `failed`). |
 | `wot.bot.active_seats` | seats | Assigned seats in the process. Seats are removed on closure or stream shutdown. |
-| `wot.bot.decision.duration` | seconds | Controller evaluation duration for each processed pose. |
-| `wot.bot.commands` | commands | Results received by `outcome` (`accepted` or `rejected`) and local queue failures (`queue_full` or `queue_closed`). |
+| `wot.bot.decision.duration` | seconds | Controller evaluation duration for each processed pose, with buckets from 0.1 ms through 1 s. |
+| `wot.bot.commands` | commands | Command outcomes and bounded failure reasons. A queued command times out after 5 seconds. Closing its seat or stream marks it abandoned. Late and duplicate replies count separately as untracked results.
+| `wot.bot.command.round_trip` | seconds | Monotonic time from enqueue to a matching reply before the deadline, by accepted or rejected outcome. |
+| `wot.bot.connections` | connections | Registered streams currently open. |
+| `wot.bot.connection.events` | events | Registration, shutdown, unexpected EOF, and connection failures by bounded reason, including gRPC status categories. |
 
 Managed player creation traces the input lengths and validation outcome
 through `admin.players.create` and `accounts.registration.validate`. An accepted

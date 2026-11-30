@@ -186,6 +186,9 @@ impl TracedConnector {
             "wot.bot.active_seats",
             "wot.bot.decision.duration",
             "wot.bot.commands",
+            "wot.bot.command.round_trip",
+            "wot.bot.connections",
+            "wot.bot.connection.events",
         ]
         .iter()
         .all(|metric| exported.metrics.contains(*metric))
