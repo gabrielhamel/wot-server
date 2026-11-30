@@ -1,5 +1,5 @@
 use super::{
-    avatar::{BattleEvent, ShotResult},
+    avatar::{BattleEvent, SHOT_ATTACK_REASON, ShotResult},
     explosions::{DirectBlastHit, Explosion},
     vehicle_damage::ActiveFire,
     *,
@@ -79,6 +79,7 @@ struct VehicleHit {
     sticker_added: bool,
     outcome: ArmorOutcome,
     criticals: u8,
+    injured_crew: Vec<u32>,
     critical_flags: u32,
     device_events: [Option<DeviceEvent>; 4],
     track_hits: u8,
@@ -329,8 +330,7 @@ impl Battle {
             .filter(|&(&participant, p)| {
                 p.team != team
                     && Some(participant) != ignore
-                    && p.ready
-                    && !p.observer
+                    && p.has_combat_vehicle()
                     && p.tank.health > 0
             })
             .filter_map(|(&participant, p)| {
@@ -592,6 +592,7 @@ impl Battle {
                         sticker_added,
                         outcome: hit.outcome,
                         criticals: critical.damaged,
+                        injured_crew: critical.injured_crew,
                         critical_flags,
                         device_events,
                         track_hits: critical.track_hits,
@@ -613,7 +614,11 @@ impl Battle {
         for (&peer, participant) in self.players.iter().filter(|(_, player)| player.entered) {
             let result = (|| -> Result<()> {
                 if let Contact::Scene(obstacle) = impact.contact {
-                    if continuation.is_some() {
+                    if continuation.is_some()
+                        || (shot.ricocheted
+                            && peer == shooter
+                            && !impact.tracer_peers.contains(&peer))
+                    {
                         return Ok(());
                     }
                     return wire.show_scene_impact(
@@ -646,6 +651,7 @@ impl Battle {
                     sticker_added,
                     outcome,
                     criticals,
+                    ref injured_crew,
                     critical_flags,
                     device_events,
                     track_hits,
@@ -657,7 +663,9 @@ impl Battle {
                     return Ok(());
                 };
                 let damage = previous - health;
-                if peer == shooter {
+                let visible = participant.visible_vehicles.contains(&id);
+                let feedback = peer == victim || (peer == shooter && visible);
+                if peer == shooter && visible {
                     let mut flags = if shot.ricocheted {
                         RICOCHET_PROJECTILE
                     } else {
@@ -665,6 +673,7 @@ impl Battle {
                     } | match outcome {
                         ArmorOutcome::Penetrated => ARMOR_PIERCED_WITH_DAMAGE,
                         ArmorOutcome::Blocked => ARMOR_BLOCKED,
+                        ArmorOutcome::Ricochet if track_hits == 0 => RICOCHET | ARMOR_BLOCKED,
                         ArmorOutcome::Ricochet => RICOCHET,
                         ArmorOutcome::ScreenPenetrated => SCREEN_PIERCED,
                         ArmorOutcome::ScreenBlocked => SCREEN_BLOCKED,
@@ -695,7 +704,6 @@ impl Battle {
                         }),
                     )?;
                 }
-                let visible = participant.visible_vehicles.contains(&id);
                 if visible {
                     wire.show_shot_impact(delivery, peer, id, effect)?;
                 }
@@ -714,6 +722,15 @@ impl Battle {
                             (now, time),
                         )?;
                     }
+                }
+                if peer == victim && !injured_crew.is_empty() {
+                    wire.publish_crew_damage(
+                        delivery,
+                        peer,
+                        injured_crew.iter().copied(),
+                        attacker,
+                        false,
+                    )?;
                 }
                 if visible
                     && sticker_added
@@ -776,7 +793,29 @@ impl Battle {
                 {
                     wire.publish_fire_stop(delivery, peer, target.roster_row)?;
                 }
-                if damage > 0 && (peer == shooter || peer == victim) {
+                if feedback && criticals > 0 {
+                    let received = peer == victim;
+                    delivery.send_avatar(
+                        peer,
+                        AvatarUpdate::BattleEvents(BattleEvent::critical_hit(
+                            if received { attacker } else { id },
+                            criticals,
+                            received,
+                            shot.effects,
+                        )),
+                    )?;
+                }
+                if peer == victim && blocked {
+                    delivery.send_avatar(
+                        peer,
+                        AvatarUpdate::BattleEvents(BattleEvent::blocked_shot(
+                            attacker,
+                            shot.damage,
+                            shot.effects,
+                        )),
+                    )?;
+                }
+                if damage > 0 && feedback {
                     let received = peer == victim;
                     delivery.send_avatar(
                         peer,
@@ -800,8 +839,24 @@ impl Battle {
                 delivery.disconnect(peer);
             }
         }
-        if let Some(hit) = vehicle_hit.filter(|hit| hit.fire_started) {
+        if let Some(hit) = vehicle_hit
+            .as_ref()
+            .filter(|hit| hit.previous_health > 0 && hit.health == 0)
+        {
+            self.publish_death(delivery, wire, hit.victim, attacker, SHOT_ATTACK_REASON);
+        }
+        if let Some(hit) = vehicle_hit.as_ref().filter(|hit| hit.fire_started) {
             self.publish_fire_ignition(delivery, wire, hit.victim);
+            if let Some(id) = self.players.get(&hit.victim).and_then(|player| {
+                player
+                    .tank
+                    .consumables
+                    .iter()
+                    .find(|item| item.definition.automatic && item.ready())
+                    .map(|item| item.definition.id)
+            }) {
+                self.activate_consumable(delivery, wire, hit.victim, id, now, true);
+            }
         }
         if let Some((onward, excluded)) = continuation {
             let bounced = onward.ricocheted != shot.ricocheted;
@@ -811,11 +866,14 @@ impl Battle {
                 tracer_peers.clear();
                 self.shot_sequence = self.shot_sequence.wrapping_add(1);
                 let id = self.shot_sequence;
-                for (&peer, _) in self
-                    .players
-                    .iter()
-                    .filter(|(_, player)| player.entered && player.sees_tracer(&shot, attacker))
-                {
+                for (&peer, _) in self.players.iter().filter(|(peer, player)| {
+                    player.entered
+                        && player.sees_tracer(&shot, attacker)
+                        && (**peer != shooter
+                            || vehicle_hit
+                                .as_ref()
+                                .is_none_or(|hit| player.visible_vehicles.contains(&hit.entity_id)))
+                }) {
                     if let Err(error) = wire.show_tracer(delivery, peer, attacker, id, &shot) {
                         span.record("otel.status_code", "ERROR");
                         error!(%error, "Ricochet tracer delivery failed");

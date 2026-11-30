@@ -1103,3 +1103,72 @@ the gun angle to `0x8025`, then a separate property sets it to `0x552a`
 parked pose follows about 0.4 s later. Vehicle creation now carries live
 angles, health and chassis state, and a reveal refreshes pose cadence
 immediately. Native rendering of that change still needs verification.
+
+## Battle HUD events in Lakeville and Live Oaks
+
+The local EU executable selected by `cargo game-client status --json` reported
+`v.2.4.2.0 #1007` and SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The extracted bundle reported the same version label. The rolling catalog
+reported EU SD EN build `2.4.2.5534` on 2026-11-30.
+
+The downloads were inventoried with `wot-replay summary`. Record counts include
+all playback types. The associated downloads are suitable for reproducing the
+byte offsets below.
+
+| Download | Map | Client label | Records | SHA-256 |
+| --- | --- | --- | ---: | --- |
+| [1665](https://wotlytics.com/api/v1/replays/1665/download/) | Lakeville | EU `v.2.4.2.0 #1007` | 145,037 | `226b6418c16f0bd2c9a6cf3a9d9221e1cb7996a21630ed9e1277e2b07fe1f48a` |
+| [1677](https://wotlytics.com/api/v1/replays/1677/download/) | Live Oaks | EU `v.2.4.2.0 #1007` | 88,326 | `6e428d3490fb4b22c76da59824c5e1e6553c3e7e4c0f242b03d2c67d6c74d47d` |
+| [1661](https://wotlytics.com/api/v1/replays/1661/download/) | Lakeville | EU `v.2.4.1.1 #989` | 165,925 | `e9873ccf01ffe9b480896751d94fc0a391d8be80bb1d48bd202ace1a59ce60b8` |
+| [1680](https://wotlytics.com/api/v1/replays/1680/download/) | Oyster Bay | EU `v.2.4.1.1 #993` | 106,739 | `0a8201add48a76ea53757b8bade5a93f8cc355a2ef678efd9f0a5b5326e728ae` |
+
+| Replay | Clock | Inflated record offset | Observation |
+| --- | ---: | ---: | --- |
+| 1665 | 62.305 s | 906424 | Vehicle method 4 drops 19834830 from 80 to 0 HP, with attacker 19834839 and reason 0. |
+| 1665 | 98.805 s | 1451941 | Avatar method 54 reports direct penetration with flags `0x00100010`. |
+| 1665 | 137.605 s | 2027768 | The same method reports a blocked hit with flags `0x00100020`. |
+| 1665 | 179.105 s | 2594961 | The same method reports ricochet and armor blocked with flags `0x00100028`. |
+| 1665 | 179.805 s | 2604150 | Component event 5 records 240 HP blocked against 19834835. |
+| 1665 | 336.400 s | 4448658 | Component event 10 records 269 HP received from 19834815. |
+| 1677 | 64.635 s | 882453 | Component event 6 records one critical against 558297550 without a hull penetration result. |
+| 1680 | 228.055 s | 2728629 | Vehicle method 4 drops 542808868 from 39 to −3 HP, with fire reason 1 and attacker 542808864. |
+
+Type `0x08` records have a 12-byte entity-method header. In the cited
+`0x37` records, the 15-byte feedback entry starts eight bytes into the payload.
+It contains event type (`u8`), target (`u32`), packed details (`u64`) and count
+(`u16`). Blocked and received HP occupy bits 25–40. Critical count occupies
+bits 24–39. The layouts come from
+[BattleFeedbackCommon](references/wot-src/sources/res/scripts/common/BattleFeedbackCommon.py).
+
+The current `VEHICLES_INFO` definition includes `deathInfo`, `isAlive`,
+`position` and `__generation`. The client batches roster changes until the
+generation update, then calls the kill handler with victim, killer and reason.
+A shot reason with the victim as its own killer selects the English client's
+`DEATH_FROM_SHOT_ENEMY_SUICIDE` or `DEATH_FROM_SHOT_ALLY_SUICIDE` localization
+for a tank lost in battle. Reason 5 selects the drowning message. See
+[roster dispatch](references/wot-src/sources/res/scripts/client_common/AvatarVehiclesInfoBase.py),
+[arena death handling](references/wot-src/sources/res/scripts/client_common/ClientArena.py)
+and [message selection](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/msgs_ctrl.py).
+
+The bundle declares `switchViewPointOrBindToVehicle(BOOL, OBJECT_ID)` and
+`onSwitchViewpoint(OBJECT_ID, VECTOR3)`. The client view-point controller
+sends the former when cycling living allies and uses the latter to change its
+camera target. The regular consumables controller sends `vehicle_changeSetting`
+with setting 16 and the item ID. The client's `OwnVehicle.vehicleAmmoList`
+supplies equipment descriptor, quantity, stage, clock and one-based slot.
+See [camera requests](references/wot-src/sources/res/scripts/client/AvatarPositionControl.py),
+[consumable activation](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/consumables/equipment_ctrl.py)
+and [equipment state](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py).
+
+The `BWWa` section from 64 installed maps declares version 3 and a 340-byte
+surface row. Each row begins with two little-endian `Vector3` values
+bounding a horizontal surface. Lakeville's surface is bounded by
+`(-103, -6.482, -250)` and `(149, -6.482, 252)`. Prokhorovka has two rows
+with different elevations. The old BigWorld
+[water section definition](references/BigWorld-Engine-14.4.1/programming/bigworld/lib/compiled_space/static_scene_water_types.hpp)
+establishes the section name. The current installed package establishes the layout.
+
+These recordings show single-recipient playback, including damage and roster
+inputs. Blind-hit behavior, equipment activation ordering, spectator commands
+and drowning timing still need a matching bidirectional capture.

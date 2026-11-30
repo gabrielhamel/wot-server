@@ -5,6 +5,7 @@ use crate::{
 };
 
 const AUTOROTATION_ENABLED: u8 = 2;
+const ACTIVATE_EQUIPMENT: u8 = 16;
 
 impl BattleSimulation {
     pub(super) fn vehicle_control_with_delivery(
@@ -32,7 +33,7 @@ impl Battle {
         input.participant.id = event.participant.0, input.entity_id = event.entity_id, rpc.method = %event.method, input.args.count = event.argument_count,
         input.drive.flags = tracing::field::Empty, input.ammunition.setting = tracing::field::Empty,
         input.ammunition.shell = tracing::field::Empty, input.aim.kind = tracing::field::Empty,
-        input.vehicle.setting = tracing::field::Empty,
+        input.vehicle.setting = tracing::field::Empty, input.spectator.target_id = tracing::field::Empty,
         input.aim.server_marker = tracing::field::Empty, output.outcome = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ))]
@@ -54,7 +55,21 @@ impl Battle {
         if let VehicleCommand::ChangeSetting { setting, .. } = event.command {
             operation.record("input.vehicle.setting", setting);
         }
-        let outcome = if let VehicleCommand::SetServerMarker(enabled) = event.command
+        let outcome = if let VehicleCommand::Spectate {
+            vehicle,
+            fixed_viewpoint,
+        } = event.command
+            && avatar_target
+        {
+            operation.record("input.spectator.target_id", vehicle);
+            if fixed_viewpoint {
+                operation.record("otel.status_code", "ERROR");
+                error!("Fixed arena viewpoints are not implemented");
+                "unimplemented"
+            } else {
+                self.spectate(delivery, wire, event.participant, vehicle)
+            }
+        } else if let VehicleCommand::SetServerMarker(enabled) = event.command
             && avatar_target
         {
             operation.record("input.aim.server_marker", enabled);
@@ -102,6 +117,18 @@ impl Battle {
                         }
                     } else {
                         "round_inactive"
+                    }
+                }
+                VehicleCommand::ChangeSetting {
+                    setting: ACTIVATE_EQUIPMENT,
+                    value,
+                } if avatar_target => {
+                    if self.round.phase != RoundPhase::Battle || now >= self.round.deadline {
+                        "round_inactive"
+                    } else if let Ok(id) = u16::try_from(value) {
+                        self.activate_consumable(delivery, wire, event.participant, id, now, false)
+                    } else {
+                        "invalid_equipment_id"
                     }
                 }
                 VehicleCommand::ChangeSetting {
@@ -204,6 +231,7 @@ impl Battle {
         let motions = self.advance_world(seconds, arena_time.as_secs_f64());
         self.resolve_ramming(delivery, wire, battle_id, now, &motions);
         self.resolve_landings(delivery, wire, battle_id, now, &motions);
+        self.advance_drowning(delivery, wire, battle_id, now, &motions);
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {

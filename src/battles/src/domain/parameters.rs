@@ -321,6 +321,10 @@ battle_parameters! {
         fire_ticks: u8 = 12, 0, u8::MAX, true, "Fire damage ticks";
         fire_damage_percent: f32 = 4.0, f32::MIN_POSITIVE, 100.0, false, "Maximum HP lost on first fire tick (%)";
     }
+    "Drowning" {
+        drowning_enabled: bool = 1, 0, 1, true, "Allow vehicles to drown", ParameterControl::Switch;
+        drowning_seconds: f32 = 10.0, 0.0, MAX_ARENA_SECONDS, false, "Submersion time before drowning (seconds)";
+    }
     "Tracks" {
         track_repair_time_scale: f32 = 1.0, 0.0, MAX_ARENA_SECONDS as f64 / MAX_TRACK_BASE_REPAIR_SECONDS, false, "Automatic track repair time multiplier";
     }

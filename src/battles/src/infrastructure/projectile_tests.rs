@@ -2,6 +2,7 @@ use super::*;
 
 mod engine_audio;
 mod falling;
+mod lifecycle;
 mod overturn;
 mod ramming;
 mod simultaneous_ramming;
@@ -189,7 +190,9 @@ struct ImpactDelivery {
     disconnected: Vec<ParticipantId>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
+    feedback_events: Vec<(ParticipantId, avatar::BattleEvent)>,
     shot_results: Vec<(ParticipantId, ShotResult)>,
+    viewpoints: Vec<(ParticipantId, u32)>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
     impacts: Vec<(ParticipantId, Vec<ScriptValue>)>,
     reject_nrl_node: Option<[u8; 2]>,
@@ -231,12 +234,20 @@ impl ArenaDelivery for ImpactDelivery {
                 self.indicators.push((recipient, update));
             }
             AvatarUpdate::BattleEvents(event) => {
+                if !matches!(event.eventType, 7 | 10) {
+                    self.feedback_events.push((recipient, event));
+                    return Ok(());
+                }
                 self.damage_logs += 1;
                 if (event.details >> 17) & 255 == 1 {
                     self.fire_logs.push((recipient, event));
                 } else if (event.details >> 17) & 255 == u64::from(avatar::RAMMING_ATTACK_REASON) {
                     self.ramming_logs.push((recipient, event));
                 }
+            }
+            AvatarUpdate::Viewpoint { vehicle, .. } => {
+                let _delivery = tracing::info_span!("test.viewpoint_delivery").entered();
+                self.viewpoints.push((recipient, vehicle));
             }
             AvatarUpdate::ShotResults(result) => {
                 self.shot_results.push((recipient, result));
@@ -452,6 +463,13 @@ fn blocked_impacts_publish_direction_and_vehicle_marks() {
             assert_eq!(battle.players[&VICTIM].tank.health, 100);
             assert!(delivery.health_changes.is_empty());
             assert_eq!(delivery.damage_logs, 0);
+            let [(VICTIM, blocked)] = delivery.feedback_events.as_slice() else {
+                panic!("Expected one blocked-damage feedback entry");
+            };
+            assert_eq!(blocked.eventType, 5);
+            assert_eq!(blocked.targetID.0, 12);
+            assert_eq!((blocked.details >> 25) & 65535, 100);
+            delivery.feedback_events.clear();
             delivery.indicators.clear();
             delivery.stickers.sort_by_key(|(recipient, _)| recipient.0);
             let [(SHOOTER, shooter_marks), (VICTIM, victim_marks)] = delivery.stickers.as_slice()

@@ -81,8 +81,7 @@ impl Battle {
         let mut hits = Vec::new();
         for (&victim, participant) in &self.players {
             let tank = &participant.tank;
-            if !participant.ready
-                || participant.observer
+            if !participant.has_combat_vehicle()
                 || tank.health <= 0
                 || tank.position.distance_squared(center) > (radius + 10.0).powi(2)
             {
@@ -206,7 +205,7 @@ impl Battle {
         );
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for hit in &applied {
-                if !player.visible_vehicles.contains(&hit.entity) && peer != blast.shooter {
+                if !player.visible_vehicles.contains(&hit.entity) && peer != hit.victim {
                     continue;
                 }
                 if let Err(error) = self
@@ -224,6 +223,18 @@ impl Battle {
                     break;
                 }
             }
+        }
+        for hit in applied
+            .iter()
+            .filter(|hit| hit.previous > 0 && hit.health == 0)
+        {
+            self.publish_death(
+                delivery,
+                wire,
+                hit.victim,
+                blast.attacker,
+                super::avatar::SHOT_ATTACK_REASON,
+            );
         }
     }
 
@@ -250,7 +261,7 @@ impl Battle {
             )?;
         }
         let damage = hit.previous - hit.health;
-        if peer == blast.shooter {
+        if peer == blast.shooter && visible {
             let flags = (1 << 21)
                 | (u32::from(damage > 0) << 13)
                 | (u32::from(hit.stunned.is_some()) << 22)
@@ -292,7 +303,7 @@ impl Battle {
                 0,
             )?;
         }
-        if peer == hit.victim || peer == blast.shooter {
+        if peer == hit.victim || (peer == blast.shooter && visible) {
             let received = peer == hit.victim;
             delivery.send_avatar(
                 peer,

@@ -131,6 +131,45 @@ accept values from 0 to 1. Their defaults are 0.5 leafy, 0.25 leafless,
 shot duration are agreed implementation defaults. Measurements for the
 current official PC battle server are open.
 
+## Native battle feedback and postmortem view
+
+Arcade hides shot results, critical feedback and damage logs from the shooter
+when the target has no visible Vehicle entity. A tracer still ends at a tank
+impact. The victim keeps damage, critical and blocked-damage feedback.
+The arena publishes roster death metadata to all players so the kill feed and
+minimap can update even when the destroyed vehicle is out of draw range.
+
+Players who have died can select living teammates. The server validates the
+selection and projects Arcade visibility from the followed vehicle. An arena
+observer can follow either team. A departing player's vehicle brakes and stays
+in the simulation. When the last human combatant from a team leaves, its living
+tanks are destroyed and the client shows its localized lost-in-battle message.
+
+### Drowning
+
+The server compares the estimated engine-compartment point against the water
+surfaces in the map bundle. Continuous submersion starts the driver's warning
+timer. Surfacing cancels it. When it expires, the arena destroys the vehicle and
+publishes the drowning reason. The water data describes horizontal rectangular
+bounds, and the engine point uses the hull proportions already used by the engine
+damage model. A fresh extraction supplies the water records.
+
+Under **Admin → Battles → Battle parameters → Drowning**, drowning is enabled by
+default. Submersion time defaults to 10 seconds and accepts zero through the
+technical limit of the arena clock. A zero timer destroys the submerged vehicle
+on the first detected tick. The default comes from the
+[official survival guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/).
+
+### Consumables
+
+Training projects installed repair kits, first aid kits and fire extinguishers
+into the battle HUD. Repair kits restore damaged modules, and first aid restores
+injured crew and clears stun. An automatic extinguisher activates when a fire
+starts and the item is ready. The current item definitions supply cooldowns and
+reuse counts. Activation requires a living player in an active round, a fitted,
+ready item and an applicable condition. The arena tracks usage for the current
+battle. See the [replay and client-definition evidence](battle-replays.md#battle-hud-events-in-lakeville-and-live-oaks).
+
 ## Movement, aiming and projectiles
 
 | Mechanic | Game mechanic | Server coverage |
@@ -760,7 +799,7 @@ mobility profile to vehicle preparation and drive steps to replication.
 | Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. Eligible shells can continue on the reflected ray for up to ten calibers and can hit the same tank again or another nearby enemy tank. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. Contacts with allies or wrecks and server-only internal geometry remain open. |
 | Shell and armor damage | A penetrating hit applies rolled damage and the plate's damage factor. Some contacts produce an impact with zero vehicle HP loss. | **Partial.** The server rolls penetration and hull damage from the equipped shell definitions and caps HP loss at the target's current health. The client receives the actual part and a short component-local ray through the contact. The normal roll distribution is an approximation. |
 | Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Ground impacts can break trees. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
-| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and HUD feedback, active repair and first aid, and exact fire tuning remain open. |
+| Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and exact fire tuning remain open. Active repair and first aid use fitted consumables. |
 | Zero-damage hits and ghost shells | Surface contact can occur without a loss of HP. A visual shot can also miss its intended target. | **Partial.** Armor blocks, screen stops, screen penetrations, ricochets, scene impacts and range expiry have distinct results. The struck player receives a blocked directional indicator for armor blocks, screen stops and ricochets with zero HP loss. Those contacts leave a persistent surface mark when the shell defines one. The server sends health and damage-log updates only for actual HP loss. |
 | Crew voice messages | The client chooses announcements based on battle events such as penetration, ricochet and destruction. | **Partial.** The server sends the appropriate shot results and impact effects. Native cue selection and sticker placement still need a controlled client session. |
 

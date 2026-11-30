@@ -23,6 +23,7 @@ pub(super) struct Terrain {
     tiles: HashMap<(i16, i16), Tile>,
     surfaces: HashMap<(i16, i16), SurfaceTile>,
     physics_tiles: OnceLock<Vec<(Vector, SharedShape)>>,
+    water: Vec<[Vec3; 2]>,
 }
 
 struct Tile {
@@ -77,6 +78,7 @@ impl Terrain {
             tiles: HashMap::new(),
             surfaces: HashMap::new(),
             physics_tiles: OnceLock::new(),
+            water: Vec::new(),
         }
     }
 
@@ -133,7 +135,60 @@ impl Terrain {
             tiles,
             surfaces,
             physics_tiles: OnceLock::new(),
+            water: Self::load_water(resources, geometry)?,
         })
+    }
+
+    fn load_water(resources: &ResourceBundle, geometry: &str) -> Result<Vec<[Vec3; 2]>> {
+        let path = format!("{geometry}/water.bin");
+        if !resources.has_file(&path) {
+            return Ok(Vec::new());
+        }
+        let mut bytes = Vec::new();
+        resources
+            .read(&path)?
+            .take(4 + 256 * 24 + 1)
+            .read_to_end(&mut bytes)?;
+        let rows = bytes
+            .strip_prefix(b"WWB1")
+            .context("Invalid water resources header")?;
+        anyhow::ensure!(
+            rows.len() <= 256 * 24 && rows.len().is_multiple_of(24),
+            "Invalid water surface count"
+        );
+        rows.as_chunks::<24>()
+            .0
+            .iter()
+            .map(|row| {
+                let mut row = row.as_slice();
+                let mut values = [0.0; 6];
+                row.read_f32_into::<LittleEndian>(&mut values)?;
+                let [x0, y0, z0, x1, y1, z1] = values;
+                let min = Vec3::new(x0, y0, z0);
+                let max = Vec3::new(x1, y1, z1);
+                anyhow::ensure!(
+                    min.is_finite() && max.is_finite() && x0 < x1 && z0 < z1 && y0 == y1,
+                    "Invalid water surface bounds"
+                );
+                Ok([min, max])
+            })
+            .collect()
+    }
+
+    pub(super) fn submerged(&self, point: Vec3) -> bool {
+        self.water.iter().any(|[min, max]| {
+            point.y < min.y
+                && point.x >= min.x
+                && point.x <= max.x
+                && point.z >= min.z
+                && point.z <= max.z
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_water(mut self, min: Vec3, max: Vec3) -> Self {
+        self.water.push([min, max]);
+        self
     }
 
     pub(super) fn insert_physics_colliders(&self, colliders: &mut ColliderSet) {
@@ -550,6 +605,7 @@ mod tests {
             tiles: HashMap::new(),
             surfaces: HashMap::from([((-1, 0), surface)]),
             physics_tiles: OnceLock::new(),
+            water: Vec::new(),
         };
         let contact = terrain.ground_contact(Vec2::new(0.0, 75.0), 0.0, 1.25, 0.0);
         assert_eq!(contact.surfaces, [0, 2, 2]);
@@ -564,6 +620,7 @@ mod tests {
             metres: 100.0,
             surfaces: HashMap::new(),
             physics_tiles: OnceLock::new(),
+            water: Vec::new(),
             tiles: HashMap::from([(
                 (-1, 0),
                 Tile {

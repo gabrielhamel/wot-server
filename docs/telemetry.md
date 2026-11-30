@@ -839,3 +839,17 @@ session. Arena preparation records the number of loaded foliage placements
 and tree trunks through `battles.load_obstacles`. When it skips an older
 tree catalog, the same span records zero loaded trunks and
 `output.obstacles.trees.skipped_unverified=true`.
+
+### Battle feedback and departure
+
+Projectile and explosion spans retain their cause through health, private damage
+feedback and roster delivery. A lethal event opens `battles.vehicle_death` under
+the impact, fire, drowning or team departure operation. `battles.remove_participant`
+keeps the active session count. When the last human combatant on a team leaves,
+`battles.abandon_team` records the affected team and destroyed vehicle count.
+`battles.control` records spectator target IDs and selection outcomes.
+
+`battles.activate_consumable` records manual and automatic activation outcomes.
+The cooldown completion uses `battles.consumable_ready` as a child of activation.
+`battles.drowning` uses the movement span when available and remains open until
+the vehicle surfaces, drowns, is otherwise destroyed or the round ends.

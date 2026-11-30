@@ -96,14 +96,13 @@ variable to an absolute executable path when running the garage test directly.
 
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
-including the build number, to find its bundle under `extracted-client/`.
-A build without a cached bundle runs the checked-out extractor. The directory
-is published only after its manifest matches the client version. Extraction
-and client updates share a lock. The run summary reports the version,
-executable SHA-256, and whether the bundle was created or reused. Changes to
-the extractor alone reuse the current version's existing bundle. To test an
-extractor change against that same game version, run it locally with a fresh
-output directory.
+including the build number, and the resource layout revision to find its
+bundle under `extracted-client/`. A cache miss runs the checked-out extractor.
+The directory is published only after its manifest matches the client version.
+Extraction and client updates share a lock. The run summary reports the version,
+executable SHA-256, and whether the bundle was created or reused. Increase the
+[layout revision](../tools/wot-e2e/src/resources.rs) when extraction changes the
+bundle for an existing client build.
 
 All PR, daily, and release E2E jobs and image publishing use the dedicated
 Talos runner. They share the client at `/cache/wot/eu-sd-en`, the versioned

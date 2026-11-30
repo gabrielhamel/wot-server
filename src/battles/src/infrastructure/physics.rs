@@ -432,7 +432,7 @@ impl ArenaPhysics {
         self.chassis.retain(|id, chassis| {
             if players
                 .get(&ParticipantId(*id))
-                .is_some_and(|p| p.ready && !p.observer)
+                .is_some_and(|p| p.has_combat_vehicle())
             {
                 return true;
             }
@@ -441,7 +441,7 @@ impl ArenaPhysics {
         });
         let mut ids: Vec<_> = players
             .iter()
-            .filter_map(|(&id, p)| (p.ready && !p.observer).then_some(id))
+            .filter_map(|(&id, p)| (p.has_combat_vehicle()).then_some(id))
             .collect();
         ids.sort_unstable_by_key(|id| id.0);
         for id in ids {

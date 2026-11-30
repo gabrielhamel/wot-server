@@ -41,7 +41,7 @@ impl Battle {
         for (&id, player) in self
             .players
             .iter_mut()
-            .filter(|(_, p)| p.ready && !p.observer)
+            .filter(|(_, p)| p.has_combat_vehicle())
         {
             if self.round.phase == RoundPhase::Finished {
                 player.tank.drive(0);

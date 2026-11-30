@@ -2,7 +2,7 @@
 
 use super::*;
 use glam::{Vec2, Vec3, Vec4};
-use std::{io, io::BufReader};
+use std::{io, io::BufReader, sync::atomic::AtomicU32};
 use wot_platform::client_formats::WgWriteExt;
 use wot_platform::mercury::{
     app::{
@@ -30,6 +30,7 @@ pub(super) struct ArenaWire {
     info_type: u16,
     roster_component: u16,
     roster_nrl_type: u16,
+    roster_generation: AtomicU32,
     own_vehicle_type: u16,
     own_vehicle_nrl_type: u16,
     gun_marker_type: u16,
@@ -43,6 +44,8 @@ pub(super) struct ArenaWire {
     damage_stickers_element: u8,
     impact_materials: ImpactMaterials,
     pub(super) track_extras: [u8; 2],
+    pub(super) consumables: HashMap<u16, crate::domain::consumables::ConsumableDefinition>,
+    pub(super) crew_extras: HashMap<u32, u8>,
     fire: fire::FireWire,
 }
 
@@ -74,12 +77,16 @@ impl ArenaWire {
             dispatch: dispatch.clone(),
             impact_materials: ImpactMaterials::load(resources)?,
             track_extras: controls::track_extras(resources)?,
+            consumables: super::consumables::load(resources)?,
+            crew_extras: super::consumables::crew_extras(resources)?,
+
             fire: fire::FireWire::bind(&dispatch, resources)?,
             avatar_type,
             vehicle_type,
             info_type: type_id("AvatarInfo")?,
             area_type: type_id("AreaDestructibles")?,
             roster_component,
+            roster_generation: AtomicU32::new(1),
             own_vehicle_type,
             gun_marker_type,
             gun_marker_nrl_type: dispatch

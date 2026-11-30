@@ -444,7 +444,7 @@ impl BattleSimulation {
             let participants: Vec<_> = battle
                 .players
                 .into_iter()
-                .filter(|(_, player)| player.entry.is_some())
+                .filter(|(_, player)| player.entry.is_some() && !player.departed)
                 .map(|(participant, player)| {
                     self.engagements.remove(&participant);
                     let departure = if player.entered {

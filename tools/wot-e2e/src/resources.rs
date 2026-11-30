@@ -9,6 +9,9 @@ use std::{
     process::Command,
 };
 
+// Increment when extraction changes the bundle for an existing client build.
+const RESOURCE_LAYOUT_REVISION: u32 = 2;
+
 pub fn prepare(workspace: &Path, cache: &Path) -> Result<()> {
     let game = cache.join("eu-sd-en");
     let bundles = cache.join("extracted-client");
@@ -51,7 +54,9 @@ pub fn prepare(workspace: &Path, cache: &Path) -> Result<()> {
     let version_xml =
         fs::read_to_string(game.join("version.xml")).context("Read client version.xml")?;
     let version = game_version(&version_xml)?;
-    let version_key = hex::encode(Sha256::digest(version.as_bytes()));
+    let version_key = hex::encode(Sha256::digest(format!(
+        "{RESOURCE_LAYOUT_REVISION}:{version}"
+    )));
     let bundle = bundles.join(version_key);
     let executable = game.join("WorldOfTanks.exe");
     let executable_sha =
