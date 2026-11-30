@@ -35,7 +35,7 @@ use wot_player_sessions::{Gateway, GatewayConfig};
 
 #[path = "quickybaby_trace.rs"]
 mod quickybaby_trace;
-use quickybaby_trace::{TracedConnector, start_traced_connector, verify_connector_traces};
+use quickybaby_trace::{TracedConnector, verify_connector_traces};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
@@ -99,6 +99,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         &repository,
         &teammate_login,
         "Battle Teammate",
+        "password",
+        std::slice::from_ref(&tank),
+    )
+    .await
+    .unwrap();
+
+    let traced_login = format!("{prefix}_traced@example.test");
+    let traced_player = player_fixture::insert_player(
+        &repository,
+        &traced_login,
+        "Traced Command Driver",
         "password",
         std::slice::from_ref(&tank),
     )
@@ -878,43 +889,37 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.disconnect();
         teammate.disconnect();
 
-        let TracedConnector { connector, exporter: connector_exporter, proxy_stop, proxy } =
-            start_traced_connector(&runtime, bot_address, resources.clone());
+        let mut connector = TracedConnector::start(&runtime, bot_address);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let connector_id = loop {
             let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
             if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "Traced QuickyBaby") {
                 break choice["id"].clone();
             }
-            assert!(std::time::Instant::now() < deadline && !connector.is_finished(), "QuickyBaby failed to register");
+            assert!(std::time::Instant::now() < deadline && connector.running(), "QuickyBaby failed to register");
             std::thread::sleep(std::time::Duration::from_millis(25));
         };
+        let mut traced_peer = Peer::new(None);
+        traced_peer.connect(login, &traced_login, "password");
+        traced_peer.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut traced_peer, &script);
         let (status, traced) = request("POST", "/battles", &cookie, json!({
             "arena_type": arena, "duration_seconds": 300,
-            "players": [{"account_id": account, "team": 1, "inventory_id": 3}],
+            "players": [{"account_id": traced_player, "team": 1, "inventory_id": 1}],
             "bots": [{"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
         }));
         assert_eq!(status, 200, "{traced}");
-        peer.until(&script, |p| p.resets == 7);
-        peer.enable_entities();
-        peer.until(&script, |p| p.arena_roster.is_some());
-        peer.command(&script, "setClientReady", vec![]);
-        peer.until_with_diagnostics(&script, |_| {
-            let spans = connector_exporter.get_finished_spans().unwrap();
-            let received = |outcome| spans.iter().any(|span| span.name == "bot.command.receive"
-                && span.attributes.iter().any(|attribute| attribute.key.as_str() == "output.outcome"
-                    && attribute.value.as_str() == outcome));
-            received("accepted") && received("rejected")
-        }, |_| " (waiting for QuickyBaby's accepted and rejected command results)".into());
-        let connector_spans = connector_exporter.get_finished_spans().unwrap();
-        peer.command(&script, "leaveArena", vec![]);
-        peer.until(&script, |p| p.resets == 8);
-        connector.abort();
-        assert!(runtime.block_on(connector).unwrap_err().is_cancelled());
-        let _ = proxy_stop.send(());
-        runtime.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(5), proxy).await })
-            .unwrap().unwrap().unwrap();
+        traced_peer.until(&script, |p| p.resets == 1);
+        traced_peer.enable_entities();
+        traced_peer.until(&script, |p| p.arena_roster.is_some());
+        traced_peer.command(&script, "setClientReady", vec![]);
+        traced_peer.until_with_diagnostics(&script, |_| connector.exported_commands(),
+            |_| " (waiting for QuickyBaby's command traces and metrics)".into());
+        let connector_spans = connector.spans();
+        traced_peer.command(&script, "leaveArena", vec![]);
+        traced_peer.until(&script, |p| p.resets == 2);
+        drop(connector);
 
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
@@ -947,7 +952,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
-    verify_connector_traces(&connector_spans, &spans, &get);
+    verify_connector_traces(&connector_spans, &spans);
     let bot_command = spans
         .iter()
         .find(|span| {

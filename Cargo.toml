@@ -162,8 +162,6 @@ wot-server-runtime.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-bot-quickybaby = { path = "bots/bot-quickybaby" }
-clap.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 wot-bot-protocol.workspace = true

@@ -14,7 +14,7 @@ use wot_resources::ResourceBundle;
 use application::Metrics;
 use infrastructure::{session, telemetry};
 
-pub const SERVICE_NAME: &str = "wot-bot-quickybaby";
+const SERVICE_NAME: &str = "wot-bot-quickybaby";
 
 #[derive(Parser)]
 #[command(version, about = "Run the standalone QuickyBaby battle bot connector")]
@@ -33,7 +33,7 @@ pub struct Options {
 }
 
 impl Options {
-    pub async fn connect(self, resources: ResourceBundle, meter: Meter) -> Result<()> {
+    async fn connect(self, resources: ResourceBundle, meter: Meter) -> Result<()> {
         session::run(
             self.endpoint,
             self.name,

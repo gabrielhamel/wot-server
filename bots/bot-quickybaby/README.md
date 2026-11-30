@@ -42,6 +42,13 @@ collector as the server. QuickyBaby defaults to `wot-bot-quickybaby` as its
 telemetry service name. See the [telemetry guide](../../docs/telemetry.md#trace-structure)
 for command traces and metrics.
 
+| Term | Meaning |
+| --- | --- |
+| Connector | A QuickyBaby process registered with the server over gRPC. |
+| Seat | An assigned vehicle in a battle with its own controller state. |
+| Contact | An enemy vehicle observed through spotting or the minimap. |
+| Waypoint | A patrol or last-known position the controller drives toward. |
+
 ## Tuning
 
 QuickyBaby reads its AI settings at startup and uses them for every seat that

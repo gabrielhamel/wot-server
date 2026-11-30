@@ -4329,8 +4329,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blowfish",
- "bot-quickybaby",
- "clap",
  "crc32fast",
  "flate2",
  "glam 0.29.3",

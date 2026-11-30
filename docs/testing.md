@@ -88,6 +88,12 @@ gRPC registration, routing across battles and seats, stream cleanup, and
 bounded delivery. The admin battle E2E additionally runs the real connector
 listener alongside the gateway and inspects command and notification traces.
 
+The admin battle E2E also launches the QuickyBaby executable. It sends its OTLP
+data to a local collector under `wot-bot-quickybaby` and verifies the exported
+command trace and metrics, including a server-side rejection. The E2E tool
+builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`. Set that
+variable to an absolute executable path when running the garage test directly.
+
 At the start of each E2E run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
 including the build number, to find its bundle under `extracted-client/`.
