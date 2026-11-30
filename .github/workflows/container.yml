@@ -327,6 +327,7 @@ jobs:
             docker cp "$smoke-qemu:/usr/bin/qemu-aarch64" "$qemu_temp/qemu-aarch64"
             chmod 755 "$qemu_temp/qemu-aarch64"
             docker create --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
+              -e OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
               --entrypoint /tmp/wot-qemu-aarch64 "$BOT_IMAGE" \
               /opt/bot-quickybaby/bot-quickybaby /opt/bot-quickybaby/bot-quickybaby \
               --endpoint=http://server:20018
@@ -342,6 +343,11 @@ jobs:
               fi
               sleep 1
             done
+            if docker logs "$smoke-bot" 2>&1 | grep -F 'OpenTelemetry export disabled' >/dev/null; then
+              echo "::error::Packaged QuickyBaby could not initialize OTLP."
+              docker logs "$smoke-bot"
+              exit 1
+            fi
           fi
           docker stop "$smoke-server"
 

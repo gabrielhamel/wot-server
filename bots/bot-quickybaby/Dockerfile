@@ -26,6 +26,7 @@ RUN --mount=type=cache,id=wot-cargo-registry,target=/usr/local/cargo/registry,sh
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 WORKDIR /opt/bot-quickybaby
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/bot-quickybaby/
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /bot-quickybaby ./bot-quickybaby
 COPY resources/ ./resources/
 USER 10001:10001
