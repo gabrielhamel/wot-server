@@ -237,8 +237,6 @@ impl Gateway {
         let battles = bind_battles(&mut base, resources, config.training_room_visible)?;
         let (sender, completions) = mpsc::sync_channel(config.max_pending + 2 * config.max_clients);
         let workers = Arc::new(Semaphore::new(config.max_pending));
-        let (admin_battles, admin_battle_requests) =
-            crate::contract::TrainingBattleLaunches::channel();
         let (grant_handle, grants) = crate::PlayerGrants::channel();
         let admissions = Admissions::new(config.max_pending);
         let xmpp = super::xmpp::XmppServer::from_listener(
@@ -252,6 +250,8 @@ impl Gateway {
         };
         info!(login = %login.addr()?, base = %base_address, advertised_base = ?config.advertised_base, "Garage gateway ready");
         let battle_worker = battles.spawn_worker(&runtime, base_address);
+        let (admin_battles, admin_battle_requests) =
+            crate::contract::TrainingBattleLaunches::channel(battle_worker.bot_connectors());
         if config.training_room_visible && !battle_worker.has_maps() {
             tracing::warn!(
                 "Training Room creation is unavailable. Re-extract the resource bundle with arena definitions."
@@ -300,6 +300,10 @@ impl Gateway {
 
     pub fn addresses(&self) -> Result<(SocketAddr, SocketAddr)> {
         Ok((self.login.addr()?, self.base.addr()?))
+    }
+
+    pub fn bot_connectors(&self) -> wot_battles::contract::bots::BotConnectors {
+        self.battle_worker.bot_connectors()
     }
 
     pub fn bot_control(&self) -> wot_battles::contract::bots::BotControl {

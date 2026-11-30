@@ -246,14 +246,16 @@ recipient's known Vehicle entities.
 
 #### Bot AI
 
-QuickyBaby searches toward the opposing spawn and then patrols the map when
+[QuickyBaby](bot-control.md#register-and-launch) runs as an external connector.
+It searches toward the opposing spawn and then patrols the map when
 it has no contact. It acquires the nearest live enemy known through the
 battle's spotting rules and keeps that target through reloads and temporary
 loss of contact. It pursues the last known position after losing sight. It
 looks for a new target when the current one is eliminated, the last known
 position is reached without regaining contact, or pursuit stalls.
 
-Steering probes local scenery, vehicles, arena boundaries and terrain grade.
+Steering probes local static scenery, visible vehicles, arena boundaries and
+terrain grade. The client receives the selected Bot AI settings at launch.
 If the direct route is blocked, the bot tries alternate headings and can
 reverse to free itself. This local approach can stall in enclosed terrain or
 on routes that require a long detour. The bot uses the fitted gun's range,

@@ -6,7 +6,7 @@ use crate::application::admin_battles::{
 use tokio::sync::oneshot;
 use wot_battles::contract::{
     BattleLaunch, BattleMode, BattleParameters, BattleParticipant, BattlePreparationId,
-    PreparedBattle,
+    PreparedBattle, bots::BotId,
 };
 use wot_training_rooms::contract::TrainingRoomSettings;
 
@@ -14,9 +14,14 @@ const MAX_ENTRANTS: usize = 30;
 const MAX_PENDING: usize = 4;
 
 pub(super) struct PendingAdminBattle {
-    players: Vec<SelectedPlayer>,
+    roster: PendingRoster,
     reply: oneshot::Sender<Result<BattleLaunchReceipt, TrainingBattleError>>,
     span: tracing::Span,
+}
+
+struct PendingRoster {
+    players: Vec<SelectedPlayer>,
+    connectors: Vec<(usize, String, BotId)>,
 }
 
 struct SelectedPlayer {
@@ -74,10 +79,10 @@ impl Gateway {
                     "input.round_length.seconds" = setup.duration_seconds,
                     "input.players.count" = setup.players.len(),
                     "input.bots.count" = setup.bots.len(),
-                    "input.bots.quickybaby_count" = setup
+                    "input.bots.connector_count" = setup
                         .bots
                         .iter()
-                        .filter(|bot| bot.behavior == crate::contract::BotBehavior::QuickyBaby)
+                        .filter(|bot| bot.behavior == crate::contract::BotBehavior::Connector)
                         .count(),
                     "input.players.custom_loadout_count" =
                         setup.players.iter().filter(|p| p.loadout.is_some()).count(),
@@ -94,11 +99,11 @@ impl Gateway {
                 );
                 let result = launch.in_scope(|| self.queue_admin_battle(setup));
                 match result {
-                    Ok((id, players)) => {
+                    Ok((id, roster)) => {
                         self.pending_admin_battles.insert(
                             id,
                             PendingAdminBattle {
-                                players,
+                                roster,
                                 reply,
                                 span: launch,
                             },
@@ -125,6 +130,7 @@ impl Gateway {
         }
         if self.pending_admin_battles.values().any(|pending| {
             pending
+                .roster
                 .players
                 .iter()
                 .any(|player| player.generation == session.generation)
@@ -187,7 +193,7 @@ impl Gateway {
     fn queue_admin_battle(
         &mut self,
         setup: TrainingBattleSetup,
-    ) -> Result<(u32, Vec<SelectedPlayer>), TrainingBattleError> {
+    ) -> Result<(u32, PendingRoster), TrainingBattleError> {
         use TrainingBattleError::*;
         if setup.players.iter().any(|player| {
             (player.inventory_id.is_some() && player.loadout.is_some())
@@ -224,6 +230,7 @@ impl Gateway {
         let mut ids = (0..participants.len())
             .map(|_| self.reserve_battle_entity_ids())
             .collect::<Vec<_>>();
+        let mut connectors = Vec::new();
         for (index, bot) in setup.bots.into_iter().enumerate() {
             let vehicle = self
                 .catalog
@@ -231,6 +238,16 @@ impl Gateway {
                 .map_err(projection_failed)?
                 .ok_or(InvalidBot)?;
             let entities = self.reserve_battle_entity_ids();
+            match (bot.behavior, bot.connector_id) {
+                (crate::contract::BotBehavior::Connector, Some(connector_id))
+                    if connector_id.len() == 32
+                        && connector_id.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                {
+                    connectors.push((index + 1, connector_id, BotId(entities.vehicle)));
+                }
+                (crate::contract::BotBehavior::Stationary, None) => {}
+                _ => return Err(InvalidBot),
+            }
             participants.push(BattleParticipant {
                 id: ParticipantId::bot(entities.vehicle),
                 account_id: 0,
@@ -264,7 +281,13 @@ impl Gateway {
             )
             .map_err(|_| Unavailable)?;
         self.last_admin_battle_request = id;
-        Ok((id, players))
+        Ok((
+            id,
+            PendingRoster {
+                players,
+                connectors,
+            },
+        ))
     }
 
     fn selected_admin_session(
@@ -339,12 +362,12 @@ impl Gateway {
             return;
         };
         pending.span.in_scope(|| {
-            let result = self.activate_admin_battle(&pending.players, result);
+            let result = self.activate_admin_battle(&pending.roster, result);
             match &result {
                 Ok(receipt) => {
                     pending.span.record(
                         "output.outcome",
-                        if receipt.players_handed_off < pending.players.len() {
+                        if receipt.players_handed_off < pending.roster.players.len() {
                             "launched_partial"
                         } else {
                             "launched"
@@ -359,7 +382,7 @@ impl Gateway {
 
     fn activate_admin_battle(
         &mut self,
-        players: &[SelectedPlayer],
+        roster: &PendingRoster,
         result: Result<Option<Box<PreparedBattle>>>,
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         use TrainingBattleError::*;
@@ -367,6 +390,7 @@ impl Gateway {
         let mut battle = result
             .map_err(projection_failed)?
             .ok_or(PreparationFailed)?;
+        let players = &roster.players;
         if !players.iter().all(|player| player.matches(self)) {
             return Err(PlayerUnavailable);
         }
@@ -374,6 +398,16 @@ impl Gateway {
             .battle_worker
             .reserve_start()
             .map_err(|_| Unavailable)?;
+        let registry = self.battle_worker.bot_connectors();
+        let assignments = roster
+            .connectors
+            .iter()
+            .map(|(row, connector, bot)| {
+                registry
+                    .reserve(connector, *bot)
+                    .ok_or(BotConnectorUnavailable(*row))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut handed_off = 0;
         for player in players {
             let result = (|| -> Result<()> {
@@ -402,7 +436,7 @@ impl Gateway {
         battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         let id = battle.id();
         span.record("output.battle.id", id);
-        start.start(*battle);
+        start.start_with_connectors(*battle, assignments);
         // The simulation needs an explicit departure if the gateway could not hand off a seat.
         for player in players {
             let participant = ParticipantId(player.generation);

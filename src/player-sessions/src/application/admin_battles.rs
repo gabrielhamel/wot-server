@@ -5,10 +5,14 @@ use wot_accounts::contract::{
     BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
 use wot_battles::contract::BattleParameterDefinition;
-pub use wot_battles::contract::BotBehavior;
+use wot_battles::contract::bots::BotConnectors;
+pub use wot_battles::contract::{BotBehavior, bots::BotConnectorChoice};
 
 #[derive(Clone)]
-pub struct TrainingBattleLaunches(mpsc::Sender<BattleRequest>);
+pub struct TrainingBattleLaunches {
+    requests: mpsc::Sender<BattleRequest>,
+    connectors: BotConnectors,
+}
 
 pub(crate) enum BattleRequest {
     Options(tracing::Span, oneshot::Sender<BattleOptions>),
@@ -74,6 +78,7 @@ pub struct TrainingBattlePlayer {
 #[derive(Debug)]
 pub struct TrainingBattleBot {
     pub behavior: BotBehavior,
+    pub connector_id: Option<String>,
     pub team: u8,
     pub loadout: CustomBattleLoadout,
 }
@@ -98,6 +103,10 @@ pub enum TrainingBattleError {
     VehicleUnavailable(BattleVehicleUnavailable),
     #[error("A bot has an unavailable vehicle or incompatible loadout.")]
     InvalidBot,
+    #[error(
+        "Bot {0}'s connector is disconnected or at capacity. Select an available behavior and try again."
+    )]
+    BotConnectorUnavailable(usize),
     #[error("The battle server is busy or unavailable. Try again shortly.")]
     Unavailable,
     #[error("The arena could not be prepared.")]
@@ -113,6 +122,7 @@ impl TrainingBattleError {
             Self::InvalidPlayerLoadout => "invalid_player_loadout",
             Self::VehicleUnavailable(reason) => reason.outcome(),
             Self::InvalidBot => "invalid_bot",
+            Self::BotConnectorUnavailable(_) => "bot_connector_unavailable",
             Self::Unavailable => "unavailable",
             Self::PreparationFailed => "preparation_failed",
         }
@@ -120,14 +130,24 @@ impl TrainingBattleError {
 }
 
 impl TrainingBattleLaunches {
-    pub(crate) fn channel() -> (Self, mpsc::Receiver<BattleRequest>) {
-        let (sender, receiver) = mpsc::channel(4);
-        (Self(sender), receiver)
+    pub(crate) fn channel(connectors: BotConnectors) -> (Self, mpsc::Receiver<BattleRequest>) {
+        let (requests, receiver) = mpsc::channel(4);
+        (
+            Self {
+                requests,
+                connectors,
+            },
+            receiver,
+        )
+    }
+
+    pub fn bot_connectors(&self) -> Vec<BotConnectorChoice> {
+        self.connectors.choices()
     }
 
     pub async fn options(&self) -> Result<BattleOptions, TrainingBattleError> {
         let (reply, response) = oneshot::channel();
-        self.0
+        self.requests
             .try_send(BattleRequest::Options(tracing::Span::current(), reply))
             .map_err(|_| TrainingBattleError::Unavailable)?;
         response.await.map_err(|_| TrainingBattleError::Unavailable)
@@ -139,7 +159,7 @@ impl TrainingBattleLaunches {
         inventory_id: i64,
     ) -> Result<CustomBattleLoadoutOptions, TrainingBattleError> {
         let (reply, response) = oneshot::channel();
-        self.0
+        self.requests
             .try_send(BattleRequest::OwnedLoadout(
                 tracing::Span::current(),
                 account_id,
@@ -157,7 +177,7 @@ impl TrainingBattleLaunches {
         setup: TrainingBattleSetup,
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         let (reply, response) = oneshot::channel();
-        self.0
+        self.requests
             .try_send(BattleRequest::Launch(
                 tracing::Span::current(),
                 setup,

@@ -16,7 +16,7 @@ The [web workspace](src/server-runtime/src/infrastructure/web/package.json) bund
 
 [Shared Kernel](src/shared-kernel/README.md) supplies the account ID model to
 Player Administration, Player Sessions, and Social. Accounts and Battles
-share the equipped vehicle performance and seasonal outfit types.
+share the equipped vehicle fittings, performance and seasonal outfit types.
 [Platform](src/shared-infrastructure/README.md) supplies shared codecs to Accounts and
 Player Sessions, shared Mercury transport to Player Sessions and Battles, bounded HTTP serving to the shared web listener, and
 tracing adapters to runtime infrastructure and server composition. The admin and Store browser views use Platform's TypeScript HTTP transport, telemetry and theme. Both support boundaries are independent of their consumers.
@@ -59,7 +59,10 @@ the Battles preparation and simulation tasks. The simulation owns live arena
 state and advances the tick.
 Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
-arena count and worker tick timings for telemetry.
+arena count and worker tick timings for telemetry. Battles publishes the
+[Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
+such as [QuickyBaby](tools/quickybaby/README.md). Player Administration lists
+live connectors and sends selected assignments through Player Sessions.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
 membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its

@@ -64,6 +64,9 @@ docker run --rm --name wot-server \
   --advertised-base 192.168.1.10:20017
 ```
 
+To run a bot connector on the Docker host, publish the gRPC listener with
+`-p 127.0.0.1:20018:20018/tcp`. See [Bot control](bot-control.md).
+
 Pass the Docker host address and port reachable by game clients to
 `--advertised-base`. The HTTP port mapping above publishes the dashboard on
 the host's loopback interface. See the [admin guide](admin.md) for HTTPS

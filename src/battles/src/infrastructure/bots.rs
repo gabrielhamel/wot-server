@@ -44,7 +44,10 @@ impl From<BattleQueueError> for BotControlError {
 }
 
 #[derive(Clone)]
-pub struct BotControl(pub(super) mpsc::WeakSender<TracedCommand>);
+pub struct BotControl(
+    pub(super) mpsc::WeakSender<TracedCommand>,
+    pub(super) mpsc::WeakSender<(Span, BotInput)>,
+);
 
 impl BotControl {
     #[tracing::instrument(name = "battles.bot.list", skip_all, fields(
@@ -76,20 +79,27 @@ impl BotControl {
         let outcome = async {
             self.send(BattleCommand::AttachBot { battle, bot, reply })?;
             let connection = result.await.map_err(|_| BotControlError::Closed)??;
-            Ok(BotSession {
-                control: self.clone(),
-                battle,
-                bot,
-                token: connection.token,
-                reliable: connection.reliable,
-                poses: connection.poses,
-                last_sequence: 0,
-                permits: Arc::new(Semaphore::new(COMMANDS_PER_CONTROLLER)),
-            })
+            Ok(self.session(battle, bot, connection))
         }
         .await;
         record_result(&outcome, "attached");
         outcome
+    }
+
+    pub(super) fn session(&self, battle: u32, bot: BotId, connection: BotConnection) -> BotSession {
+        BotSession {
+            commands: BotCommands {
+                sender: self.1.clone(),
+                battle,
+                bot,
+                token: connection.token,
+                delivery: connection.delivery,
+                permits: Arc::new(Semaphore::new(COMMANDS_PER_CONTROLLER)),
+            },
+            reliable: connection.reliable,
+            poses: connection.poses,
+            last_sequence: 0,
+        }
     }
 
     fn send(&self, command: BattleCommand) -> Result<(), BotControlError> {
@@ -102,19 +112,24 @@ impl BotControl {
 }
 
 pub struct BotSession {
-    control: BotControl,
-    battle: u32,
-    bot: BotId,
-    token: Arc<()>,
+    commands: BotCommands,
     reliable: mpsc::Receiver<BotDelivery>,
     poses: watch::Receiver<Option<Arc<BotDelivery>>>,
     last_sequence: u64,
+}
+
+#[derive(Clone)]
+pub(super) struct BotCommands {
+    sender: mpsc::WeakSender<(Span, BotInput)>,
+    battle: u32,
+    bot: BotId,
+    token: Arc<()>,
+    delivery: mpsc::WeakSender<BotDelivery>,
     permits: Arc<Semaphore>,
 }
 
-impl BotSession {
-    /// Submit one input. A successful enqueue is followed by a command result on the stream.
-    pub fn try_command(&self, command: BotCommand) -> Result<(), BotControlError> {
+impl BotCommands {
+    pub(super) fn try_command(&self, command: BotCommand) -> Result<(), BotControlError> {
         let span = tracing::info_span!(
             "battles.bot.command",
             ddd.bounded_context.name = "battles",
@@ -127,21 +142,31 @@ impl BotSession {
         );
         span.in_scope(|| {
             let result = (|| {
-                if self.reliable.is_closed() {
+                if self
+                    .delivery
+                    .upgrade()
+                    .is_none_or(|delivery| delivery.is_closed())
+                {
                     return Err(BotControlError::Closed);
                 }
+                let sender = self.sender.upgrade().ok_or(BotControlError::Closed)?;
                 let permit = self
                     .permits
                     .clone()
                     .try_acquire_owned()
                     .map_err(|_| BotControlError::Full)?;
-                self.control.send(BattleCommand::BotInput(BotInput {
-                    battle: self.battle,
-                    bot: self.bot,
-                    token: self.token.clone(),
-                    command,
-                    _permit: permit,
-                }))
+                sender
+                    .try_send((
+                        span.clone(),
+                        BotInput {
+                            battle: self.battle,
+                            bot: self.bot,
+                            token: self.token.clone(),
+                            command,
+                            _permit: permit,
+                        },
+                    ))
+                    .map_err(|error| BotControlError::from(BattleQueueError::from(error)))
             })();
             if result.is_err() {
                 record_result(&result, "queued");
@@ -149,24 +174,40 @@ impl BotSession {
             result
         })
     }
+}
+
+impl BotSession {
+    /// Submit one input. A successful enqueue is followed by a command result on the stream.
+    pub fn try_command(&self, command: BotCommand) -> Result<(), BotControlError> {
+        self.commands.try_command(command)
+    }
+
+    pub(super) fn commands(&self) -> BotCommands {
+        self.commands.clone()
+    }
 
     /// Receive the snapshot first, then ordered results and observations until the session closes.
     pub async fn recv(&mut self) -> Option<BotEvent> {
+        self.recv_traced().await.map(|(event, span)| {
+            span.record("output.outcome", "delivered");
+            event
+        })
+    }
+
+    pub(super) async fn recv_traced(&mut self) -> Option<(BotEvent, Span)> {
         loop {
             tokio::select! {
                 biased;
                 message = self.reliable.recv() => {
                     let message = message?;
                     self.last_sequence = self.last_sequence.max(message.sequence);
-                    message.mark_delivered();
-                    return Some(message.event);
+                    return Some((message.event, message.span));
                 }
                 Ok(()) = self.poses.changed() => {
                     let message = self.poses.borrow_and_update().clone();
                     if let Some(message) = message.filter(|m| m.sequence > self.last_sequence) {
                         self.last_sequence = message.sequence;
-                        message.mark_delivered();
-                        return Some(message.event.clone());
+                        return Some((message.event.clone(), message.span.clone()));
                     }
                 }
             }
@@ -184,6 +225,7 @@ pub(super) struct BotInput {
 
 pub(super) struct BotConnection {
     token: Arc<()>,
+    delivery: mpsc::WeakSender<BotDelivery>,
     reliable: mpsc::Receiver<BotDelivery>,
     poses: watch::Receiver<Option<Arc<BotDelivery>>>,
 }
@@ -192,12 +234,6 @@ struct BotDelivery {
     sequence: u64,
     event: BotEvent,
     span: Span,
-}
-
-impl BotDelivery {
-    fn mark_delivered(&self) {
-        self.span.record("output.outcome", "delivered");
-    }
 }
 
 pub(super) struct BotPeer {
@@ -216,6 +252,7 @@ pub(super) struct BotPeer {
 impl BotPeer {
     fn new(battle: u32, bot: BotId, started: Instant) -> (Self, BotConnection) {
         let (reliable, events) = mpsc::channel(RELIABLE_EVENTS);
+        let delivery = reliable.downgrade();
         let (poses, frames) = watch::channel(None);
         let token = Arc::new(());
         (
@@ -233,6 +270,7 @@ impl BotPeer {
             },
             BotConnection {
                 token,
+                delivery,
                 reliable: events,
                 poses: frames,
             },
@@ -338,6 +376,17 @@ impl BattleSimulation {
         bot: BotId,
         now: Instant,
     ) -> Result<BotConnection, BotControlError> {
+        self.attach_bot_seat(delivery, battle_id, bot, now, false)
+    }
+
+    pub(super) fn attach_bot_seat(
+        &mut self,
+        delivery: &mut delivery::QueuedDelivery,
+        battle_id: u32,
+        bot: BotId,
+        now: Instant,
+        connector: bool,
+    ) -> Result<BotConnection, BotControlError> {
         let battle = self
             .active
             .get_mut(&battle_id)
@@ -351,9 +400,14 @@ impl BattleSimulation {
             .get_mut(&id)
             .filter(|player| player.entry.is_none())
             .ok_or(BotControlError::BotUnavailable)?;
-        if viewer.autonomous_bot.is_some() || delivery.bot(id).is_some_and(|peer| !peer.closed()) {
+        if viewer.connector_seat != connector || delivery.bot(id).is_some_and(|peer| !peer.closed())
+        {
             return Err(BotControlError::AlreadyControlled);
         }
+        let loadout = viewer
+            .bot_loadout
+            .clone()
+            .ok_or(BotControlError::BotUnavailable)?;
         viewer.reset_bot_input();
         viewer.visible_vehicles.clear();
         viewer.minimap_positions.clear();
@@ -381,6 +435,10 @@ impl BattleSimulation {
             map_resource: battle.map.geometry.clone(),
             state,
             poses: battle.bot_poses(viewer, battle.ticks(now)),
+            loadout,
+            bounds: battle.map.bounds.map(|point| point.to_array()),
+            team_spawns: battle.map.spawns.map(|point| point.to_array()),
+            bot_parameters: battle.parameters.bot_settings(),
         })));
         delivery.bots.insert(id, peer);
         Ok(connection)
@@ -564,16 +622,9 @@ mod tests {
         let now = Instant::now();
         let (mut peer, connection) = BotPeer::new(12, BotId(34), now);
         let (commands, mut inbox) = mpsc::channel(32);
-        let mut session = BotSession {
-            control: BotControl(commands.downgrade()),
-            battle: 12,
-            bot: BotId(34),
-            token: connection.token,
-            reliable: connection.reliable,
-            poses: connection.poses,
-            last_sequence: 0,
-            permits: Arc::new(Semaphore::new(COMMANDS_PER_CONTROLLER)),
-        };
+        let (worker, _) = mpsc::channel(1);
+        let mut session =
+            BotControl(worker.downgrade(), commands.downgrade()).session(12, BotId(34), connection);
         let command = |request_id| BotCommand {
             request_id,
             action: BotAction::Fire,
@@ -599,11 +650,16 @@ mod tests {
                     yaw: 0.0,
                     gun_yaw: 0.0,
                     gun_pitch: 0.0,
+                    aim_points: [None; 2],
                 },
                 own_track_speeds_mps: [0.0; 2],
                 own_engine_gear: 0,
                 own_engine_relative_rpm: 0.0,
                 own_fixed_aim: None,
+                own_speed_mps: 0.0,
+                own_turn_radians_per_second: 0.0,
+                own_tipped: false,
+                own_shot_origin: [0.0; 3],
                 visible: Vec::new(),
                 gun_marker: None,
             }));
@@ -633,5 +689,82 @@ mod tests {
             session.try_command(command(u64::MAX)),
             Err(BotControlError::Closed)
         );
+    }
+}
+
+#[cfg(test)]
+mod connector_tests {
+    use super::*;
+    use crate::contract::bots::BotConnectors;
+    use std::time::Duration;
+    use tokio_stream::wrappers::ReceiverStream;
+    use wot_bot_protocol::{
+        self as api, bot_connector_client::BotConnectorClient, client_message, command::Action,
+        server_message::Message,
+    };
+
+    #[tokio::test]
+    async fn grpc_multiplexes_seats_by_battle_and_cleans_up_on_disconnect() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let registry = BotConnectors::default();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let (stop, shutdown) = watch::channel(false);
+            let server = tokio::spawn(registry.clone().serve(listener, shutdown));
+            assert!(registry.choices().is_empty());
+            let mut client = BotConnectorClient::connect(endpoint).await.unwrap();
+            let (outbound, requests) = mpsc::channel(16);
+            outbound.send(api::ClientMessage {
+                message: Some(client_message::Message::Register(api::Register { display_name: "Test connector".into() })),
+            }).await.unwrap();
+            let mut events = client.open(ReceiverStream::new(requests)).await.unwrap().into_inner();
+            let Message::Registered(registered) = events.message().await.unwrap().unwrap().message.unwrap() else {
+                panic!("expected registration");
+            };
+            let [(battle_a, bot_a), (battle_b, bot_b), (battle_c, bot_c)] = [(109, BotId(2)), (109, BotId(3)), (110, BotId(2))];
+            let (worker, _) = mpsc::channel(1);
+            let (commands, mut inputs) = mpsc::channel(16);
+            let control = BotControl(worker.downgrade(), commands.downgrade());
+            let seats = [(battle_a, bot_a), (battle_b, bot_b), (battle_c, bot_c)];
+            let mut peers = Vec::new();
+            for (battle, bot) in seats {
+                let (mut peer, connection) = BotPeer::new(battle, bot, Instant::now());
+                peer.send(BotEvent::CommandResult { request_id: 0, tick: 1, outcome: "fixture_ready" });
+                registry.reserve(&registered.session_id, bot).unwrap().deliver(battle, control.session(battle, bot, connection));
+                peers.push(peer);
+            }
+            let mut reported = Vec::new();
+            for _ in seats {
+                let response = events.message().await.unwrap().unwrap();
+                let seat = response.seat.unwrap();
+                assert!(matches!(response.message, Some(Message::CommandResult(result)) if result.outcome == "fixture_ready"));
+                reported.push((seat.battle_id, seat.bot_id));
+                outbound.send(api::ClientMessage {
+                    message: Some(client_message::Message::Command(api::Command {
+                        seat: Some(seat), request_id: 1, action: Some(Action::Fire(api::Empty {})),
+                    })),
+                }).await.unwrap();
+            }
+            reported.sort_unstable();
+            assert_eq!(reported, seats.map(|(battle, bot)| (battle, bot.0)));
+            let mut routed = Vec::new();
+            for _ in seats {
+                let (_, input) = inputs.recv().await.unwrap();
+                routed.push((input.battle, input.bot.0));
+            }
+            routed.sort_unstable();
+            assert_eq!(routed, reported);
+            peers[0].send(BotEvent::BattleEnded { tick: 3, winner_team: 1, reason: 1 });
+            let response = events.message().await.unwrap().unwrap();
+            assert_eq!(response.seat.unwrap().bot_id, bot_a.0);
+            assert!(matches!(response.message, Some(Message::BattleEnded(_))));
+            drop(outbound);
+            drop(events);
+            while !registry.choices().is_empty() || peers.iter().any(|peer| !peer.closed()) {
+                tokio::task::yield_now().await;
+            }
+            stop.send(true).unwrap();
+            server.await.unwrap().unwrap();
+        }).await.unwrap();
     }
 }

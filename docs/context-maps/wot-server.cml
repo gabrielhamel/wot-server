@@ -1,7 +1,7 @@
 ContextMap Server {
   type = SYSTEM_LANDSCAPE
   state = AS_IS
-  contains GameClient, ResourceExtraction, BinaryMapping, Accounts, Social, PlayerSessions, Battles, PlayerAdministration, Store, TrainingRooms, SharedKernel, Platform
+  contains GameClient, BotController, ResourceExtraction, BinaryMapping, Accounts, Social, PlayerSessions, Battles, PlayerAdministration, Store, TrainingRooms, SharedKernel, Platform
   SharedKernel [U] -> [D] PlayerAdministration {
     implementationTechnology = "Shared Rust AccountId validates parsed HTTP path identifiers"
   }
@@ -56,14 +56,17 @@ ContextMap Server {
   GameClient [U] -> [D,ACL] Battles {
     implementationTechnology = "Native Avatar and Vehicle control methods, arena lifecycle events and replication of vehicles and scenery destruction over Mercury"
   }
+  Battles [U,OHS,PL] -> [D,ACL] BotController {
+    implementationTechnology = "Bidirectional gRPC and Protobuf registration, activation snapshots with own loadout and player-scoped observations, per-seat commands, coalesced poses and ordered outcomes across concurrent arenas."
+  }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with selectable Stationary or QuickyBaby behavior and a bidirectional Rust controller for Stationary seats carrying ordered commands, filtered observations and outcomes, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
+    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or reserved connector assignments, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
     implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps and battle parameter definitions and accepts a behavior per bot seat and hands selected sessions to the prepared arena."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps and battle parameter definitions and lists live bot connectors, accepts a behavior per bot seat and hands selected sessions to the prepared arena."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
@@ -107,7 +110,7 @@ BoundedContext PlayerSessions {
 }
 
 BoundedContext Battles {
-  domainVisionStatement = "Own live arenas, battle IDs, participants, round phases, map and terrain use, vehicle simulation, combat resolution and native battle state replication."
+  domainVisionStatement = "Own live arenas, battle IDs, participants, round phases, map and terrain use, vehicle simulation, combat resolution, native battle state replication and external bot sessions."
 }
 
 BoundedContext Social {
@@ -127,9 +130,13 @@ BoundedContext TrainingRooms {
 }
 
 BoundedContext SharedKernel {
-  domainVisionStatement = "Maintain the shared meaning and validity rule of a local player account identifier and the performance and seasonal appearance of an equipped battle vehicle."
+  domainVisionStatement = "Maintain the shared meaning and validity rule of a local player account identifier and the fittings, performance and seasonal appearance of an equipped battle vehicle."
 }
 
 BoundedContext Platform {
   domainVisionStatement = "Supply reusable Mercury transport, tracing adapters and client-format codecs independently of the server's domain models."
+}
+
+BoundedContext BotController {
+  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client."
 }

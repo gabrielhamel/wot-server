@@ -14,8 +14,9 @@ is ready, Player Sessions resolves equipped vehicles through Accounts and
 submits the map, duration and assigned roster to Battles. A dashboard launch submits
 the same Training battle mode and can include bots. Battles
 gives bots a vehicle and a roster row and marks them ready. Bots share the
-player simulation. QuickyBaby uses the built-in controller and Stationary
-seats can be driven through the [bot contract](../../docs/bot-control.md).
+player simulation. Stationary seats start idle. An admin can assign seats to
+a connected client through the [gRPC bot contract](../../docs/bot-control.md).
+One connector stream can control seats across multiple arenas.
 The last connected player's departure releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
@@ -51,6 +52,8 @@ the launch and passing the prepared arena to the simulation task. Both tasks
 share the server process. The gateway assigns native scenery controller IDs
 from the same sequence as other arena entities before activation. Each queued
 operation retains its originating span.
+The gRPC adapter uses per-seat bounded delivery and a dedicated input queue.
+Connector sessions and transport encoding run outside the simulation worker.
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
 The Battles contract publishes defaults and bounds so Player Sessions can
@@ -86,7 +89,8 @@ viewers. See the [replay and resource evidence](../../docs/battle-replays.md#per
 
 | Term | Meaning |
 | --- | --- |
-| Bot | A combat tank and roster entry with Stationary or QuickyBaby behavior and an optional controller for Stationary seats. It shares player tank physics, combat and spotting rules. |
+| Bot | A combat tank and roster entry with idle controls or a connector assignment. It shares player tank physics, combat and spotting rules. |
+| Bot connector | One live gRPC registration with a display name and a session ID. It receives seat events and issues commands for the seats assigned to it. |
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |

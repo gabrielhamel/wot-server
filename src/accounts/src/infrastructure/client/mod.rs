@@ -249,6 +249,17 @@ impl GarageCatalog {
         Ok(Some(crate::contract::BattleVehicle {
             vehicle_type_id: projected.descr.int_descr().to_int(),
             descriptor,
+            fittings: wot_shared_kernel::BattleFittings {
+                chassis: loadout.get(&crate::ModuleKind::Chassis).copied(),
+                turret: loadout.get(&crate::ModuleKind::Turret).copied(),
+                gun: loadout.get(&crate::ModuleKind::Gun).copied(),
+                engine: loadout.get(&crate::ModuleKind::Engine).copied(),
+                fuel_tank: loadout.get(&crate::ModuleKind::FuelTank).copied(),
+                radio: loadout.get(&crate::ModuleKind::Radio).copied(),
+                equipment: projected.equipment.to_vec(),
+                consumables: projected.consumables.to_vec(),
+                directive: projected.directive,
+            },
             outfits,
             health,
             crew_size,

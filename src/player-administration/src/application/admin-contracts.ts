@@ -115,7 +115,10 @@ export type BattleParameterDefinition = {
   | { control: "select"; options: { value: number; label: string; disabled: boolean }[] }
 );
 
+export type BotConnectorChoice = { id: string; name: string };
+
 export type BattleOptions = {
+  bot_connectors: BotConnectorChoice[];
   maps: BattleChoice[];
   players: (BattleChoice & { vehicles: BattleChoice[] })[];
   observer_available: boolean;
@@ -167,7 +170,7 @@ export type CustomBattleLoadout = {
   modules?: BattleModules;
 };
 
-export type BotBehavior = "stationary" | "quickybaby";
+export type BotBehavior = "stationary" | "connector";
 
 export type AdminBattleSetup = {
   arena_type: number;
@@ -179,6 +182,11 @@ export type AdminBattleSetup = {
     loadout?: CustomBattleLoadout;
     owned_overrides?: CustomBattleLoadout;
   }[];
-  bots: { team: number; behavior: BotBehavior; loadout: CustomBattleLoadout }[];
+  bots: {
+    team: number;
+    behavior: BotBehavior;
+    connector_id?: string;
+    loadout: CustomBattleLoadout;
+  }[];
   parameters?: Record<string, number>;
 };

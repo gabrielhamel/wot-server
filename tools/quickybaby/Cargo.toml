@@ -1,0 +1,18 @@
+[package]
+name = "quickybaby"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+glam.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wot-battles.workspace = true
+wot-bot-protocol.workspace = true
+wot-resources.workspace = true
+wot-shared-kernel.workspace = true

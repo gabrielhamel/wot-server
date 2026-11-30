@@ -185,11 +185,14 @@ the public gameplay outcome. Projectile prediction remains internal even when
 a trace records a planned contact. Ordered delivery marks a full queue as an
 error and detaches the controller.
 
-The dashboard launch trace carries the count of QuickyBaby seats through
-the browser, HTTP handler, gateway and arena preparation. During active play
-`battles.bot.decide` records the bot, arena tick, selected target when known,
-and decision. The shared vehicle control spans are its children, and shot
-and movement delivery retain their corresponding control parents.
+The dashboard launch trace carries the count of connector-assigned seats
+through the browser, HTTP handler, gateway and arena preparation. The gRPC
+registration accepts a W3C trace parent. `battles.bot.connect` covers the
+registration lifetime and records the disconnect outcome. `battles.bot.assign`
+and snapshot delivery retain the admin launch trace. `battles.bot.submit`
+links gRPC input to the battle command, simulation and command result;
+`battles.bot.delivery` remains open until the response is polled by gRPC.
+QuickyBaby records its local decisions in the standalone client.
 
 Managed player creation traces the input lengths and validation outcome
 through `admin.players.create` and `accounts.registration.validate`. An accepted

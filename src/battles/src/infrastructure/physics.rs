@@ -15,7 +15,6 @@ use rapier3d::prelude::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-mod bot_navigation;
 mod collision_response;
 mod contacts;
 mod impacts;
@@ -126,6 +125,11 @@ fn game_direction(body: &RigidBody) -> Vec3 {
 }
 
 impl ArenaPhysics {
+    pub(in crate::infrastructure) fn bot_motion(&self, id: ParticipantId) -> Option<(f32, f32)> {
+        let body = self.world.bodies.get(self.chassis.get(&id.0)?.body)?;
+        Some((body.linvel().length(), body.angvel().length()))
+    }
+
     pub(super) fn new(
         ground: &Terrain,
         scenery: &Scenery,
