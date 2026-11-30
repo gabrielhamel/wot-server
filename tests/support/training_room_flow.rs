@@ -2883,12 +2883,28 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         .iter()
         .find(|span| span.name == "battles.remove_participant" && child_of(span, leave))
         .expect("participant removal by the battle worker in the leave request trace");
+    let abandonment = traces
+        .iter()
+        .find(|span| {
+            span.name == "battles.abandon_team"
+                && child_of(span, departed)
+                && has(span, "input.team", "2")
+                && has(span, "output.vehicles.count", "1")
+        })
+        .expect("team abandonment retains the departure trace");
+    assert!(
+        traces
+            .iter()
+            .any(|span| span.name == "battles.vehicle_death"
+                && child_of(span, abandonment)
+                && has(span, "output.recipients.count", "1"))
+    );
     let finished = traces
         .iter()
         .find(|s| {
             s.name == "battles.period"
                 && has(s, "output.phase", "finished")
-                && child_of(s, departed)
+                && child_of(s, abandonment)
                 && has(s, "output.battle.winner_team", "1")
                 && has(s, "output.battle.finish_reason", "1")
         })
