@@ -270,7 +270,7 @@ impl BotPeer {
             input.entity_id = self.bot.0,
             input.arena.tick = tick,
             input.bot.event = kind,
-            output.outcome = "queued",
+            output.outcome = tracing::field::Empty,
             output.coalesced = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
