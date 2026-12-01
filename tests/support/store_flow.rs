@@ -48,7 +48,14 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         player_fixture::insert_player(&repository, &username, "Store test", "store", &starter)
             .await
             .unwrap();
-    let catalog = Arc::new(GarageCatalog::load(resources.clone(), &starter).unwrap());
+    let catalog = Arc::new(
+        GarageCatalog::load_with_bond_vehicles(
+            resources.clone(),
+            &starter,
+            wot_store::contract::BOND_VEHICLES,
+        )
+        .unwrap(),
+    );
     let pz_s35 = catalog
         .vehicle_catalog_entry("germany:G34_S35_captured")
         .unwrap()
@@ -352,6 +359,12 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let (status, purchased) = request(Some(&token), Some(&bond_order));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(find_offer(&purchased, bond_item["item"].as_i64().unwrap())["availability"], "in_garage");
+        let mut duplicate = bond_order.clone();
+        duplicate["revision"] = purchased["revision"].clone();
+        let (status, reason) = request(Some(&token), Some(&duplicate));
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reason, "This vehicle is already in your garage.");
+        assert_owned_vehicle_rejection(account_id, bond_item["item"].as_i64().unwrap());
         let vehicle_diff = next_update(&mut peer, &dispatch, revision + 4);
         assert_eq!(dict(&dict(&vehicle_diff, "stats"), "crystal"), Pickle::I64(2450));
         let persisted = runtime.block_on(accounts.snapshot(account_id)).unwrap();
@@ -679,7 +692,11 @@ async fn store_request(
         .unwrap();
     let status = response.status();
     let body = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&body)
+            .unwrap_or_else(|_| Value::String(String::from_utf8(body.to_vec()).unwrap())),
+    )
 }
 
 fn assert_depot_item(cache: &Pickle, item: i64) {
@@ -1072,4 +1089,55 @@ fn assert_store_quote_rejection(
     assert!(!spans.iter().any(|span| {
         span.span_context.trace_id() == trace && span.name == "accounts.garage.commit_progression"
     }));
+}
+
+fn assert_owned_vehicle_rejection(account: i64, item: i64) {
+    let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
+    let has = |span: &opentelemetry_sdk::trace::SpanData, key: &str, value: &str| {
+        span.attributes
+            .iter()
+            .any(|field| field.key.as_str() == key && field.value.to_string() == value)
+    };
+    let decision = spans
+        .iter()
+        .find(|span| {
+            span.name == "accounts.store.plan_purchase"
+                && has(span, "user.id", &account.to_string())
+                && has(span, "input.item", &item.to_string())
+                && has(span, "output.eligibility", "in_garage")
+        })
+        .unwrap();
+    let parent = |span: &opentelemetry_sdk::trace::SpanData| {
+        spans
+            .iter()
+            .find(|candidate| {
+                candidate.span_context.span_id() == span.parent_span_id
+                    && candidate.span_context.trace_id() == span.span_context.trace_id()
+            })
+            .unwrap()
+    };
+    let acquisition = spans
+        .iter()
+        .find(|span| {
+            span.name == "accounts.vehicles.buy_store_vehicle"
+                && has(span, "user.id", &account.to_string())
+                && has(span, "input.price.currency", "bonds")
+                && has(span, "input.price.amount", "4000")
+                && span
+                    .attributes
+                    .iter()
+                    .any(|field| field.key.as_str() == "output.inventory_id")
+                && has(parent(span), "input.item", &item.to_string())
+        })
+        .expect("Missing committed bond vehicle acquisition");
+    assert_eq!(parent(acquisition).name, "accounts.store.plan_purchase");
+    let purchase = parent(decision);
+    assert_eq!(purchase.name, "player_sessions.store.purchase");
+    let request = parent(purchase);
+    assert!(has(request, "output.outcome", "in_garage"));
+    assert!(has(parent(request), "http.response.status_code", "422"));
+    assert!(spans.iter().all(
+        |span| span.parent_span_id != purchase.span_context.span_id()
+            || span.name != "accounts.garage.commit_progression"
+    ));
 }

@@ -21,7 +21,7 @@ mod domain;
 mod infrastructure;
 use application::{
     AccountNotFound, AccountRepository, Accounts, AmmunitionChange, DepotSaleRequest,
-    MAX_DEPOT_SALE_LINES, ProgressionChange, ProgressionCommand, VehicleSaleRequest,
+    ProgressionChange, ProgressionCommand,
 };
 use application::{CreatePlayerError, PlayerAccessRepository, PlayerProvision, PlayerRepository};
 use contract::PreparedAccount;

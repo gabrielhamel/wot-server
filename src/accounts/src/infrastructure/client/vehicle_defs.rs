@@ -189,15 +189,6 @@ impl GarageCatalog {
         tiers
     }
 
-    pub(super) fn collector_unlocked(
-        tiers: &BTreeMap<u8, i64>,
-        item: i32,
-        tier: Option<i64>,
-    ) -> bool {
-        let nation = IntCompactDescr::from_int(i64::from(item)).nation;
-        crate::domain::store::collector_tier_unlocked(tiers.get(&nation).copied(), tier)
-    }
-
     pub(crate) fn purchase_rules(&self, id: i32) -> Result<VehiclePurchaseRules> {
         let offer = self.offers.get(&id).context("Unknown vehicle offer")?;
         let template = self.vehicle(&offer.key)?;

@@ -1,5 +1,22 @@
 use super::{AccountSnapshot, EquipmentPrice, ProgressionError};
 
+/// Store-supplied terms for a vehicle identified by its resource catalog key.
+pub struct BondVehicleOffer {
+    pub(crate) vehicle_key: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) bonds: u32,
+}
+
+impl BondVehicleOffer {
+    pub const fn new(vehicle_key: &'static str, name: &'static str, bonds: u32) -> Self {
+        Self {
+            vehicle_key,
+            name,
+            bonds,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(
     tag = "currency",
@@ -88,14 +105,107 @@ pub struct StoreOffer {
     pub tier: Option<i64>,
 }
 
+/// Facts about the target inventory item used for both catalog and checkout.
+pub(crate) enum StoreItemFacts<'a> {
+    Vehicle {
+        key: &'a str,
+        researched_tier: Option<i64>,
+    },
+    LimitedStock {
+        owned: u32,
+        limit: u32,
+    },
+    Unrestricted,
+}
+
+impl StoreOffer {
+    pub(crate) fn check_eligibility(
+        &self,
+        account: &AccountSnapshot,
+        facts: StoreItemFacts<'_>,
+    ) -> Result<(), StoreRestriction> {
+        match facts {
+            StoreItemFacts::Vehicle {
+                key,
+                researched_tier,
+            } => {
+                if account
+                    .vehicles
+                    .iter()
+                    .any(|owned| owned.catalog_key == key)
+                {
+                    return Err(StoreRestriction::InGarage);
+                }
+                if self.category == StoreCategory::CollectorsVehicles
+                    && !collector_tier_unlocked(researched_tier, self.tier)
+                {
+                    return Err(StoreRestriction::ResearchRequired);
+                }
+                if account.vehicle_slots_full() {
+                    return Err(StoreRestriction::GarageFull);
+                }
+            }
+            StoreItemFacts::LimitedStock { owned, limit } if owned >= limit => {
+                return Err(StoreRestriction::OwnershipLimit);
+            }
+            _ => {}
+        }
+        if self.price.available(account) < self.price.amount() {
+            return Err(StoreRestriction::InsufficientFunds);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreRestriction {
+    InsufficientFunds,
+    ResearchRequired,
+    InGarage,
+    GarageFull,
+    OwnershipLimit,
+}
+
+impl std::fmt::Display for StoreRestriction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
+}
+impl std::error::Error for StoreRestriction {}
+
+impl StoreRestriction {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::InsufficientFunds => "You need more funds for this offer.",
+            Self::ResearchRequired => {
+                "Research a Tech Tree vehicle of this tier or higher in the same nation."
+            }
+            Self::InGarage => "This vehicle is already in your garage.",
+            Self::GarageFull => "You need a free garage slot for this vehicle.",
+            Self::OwnershipLimit => "You already own the maximum number of copies of this item.",
+        }
+    }
+
+    pub fn outcome(self) -> &'static str {
+        match self {
+            Self::InsufficientFunds => "insufficient_funds",
+            Self::ResearchRequired => "research_required",
+            Self::InGarage => "in_garage",
+            Self::GarageFull => "garage_full",
+            Self::OwnershipLimit => "ownership_limit",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreOrderError {
     #[error("The offer or account changed. Review the current price and try again.")]
     Stale,
     #[error("This offer is unavailable.")]
     Unavailable,
-    #[error("Research a Tech Tree vehicle of this tier or higher in the same nation.")]
-    ResearchRequired,
+    #[error(transparent)]
+    Restricted(#[from] StoreRestriction),
     #[error(transparent)]
     Purchase(#[from] ProgressionError),
 }

@@ -93,7 +93,12 @@ async fn serve(
     if let Some(meter) = &meter {
         wot_platform::observability::configure_database_metrics(meter, &pool);
     }
-    let account_services = wot_accounts::postgres::service(pool.clone(), resources.clone()).await?;
+    let account_services = wot_accounts::postgres::service(
+        pool.clone(),
+        resources.clone(),
+        wot_store::contract::BOND_VEHICLES,
+    )
+    .await?;
     let key_path = config.private_key.clone();
     let private_key =
         tokio::task::spawn_blocking(wot_platform::observability::in_current_span(move || {

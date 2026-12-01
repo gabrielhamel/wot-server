@@ -12,6 +12,7 @@ pub use players::{
 use super::contract::AccountView;
 use super::domain::{
     AccountSnapshot, AmmoError, AmmunitionRules, ShellPurchase, ShellSelection, VehicleAmmunition,
+    VehicleSaleRequest,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -272,21 +273,11 @@ impl ProgressionCommand {
     }
 }
 
-pub const MAX_DEPOT_SALE_LINES: usize = 80;
-
 #[derive(Debug, Clone)]
 pub struct DepotSaleRequest {
     pub item_type: u8,
     pub item: i32,
     pub count: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct VehicleSaleRequest {
-    pub inventory_id: i64,
-    pub dismiss_crew: bool,
-    pub mounted_items: Vec<i32>,
-    pub depot_items: Vec<i32>,
 }
 
 #[tracing::instrument(name = "accounts.verify_password", skip_all, fields(ddd.bounded_context.name = "accounts", input.algorithm = "argon2id"), err)]

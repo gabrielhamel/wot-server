@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use wot_accounts::contract::{
     AccountView, GameAccounts, ProgressionError, StoreListing, StoreOrderError, StorePrice,
-    garage::GarageQueries,
+    StoreRestriction, garage::GarageQueries,
 };
 use wot_player_sessions::contract::{
     GarageStoreAccess, StoreCheckout, StoreCustomer as GarageCustomer, StoreError, StoreToken,
@@ -34,8 +34,7 @@ pub(crate) enum CheckoutError {
     Unavailable,
     Stale,
     OfferUnavailable,
-    InsufficientFunds,
-    ResearchRequired,
+    Restricted(StoreRestriction),
     Rejected,
     Failed(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -48,9 +47,9 @@ impl From<StoreError> for CheckoutError {
             StoreError::Unavailable => Self::Unavailable,
             StoreError::Rejected(StoreOrderError::Stale) => Self::Stale,
             StoreError::Rejected(StoreOrderError::Unavailable) => Self::OfferUnavailable,
-            StoreError::Rejected(StoreOrderError::ResearchRequired) => Self::ResearchRequired,
+            StoreError::Rejected(StoreOrderError::Restricted(reason)) => Self::Restricted(reason),
             StoreError::Rejected(StoreOrderError::Purchase(ProgressionError::NotEnoughMoney)) => {
-                Self::InsufficientFunds
+                Self::Restricted(StoreRestriction::InsufficientFunds)
             }
             StoreError::Rejected(StoreOrderError::Purchase(
                 ProgressionError::CatalogUnavailable,

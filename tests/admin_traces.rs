@@ -600,7 +600,14 @@ async fn exports_admin_http_access_lifecycle() {
     let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
     let directory = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(Path::new(&directory)).unwrap();
-    let catalog = Arc::new(GarageCatalog::load(resources.clone(), &[]).unwrap());
+    let catalog = Arc::new(
+        GarageCatalog::load_with_bond_vehicles(
+            resources.clone(),
+            &[],
+            wot_store::contract::BOND_VEHICLES,
+        )
+        .unwrap(),
+    );
     let root_pool = sqlx::PgPool::connect(&url).await.unwrap();
     let database = format!(
         "admin_access_{}",

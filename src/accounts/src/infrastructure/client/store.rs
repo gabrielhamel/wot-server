@@ -1,5 +1,7 @@
 use super::{GarageCatalog, items::IntCompactDescr};
-use crate::{AccountSnapshot, StoreCategory, StoreOffer};
+use crate::{
+    AccountSnapshot, StoreCategory, StoreOffer, StoreRestriction, domain::store::StoreItemFacts,
+};
 
 mod catalog;
 pub(super) use catalog::{listing, load};
@@ -8,11 +10,8 @@ pub(super) use catalog::{listing, load};
 #[serde(rename_all = "snake_case")]
 pub enum StoreAvailability {
     Available,
-    InsufficientFunds,
-    ResearchRequired,
-    InGarage,
-    GarageFull,
-    OwnershipLimit,
+    #[serde(untagged)]
+    Restricted(StoreRestriction),
 }
 
 impl GarageCatalog {
@@ -51,58 +50,43 @@ impl GarageCatalog {
         }
     }
 
-    pub fn store_availability(
-        &self,
+    pub(crate) fn store_item_facts<'a>(
+        &'a self,
         account: &AccountSnapshot,
         tiers: &std::collections::BTreeMap<u8, i64>,
         offer: &StoreOffer,
-    ) -> StoreAvailability {
+    ) -> StoreItemFacts<'a> {
+        let descriptor = IntCompactDescr::from_int(i64::from(offer.item));
         if offer.category.is_vehicle()
             && let Some(vehicle) = self.offers.get(&offer.item)
         {
-            if account
-                .vehicles
-                .iter()
-                .any(|owned| owned.catalog_key == vehicle.key)
-            {
-                return StoreAvailability::InGarage;
-            }
-            if offer.category == StoreCategory::CollectorsVehicles
-                && !Self::collector_unlocked(tiers, offer.item, offer.tier)
-            {
-                return StoreAvailability::ResearchRequired;
-            }
-            if account.vehicle_slots_full() {
-                return StoreAvailability::GarageFull;
-            }
+            return StoreItemFacts::Vehicle {
+                key: &vehicle.key,
+                researched_tier: tiers.get(&descriptor.nation).copied(),
+            };
         }
-        if offer.category.is_style() {
-            let (id, limit) = self.store_style_rules(offer.item);
-            if limit.is_some_and(|limit| account.progression.cosmetics.style_owned(id) >= limit) {
-                return StoreAvailability::OwnershipLimit;
-            }
+        if offer.category.is_style()
+            && let (id, Some(limit)) = self.store_style_rules(offer.item)
+        {
+            return StoreItemFacts::LimitedStock {
+                owned: account.progression.cosmetics.style_owned(id),
+                limit,
+            };
         }
-        if offer.category == StoreCategory::CrewSkins {
-            let id = IntCompactDescr::from_int(i64::from(offer.item)).id;
-            if self
+        if offer.category == StoreCategory::CrewSkins
+            && let Some(limit) = self
                 .crew_skins
-                .get(&id)
+                .get(&descriptor.id)
                 .and_then(|skin| skin.max_owned)
-                .is_some_and(|limit| {
-                    self.crew_skin_counts(account)
-                        .get(&id)
-                        .copied()
-                        .unwrap_or_default()
-                        >= limit
-                })
-            {
-                return StoreAvailability::OwnershipLimit;
-            }
+        {
+            let owned = self
+                .crew_skin_counts(account)
+                .get(&descriptor.id)
+                .copied()
+                .unwrap_or_default();
+            return StoreItemFacts::LimitedStock { owned, limit };
         }
-        if offer.price.available(account) < offer.price.amount() {
-            return StoreAvailability::InsufficientFunds;
-        }
-        StoreAvailability::Available
+        StoreItemFacts::Unrestricted
     }
 
     pub(crate) fn store_style_rules(&self, item: i32) -> (u16, Option<u32>) {
@@ -136,7 +120,12 @@ impl GarageCatalog {
             .iter()
             .map(|offer| StoreListing {
                 in_depot: self.store_depot_count(snapshot, offer),
-                availability: self.store_availability(snapshot, &tiers, offer),
+                availability: match offer
+                    .check_eligibility(snapshot, self.store_item_facts(snapshot, &tiers, offer))
+                {
+                    Ok(()) => StoreAvailability::Available,
+                    Err(reason) => StoreAvailability::Restricted(reason),
+                },
                 offer: offer.clone(),
             })
             .collect()

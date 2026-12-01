@@ -1,11 +1,10 @@
 use super::crew::check_crew_skin_limit;
 use crate::{
     AccountSnapshot, GarageCatalog, ProgressionChange, ProgressionCommand, ProgressionError,
-    StoreCategory, StoreOffer, StoreOrderError, VehicleCost, VehiclePurchaseOptions,
-    domain::store::collector_tier_unlocked,
+    StoreCategory, StoreOffer, StoreOrderError,
 };
 
-#[tracing::instrument(name = "accounts.store.plan_purchase", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = account.id, input.revision = account.revision, input.previous_revision = expected_revision, input.item = offer.item, input.price.currency = offer.price.currency(), input.price.amount = offer.price.amount()), err)]
+#[tracing::instrument(name = "accounts.store.plan_purchase", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = account.id, input.revision = account.revision, input.previous_revision = expected_revision, input.item = offer.item, input.price.currency = offer.price.currency(), input.price.amount = offer.price.amount(), output.eligibility = tracing::field::Empty), err)]
 pub(crate) fn plan_store_purchase(
     catalog: &GarageCatalog,
     mut account: AccountSnapshot,
@@ -16,6 +15,14 @@ pub(crate) fn plan_store_purchase(
         return Err(StoreOrderError::Stale);
     }
 
+    let tiers = catalog.max_researched_tiers(&account);
+    let eligibility =
+        offer.check_eligibility(&account, catalog.store_item_facts(&account, &tiers, offer));
+    tracing::Span::current().record(
+        "output.eligibility",
+        eligibility.map_or_else(|reason| reason.outcome(), |()| "available"),
+    );
+    eligibility?;
     let acquired_vehicle = match offer.category {
         StoreCategory::PremiumAccount => {
             return Ok(super::progression::plan_progression(
@@ -25,15 +32,7 @@ pub(crate) fn plan_store_purchase(
             )?);
         }
         category if category.is_vehicle() => {
-            if category == StoreCategory::CollectorsVehicles
-                && !collector_tier_unlocked(
-                    catalog.researched_tier_for_vehicle(&account, offer.item),
-                    offer.tier,
-                )
-            {
-                return Err(StoreOrderError::ResearchRequired);
-            }
-            let mut rules = catalog
+            let rules = catalog
                 .purchase_rules(offer.item)
                 .map_err(GarageCatalog::catalog_failure)?;
             account.crew = Some(
@@ -41,18 +40,7 @@ pub(crate) fn plan_store_purchase(
                     .crew_roster(&account)
                     .map_err(GarageCatalog::catalog_failure)?,
             );
-            // The Store quote covers the vehicle. Crew and ammunition are acquired separately in the garage.
-            offer.price.charge(&mut account)?;
-            rules.price = Some(VehicleCost::default());
-            rules.requires_research = false;
-            let inventory_id = rules.buy(
-                &mut account,
-                VehiclePurchaseOptions {
-                    crew: None,
-                    ammunition: false,
-                },
-                false,
-            )?;
+            let inventory_id = rules.buy_store_vehicle(&mut account, offer.price)?;
             account.progression.unlocks.insert(offer.item);
             Some(inventory_id)
         }

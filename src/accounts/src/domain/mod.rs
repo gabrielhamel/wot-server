@@ -19,7 +19,11 @@ pub(crate) use premium::{PREMIUM_PACKAGES, unix_now};
 mod players;
 pub use players::*;
 pub(crate) mod store;
-pub use store::{StoreCategory, StoreOffer, StoreOrderError, StorePrice};
+pub use store::{
+    BondVehicleOffer, StoreCategory, StoreOffer, StoreOrderError, StorePrice, StoreRestriction,
+};
+pub(crate) mod vehicle_sales;
+pub use vehicle_sales::{MAX_DEPOT_SALE_LINES, VehicleSaleRequest};
 mod vehicles;
 pub use ammunition::*;
 pub use modules::*;

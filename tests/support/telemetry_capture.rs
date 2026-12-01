@@ -627,6 +627,20 @@ pub fn assert_equipment_traces(account: i64) {
     };
     let cases = [
         (
+            "755",
+            "304",
+            "sell_vehicle",
+            "accounts.vehicles.settle_sale",
+            None,
+        ),
+        (
+            "757",
+            "304",
+            "sell_vehicle",
+            "accounts.vehicles.settle_sale",
+            None,
+        ),
+        (
             "863",
             "310",
             "sell_items",
@@ -724,6 +738,19 @@ pub fn assert_equipment_traces(account: i64) {
         assert!(has(response, "output.delivery", "sent"));
 
         let use_case = child(plan, use_case);
+        if operation == "sell_vehicle" {
+            assert!(has(use_case, "ddd.bounded_context.name", "accounts"));
+            assert!(has(use_case, "input.inventory_id", "1"));
+            assert!(has(use_case, "input.dismiss_crew", "false"));
+            let (mounted, depot, outcome) = if request == "757" {
+                ("1", "1", "sold")
+            } else {
+                ("2", "0", "rejected")
+            };
+            assert!(has(use_case, "input.mounted_items.count", mounted));
+            assert!(has(use_case, "input.depot_items.count", depot));
+            assert!(has(use_case, "output.outcome", outcome));
+        }
         let upgrade_result = upgrades
             .iter()
             .find(|(id, _, _)| *id == request)
@@ -747,7 +774,7 @@ pub fn assert_equipment_traces(account: i64) {
                     && has(span, "output.components.balance", balance)
             }));
         }
-        if payout.is_some() || upgrade_result.is_some() {
+        if payout.is_some() || upgrade_result.is_some() || request == "757" {
             let commit = child(gateway, "accounts.garage.commit_progression");
             let save = child(commit, "accounts.save_progression");
             let repository = child(save, "accounts.postgres.save_progression");

@@ -38,11 +38,15 @@ impl AccountsServices {
     }
 }
 
-pub async fn service(pool: PgPool, resources: ResourceBundle) -> anyhow::Result<AccountsServices> {
+pub async fn service(
+    pool: PgPool,
+    resources: ResourceBundle,
+    bond_vehicles: &'static [crate::contract::BondVehicleOffer],
+) -> anyhow::Result<AccountsServices> {
     let repository = PostgresAccounts::new(pool);
     let keys = repository.catalog_keys().await?;
     let catalog = tokio::task::spawn_blocking(in_current_span(move || {
-        GarageCatalog::load(resources, &keys)
+        GarageCatalog::load_with_bond_vehicles(resources, &keys, bond_vehicles)
     }))
     .await??;
     Ok(AccountsServices {
