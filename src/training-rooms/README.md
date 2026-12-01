@@ -10,6 +10,9 @@ keys and payloads used for delivery. It authenticates the live connection,
 resolves equipped vehicles through Accounts, and handles handoff and return.
 The room authorizes its current host to manage seats, swap teams, change room
 settings, invite accounts and remove other members who are outside the arena.
+The gateway decodes setting commands and checks map availability. The host
+operation validates duration and comment edits and keeps confirmed teams ready
+when a setting is rejected or already has the requested value.
 The gateway translates entity IDs and delivers the resulting roster, invitation
 or removal. A voluntary departure or disconnect follows the registry's leave
 operation and closes the room when the host leaves.

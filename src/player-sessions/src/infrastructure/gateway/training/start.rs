@@ -69,7 +69,7 @@ impl Gateway {
         };
         let room_id = room.id();
         span.record("output.room.id", room_id);
-        span.record("output.arena_type_id", room.settings().arena_type_id);
+        span.record("output.arena_type_id", room.settings().arena_type_id());
         match room.confirm_team(client, team, ready) {
             Ok(TeamConfirmation::RoundReady) => (),
             Ok(confirmation) => {
@@ -312,8 +312,8 @@ impl Gateway {
         }
         entrants.sort_unstable_by_key(|entrant| entrant.player.entity.id().0);
         Some(TrainingLaunchRoster {
-            arena_type: room.settings().arena_type_id,
-            duration: Duration::from_secs(u64::try_from(room.settings().duration_seconds).ok()?),
+            arena_type: room.settings().arena_type_id(),
+            duration: Duration::from_secs(u64::try_from(room.settings().duration_seconds()).ok()?),
             entrants,
         })
     }

@@ -6,7 +6,7 @@ mod round;
 use round::Preparation;
 pub use round::{ReadySeat, RoomEntrant, RoundRejection, TeamConfirmation};
 mod settings;
-pub use settings::{TrainingRoomSettings, VoiceChatMode};
+pub use settings::{RoomSetting, SettingsChange, TrainingRoomSettings, VoiceChatMode};
 
 const MAX_TEAM_PLAYERS: usize = 15;
 const MAX_TEAM_OBSERVERS: usize = 5;
@@ -192,7 +192,7 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
                 JoinRejection::InvitationUnavailable,
                 "invitation_unavailable",
             ))
-        } else if !by_invitation && !self.settings.open {
+        } else if !by_invitation && !self.settings.is_open() {
             Some((JoinRejection::InvitationOnly, "invitation_only"))
         } else if self.members.len() >= MAX_ROOM_PLAYERS {
             Some((JoinRejection::Full, "room_full"))

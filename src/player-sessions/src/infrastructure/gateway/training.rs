@@ -3,8 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use wot_platform::mercury::app::entity::EntityId;
 use wot_training_rooms::contract::{
     JoinRejection, MAX_ASSIGNED_PLAYERS, MAX_ROOM_PLAYERS, ReadySeat, RoomDeparture, RoomMember,
-    RosterSlot, RoundRejection, TeamConfirmation, TrainingRoom, TrainingRoomSettings,
-    TrainingRooms, VoiceChatMode,
+    RoomSetting, RosterSlot, RoundRejection, SettingsChange, TeamConfirmation, TrainingRoom,
+    TrainingRoomSettings, TrainingRooms, VoiceChatMode,
 };
 
 mod start;
@@ -131,50 +131,43 @@ fn voice_chat_index(mode: VoiceChatMode) -> i32 {
     }
 }
 
-fn apply_setting(
-    settings: &mut TrainingRoomSettings,
+fn decode_setting<'a>(
     battles: &BattleWorker,
     command: i16,
-    argument: SettingArgument<'_>,
-) -> Option<(&'static str, Value)> {
+    argument: SettingArgument<'a>,
+) -> Option<RoomSetting<'a>> {
     match (command, argument) {
-        (CHANGE_ARENA, SettingArgument::Numeric([arena, 0, 0])) => {
-            let arena = i32::try_from(arena)
-                .ok()
-                .filter(|id| battles.has_map(*id))?;
-            settings.arena_type_id = arena;
-            Some(("arenaTypeID", Value::from(arena)))
-        }
-        (CHANGE_DURATION, SettingArgument::Numeric([seconds, 0, 0])) => {
-            let seconds = i32::try_from(seconds)
-                .ok()
-                .filter(|&value| TrainingRoomSettings::accepts_duration(value))?;
-            settings.duration_seconds = seconds;
-            Some(("roundLength", Value::from(seconds)))
-        }
+        (CHANGE_ARENA, SettingArgument::Numeric([arena, 0, 0])) => i32::try_from(arena)
+            .ok()
+            .filter(|id| battles.has_map(*id))
+            .map(RoomSetting::Arena),
+        (CHANGE_DURATION, SettingArgument::Numeric([seconds, 0, 0])) => i32::try_from(seconds)
+            .ok()
+            .map(RoomSetting::DurationSeconds),
         (CHANGE_OPEN_STATUS, SettingArgument::Numeric([flag @ (0 | 1), 0, 0])) => {
-            settings.open = flag == 1;
-            Some(("isOpened", Value::Bool(settings.open)))
+            Some(RoomSetting::Open(flag == 1))
         }
-        (CHANGE_COMMENT, SettingArgument::Comment(comment))
-            if TrainingRoomSettings::accepts_comment(comment) =>
-        {
-            settings.comment = comment.to_owned();
-            Some(("comment", Value::from(comment)))
-        }
+        (CHANGE_COMMENT, SettingArgument::Comment(comment)) => Some(RoomSetting::Comment(comment)),
         (CHANGE_VOICE_CHAT, SettingArgument::Numeric([index, 0, 0])) => {
-            settings.voice_chat = match index {
+            Some(RoomSetting::VoiceChat(match index {
                 0 => VoiceChatMode::General,
                 1 => VoiceChatMode::Team,
                 _ => return None,
-            };
-            Some((
-                "arenaVoipChannels",
-                Value::from(voice_chat_index(settings.voice_chat)),
-            ))
+            }))
         }
         _ => None,
     }
+}
+
+fn setting_update(setting: RoomSetting<'_>) -> Pickle {
+    let (key, value) = match setting {
+        RoomSetting::Arena(arena) => ("arenaTypeID", Value::from(arena)),
+        RoomSetting::DurationSeconds(seconds) => ("roundLength", Value::from(seconds)),
+        RoomSetting::Open(open) => ("isOpened", Value::Bool(open)),
+        RoomSetting::Comment(comment) => ("comment", Value::from(comment)),
+        RoomSetting::VoiceChat(mode) => ("arenaVoipChannels", Value::from(voice_chat_index(mode))),
+    };
+    Pickle(wot_platform::pickle!(((key), (value))))
 }
 
 pub(super) trait TrainingRoomWire {
@@ -195,10 +188,10 @@ impl TrainingRoomWire for HostedRoom {
         let host = self.members().get(&self.host());
         wot_platform::pickle!((
             (self.created_at()), (self.id()), {
-                1: (TRAINING), 2: (self.settings().open), 5: (self.player_count() as i64),
+                1: (TRAINING), 2: (self.settings().is_open()), 5: (self.player_count() as i64),
                 6: (host.map_or("", |player| player.name.as_str())), 7: (self.created_at()),
-                9: (self.settings().comment.as_str()), 11: (self.settings().arena_type_id),
-                12: (self.settings().duration_seconds),
+                9: (self.settings().comment()), 11: (self.settings().arena_type_id()),
+                12: (self.settings().duration_seconds()),
                 18: (host.map_or(0, |player| player.account_id)), 20: (LOCAL_CLUSTER)
             }
         ))
@@ -217,15 +210,15 @@ impl TrainingRoomWire for HostedRoom {
             SETTINGS,
             Pickle(wot_platform::pickle!({
                 "type": (TRAINING), "arenaGuiType": (TRAINING), "bonusType": (TRAINING_BONUS_TYPE),
-                "arenaTypeID": (settings.arena_type_id), "roundLength": (settings.duration_seconds),
-                "isOpened": (settings.open), "comment": (settings.comment.as_str()),
+                "arenaTypeID": (settings.arena_type_id()), "roundLength": (settings.duration_seconds()),
+                "isOpened": (settings.is_open()), "comment": (settings.comment()),
                 "creator": (host.name.as_str()), "creatorDBID": (host.account_id),
                 "defaultRoster": (default_roster), "destroyIfCreatorOut": true,
                 "limits": {0: {
                     "maxCount": ((MAX_ASSIGNED_PLAYERS as i64), (MAX_ROOM_PLAYERS as i64)),
                     "maxCountTotal": (MAX_ROOM_PLAYERS as i64)
                 }},
-                "arenaVoipChannels": (voice_chat_index(settings.voice_chat))
+                "arenaVoipChannels": (voice_chat_index(settings.voice_chat()))
             })),
         )?;
         account.updatePrebattle(
@@ -845,27 +838,24 @@ impl Gateway {
             )?;
             return Ok(());
         };
-        let mut next = room.settings().clone();
-        let Some((key, value)) = apply_setting(&mut next, &self.battle_worker, command, argument)
-        else {
-            span.record("output.outcome", "invalid_request");
-            self.base.entity(entity)?.onCmdResponse(
-                request_id,
-                FAILURE,
-                "Invalid Training Room setting".into(),
-            )?;
-            return Ok(());
-        };
-        if room.change_settings(next) {
-            room.broadcast(
-                &mut self.base,
-                SETTING,
-                Pickle(wot_platform::pickle!(((key), (value)))),
-                None,
-            );
-            span.record("output.outcome", "changed");
-        } else {
-            span.record("output.outcome", "unchanged");
+        let setting = decode_setting(&self.battle_worker, command, argument);
+        match setting.map(|setting| (room.change_setting(setting), setting)) {
+            Some((SettingsChange::Changed, setting)) => {
+                room.broadcast(&mut self.base, SETTING, setting_update(setting), None);
+                span.record("output.outcome", "changed");
+            }
+            Some((SettingsChange::Unchanged, _)) => {
+                span.record("output.outcome", "unchanged");
+            }
+            Some((SettingsChange::Invalid, _)) | None => {
+                span.record("output.outcome", "invalid_request");
+                self.base.entity(entity)?.onCmdResponse(
+                    request_id,
+                    FAILURE,
+                    "Invalid Training Room setting".into(),
+                )?;
+                return Ok(());
+            }
         }
         self.base
             .entity(entity)?

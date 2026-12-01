@@ -1306,6 +1306,28 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "unchanged",
             "onCmdResponse",
         );
+        for (request, duration) in [("3271", "901"), ("3273", "900")] {
+            let gateway = traces
+                .iter()
+                .find(|span| {
+                    span.name == "player_sessions.change_training_setting"
+                        && has(span, "input.request_id", request)
+                        && has(span, "output.outcome", "invalid_request")
+                })
+                .unwrap();
+            assert!(
+                traces
+                    .iter()
+                    .any(|span| span.name == "training_rooms.change_settings"
+                        && child_of(span, gateway)
+                        && has(span, "input.round_length.seconds", duration)
+                        && has(span, "output.outcome", "invalid_request"))
+            );
+            assert!(traces.iter().any(|span| span.name == "mercury.response"
+                && child_of(span, gateway)
+                && has(span, "rpc.method", "onCmdResponse")
+                && has(span, "output.delivery", "sent")));
+        }
         for (id, outcome, response_code) in [
             ("3281", "invalid_request", "-1"),
             ("3282", "unchanged", "0"),

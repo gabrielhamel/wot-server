@@ -1,4 +1,6 @@
-use super::{MAX_INVITE_RECIPIENTS, RoomMember, RosterSlot, TrainingRoom, TrainingRoomSettings};
+use super::{
+    MAX_INVITE_RECIPIENTS, RoomMember, RoomSetting, RosterSlot, SettingsChange, TrainingRoom,
+};
 use std::{hash::Hash, ops::Deref};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,18 +46,23 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
 
 impl<K: Copy + Eq + Hash, D, I> RoomHost<'_, K, D, I> {
     #[tracing::instrument(name = "training_rooms.change_settings", skip_all, fields(
-        ddd.bounded_context.name = "training_rooms", input.room.id = self.id, input.arena_type_id = settings.arena_type_id,
-        input.round_length.seconds = settings.duration_seconds, output.outcome = tracing::field::Empty
+        ddd.bounded_context.name = "training_rooms", input.room.id = self.id,
+        input.arena_type_id = match setting { RoomSetting::Arena(arena) => arena, _ => self.settings().arena_type_id() },
+        input.round_length.seconds = match setting { RoomSetting::DurationSeconds(seconds) => seconds, _ => self.settings().duration_seconds() },
+        output.outcome = tracing::field::Empty
     ))]
-    pub fn change_settings(&mut self, settings: TrainingRoomSettings) -> bool {
-        if self.room.settings == settings {
-            tracing::Span::current().record("output.outcome", "unchanged");
-            return false;
-        }
-        self.room.settings = settings;
-        self.room.clear_team_readiness();
-        tracing::Span::current().record("output.outcome", "changed");
-        true
+    pub fn change_setting(&mut self, setting: RoomSetting<'_>) -> SettingsChange {
+        let result = self.room.settings.apply(setting);
+        let outcome = match result {
+            SettingsChange::Invalid => "invalid_request",
+            SettingsChange::Unchanged => "unchanged",
+            SettingsChange::Changed => {
+                self.room.clear_team_readiness();
+                "changed"
+            }
+        };
+        tracing::Span::current().record("output.outcome", outcome);
+        result
     }
 
     fn can_invite(&self, account: i64) -> bool {
