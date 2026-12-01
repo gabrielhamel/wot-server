@@ -3095,16 +3095,22 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         let readiness = traces
             .iter()
             .find(|s| s.name == "training_rooms.set_team_ready" && child_of(s, launch));
-        if request == "5100" {
-            assert!(readiness.is_none());
+        let readiness = readiness.expect("Training Rooms decision in the launch trace");
+        let room_outcome = match outcome {
+            "launched" | "preparation_stale" => "round_ready",
+            other => other,
+        };
+        assert!(has(readiness, "ddd.bounded_context.name", "training_rooms"));
+        assert!(has(readiness, "output.outcome", room_outcome));
+        let committed = traces
+            .iter()
+            .find(|s| s.name == "training_rooms.commit_round" && child_of(s, launch));
+        if request == "5109" {
+            let committed = committed.expect("Training Rooms commits the prepared roster");
+            assert!(has(committed, "output.outcome", "started"));
+            assert!(has(committed, "output.players.count", "2"));
         } else {
-            let readiness = readiness.expect("Training Rooms decision in the launch trace");
-            let room_outcome = match outcome {
-                "team_not_ready" | "team_unlocked" => outcome,
-                _ => "team_ready",
-            };
-            assert!(has(readiness, "ddd.bounded_context.name", "training_rooms"));
-            assert!(has(readiness, "output.outcome", room_outcome));
+            assert!(committed.is_none());
         }
         assert!(traces.iter().any(|s| s.name == "mercury.response"
             && child_of(s, launch)

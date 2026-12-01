@@ -32,7 +32,7 @@ struct TrainingEntrant {
     client: ClientKey,
     participant: ParticipantId,
     entity_id: u32,
-    inventory_id: i64,
+    seat: ReadySeat,
     team: u8,
     revision: i64,
 }
@@ -73,63 +73,54 @@ impl Gateway {
         let room_id = room.id();
         span.record("output.room.id", room_id);
         span.record("output.arena_type_id", room.settings().arena_type_id);
-        if room.host() != client {
-            return reject(
-                &mut self.base,
-                "not_host",
-                "Only the Training Room host can start the battle",
-            );
-        }
-        if room.members().values().any(|member| member.in_battle()) {
-            return reject(
-                &mut self.base,
-                "battle_in_progress",
-                "The previous battle is in progress",
-            );
-        }
-        if !ready {
-            room.set_team_ready(team, false, OBSERVER_INVENTORY_ID);
-            self.base
-                .entity(entity)?
-                .onCmdResponse(request_id, SUCCESS, String::new())?;
-            span.record("output.outcome", "team_unlocked");
-            return Ok(());
-        }
-        if self
-            .pending_battle_launches
-            .values()
-            .any(|pending| pending.room_id == room_id || pending.client == client)
-        {
-            return reject(
-                &mut self.base,
-                "preparation_in_progress",
-                "A training arena is already being prepared",
-            );
-        }
-        if !room.set_team_ready(team, true, OBSERVER_INVENTORY_ID) {
-            return reject(
-                &mut self.base,
-                "team_not_ready",
-                "Assign a ready player to this team and ready all assigned players",
-            );
-        }
-        if !room.teams_ready() {
-            self.base
-                .entity(entity)?
-                .onCmdResponse(request_id, SUCCESS, String::new())?;
-            span.record("output.outcome", "team_ready");
-            return Ok(());
+        match room.confirm_team(client, team, ready) {
+            Ok(TeamConfirmation::RoundReady) => (),
+            Ok(confirmation) => {
+                self.base
+                    .entity(entity)?
+                    .onCmdResponse(request_id, SUCCESS, String::new())?;
+                span.record(
+                    "output.outcome",
+                    if confirmation == TeamConfirmation::Unlocked {
+                        "team_unlocked"
+                    } else {
+                        "team_ready"
+                    },
+                );
+                return Ok(());
+            }
+            Err(reason) => {
+                let message = match reason {
+                    RoundRejection::NotHost => "Only the Training Room host can start the battle",
+                    RoundRejection::BattleInProgress => "The previous battle is in progress",
+                    RoundRejection::PreparationInProgress => {
+                        "A training arena is already being prepared"
+                    }
+                    RoundRejection::TeamNotReady => {
+                        "Assign a ready player to this team and ready all assigned players"
+                    }
+                    RoundRejection::HostUnassigned => {
+                        "The map or a team's assigned vehicles are unavailable"
+                    }
+                };
+                return reject(&mut self.base, reason.outcome(), message);
+            }
         }
         let Some(roster) = self.training_battle_roster(room_id) else {
-            self.unlock_training_teams(room_id);
+            self.cancel_training_preparation(room_id);
             return reject(
                 &mut self.base,
                 "roster_or_map_unavailable",
                 "The map or a team's assigned vehicles are unavailable",
             );
         };
-        if self.pending_battle_launches.len() >= self.config.max_clients {
-            self.unlock_training_teams(room_id);
+        if self.pending_battle_launches.len() >= self.config.max_clients
+            || self
+                .pending_battle_launches
+                .values()
+                .any(|launch| launch.client == client)
+        {
+            self.cancel_training_preparation(room_id);
             return reject(
                 &mut self.base,
                 "preparation_in_progress",
@@ -151,7 +142,7 @@ impl Gateway {
                 );
             }
             Ok(None) => {
-                self.unlock_training_teams(room_id);
+                self.cancel_training_preparation(room_id);
                 return reject(
                     &mut self.base,
                     "roster_or_map_unavailable",
@@ -159,7 +150,7 @@ impl Gateway {
                 );
             }
             Err(error) => {
-                self.unlock_training_teams(room_id);
+                self.cancel_training_preparation(room_id);
                 span.record("otel.status_code", "ERROR");
                 error!(%error, room_id, "Could not queue training arena preparation");
                 if error.is::<BattleQueueError>() {
@@ -205,7 +196,7 @@ impl Gateway {
     ) -> Result<()> {
         let span = tracing::Span::current();
         let reject = |gateway: &mut Self, outcome, message: &str| -> Result<()> {
-            gateway.unlock_training_teams(room_id);
+            gateway.cancel_training_preparation(room_id);
             span.record("output.outcome", outcome);
             if gateway
                 .sessions
@@ -239,12 +230,7 @@ impl Gateway {
                 );
             }
         };
-        if self.training_battle_roster(room_id).as_ref() != Some(&pending.roster)
-            || !self
-                .training_rooms
-                .get(&room_id)
-                .is_some_and(|room| room.host() == pending.client)
-        {
+        if self.training_battle_roster(room_id).as_ref() != Some(&pending.roster) {
             return reject(
                 self,
                 "preparation_stale",
@@ -269,31 +255,27 @@ impl Gateway {
             .entity(pending.entity)
             .and_then(|mut entity| entity.onCmdResponse(pending.request_id, SUCCESS, String::new()))
         {
-            self.unlock_training_teams(room_id);
+            self.cancel_training_preparation(room_id);
             return Err(error.into());
         }
-        self.launch_training_battle(room_id, *battle, start);
+        self.launch_training_battle(room_id, *battle, start)?;
         span.record("output.outcome", "launched");
         Ok(())
     }
 
-    fn unlock_training_teams(&mut self, room_id: u32) {
+    fn cancel_training_preparation(&mut self, room_id: u32) {
         if let Some(room) = self.training_rooms.get_mut(&room_id) {
-            room.clear_team_readiness();
+            room.cancel_preparation();
         }
     }
 
     fn training_battle_roster(&self, room_id: u32) -> Option<TrainingLaunchRoster> {
         let room = self.training_rooms.get(&room_id)?;
-        if !room.teams_ready() {
-            return None;
-        }
-        let mut entrants = Vec::new();
-        for (&client, member) in room.members() {
-            let Some(team) = member.roster().assigned_team() else {
-                continue;
-            };
-            let inventory_id = member.ready_inventory()?;
+        let confirmed = room.confirmed_entrants()?;
+        let mut entrants = Vec::with_capacity(confirmed.len());
+        for entrant in confirmed {
+            let client = entrant.member;
+            let member = room.members().get(&client)?;
             let session = self.sessions.get(&client).filter(|session| {
                 session.entity == Some(member.delivery.entity)
                     && !self
@@ -302,21 +284,19 @@ impl Gateway {
                     && !session.crew_running
             })?;
             let participant = ParticipantId(session.generation);
-            if member.in_battle() || self.battle_participants.contains(&participant) {
+            if self.battle_participants.contains(&participant) {
                 return None;
             }
             entrants.push(TrainingEntrant {
                 client,
                 participant,
                 entity_id: member.delivery.entity.id().0,
-                inventory_id,
-                team,
+                seat: entrant.seat,
+                team: entrant.team,
                 revision: session.account.snapshot.revision(),
             });
         }
-        if !entrants.iter().any(|entrant| entrant.client == room.host())
-            || entrants.len() + self.battle_participants.len() > self.config.max_clients
-        {
+        if entrants.len() + self.battle_participants.len() > self.config.max_clients {
             return None;
         }
         entrants.sort_unstable_by_key(|entrant| entrant.entity_id);
@@ -340,7 +320,7 @@ impl Gateway {
         for &TrainingEntrant {
             client,
             participant,
-            inventory_id,
+            seat,
             team,
             ..
         } in &roster.entrants
@@ -350,13 +330,12 @@ impl Gateway {
             else {
                 return Ok(None);
             };
-            let observer = inventory_id == OBSERVER_INVENTORY_ID;
-            let vehicle = if observer {
-                self.observer_battle_loadout()
-            } else {
-                self.catalog
-                    .battle_vehicle(&session.account.snapshot, inventory_id)?
-                    .map(vehicle_loadout)
+            let vehicle = match seat {
+                ReadySeat::Observer => self.observer_battle_loadout(),
+                ReadySeat::Vehicle(inventory) => self
+                    .catalog
+                    .battle_vehicle(&session.account.snapshot, inventory)?
+                    .map(vehicle_loadout),
             };
             let Some(vehicle) = vehicle else {
                 return Ok(None);
@@ -367,7 +346,7 @@ impl Gateway {
                 name: member.name.clone(),
                 team,
                 is_host: room.host() == client,
-                observer,
+                observer: seat == ReadySeat::Observer,
                 bot_behavior: None,
                 customization_display_type: session.account.snapshot.customization_display_type(),
                 vehicle,
@@ -396,30 +375,35 @@ impl Gateway {
         room_id: u32,
         mut battle: PreparedBattle,
         start: BattleStart,
-    ) {
-        let Some(room) = self.training_rooms.get_mut(&room_id) else {
-            return;
-        };
+    ) -> Result<()> {
+        let room = self
+            .training_rooms
+            .get_mut(&room_id)
+            .context("Confirmed Training Room disappeared")?;
         room.broadcast(
             &mut self.base,
             TEAM_STATES,
             Pickle(wot_platform::pickle!((2, 2))),
             None,
         );
-        room.clear_team_readiness();
-        for (&client, member) in room.members_mut() {
+        anyhow::ensure!(
+            room.commit_round(),
+            "Confirmed Training Room roster disappeared"
+        );
+        for (&client, member) in room
+            .members()
+            .iter()
+            .filter(|(_, member)| member.in_battle())
+        {
             let Some(session) = self
                 .sessions
                 .get_mut(&client)
                 .filter(|session| battle.contains(ParticipantId(session.generation)))
             else {
-                member.begin_round(false);
                 continue;
             };
             self.battle_participants
                 .insert(ParticipantId(session.generation));
-            // The client renders a vehicle descriptor for every in-battle roster entry.
-            member.begin_round(true);
             session.entity = None;
             session.garage_synced = false;
             let result = (|| -> Result<()> {
@@ -442,5 +426,6 @@ impl Gateway {
         room.broadcast(&mut self.base, ROSTER, room.roster_snapshot(), None);
         battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         start.start(battle);
+        Ok(())
     }
 }

@@ -1,20 +1,27 @@
 # Training Rooms
 
 Training Rooms owns hosted lobbies, joining and leaving, invitation eligibility,
-team assignment and readiness. Room membership survives a round and the host's
+team assignment, readiness and entry into a round. Room membership survives a round and the host's
 departure closes the room. The context uses an in-memory registry and does not
 persist rooms across server restarts.
 
 Player Sessions translates native room commands and supplies the opaque member
 keys and payloads used for delivery. It authenticates the live connection,
 resolves equipped vehicles through Accounts, and handles handoff and return.
+Only the host can confirm teams. Each assigned member must have a ready seat,
+each team needs a vehicle, and the host must be among the entrants. When both
+teams confirm, the room publishes the roster for arena preparation. Changing
+settings, assignments or an assigned member’s readiness invalidates it. A team
+unlock during preparation also invalidates it. Player Sessions checks the live
+sessions and garage revisions again before asking the room to commit entry.
+Failed or stale preparations release the confirmations so the host can retry.
 Battles prepares and runs the arena. The dashboard can also launch a Training
 battle directly through Player Sessions, which uses the Training Rooms duration
 bounds and increment for both validation and dashboard options.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Room settings, membership, invitation limits, roster capacity, team confirmation and readiness invalidation. |
+| `domain/` | Room settings, membership, invitation limits, roster capacity, team confirmation, preparation invalidation and round entry. |
 | `application/` | Allocate room IDs, look up hosted rooms and close a room when its host leaves. |
 
 Clients of the library use its [published contract](src/lib.rs). The
