@@ -704,6 +704,67 @@ mod tests {
         }
     }
 
+    impl crate::domain::crew_books::CrewBookVehicles for CrewVehicle {
+        fn owned(&self, _: &AccountSnapshot, id: i64) -> Result<CrewVehicle, ProgressionError> {
+            if Some(id) != self.inventory_id {
+                return Err(ProgressionError::VehicleNotFound);
+            }
+            Ok(self.clone())
+        }
+
+        fn specialization_class(
+            &self,
+            _: &CrewMember,
+        ) -> Result<Option<&'static str>, ProgressionError> {
+            Ok(Some("mediumTank"))
+        }
+    }
+
+    #[test]
+    fn crew_book_validates_all_seats_before_training_or_consuming_stock() {
+        use crate::domain::crew_books::{CrewBookAudience, CrewBookTraining};
+        let book = CrewBookTraining {
+            item: 12,
+            xp: 100,
+            audience: CrewBookAudience::Vehicle { nation: Some(0) },
+        };
+        let mut vehicle = CrewVehicle {
+            inventory_id: Some(1),
+            nation: 0,
+            specialization: 111,
+            roles: vec![vec![5]; 3],
+            crew_locked: false,
+            perks_locked: false,
+            premium: false,
+            no_transfer_penalty: false,
+            class_tag: Some("mediumTank"),
+        };
+        let mut account = battle_account();
+        account.progression.depot.insert(book.item, 2);
+        let mut crew = account.crew.take().unwrap();
+        for (slot, member) in crew.members.values_mut().enumerate() {
+            member.seat = Some(CrewSeat { vehicle: 1, slot });
+        }
+        crew.active_mut(3).unwrap().specialization = 222;
+        let before = crew.clone();
+        assert_eq!(
+            book.apply(&mut account, &mut crew, 2, Some(1), None, &vehicle),
+            Err(ProgressionError::InvalidRequest)
+        );
+        assert_eq!(crew, before);
+        assert_eq!(account.progression.depot[&book.item], 2);
+
+        vehicle.premium = true;
+        book.apply(&mut account, &mut crew, 2, Some(1), None, &vehicle)
+            .unwrap();
+        assert!(
+            crew.members
+                .values()
+                .all(|member| member.training.skill_xp() == 200)
+        );
+        assert!(!account.progression.depot.contains_key(&book.item));
+    }
+
     #[test]
     fn accelerated_combat_xp_follows_the_battle_crew_and_uses_seat_order_for_ties() {
         let mut account = battle_account();

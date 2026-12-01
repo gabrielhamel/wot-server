@@ -179,7 +179,13 @@ impl AmmunitionChange {
     }
 }
 
+pub(crate) enum GarageMutation {
+    Balance(super::GrantCurrency),
+    Progression,
+}
+
 pub struct ProgressionChange {
+    pub(crate) mutation: GarageMutation,
     pub acquired_vehicle: Option<i64>,
     pub sold_vehicle: Option<i64>,
     pub consumable_purchases: Vec<super::ConsumablePurchase>,

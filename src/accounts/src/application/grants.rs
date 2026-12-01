@@ -128,6 +128,10 @@ pub(crate) fn plan_grant(
         .ok_or(ProgressionError::InvalidRequest)?;
     tracing::Span::current().record("output.revision", snapshot.revision);
     Ok(ProgressionChange {
+        mutation: match grant {
+            PlayerGrant::Currency { currency, .. } => super::GarageMutation::Balance(currency),
+            _ => super::GarageMutation::Progression,
+        },
         acquired_vehicle,
         sold_vehicle: None,
         consumable_purchases: Vec::new(),

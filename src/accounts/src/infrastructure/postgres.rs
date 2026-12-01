@@ -35,6 +35,60 @@ impl PostgresAccounts {
     }
 }
 
+async fn save_granted_balance(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &ProgressionChange,
+    currency: crate::GrantCurrency,
+) -> Result<bool> {
+    let statement = match currency {
+        crate::GrantCurrency::Credits => {
+            "UPDATE accounts.accounts SET credits=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        }
+        crate::GrantCurrency::Gold => {
+            "UPDATE accounts.accounts SET gold=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        }
+        crate::GrantCurrency::Bonds => {
+            "UPDATE accounts.accounts SET bonds=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        }
+        crate::GrantCurrency::FreeXp => {
+            "UPDATE accounts.accounts SET free_xp=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        }
+        crate::GrantCurrency::EquipmentComponents => {
+            "UPDATE accounts.accounts SET equipment_components=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        }
+    };
+    let snapshot = &change.snapshot;
+    let updated = wot_platform::observability::database(
+        "accounts",
+        statement,
+        sqlx::query(statement)
+            .bind(snapshot.id)
+            .bind(change.previous_revision)
+            .bind(currency.balance(&snapshot.balances))
+            .bind(snapshot.revision)
+            .execute(&mut **tx),
+    )
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+async fn finish_progression(
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    result: Result<bool>,
+) -> Result<bool> {
+    if matches!(result, Ok(true)) {
+        wot_platform::observability::database("accounts", "COMMIT", tx.commit()).await?;
+        tracing::Span::current().record("output.outcome", "committed");
+    } else {
+        wot_platform::observability::database("accounts", "ROLLBACK", tx.rollback()).await?;
+        tracing::Span::current().record(
+            "output.outcome",
+            if result.is_err() { "failed" } else { "stale" },
+        );
+    }
+    result
+}
+
 #[async_trait::async_trait]
 impl AccountRepository for PostgresAccounts {
     #[tracing::instrument(name = "accounts.postgres.credentials", skip_all, fields(ddd.bounded_context.name = "accounts", input.username.bytes = username.len()), err)]
@@ -70,11 +124,15 @@ impl AccountRepository for PostgresAccounts {
         Ok(snapshot)
     }
 
-    #[tracing::instrument(name = "accounts.postgres.save_progression", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision), err)]
+    #[tracing::instrument(name = "accounts.postgres.save_progression", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision, output.outcome = tracing::field::Empty), err)]
     async fn save_progression(&self, change: &ProgressionChange) -> Result<bool> {
         let snapshot = &change.snapshot;
         let mut tx =
             wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
+        if let crate::application::GarageMutation::Balance(currency) = change.mutation {
+            let updated = save_granted_balance(&mut tx, change, currency).await;
+            return finish_progression(tx, updated).await;
+        }
         let updated = {
             let statement = "UPDATE accounts.accounts SET credits=$3, free_xp=$4, progression=$5, depot_shells=$6, revision=$7, gold=$8, berths=$9, crew_roster=$10, bonds=$11, slots=$12, equipment_components=$13 WHERE id=$1 AND revision=$2";
             wot_platform::observability::database(
@@ -99,7 +157,7 @@ impl AccountRepository for PostgresAccounts {
             .await
         }?;
         if updated.rows_affected() == 0 {
-            return Ok(false);
+            return finish_progression(tx, Ok(false)).await;
         }
         if let Some(inventory_id) = change.sold_vehicle {
             let deleted = {
@@ -157,8 +215,7 @@ impl AccountRepository for PostgresAccounts {
                 "Owned vehicle no longer exists"
             );
         }
-        wot_platform::observability::database("accounts", "COMMIT", tx.commit()).await?;
-        Ok(true)
+        finish_progression(tx, Ok(true)).await
     }
 
     #[tracing::instrument(name = "accounts.postgres.save_ammunition", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision), err)]
