@@ -1502,6 +1502,23 @@ pub fn exercise_battle(
     command(host, 5112, 411, [1, 0, 0]);
     host.until(script, |p| p.responses.contains(&(5112, 0)));
 
+    let (preparing, resume) = telemetry_capture::pause_next_transition("battles.prepare", None);
+    command(host, 5113, 411, [2, 0, 0]);
+    preparing
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let guest_entity = i64::from(guest.player_entity_id);
+    command(host, 5114, 404, [guest_entity, 18, 0]);
+    host.until(script, |p| p.responses.contains(&(5114, 0)));
+    command(host, 5115, 404, [guest_entity, 2, 0]);
+    host.until(script, |p| p.responses.contains(&(5115, 0)));
+    drop(resume);
+    host.until(script, |p| p.responses.contains(&(5113, -1)));
+    assert_eq!(host.resets, 0);
+    assert_eq!(guest.resets, 0);
+    command(host, 5116, 411, [1, 0, 0]);
+    host.until(script, |p| p.responses.contains(&(5116, 0)));
+
     command(host, 5109, 411, [2, 0, 0]);
     host.until(script, |p| p.resets == 1);
     guest.until(script, |p| p.resets == 1);
@@ -3072,6 +3089,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         ("5101", host, "team_not_ready", "-1"),
         ("5109", host, "launched", "0"),
         ("5110", host, "preparation_stale", "-1"),
+        ("5113", host, "preparation_stale", "-1"),
         ("5111", host, "team_unlocked", "0"),
         ("5112", host, "team_ready", "0"),
     ] {
