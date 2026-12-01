@@ -26,7 +26,7 @@ tracing adapters to runtime infrastructure and server composition. The admin and
 opaque account view upstream of [Player Sessions](src/player-sessions/README.md), which adapts them into login
 and garage sessions. Both translate external client data through anti-corruption
 layers. Accounts' PostgreSQL adapter persists user state, including revision-checked
-ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. For a vehicle sale, the Garage domain determines proceeds, demount charges, retained fittings and what happens to the crew. Its resource adapter supplies the vehicle and item facts for that sale. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
+ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. Its Garage domain applies crew books to eligible crew and consumes their stock in the same revision. Currency grants persist the changed balance and revision. For a vehicle sale, the Garage domain determines proceeds, demount charges, retained fittings and what happens to the crew. Its resource adapter supplies the vehicle and item facts for that sale. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
@@ -43,7 +43,7 @@ across purchases, grants, preferences and inventory commands.
 Dashboard catalog reads use Accounts directly.
 
 [Training Rooms](src/training-rooms/README.md) owns hosted room state,
-invitations, roster assignment and team confirmations. It authorizes the host,
+invitations, roster assignment and team confirmations. Host authorization covers assignment, swaps, settings, invitations and kicks. The room
 confirms a roster of combat and observer seats, invalidates the prepared roster
 when a confirmation no longer holds, and marks entrants in battle at handoff.
 Player Sessions resolves those seats to live sessions and garage loadouts.
@@ -68,7 +68,7 @@ The simulation owns live arena state and advances the tick. The round decides
 the winner and finish reason from the surviving teams, triggering event and
 clock. The wire adapter encodes the result for delivery.
 Player Sessions rechecks the room confirmation, live session identities and garage revisions,
-assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
+uses the same per-admission handoff for room and dashboard launches, assigns scenery controller IDs and delivers arena updates via BaseApp. Battles validates the combined round phases before preparing either launch. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
 such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
@@ -80,8 +80,7 @@ membership, durable history and legacy per-player subscriptions. Accounts publis
 PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. Social
-checks whether either player ignores the other for both XMPP conversations and
+messenger RPC versions, presence and committed participant delivery. Social returns each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
 legacy private chat. Player Sessions checks live delivery eligibility and maps
 the Social decision to each protocol. See [social protocol](docs/social.md).
 
