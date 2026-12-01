@@ -13,6 +13,9 @@ that the garage adapter translates into the versioned BigWorld protocol.
 Social owns contacts, private conversations and retained messages. The gateway
 adapts those operations for native XMPP and legacy BW/BW_CHAT2 clients, tracks
 presence, authenticates chat tokens through game sessions and routes delivery.
+Before opening or sending to a legacy private room, the gateway asks Social
+for current private chat eligibility through a bounded worker. It verifies
+that the peer still has the same live entity before delivering the result.
 Player Sessions delivers Training chat and roster updates to live room members.
 [Training Rooms](../training-rooms/README.md) owns membership, host departure,
 invitation eligibility and readiness. When a room is ready to launch, Player
@@ -46,7 +49,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `infrastructure/gateway/training.rs` | Adapt the Training Rooms contract to native commands, check maps through Battles, and deliver room settings and roster updates. |
 | `application/admin_battles.rs` | Bounded request and reply contract for dashboard battle setup. |
 | `infrastructure/gateway/admin_battles.rs` | List connected players and vehicle readiness, validate the selected roster, resolve loadouts and transfer sessions into a prepared Training arena. |
-| `infrastructure/gateway/training/start.rs` | Validate team confirmation, submit the roster for asynchronous arena preparation, and revalidate the room and account snapshots before handing off sessions. |
+| `infrastructure/gateway/training/start.rs` | Submit the room-confirmed roster for asynchronous arena preparation, recheck session generations and garage revisions, and hand off the committed participants. |
 | `infrastructure/gateway/training/chat.rs` | Open and close the native Training channel and relay messages to the active room roster. |
 | `infrastructure/gateway/training/invites.rs` | Keep active invitations by account ID and deliver them immediately or on garage sync. |
 | `infrastructure/gateway/ammunition.rs` | Shell request validation, bounded proposal/commit jobs and committed inventory, balance and receipt delivery. |
