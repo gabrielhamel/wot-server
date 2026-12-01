@@ -146,8 +146,12 @@ account.
 The transaction guards the account's previous revision, debits credits/gold/free
 XP, persists progression including mounted consumables and shell stock, and
 inserts the purchased vehicle.
-Existing ownership rows must still exist; a lost row or failed insert rolls back
-the whole transaction. Concurrent proposals cannot debit twice against the same
+The revision-checked account update counts the retained inventory IDs in one
+set lookup. A missing vehicle or failed insert rolls back the transaction.
+A purchase inserts its new ownership row, a sale deletes the sold row, and a
+module swap or combined consumable and ammunition change updates the affected
+tank only when its saved shell layout changes. A slot purchase updates the
+account row alone. Concurrent proposals cannot debit twice against the same
 revision. The session sends inventory additions and researched/default unlocks
 only after commit, before acknowledging success. New crew IDs are assigned by the
 account's persisted roster. Reconnect reads ownership and that roster to rebuild

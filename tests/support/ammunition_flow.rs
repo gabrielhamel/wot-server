@@ -4,7 +4,12 @@ use wot_platform::mercury::{
     script::{PythonValue, StringValue},
 };
 
-pub fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch) -> Pickle {
+pub fn exercise(
+    peer: &mut Peer,
+    dispatch: &ScriptDispatch,
+    account_id: i64,
+    pool: &sqlx::PgPool,
+) -> Pickle {
     let initial = peer.resource(226);
     let Pickle::List(flat) = shells(&initial) else {
         panic!("Shell list")
@@ -100,6 +105,29 @@ pub fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch) -> Pickle {
         receipt(peer, 238),
         wot_platform::pickle!({"shells": [((shell), (credits, gold), 1)]})
     );
+
+    let runtime = tokio::runtime::Handle::current();
+    let read =
+        "SELECT ammunition FROM accounts.owned_vehicles WHERE account_id=$1 AND inventory_id=42";
+    let write =
+        "UPDATE accounts.owned_vehicles SET ammunition=$2 WHERE account_id=$1 AND inventory_id=42";
+    let ammunition: serde_json::Value = runtime
+        .block_on(sqlx::query_scalar(read).bind(account_id).fetch_one(pool))
+        .unwrap();
+    let set_stored_ammunition = |value: serde_json::Value| {
+        runtime
+            .block_on(
+                sqlx::query(write)
+                    .bind(account_id)
+                    .bind(value)
+                    .execute(pool),
+            )
+            .unwrap();
+    };
+    set_stored_ammunition(serde_json::json!("unreadable test fixture"));
+    send(peer, 8239, 1, 42, &layout);
+    peer.until(dispatch, |p| p.responses.contains(&(8239, -1)));
+    set_stored_ammunition(ammunition);
 
     // Submitting the same target again must not consume stock, charge, or advance the revision.
     send(peer, 239, 1, 42, &layout);

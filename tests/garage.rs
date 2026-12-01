@@ -446,8 +446,8 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             &mut second_peer,
             &script,
             chat_address,
-            a.id,
-            b.id,
+            [a.id, b.id, equipment_account],
+            &roster_pool,
         );
         assert!(matches!(
             Peer::login(login, &first_peer_name, "wrong", public_key.clone()),
@@ -638,7 +638,8 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         );
         let module_cache =
             vehicles_flow::buy_with_consumables(&mut second_peer, &script, &module_cache);
-        let mut last_cache = ammunition_flow::exercise(&mut first_peer, &script);
+        let mut last_cache =
+            ammunition_flow::exercise(&mut first_peer, &script, a.id, &roster_pool);
         if has_camouflage {
             last_cache =
                 camouflage_flow::exercise(&mut first_peer, &script, &last_cache, cosmetic_fixtures);
@@ -745,7 +746,8 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         }
         telemetry_capture::assert_operation_traces(a.id, b.id, garage_capacity);
         telemetry_capture::assert_equipment_traces(equipment_account);
-        crew_flow::assert_accelerated_training_traces(equipment_account);
+        crew_flow::assert_crew_traces(equipment_account, b.id);
+        vehicles_flow::assert_progression_writes(b.id, equipment_account);
         if has_camouflage {
             camouflage_flow::assert_traces(a.id, cosmetic_fixtures);
         }
@@ -912,7 +914,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             panic!("Expected purchased vehicle crew slots");
         };
         assert_eq!(
-            crew[&Pickle::from(conflicting_purchase.acquired_vehicle.unwrap())],
+            crew[&Pickle::from(conflicting_purchase.acquired_vehicle().unwrap())],
             wot_platform::pickle!([None, None, None])
         );
         assert!(

@@ -1,7 +1,7 @@
 use super::domain::{
-    ChatMessage, Contact, ContactChange, ContactTransition, FriendshipAction, FriendshipChange,
-    FriendshipRejection, Player, PrivateChatEligibility, PrivateConversation,
-    PrivateMessageRejection, valid_message_body,
+    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactTransition,
+    FriendshipAction, FriendshipChange, FriendshipRejection, MAX_BLOCK_LIST_ITEMS, Player,
+    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection, valid_message_body,
 };
 use std::sync::Arc;
 
@@ -16,6 +16,12 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
         peer: i64,
         change: ContactChange,
     ) -> anyhow::Result<ContactTransition>;
+    async fn update_block_list(
+        &self,
+        owner: i64,
+        peers: &[i64],
+        action: BlockListAction,
+    ) -> anyhow::Result<BlockListUpdate>;
     async fn friendship(
         &self,
         owner: i64,
@@ -118,6 +124,41 @@ impl SocialService {
             .inspect_err(contact_error)?;
         span.record("output.count", roster.len());
         Ok(roster)
+    }
+
+    #[tracing::instrument(name = "social.update_block_list", skip_all, fields(
+        ddd.bounded_context.name = "social", input.owner = owner, input.peers.count = peers.len(),
+        input.action = ?action, output.changed.count = tracing::field::Empty, output.outcome = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty
+    ))]
+    pub async fn update_block_list(
+        &self,
+        owner: i64,
+        peers: &[i64],
+        action: BlockListAction,
+    ) -> anyhow::Result<BlockListUpdate> {
+        let span = tracing::Span::current();
+        let update = if !(1..=MAX_BLOCK_LIST_ITEMS).contains(&peers.len())
+            || peers
+                .iter()
+                .any(|&peer| !super::domain::distinct_accounts(owner, peer))
+        {
+            BlockListUpdate::Rejected(FriendshipRejection::InvalidParticipants)
+        } else {
+            self.repository
+                .update_block_list(owner, peers, action)
+                .await
+                .inspect_err(|error| {
+                    span.record("output.outcome", "failed");
+                    span.record("otel.status_code", "ERROR");
+                    tracing::error!(%error, "Could not update the block list");
+                })?
+        };
+        span.record("output.outcome", update.outcome());
+        if let BlockListUpdate::Applied { changed, .. } = &update {
+            span.record("output.changed.count", *changed);
+        }
+        Ok(update)
     }
 
     #[tracing::instrument(name = "social.friendship", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.action = ?action, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]

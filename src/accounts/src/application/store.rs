@@ -1,4 +1,4 @@
-use super::crew::check_crew_skin_limit;
+use super::{OwnedVehicleChange, crew::check_crew_skin_limit};
 use crate::{
     AccountSnapshot, GarageCatalog, ProgressionChange, ProgressionCommand, ProgressionError,
     StoreCategory, StoreOffer, StoreOrderError,
@@ -27,7 +27,7 @@ pub(crate) fn plan_store_purchase(
         eligibility.map_or_else(|reason| reason.outcome(), |()| "available"),
     );
     eligibility?;
-    let acquired_vehicle = match offer.category {
+    let vehicle = match offer.category {
         StoreCategory::PremiumAccount => {
             return Ok(super::progression::plan_progression(
                 catalog,
@@ -46,13 +46,13 @@ pub(crate) fn plan_store_purchase(
             );
             let inventory_id = rules.buy_store_vehicle(&mut account, offer.price)?;
             account.progression.unlocks.insert(offer.item);
-            Some(inventory_id)
+            OwnedVehicleChange::Acquired(inventory_id)
         }
         category if category.is_style() => {
             let (id, limit) = catalog.store_style_rules(offer.item);
             account.progression.cosmetics.add_style(id, 1, limit)?;
             offer.price.charge(&mut account)?;
-            None
+            OwnedVehicleChange::None
         }
         StoreCategory::CrewSkins => {
             check_crew_skin_limit(catalog, &account, offer.item, 1)?;
@@ -66,7 +66,7 @@ pub(crate) fn plan_store_purchase(
                 .ok_or(ProgressionError::InvalidRequest)?;
             offer.price.charge(&mut account)?;
             account.progression.depot.insert(offer.item, stock);
-            None
+            OwnedVehicleChange::None
         }
         _ => {
             return Ok(super::progression::plan_progression(
@@ -84,9 +84,7 @@ pub(crate) fn plan_store_purchase(
         .checked_add(1)
         .ok_or(ProgressionError::InvalidRequest)?;
     Ok(ProgressionChange {
-        mutation: super::GarageMutation::Progression,
-        acquired_vehicle,
-        sold_vehicle: None,
+        mutation: super::GarageMutation::Progression(vehicle),
         consumable_purchases: Vec::new(),
         shell_purchases: Vec::new(),
         hired_crew_member: None,

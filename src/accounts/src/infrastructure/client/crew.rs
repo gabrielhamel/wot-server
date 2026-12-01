@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     AccountSnapshot, CrewCommand, CrewMember, CrewPassport, CrewRecruitment, CrewRoster,
-    CrewTraining, CrewVehicle, PassportChoice, ProgressionError, VehicleCost, reset_perk_terms,
+    CrewTraining, CrewVehicle, PassportChoice, ProgressionError, reset_perk_terms,
 };
 use std::{
     collections::BTreeMap,
@@ -163,21 +163,34 @@ impl GarageCatalog {
         })
     }
 
+    fn seated_vehicle(
+        &self,
+        snapshot: &AccountSnapshot,
+        member: &CrewMember,
+    ) -> Result<Option<CrewVehicle>, ProgressionError> {
+        member
+            .seat
+            .map(|seat| self.owned_crew_vehicle(snapshot, seat.vehicle))
+            .transpose()
+    }
+
     pub(super) fn check_crew_seat(
         &self,
         snapshot: &AccountSnapshot,
         member: &CrewMember,
         perks: bool,
     ) -> Result<(), ProgressionError> {
-        if let Some(seat) = member.seat {
-            let vehicle = self.owned_crew_vehicle(snapshot, seat.vehicle)?;
-            if if perks {
-                vehicle.perks_locked
-            } else {
-                vehicle.crew_locked
-            } {
-                return Err(ProgressionError::InvalidRequest);
-            }
+        let locked = self
+            .seated_vehicle(snapshot, member)?
+            .is_some_and(|vehicle| {
+                if perks {
+                    vehicle.perks_locked
+                } else {
+                    vehicle.crew_locked
+                }
+            });
+        if locked {
+            return Err(ProgressionError::InvalidRequest);
         }
         Ok(())
     }
@@ -328,8 +341,8 @@ impl GarageCatalog {
                 course,
             } => {
                 let vehicle = self.crew_vehicle(vehicle)?;
-                let member = crew.active_mut(member)?;
-                self.retrain(snapshot, member, &vehicle, member.role, course)?;
+                let seated_vehicle = self.seated_vehicle(snapshot, crew.active(member)?)?;
+                crew.retrain(snapshot, member, seated_vehicle.as_ref(), &vehicle, course)?;
             }
             CrewCommand::ChangeRole {
                 member,
@@ -346,7 +359,7 @@ impl GarageCatalog {
                 if !self.recruit_allows_role(member, role) {
                     return Err(ProgressionError::InvalidRequest);
                 }
-                validate_specialization(member, &vehicle, role)?;
+                member.validate_specialization(&vehicle, role)?;
                 if member.role != role {
                     member.training.change_role(role);
                     member.role = role;
@@ -411,59 +424,6 @@ impl GarageCatalog {
         let member = self.new_crew_member(vehicle, role, crew.next_passport_index())?;
         crew.insert(member)
     }
-
-    fn retrain(
-        &self,
-        snapshot: &mut AccountSnapshot,
-        member: &mut CrewMember,
-        vehicle: &CrewVehicle,
-        role: u8,
-        course: CrewRecruitment,
-    ) -> Result<(), ProgressionError> {
-        self.check_crew_seat(snapshot, member, false)?;
-        validate_specialization(member, vehicle, role)?;
-        let role_changed = member.role_change_target == Some(vehicle.specialization);
-        let full_perks = member.training.full_perks();
-        let efficiency = match (full_perks, role_changed, course) {
-            (_, true, CrewRecruitment::Free) => return Err(ProgressionError::InvalidRequest),
-            (0, _, _) => crate::MAX_EFFICIENCY_XP,
-            (_, true, CrewRecruitment::Credits) => 40_000,
-            _ => course.retraining_efficiency(),
-        };
-        if !role_changed
-            && member.specialization == vehicle.specialization
-            && member.training.efficiency_xp >= efficiency
-        {
-            return Ok(());
-        }
-        let discount = full_perks.min(2) as i64;
-        let price = course.cost();
-        VehicleCost {
-            credits: price.credits * discount / 2,
-            gold: price.gold * discount / 2,
-        }
-        .charge(snapshot)?;
-        member.specialization = vehicle.specialization;
-        member.training.efficiency_xp = efficiency;
-        member.role_change_target = None;
-        Ok(())
-    }
-}
-fn validate_specialization(
-    member: &CrewMember,
-    vehicle: &CrewVehicle,
-    role: u8,
-) -> Result<(), ProgressionError> {
-    if member.nation != vehicle.nation
-        || vehicle.crew_locked
-        || !vehicle
-            .roles
-            .iter()
-            .any(|roles| roles.first() == Some(&role))
-    {
-        return Err(ProgressionError::InvalidRequest);
-    }
-    Ok(())
 }
 
 pub(super) struct Passports {

@@ -1,4 +1,42 @@
 use std::time::{Duration, Instant};
+use wot_shared_kernel::Device;
+
+#[derive(Default)]
+pub(crate) struct ActiveVehicleEffects {
+    pub stunned: bool,
+    pub on_fire: bool,
+}
+
+pub(crate) struct ConsumableActivation {
+    pub effect: ConsumableEffect,
+    pub cooldown_started: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConsumableEffect {
+    ModulesRepaired(Vec<Device>),
+    CrewTreated {
+        restored: Vec<Device>,
+        stun_removed: bool,
+    },
+    FireExtinguished,
+}
+
+impl ConsumableEffect {
+    pub fn restored_devices(&self) -> &[Device] {
+        match self {
+            Self::ModulesRepaired(restored) | Self::CrewTreated { restored, .. } => restored,
+            Self::FireExtinguished => &[],
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConsumableRejection {
+    NotInstalled,
+    NotReady,
+    NoEffect,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConsumableKind {
@@ -40,7 +78,11 @@ impl Consumable {
         self.ready_at.is_none() && self.quantity > 0
     }
 
-    pub fn consume(&mut self, now: Instant) {
+    pub fn finish_cooldown_if_due(&mut self, now: Instant) -> bool {
+        self.ready_at.take_if(|end| *end <= now).is_some()
+    }
+
+    pub(super) fn consume(&mut self, now: Instant) {
         if !self.definition.reusable {
             self.quantity = self.quantity.saturating_sub(1);
         }

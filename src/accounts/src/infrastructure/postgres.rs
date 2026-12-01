@@ -1,3 +1,4 @@
+use crate::application::{GarageMutation, OwnedVehicleChange};
 use crate::{
     AccountNotFound, AccountRepository, AccountSnapshot, AmmunitionChange, Balances, CrewRoster,
     OwnedVehicle, ProgressionChange, ProgressionState, ShellStock, VehicleAmmunition,
@@ -131,6 +132,126 @@ async fn save_premium_purchase(
     Ok(updated.rows_affected() == 1)
 }
 
+async fn save_garage_progression(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &ProgressionChange,
+    vehicle_change: OwnedVehicleChange,
+) -> Result<bool> {
+    let snapshot = &change.snapshot;
+    let retained_ids: Vec<_> = snapshot
+        .vehicles
+        .iter()
+        .map(|vehicle| vehicle.inventory_id)
+        .filter(|&id| Some(id) != change.acquired_vehicle())
+        .collect();
+    let statement = "UPDATE accounts.accounts SET credits=$3, free_xp=$4, progression=$5, depot_shells=$6, revision=$7, gold=$8, berths=$9, crew_roster=$10, bonds=$11, slots=$12, equipment_components=$13 WHERE id=$1 AND revision=$2
+        RETURNING (SELECT COUNT(*) FROM accounts.owned_vehicles WHERE account_id=$1 AND inventory_id=ANY($14))";
+    let retained: Option<i64> = wot_platform::observability::database(
+        "accounts",
+        statement,
+        sqlx::query_scalar(statement)
+            .bind(snapshot.id)
+            .bind(change.previous_revision)
+            .bind(snapshot.balances.credits)
+            .bind(snapshot.balances.free_xp)
+            .bind(sqlx::types::Json(&snapshot.progression))
+            .bind(sqlx::types::Json(&snapshot.depot_shells))
+            .bind(snapshot.revision)
+            .bind(snapshot.balances.gold)
+            .bind(snapshot.balances.berths)
+            .bind(snapshot.crew.as_ref().map(sqlx::types::Json))
+            .bind(snapshot.balances.bonds)
+            .bind(snapshot.balances.slots)
+            .bind(snapshot.balances.equipment_components)
+            .bind(&retained_ids)
+            .fetch_optional(&mut **tx),
+    )
+    .await?;
+    let Some(retained) = retained else {
+        return Ok(false);
+    };
+    anyhow::ensure!(
+        usize::try_from(retained)? == retained_ids.len(),
+        "Owned vehicle no longer exists"
+    );
+
+    match vehicle_change {
+        OwnedVehicleChange::None => {}
+        OwnedVehicleChange::Sold(inventory_id) => {
+            let statement =
+                "DELETE FROM accounts.owned_vehicles WHERE account_id=$1 AND inventory_id=$2";
+            let deleted = wot_platform::observability::database(
+                "accounts",
+                statement,
+                sqlx::query(statement)
+                    .bind(snapshot.id)
+                    .bind(inventory_id)
+                    .execute(&mut **tx),
+            )
+            .await?;
+            anyhow::ensure!(
+                deleted.rows_affected() == 1,
+                "Sold vehicle no longer exists"
+            );
+        }
+        OwnedVehicleChange::Acquired(id) => {
+            let vehicle = snapshot
+                .vehicles
+                .iter()
+                .find(|vehicle| vehicle.inventory_id == id)
+                .context("Acquired vehicle missing from planned garage")?;
+            let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition,has_crew) VALUES($1,$2,$3,$4,$5)";
+            wot_platform::observability::database(
+                "accounts",
+                statement,
+                sqlx::query(statement)
+                    .bind(snapshot.id)
+                    .bind(vehicle.inventory_id)
+                    .bind(&vehicle.catalog_key)
+                    .bind(vehicle.ammunition.as_ref().map(sqlx::types::Json))
+                    .bind(vehicle.has_crew)
+                    .execute(&mut **tx),
+            )
+            .await?;
+        }
+        OwnedVehicleChange::Ammunition(id) => {
+            let ammunition = snapshot
+                .vehicles
+                .iter()
+                .find(|vehicle| vehicle.inventory_id == id)
+                .and_then(|vehicle| vehicle.ammunition.as_ref())
+                .context("Ammunition missing from planned vehicle")?;
+            save_vehicle_ammunition(tx, snapshot.id, id, ammunition).await?;
+        }
+    }
+    Ok(true)
+}
+
+async fn save_vehicle_ammunition(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account_id: i64,
+    inventory_id: i64,
+    ammunition: &VehicleAmmunition,
+) -> Result<()> {
+    let statement =
+        "UPDATE accounts.owned_vehicles SET ammunition=$3 WHERE account_id=$1 AND inventory_id=$2";
+    let updated = wot_platform::observability::database(
+        "accounts",
+        statement,
+        sqlx::query(statement)
+            .bind(account_id)
+            .bind(inventory_id)
+            .bind(sqlx::types::Json(ammunition))
+            .execute(&mut **tx),
+    )
+    .await?;
+    anyhow::ensure!(
+        updated.rows_affected() == 1,
+        "Owned vehicle no longer exists"
+    );
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl AccountRepository for PostgresAccounts {
     #[tracing::instrument(name = "accounts.postgres.credentials", skip_all, fields(ddd.bounded_context.name = "accounts", input.username.bytes = username.len()), err)]
@@ -168,107 +289,21 @@ impl AccountRepository for PostgresAccounts {
 
     #[tracing::instrument(name = "accounts.postgres.save_progression", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision, output.outcome = tracing::field::Empty), err)]
     async fn save_progression(&self, change: &ProgressionChange) -> Result<bool> {
-        let snapshot = &change.snapshot;
         let mut tx =
             wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
-        match change.mutation {
-            crate::application::GarageMutation::Balance(currency) => {
-                let updated = save_granted_balance(&mut tx, change, currency).await;
-                return finish_progression(tx, updated).await;
+        let updated = match &change.mutation {
+            GarageMutation::Balance(currency) => {
+                save_granted_balance(&mut tx, change, *currency).await
             }
-            crate::application::GarageMutation::DepotStock(ref stock) => {
-                let updated = save_granted_depot_stock(&mut tx, change, stock).await;
-                return finish_progression(tx, updated).await;
+            GarageMutation::DepotStock(stock) => {
+                save_granted_depot_stock(&mut tx, change, stock).await
             }
-            crate::application::GarageMutation::PremiumAccount => {
-                let updated = save_premium_purchase(&mut tx, change).await;
-                return finish_progression(tx, updated).await;
+            GarageMutation::PremiumAccount => save_premium_purchase(&mut tx, change).await,
+            GarageMutation::Progression(vehicle_change) => {
+                save_garage_progression(&mut tx, change, *vehicle_change).await
             }
-            crate::application::GarageMutation::Progression => {}
-        }
-        let updated = {
-            let statement = "UPDATE accounts.accounts SET credits=$3, free_xp=$4, progression=$5, depot_shells=$6, revision=$7, gold=$8, berths=$9, crew_roster=$10, bonds=$11, slots=$12, equipment_components=$13 WHERE id=$1 AND revision=$2";
-            wot_platform::observability::database(
-                "accounts",
-                statement,
-                sqlx::query(statement)
-                    .bind(snapshot.id)
-                    .bind(change.previous_revision)
-                    .bind(snapshot.balances.credits)
-                    .bind(snapshot.balances.free_xp)
-                    .bind(sqlx::types::Json(&snapshot.progression))
-                    .bind(sqlx::types::Json(&snapshot.depot_shells))
-                    .bind(snapshot.revision)
-                    .bind(snapshot.balances.gold)
-                    .bind(snapshot.balances.berths)
-                    .bind(snapshot.crew.as_ref().map(sqlx::types::Json))
-                    .bind(snapshot.balances.bonds)
-                    .bind(snapshot.balances.slots)
-                    .bind(snapshot.balances.equipment_components)
-                    .execute(&mut *tx),
-            )
-            .await
-        }?;
-        if updated.rows_affected() == 0 {
-            return finish_progression(tx, Ok(false)).await;
-        }
-        if let Some(inventory_id) = change.sold_vehicle {
-            let deleted = {
-                let statement =
-                    "DELETE FROM accounts.owned_vehicles WHERE account_id=$1 AND inventory_id=$2";
-                wot_platform::observability::database(
-                    "accounts",
-                    statement,
-                    sqlx::query(statement)
-                        .bind(snapshot.id)
-                        .bind(inventory_id)
-                        .execute(&mut *tx),
-                )
-                .await
-            }?;
-            anyhow::ensure!(
-                deleted.rows_affected() == 1,
-                "Sold vehicle no longer exists"
-            );
-        }
-        for vehicle in &snapshot.vehicles {
-            if change.acquired_vehicle == Some(vehicle.inventory_id) {
-                {
-                    let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition,has_crew) VALUES($1,$2,$3,$4,$5)";
-                    wot_platform::observability::database(
-                        "accounts",
-                        statement,
-                        sqlx::query(statement)
-                            .bind(snapshot.id)
-                            .bind(vehicle.inventory_id)
-                            .bind(&vehicle.catalog_key)
-                            .bind(vehicle.ammunition.as_ref().map(sqlx::types::Json))
-                            .bind(vehicle.has_crew)
-                            .execute(&mut *tx),
-                    )
-                    .await
-                }?;
-                continue;
-            }
-            let updated = {
-                let statement = "UPDATE accounts.owned_vehicles SET ammunition=$3 WHERE account_id=$1 AND inventory_id=$2";
-                wot_platform::observability::database(
-                    "accounts",
-                    statement,
-                    sqlx::query(statement)
-                        .bind(snapshot.id)
-                        .bind(vehicle.inventory_id)
-                        .bind(vehicle.ammunition.as_ref().map(sqlx::types::Json))
-                        .execute(&mut *tx),
-                )
-                .await
-            }?;
-            anyhow::ensure!(
-                updated.rows_affected() == 1,
-                "Owned vehicle no longer exists"
-            );
-        }
-        finish_progression(tx, Ok(true)).await
+        };
+        finish_progression(tx, updated).await
     }
 
     #[tracing::instrument(name = "accounts.postgres.save_ammunition", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision), err)]
@@ -299,23 +334,7 @@ impl AccountRepository for PostgresAccounts {
             return Ok(false);
         }
 
-        let vehicle = {
-            let statement = "UPDATE accounts.owned_vehicles SET ammunition=$3 WHERE account_id=$1 AND inventory_id=$2";
-            wot_platform::observability::database(
-                "accounts",
-                statement,
-                sqlx::query(statement)
-                    .bind(snapshot.id)
-                    .bind(change.inventory_id)
-                    .bind(sqlx::types::Json(ammunition))
-                    .execute(&mut *tx),
-            )
-            .await
-        }?;
-        anyhow::ensure!(
-            vehicle.rows_affected() == 1,
-            "Owned vehicle no longer exists"
-        );
+        save_vehicle_ammunition(&mut tx, snapshot.id, change.inventory_id, ammunition).await?;
         wot_platform::observability::database("accounts", "COMMIT", tx.commit()).await?;
         Ok(true)
     }

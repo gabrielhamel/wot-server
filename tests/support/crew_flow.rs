@@ -68,7 +68,7 @@ pub(super) fn accelerated_training(
     full
 }
 
-pub(super) fn assert_accelerated_training_traces(account: i64) {
+pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64) {
     use opentelemetry_sdk::trace::SpanData;
 
     let spans = super::telemetry_capture::exporter()
@@ -99,7 +99,7 @@ pub(super) fn assert_accelerated_training_traces(account: i64) {
             .iter()
             .find(|span| {
                 span.name == "game.command"
-                    && has(span, "user.id", &account.to_string())
+                    && has(span, "user.id", &equipment_account.to_string())
                     && has(span, "input.command_id", "107")
                     && has(span, "input.request_id", request)
             })
@@ -136,6 +136,46 @@ pub(super) fn assert_accelerated_training_traces(account: i64) {
                     && span.span_context.trace_id() == command.span_context.trace_id()),
             completion == "committed"
         );
+    }
+    for (request, course, outcome, completion, result) in [
+        ("714", "Free", "rejected", "rejected", "-1"),
+        ("706", "Credits", "retrained", "committed", "0"),
+        ("715", "Free", "unchanged", "unchanged", "0"),
+    ] {
+        let command = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has(span, "user.id", &retraining_account.to_string())
+                    && has(span, "input.request_id", request)
+                    && has(span, "input.command_id", "153")
+            })
+            .unwrap();
+        let method = child(command, "player_sessions.commands.command");
+        let dispatched = child(method, "player_sessions.gateway.change_progression");
+        let gateway = if has(dispatched, "output.outcome", "queued") {
+            child(dispatched, "player_sessions.gateway.change_progression")
+        } else {
+            dispatched
+        };
+        let plan = child(gateway, "accounts.progression.plan_progression");
+        let decision = child(plan, "accounts.crew.retrain");
+        assert!(has(decision, "ddd.bounded_context.name", "accounts"));
+        assert!(has(decision, "input.course", course));
+        assert!(has(decision, "input.specialization", "12"));
+        assert!(has(decision, "output.outcome", outcome));
+        assert_eq!(
+            matches!(decision.status, opentelemetry::trace::Status::Error { .. }),
+            outcome == "rejected"
+        );
+        if outcome == "rejected" {
+            assert!(!decision.events.is_empty());
+        }
+        let response = child(gateway, "player_sessions.gateway.progression_response");
+        assert!(has(response, "output.outcome", completion));
+        let reply = child(response, "mercury.response");
+        assert!(has(reply, "input.request_id", request));
+        assert!(has(reply, "output.response_code", result));
     }
 }
 
@@ -283,11 +323,15 @@ pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pic
     wait(peer, 704, 0);
 
     array(peer, 705, 158, &[1, hired, 3, 3089, 24, 3]);
+    array(peer, 714, 153, &[1, hired, 0, 3089, 24, 3]);
     array(peer, 706, 153, &[1, hired, 1, 3089, 24, 3]);
     array(peer, 707, 105, &[1, 1, hired, 24, 3]);
     for id in 705..=707 {
         wait(peer, id, 0);
     }
+    wait(peer, 714, -1);
+    array(peer, 715, 153, &[1, hired, 0, 3089, 0, 1]);
+    wait(peer, 715, 0);
     int(peer, 708, 107, &[1, 512, 1, 0]);
     wait(peer, 708, 0);
 

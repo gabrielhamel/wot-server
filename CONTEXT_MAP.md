@@ -79,7 +79,7 @@ membership, durable history and legacy per-player subscriptions. Accounts publis
 PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
+messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
 legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
 the Social decision to each protocol. See [social protocol](docs/social.md).
 

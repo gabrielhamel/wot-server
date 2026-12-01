@@ -156,6 +156,76 @@ pub fn buy_slot(
     cache
 }
 
+pub fn assert_progression_writes(buyer: i64, seller: i64) {
+    use opentelemetry_sdk::trace::SpanData;
+
+    let spans = super::telemetry_capture::exporter()
+        .get_finished_spans()
+        .unwrap();
+    let has = |span: &SpanData, key: &str, value: &str| {
+        span.attributes
+            .iter()
+            .any(|field| field.key.as_str() == key && field.value.to_string() == value)
+    };
+    let child = |parent: &SpanData, name: &str| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == name
+                    && span.parent_span_id == parent.span_context.span_id()
+                    && span.span_context.trace_id() == parent.span_context.trace_id()
+            })
+            .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
+    };
+    for (account, request, vehicle_write) in [
+        (buyer, "517", None),            // Garage slot
+        (buyer, "407", Some("UPDATE")),  // Gun change
+        (buyer, "510", Some("INSERT")),  // Vehicle purchase
+        (seller, "695", Some("UPDATE")), // Combined shell and consumable fill
+        (seller, "757", Some("DELETE")), // Vehicle sale
+    ] {
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has(span, "user.id", &account.to_string())
+                    && has(span, "input.request_id", request)
+            })
+            .unwrap();
+        let command = child(root, "player_sessions.commands.command");
+        let gateway = child(command, "player_sessions.gateway.change_progression");
+        let commit = child(gateway, "accounts.garage.commit_progression");
+        let transaction = child(
+            child(commit, "accounts.save_progression"),
+            "accounts.postgres.save_progression",
+        );
+        assert!(has(transaction, "output.outcome", "committed"));
+        let sql: Vec<_> = spans
+            .iter()
+            .filter(|span| span.parent_span_id == transaction.span_context.span_id())
+            .flat_map(|span| &span.attributes)
+            .filter(|field| field.key.as_str() == "db.query.text")
+            .map(|field| field.value.to_string())
+            .collect();
+        assert_eq!(sql.first().unwrap(), "BEGIN");
+        assert_eq!(sql.last().unwrap(), "COMMIT");
+        assert!(sql[1].starts_with("UPDATE accounts.accounts SET "));
+        assert!(sql[1].contains("WHERE id=$1 AND revision=$2"));
+        assert_eq!(
+            sql.len(),
+            if vehicle_write.is_some() { 4 } else { 3 },
+            "request {request}: {sql:?}"
+        );
+        if let Some(write) = vehicle_write {
+            assert!(sql[2].starts_with(write) && sql[2].contains("accounts.owned_vehicles"));
+        }
+        let response = child(gateway, "player_sessions.gateway.progression_response");
+        let reply = child(response, "mercury.response");
+        assert!(has(reply, "input.request_id", request));
+        assert!(has(reply, "output.response_code", "0"));
+    }
+}
+
 pub fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, previous: &Pickle) -> Pickle {
     let buy = |peer: &mut Peer, id, args: &[i32]| {
         peer.command(

@@ -42,7 +42,11 @@ resource prices and loadouts, resolves descriptors and encodes the resulting
 deltas and receipts. [Crew-book training](src/domain/crew_books.rs) checks
 every targeted seat against the book audience, vehicle restrictions,
 specialization and training capacity before applying XP and consuming stock.
-The crew roster checks elite status when enabling accelerated training.
+The crew roster checks elite status when enabling accelerated training and
+decides retraining eligibility, cost and skill efficiency from the seated and
+target vehicle facts. General progression proposals identify the acquired or
+sold vehicle or the vehicle whose saved ammunition changed. PostgreSQL checks
+retained ownership and applies the specified change under the account revision.
 The module research rules also supply the elite status shown in the garage.
 The resource adapter supplies book definitions and vehicle facts.
 Player Sessions delivers the committed

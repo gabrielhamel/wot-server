@@ -26,20 +26,19 @@ import { BattleParameterEditor } from "./battle-parameters";
 import { ChoiceSelect } from "./battle-select";
 import { BattleLoadoutConfiguration } from "./battle-loadout-configuration";
 
+import {
+  garageChoice,
+  garageSeatFromChoice,
+  observerChoice,
+  rosterForLaunch,
+  type PlayerDraft,
+} from "./battle-player-seat";
+
 const TEAM_OPTIONS = [
   { id: 1, name: "Team 1" },
   { id: 2, name: "Team 2" },
 ];
 
-const OBSERVER = 0;
-type Player = {
-  account_id: number;
-  team: number;
-  vehicle: number | "";
-  vehicleSource: "owned" | "custom";
-  customLoadout: CustomBattleLoadout;
-  ownedEdits: Record<number, CustomBattleLoadout>;
-};
 type Bot = AdminBattleSetup["bots"][number] & { key: number };
 type ConfigureTarget = { kind: "owned" | "custom" | "bot"; id: number };
 
@@ -78,7 +77,7 @@ function CatalogVehiclePicker({
 }: {
   label: string;
   vehicles: CatalogVehicle[];
-  vehicle: number;
+  vehicle: number | undefined;
   disabled?: boolean;
   onChange: (id: number | undefined) => void;
 }) {
@@ -101,52 +100,13 @@ function emptyLoadout(vehicle = 0): CustomBattleLoadout {
   return { vehicle, equipment: [], consumables: [], crew_perks: [] };
 }
 
-function isReady(
-  options: BattleOptions,
-  map: number | "",
-  players: Player[],
-  bots: Bot[],
-  connectors: BotConnectorChoice[],
-) {
-  const hasCatalogVehicle = ({ vehicle }: CustomBattleLoadout) =>
-    options.custom_vehicles.some(({ id }) => id === vehicle);
-  return (
-    options.maps.some(({ id }) => id === map) &&
-    players.length > 0 &&
-    players.length + bots.length <= options.limits.max_entrants &&
-    players.every((player) => {
-      const available = options.players.find(({ id }) => id === player.account_id);
-      if (!available || available.unavailable_reason) return false;
-      if (player.vehicleSource === "custom") return hasCatalogVehicle(player.customLoadout);
-      if (player.vehicle === OBSERVER) return options.observer_available;
-      return available.vehicles.some(
-        ({ id, unavailable_reason }) => id === player.vehicle && !unavailable_reason,
-      );
-    }) &&
-    bots.every(
-      ({ behavior, connector_id, loadout }) =>
-        hasCatalogVehicle(loadout) &&
-        (behavior === "stationary" || connectors.some(({ id }) => id === connector_id)),
-    ) &&
-    [1, 2].every(
-      (team) =>
-        players.some(
-          (player) =>
-            player.team === team &&
-            (player.vehicleSource === "custom" ||
-              (player.vehicle !== OBSERVER && player.vehicle !== "")),
-        ) || bots.some((bot) => bot.team === team),
-    )
-  );
-}
-
 export function BattleSetup() {
   const [options, setOptions] = useState<BattleOptions>();
   const [connectors, setConnectors] = useState<BotConnectorChoice[]>([]);
   const [map, setMap] = useState<number | "">("");
   const [duration, setDuration] = useState("");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
-  const [players, setPlayers] = useState<Player[]>([]);
+  const [players, setPlayers] = useState<PlayerDraft[]>([]);
   const [playerSearch, setPlayerSearch] = useState("");
   const [bots, setBots] = useState<Bot[]>([]);
   const [configuring, setConfiguring] = useState<ConfigureTarget>();
@@ -250,7 +210,7 @@ export function BattleSetup() {
     setAttempt((value) => value + 1);
   }
 
-  function updatePlayer(id: number, edit: Partial<Player>) {
+  function updatePlayer(id: number, edit: Partial<PlayerDraft>) {
     setPlayers((roster) =>
       roster.map((player) => (player.account_id === id ? { ...player, ...edit } : player)),
     );
@@ -281,6 +241,7 @@ export function BattleSetup() {
     durationSeconds >= limits.min_duration_seconds &&
     durationSeconds <= limits.max_duration_seconds &&
     (durationSeconds - limits.min_duration_seconds) % limits.duration_step_seconds === 0;
+  const roster = options && rosterForLaunch(options, players, bots);
   const canLaunch =
     map !== "" &&
     validDuration &&
@@ -288,7 +249,13 @@ export function BattleSetup() {
     !saving &&
     !loading &&
     options !== undefined &&
-    isReady(options, map, players, bots, connectors);
+    roster !== undefined &&
+    options.maps.some(({ id }) => id === map) &&
+    bots.every(
+      ({ loadout, behavior, connector_id }) =>
+        options.custom_vehicles.some(({ id }) => id === loadout.vehicle) &&
+        (behavior === "stationary" || connectors.some(({ id }) => id === connector_id)),
+    );
 
   async function launch() {
     if (!canLaunch) return;
@@ -300,18 +267,6 @@ export function BattleSetup() {
         parameterFields
           .filter((field) => Number(field.value) !== field.default)
           .map(({ key, value }) => [key, Number(value)]),
-      );
-      const roster: AdminBattleSetup["players"] = players.map(
-        ({ account_id, team, vehicle, vehicleSource, customLoadout, ownedEdits }) => ({
-          account_id,
-          team,
-          inventory_id: vehicleSource === "custom" || vehicle === OBSERVER ? null : Number(vehicle),
-          loadout: vehicleSource === "custom" ? customLoadout : undefined,
-          owned_overrides:
-            vehicleSource === "owned" && vehicle !== "" && vehicle !== OBSERVER
-              ? ownedEdits[vehicle]
-              : undefined,
-        }),
       );
       const setup = {
         arena_type: map,
@@ -349,15 +304,12 @@ export function BattleSetup() {
       ? players.find(({ account_id }) => account_id === configuring.id)
       : undefined;
   const ownedVehicle =
-    configuring?.kind === "owned" &&
-    selectedPlayer &&
-    selectedPlayer.vehicle !== "" &&
-    selectedPlayer.vehicle !== OBSERVER
-      ? { account: selectedPlayer.account_id, inventory: selectedPlayer.vehicle }
+    configuring?.kind === "owned" && selectedPlayer?.garageSeat.kind === "owned"
+      ? { account: selectedPlayer.account_id, inventory: selectedPlayer.garageSeat.inventoryId }
       : undefined;
   const catalogLoadout =
-    configuring?.kind === "custom"
-      ? selectedPlayer?.customLoadout
+    configuring?.kind === "custom" && selectedPlayer?.catalogSeat.kind === "custom"
+      ? selectedPlayer.catalogSeat.loadout
       : bots[selectedBotIndex]?.loadout;
   const selectedLoadout = ownedVehicle
     ? selectedPlayer?.ownedEdits[ownedVehicle.inventory]
@@ -487,11 +439,12 @@ export function BattleSetup() {
                       {
                         account_id: player.id,
                         team: 1,
-                        vehicleSource: "owned",
-                        customLoadout: emptyLoadout(),
+                        picker: "garage",
+                        catalogSeat: { kind: "unselected" },
                         ownedEdits: {},
-                        vehicle:
-                          player.vehicles.find((vehicle) => !vehicle.unavailable_reason)?.id ?? "",
+                        garageSeat: garageSeatFromChoice(
+                          player.vehicles.find((vehicle) => !vehicle.unavailable_reason)?.id,
+                        ),
                       },
                     ]);
                   }
@@ -505,14 +458,19 @@ export function BattleSetup() {
                   available?.unavailable_reason ??
                   (available ? null : "This player is no longer available.");
                 const vehicles = available?.vehicles ?? [];
-                const selectingCustom = player.vehicleSource === "custom";
+                const selectingCustom = player.picker === "catalog";
+                const selectedGarage = garageChoice(player.garageSeat);
+                const customVehicle =
+                  player.catalogSeat.kind === "custom"
+                    ? player.catalogSeat.loadout.vehicle
+                    : undefined;
                 const editableVehicle = selectingCustom
-                  ? options.custom_vehicles.some(({ id }) => id === player.customLoadout.vehicle)
+                  ? options.custom_vehicles.some(({ id }) => id === customVehicle)
                   : vehicles.some(
-                      ({ id, unavailable_reason }) => id === player.vehicle && !unavailable_reason,
+                      ({ id, unavailable_reason }) => id === selectedGarage && !unavailable_reason,
                     );
                 const choices = options.observer_available
-                  ? [...vehicles, { id: OBSERVER, name: "Observer" }]
+                  ? [...vehicles, { id: observerChoice, name: "Observer" }]
                   : vehicles;
                 return (
                   <RosterCard
@@ -533,12 +491,15 @@ export function BattleSetup() {
                       {selectingCustom ? (
                         <CatalogVehiclePicker
                           label={`Custom vehicle for ${name}`}
-                          vehicle={player.customLoadout.vehicle}
+                          vehicle={customVehicle}
                           vehicles={options.custom_vehicles}
                           disabled={Boolean(playerUnavailable)}
                           onChange={(vehicle) =>
                             updatePlayer(player.account_id, {
-                              customLoadout: emptyLoadout(vehicle),
+                              catalogSeat:
+                                vehicle === undefined
+                                  ? { kind: "unselected" }
+                                  : { kind: "custom", loadout: emptyLoadout(vehicle) },
                             })
                           }
                         />
@@ -546,12 +507,16 @@ export function BattleSetup() {
                         <ChoiceSelect
                           label={`Vehicle for ${name}`}
                           value={
-                            choices.some(({ id }) => id === player.vehicle) ? player.vehicle : ""
+                            choices.some(({ id }) => id === selectedGarage) ? selectedGarage : ""
                           }
                           choices={choices}
                           disabled={Boolean(playerUnavailable)}
                           placeholder="Select a vehicle"
-                          onChange={(vehicle) => updatePlayer(player.account_id, { vehicle })}
+                          onChange={(vehicle) =>
+                            updatePlayer(player.account_id, {
+                              garageSeat: garageSeatFromChoice(vehicle),
+                            })
+                          }
                         />
                       )}
                     </Stack>
@@ -568,7 +533,7 @@ export function BattleSetup() {
                         }
                         onClick={() =>
                           updatePlayer(player.account_id, {
-                            vehicleSource: selectingCustom ? "owned" : "custom",
+                            picker: selectingCustom ? "garage" : "catalog",
                           })
                         }
                       >
@@ -708,7 +673,7 @@ export function BattleSetup() {
                 ownedEdits: { ...selectedPlayer.ownedEdits, [ownedVehicle.inventory]: loadout },
               });
             } else if (configuring.kind === "custom") {
-              updatePlayer(configuring.id, { customLoadout: loadout });
+              updatePlayer(configuring.id, { catalogSeat: { kind: "custom", loadout } });
             } else {
               updateBot(configuring.id, { loadout });
             }

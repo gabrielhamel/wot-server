@@ -3,9 +3,9 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    ChatMessage, Contact, ContactChange, ContactTransition, FriendshipAction, FriendshipChange,
-    MAX_ROSTER_CONTACTS, Player, PrivateChatEligibility, PrivateConversation,
-    PrivateMessageRejection,
+    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactTransition,
+    FriendshipAction, FriendshipChange, MAX_ROSTER_CONTACTS, Player, PrivateChatEligibility,
+    PrivateConversation, PrivateMessageRejection,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -100,6 +100,23 @@ impl SocialRepository for PostgresSocial {
         change: ContactChange,
     ) -> anyhow::Result<ContactTransition> {
         self.change_contact(owner, peer, change).await
+    }
+
+    #[tracing::instrument(name = "social.contacts.change_block_list", skip_all, fields(
+        ddd.bounded_context.name = "social", input.owner = owner, input.peers.count = peers.len(),
+        input.action = ?action, otel.status_code = tracing::field::Empty
+    ), err)]
+    async fn update_block_list(
+        &self,
+        owner: i64,
+        peers: &[i64],
+        action: BlockListAction,
+    ) -> anyhow::Result<BlockListUpdate> {
+        self.change_block_list(owner, peers, action)
+            .await
+            .inspect_err(|_| {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+            })
     }
 
     async fn friendship(

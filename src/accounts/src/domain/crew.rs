@@ -186,7 +186,75 @@ pub enum CrewCommand {
     },
 }
 
+impl CrewMember {
+    pub(crate) fn validate_specialization(
+        &self,
+        vehicle: &CrewVehicle,
+        role: u8,
+    ) -> Result<(), ProgressionError> {
+        if self.nation != vehicle.nation
+            || vehicle.crew_locked
+            || !vehicle
+                .roles
+                .iter()
+                .any(|roles| roles.first() == Some(&role))
+        {
+            return Err(ProgressionError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
 impl CrewRoster {
+    #[tracing::instrument(name = "accounts.crew.retrain", skip_all, fields(
+        ddd.bounded_context.name = "accounts", user.id = account.id, user.name = %account.display_name,
+        input.member = member_id, input.specialization = target.specialization, input.course = ?course,
+        output.outcome = tracing::field::Empty
+    ), err)]
+    pub(crate) fn retrain(
+        &mut self,
+        account: &mut AccountSnapshot,
+        member_id: i64,
+        seated_vehicle: Option<&CrewVehicle>,
+        target: &CrewVehicle,
+        course: CrewRecruitment,
+    ) -> Result<(), ProgressionError> {
+        let span = tracing::Span::current();
+        span.record("output.outcome", "rejected");
+        let member = self.active_mut(member_id)?;
+        if seated_vehicle.is_some_and(|vehicle| vehicle.crew_locked) {
+            return Err(ProgressionError::InvalidRequest);
+        }
+        member.validate_specialization(target, member.role)?;
+        let role_changed = member.role_change_target == Some(target.specialization);
+        let full_perks = member.training.full_perks();
+        let efficiency = match (full_perks, role_changed, course) {
+            (_, true, CrewRecruitment::Free) => return Err(ProgressionError::InvalidRequest),
+            (0, _, _) => MAX_EFFICIENCY_XP,
+            (_, true, CrewRecruitment::Credits) => 40_000,
+            _ => course.retraining_efficiency(),
+        };
+        if !role_changed
+            && member.specialization == target.specialization
+            && member.training.efficiency_xp >= efficiency
+        {
+            span.record("output.outcome", "unchanged");
+            return Ok(());
+        }
+        let paid_perks = full_perks.min(2) as i64;
+        let price = course.cost();
+        VehicleCost {
+            credits: price.credits * paid_perks / 2,
+            gold: price.gold * paid_perks / 2,
+        }
+        .charge(account)?;
+        member.specialization = target.specialization;
+        member.training.efficiency_xp = efficiency;
+        member.role_change_target = None;
+        span.record("output.outcome", "retrained");
+        Ok(())
+    }
+
     pub fn accelerated_training_enabled(&self, vehicle: i64) -> bool {
         self.accelerated_training.contains(&vehicle)
     }
@@ -761,6 +829,65 @@ mod tests {
         ) -> Result<Option<&'static str>, ProgressionError> {
             Ok(Some("mediumTank"))
         }
+    }
+
+    #[test]
+    fn retraining_a_changed_role_charges_only_after_eligibility_and_funds_checks() {
+        let mut account = battle_account();
+        let mut roster = account.crew.take().unwrap();
+        let member = roster.active_mut(1).unwrap();
+        member.role_change_target = Some(222);
+        member.training.unspent_xp = CrewTraining::level_cost(100, 1);
+        let before = member.clone();
+        let target = CrewVehicle {
+            inventory_id: None,
+            nation: 0,
+            specialization: 222,
+            roles: vec![vec![5]],
+            crew_locked: false,
+            perks_locked: false,
+            premium: false,
+            no_transfer_penalty: false,
+            class_tag: None,
+        };
+        let locked = CrewVehicle {
+            crew_locked: true,
+            ..target.clone()
+        };
+        account.balances.credits = 10_000;
+        for (seat, course) in [
+            (Some(&locked), CrewRecruitment::Credits),
+            (None, CrewRecruitment::Free),
+        ] {
+            assert_eq!(
+                roster.retrain(&mut account, 1, seat, &target, course),
+                Err(ProgressionError::InvalidRequest)
+            );
+            assert_eq!(roster.active(1).unwrap(), &before);
+            assert_eq!(account.balances.credits, 10_000);
+        }
+        account.balances.credits = 9_999;
+        assert_eq!(
+            roster.retrain(&mut account, 1, None, &target, CrewRecruitment::Credits),
+            Err(ProgressionError::NotEnoughMoney)
+        );
+        assert_eq!(roster.active(1).unwrap(), &before);
+        assert_eq!(account.balances.credits, 9_999);
+
+        account.balances.credits = 10_000;
+        roster
+            .retrain(&mut account, 1, None, &target, CrewRecruitment::Credits)
+            .unwrap();
+        let retrained = roster.active(1).unwrap().clone();
+        assert_eq!(retrained.specialization, 222);
+        assert_eq!(retrained.training.efficiency_xp, 40_000);
+        assert_eq!(retrained.role_change_target, None);
+        assert_eq!(account.balances.credits, 0);
+        roster
+            .retrain(&mut account, 1, None, &target, CrewRecruitment::Free)
+            .unwrap();
+        assert_eq!(roster.active(1).unwrap(), &retrained);
+        assert_eq!(account.balances.credits, 0);
     }
 
     #[test]

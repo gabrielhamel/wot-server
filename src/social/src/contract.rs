@@ -2,7 +2,8 @@
 
 pub use super::application::SocialService;
 pub use super::domain::{
-    ChatMessage, Contact, ContactChange, Conversation, Conversations, Friendship, FriendshipAction,
-    FriendshipChange, FriendshipRejection, FriendshipStates, Player, PrivateChatEligibility,
-    PrivateConversation, PrivateConversationBlocked, PrivateMessageRejection, RequestBudget,
+    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, Conversation,
+    Conversations, Friendship, FriendshipAction, FriendshipChange, FriendshipRejection,
+    FriendshipStates, MAX_BLOCK_LIST_ITEMS, Player, PrivateChatEligibility, PrivateConversation,
+    PrivateConversationBlocked, PrivateMessageRejection, RequestBudget,
 };

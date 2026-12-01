@@ -1,7 +1,10 @@
 use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
-    consumables::Consumable,
+    consumables::{
+        ActiveVehicleEffects, Consumable, ConsumableActivation, ConsumableEffect, ConsumableKind,
+        ConsumableRejection,
+    },
     devices::{Condition, Criticals, DeviceStrike, TRACKS},
     movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
     parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
@@ -125,10 +128,52 @@ impl Tank {
         self.aim = None;
     }
 
-    pub(crate) fn restore_crew(&mut self) -> Vec<wot_shared_kernel::Device> {
-        let healed = self.condition.restore(true);
-        self.impact_crew_traverse = None;
-        healed
+    pub(crate) fn activate_consumable(
+        &mut self,
+        id: u16,
+        active: ActiveVehicleEffects,
+        now: Instant,
+    ) -> Result<ConsumableActivation, ConsumableRejection> {
+        let item = self
+            .consumables
+            .iter_mut()
+            .find(|item| item.definition.id == id)
+            .ok_or(ConsumableRejection::NotInstalled)?;
+        if !item.ready() {
+            return Err(ConsumableRejection::NotReady);
+        }
+        let effect = match item.definition.kind {
+            ConsumableKind::Repair => {
+                let restored = self.condition.restore(false);
+                if restored.is_empty() {
+                    return Err(ConsumableRejection::NoEffect);
+                }
+                ConsumableEffect::ModulesRepaired(restored)
+            }
+            ConsumableKind::Medical => {
+                let restored = self.condition.restore(true);
+                self.impact_crew_traverse = None;
+                if active.stunned {
+                    self.stun_traverse = None;
+                } else if restored.is_empty() {
+                    return Err(ConsumableRejection::NoEffect);
+                }
+                ConsumableEffect::CrewTreated {
+                    restored,
+                    stun_removed: active.stunned,
+                }
+            }
+            ConsumableKind::Extinguisher if active.on_fire => {
+                self.condition.extinguish();
+                ConsumableEffect::FireExtinguished
+            }
+            ConsumableKind::Extinguisher => return Err(ConsumableRejection::NoEffect),
+        };
+        item.consume(now);
+        Ok(ConsumableActivation {
+            effect,
+            cooldown_started: item.ready_at.is_some(),
+        })
     }
 
     pub fn set_hull_tilt(&mut self, direction: Vec3) {
@@ -801,6 +846,8 @@ fn pitch_at(points: &[(f32, f32)], yaw: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    mod consumables;
+
     use super::*;
     use std::time::Duration;
     use wot_shared_kernel::{GunLoading, GunPerformance};
