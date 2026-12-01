@@ -63,7 +63,7 @@ impl Gateway {
             "creatorDBID": (host_id),
             "state": (State::Active as i32),
             "count": 1,
-            "extraData": {"arenaTypeID": (room.settings().arena_type_id)},
+            "extraData": {"arenaTypeID": (room.settings().arena_type_id())},
         });
         let mut sent = 0;
         let mut queued = 0;

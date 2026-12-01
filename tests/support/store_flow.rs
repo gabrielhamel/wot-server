@@ -112,6 +112,16 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
     .execute(&repository.connection_pool())
     .await
     .unwrap();
+    let mut previous = accounts.snapshot(account_id).await.unwrap();
+    previous.vehicles[0].catalog_key = "unavailable vehicle".to_owned();
+    let premium_offer = catalog
+        .store_offers()
+        .iter()
+        .find(|offer| offer.item == -1)
+        .unwrap();
+    let stale_premium =
+        wot_accounts::test_support::plan_store_fulfillment(&catalog, previous, premium_offer)
+            .expect("Premium purchase planning only needs the package and account entitlement");
     let dispatch = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
     let mut gateway = Gateway::bind(
         wot_battles::mercury::bind,
@@ -339,6 +349,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let before = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
         let (status, activated) = request(Some(&token), Some(&premium_order));
         assert_eq!(status, StatusCode::OK);
+        assert!(!runtime.block_on(accounts.save_progression(&stale_premium)).unwrap());
         let expiry = activated["premium_expires_at"].as_u64().unwrap();
         assert!(expiry >= before + 86_400);
         assert!(expiry <= std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 86_400);
@@ -973,6 +984,31 @@ fn assert_store_traces(account_id: i64, item: i64, currency: &str, amount: i64) 
         child(commit, "accounts.save_progression"),
         "accounts.postgres.save_progression",
     );
+    if item == -1 {
+        let statements: Vec<_> = spans
+            .iter()
+            .filter(|span| {
+                span.name == "postgresql.query"
+                    && span.parent_span_id == save.span_context.span_id()
+            })
+            .map(|span| {
+                span.attributes
+                    .iter()
+                    .find(|attr| attr.key.as_str() == "db.query.text")
+                    .unwrap()
+                    .value
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            statements,
+            [
+                "BEGIN",
+                "UPDATE accounts.accounts SET gold=$3, progression=jsonb_set(progression,'{premium_expires_at}',to_jsonb($4::bigint)), revision=$5 WHERE id=$1 AND revision=$2",
+                "COMMIT",
+            ]
+        );
+    }
     let sql = child(save, "postgresql.query");
     assert!(
         sql.attributes

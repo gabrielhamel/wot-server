@@ -2,8 +2,8 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    Contact, ContactChange, FriendshipAction, FriendshipChange, Player, PrivateChatEligibility,
-    PrivateConversation,
+    ChatMessage, Contact, ContactChange, FriendshipAction, FriendshipChange, Player,
+    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -231,6 +231,21 @@ impl SocialRepository for PostgresSocial {
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation> {
         self.open_conversation(owner, peer).await
     }
+
+    #[tracing::instrument(name = "social.conversations.send_private_message", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.text.bytes = text.len(), otel.status_code = tracing::field::Empty), err)]
+    async fn send_private_message(
+        &self,
+        owner: i64,
+        peer: i64,
+        text: &str,
+    ) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>> {
+        self.save_private_message(owner, peer, text)
+            .await
+            .inspect_err(|_| {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+            })
+    }
+
     #[tracing::instrument(name = "social.send", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation, input.text.bytes = text.len()), err)]
     async fn send(
         &self,

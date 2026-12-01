@@ -89,6 +89,27 @@ async fn finish_progression(
     result
 }
 
+async fn save_premium_purchase(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &ProgressionChange,
+) -> Result<bool> {
+    let snapshot = &change.snapshot;
+    let statement = "UPDATE accounts.accounts SET gold=$3, progression=jsonb_set(progression,'{premium_expires_at}',to_jsonb($4::bigint)), revision=$5 WHERE id=$1 AND revision=$2";
+    let updated = wot_platform::observability::database(
+        "accounts",
+        statement,
+        sqlx::query(statement)
+            .bind(snapshot.id)
+            .bind(change.previous_revision)
+            .bind(snapshot.balances.gold)
+            .bind(i64::from(snapshot.progression.premium_expires_at))
+            .bind(snapshot.revision)
+            .execute(&mut **tx),
+    )
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
 #[async_trait::async_trait]
 impl AccountRepository for PostgresAccounts {
     #[tracing::instrument(name = "accounts.postgres.credentials", skip_all, fields(ddd.bounded_context.name = "accounts", input.username.bytes = username.len()), err)]
@@ -129,9 +150,16 @@ impl AccountRepository for PostgresAccounts {
         let snapshot = &change.snapshot;
         let mut tx =
             wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
-        if let crate::application::GarageMutation::Balance(currency) = change.mutation {
-            let updated = save_granted_balance(&mut tx, change, currency).await;
-            return finish_progression(tx, updated).await;
+        match change.mutation {
+            crate::application::GarageMutation::Balance(currency) => {
+                let updated = save_granted_balance(&mut tx, change, currency).await;
+                return finish_progression(tx, updated).await;
+            }
+            crate::application::GarageMutation::PremiumAccount => {
+                let updated = save_premium_purchase(&mut tx, change).await;
+                return finish_progression(tx, updated).await;
+            }
+            crate::application::GarageMutation::Progression => {}
         }
         let updated = {
             let statement = "UPDATE accounts.accounts SET credits=$3, free_xp=$4, progression=$5, depot_shells=$6, revision=$7, gold=$8, berths=$9, crew_roster=$10, bonds=$11, slots=$12, equipment_components=$13 WHERE id=$1 AND revision=$2";

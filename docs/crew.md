@@ -94,7 +94,9 @@ order. Native group metadata can accompany those requests.
 Vehicle inventory includes `crew`, `lastCrew` and `settings`. Accelerated
 training uses mask `0x01` in `settings`. The enabled vehicle inventory IDs are saved
 in the crew roster, with older rosters defaulting to off. Repeating the same
-setting succeeds without creating another revision. The client uses
+setting succeeds without creating another revision. The roster allows
+enabling this setting on elite vehicles and disabling it on any owned
+vehicle. The client uses
 `stats.eliteVehicles` to update availability after research.
 Tankman inventory
 maps IDs to compact descriptors and assigned vehicle IDs. The recycle bin

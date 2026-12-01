@@ -721,6 +721,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         }
         telemetry_capture::assert_operation_traces(a.id, b.id, garage_capacity);
         telemetry_capture::assert_equipment_traces(equipment_account);
+        crew_flow::assert_accelerated_training_traces(equipment_account);
         if has_camouflage {
             camouflage_flow::assert_traces(a.id, cosmetic_fixtures);
         }

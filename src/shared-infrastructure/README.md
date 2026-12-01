@@ -9,7 +9,7 @@ and configures the telemetry exporters.
 
 | Layer | Responsibility |
 | --- | --- |
-| `mercury/` | Bounded UDP framing, reliability, encryption, entity dispatch and LoginApp/BaseApp transport shared by Player Sessions and Battles. The ABI builder consumes ordered definitions and component metadata from [Game Resources](../resources/). |
+| `mercury/` | Bounded UDP framing, reliability, encryption, entity dispatch and LoginApp/BaseApp transport shared by Player Sessions and Battles. The ABI builder consumes ordered definitions and component metadata from [Game Resources](../resources/). Adapters register supported cell methods by entity, name and argument types. BaseApp validates them at startup and decodes only registered methods. |
 | `infrastructure/http.rs` | Serve HTTP/1 with a bounded connection count and connection lifetime for the shared web listener. |
 | `infrastructure/observability.rs` | Trace PostgreSQL operations for their owning context and propagate spans into blocking work. |
 | [Telemetry](telemetry/) | Share OTLP traces, logs, metrics and W3C trace context between the server and standalone connectors. |

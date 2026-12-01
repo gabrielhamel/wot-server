@@ -1,7 +1,5 @@
-use super::{
-    avatar::{BattleEvent, ShotResult},
-    *,
-};
+use super::{avatar::ShotResult, *};
+use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::vehicle::Shot;
 use wot_platform::mercury::script::Value as WireValue;
 
@@ -305,14 +303,14 @@ impl Battle {
         }
         if peer == hit.victim || (peer == blast.shooter && visible) {
             let received = peer == hit.victim;
-            delivery.send_avatar(
+            delivery.send_damage_feedback(
                 peer,
-                AvatarUpdate::BattleEvents(BattleEvent::shot_damage(
-                    if received { blast.attacker } else { hit.entity },
-                    damage as u16,
+                DamageFeedback {
+                    other_vehicle: if received { blast.attacker } else { hit.entity },
+                    amount: damage as u16,
                     received,
-                    blast.shot.effects,
-                )),
+                    source: DamageSource::Shot(blast.shot.effects),
+                },
             )?;
         }
         Ok(())

@@ -30,6 +30,13 @@ locks both participants in account ID order and reads the same bilateral block
 rule as durable opens and sends. Durable operations retain the locks through
 their write transaction.
 
+For native direct messages, `SocialService::send_private_message` accepts the
+sender, recipient and text. It validates the body before opening the conversation.
+One transaction checks the block and capacity rules, saves the message, and
+updates both recent-conversation lists. XMPP receives the committed message with
+its stable ID, timestamp and canonical sender for delivery. Explicit history
+requests use the separate conversation read operation.
+
 Player Sessions consumes the [published Social contract](src/contract.rs), which
 exposes Social operations without the repository or PostgreSQL adapter. Server
 composition constructs the service and supplies its player directory. The native

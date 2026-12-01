@@ -132,6 +132,9 @@ assignment are still pending.
 Checkout debits gold and persists the expiration timestamp in the same
 revision as the purchase. Each package adds days to the later of the active
 expiration time and the current server time. Each day is 86,400 seconds.
+The checkout decision needs only the account, package and time. PostgreSQL
+updates the gold balance, expiration and revision together if the expected
+revision still matches.
 The native garage purchase command (`CMD_PREMIUM`, command 204 with arena
 ID 0) and the browser checkout use the same package table and purchase rule.
 The account cache and live account update both use the top-level `premium`

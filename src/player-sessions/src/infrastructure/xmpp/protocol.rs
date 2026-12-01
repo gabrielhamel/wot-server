@@ -11,7 +11,7 @@ use std::{
 use tokio::sync::mpsc;
 use wot_social::contract::{
     ChatMessage, ContactChange, Friendship, FriendshipAction, FriendshipChange, Player,
-    PrivateConversationBlocked, RequestBudget,
+    PrivateConversationBlocked, PrivateMessageRejection, RequestBudget,
 };
 
 const WG_CLIENT: &str = "http://wargaming.net/xmpp#client";
@@ -375,31 +375,31 @@ impl Connection {
                         "resource-constraint",
                     ));
                 }
-                let result = async {
-                    let room = self.shared.social.open(owner, peer).await?;
-                    self.shared.social.send(owner, room.id, body).await
-                }
-                .await;
-                if result
-                    .as_ref()
-                    .is_err_and(|error| error.is::<PrivateConversationBlocked>())
-                {
-                    tracing::debug!(owner, peer, "Dropped blocked private message");
+                let result = self
+                    .shared
+                    .social
+                    .send_private_message(owner, peer, body)
+                    .await;
+                if matches!(result, Ok(Err(PrivateMessageRejection::Blocked))) {
+                    span.record("output.outcome", "blocked");
                     return Ok(Vec::new());
                 }
                 self.next_message = Instant::now() + Duration::from_millis(500);
                 match result {
-                    Ok(room) => {
-                        if let Some(saved) = room.history.last() {
-                            self.remember_message(saved.id);
-                            self.shared
-                                .enqueue(peer, Outbound::Direct(saved.clone()))
-                                .await;
-                        }
+                    Ok(Ok(saved)) => {
+                        span.record("output.outcome", "committed");
+                        self.remember_message(saved.id);
+                        self.shared.enqueue(peer, Outbound::Direct(saved)).await;
                         Ok(Vec::new())
                     }
+                    Ok(Err(reason)) => {
+                        span.record("output.outcome", reason.outcome());
+                        Ok(message_error(owner, peer, node, "cancel", "not-allowed"))
+                    }
                     Err(error) => {
-                        tracing::debug!(owner,peer,%error,"Private message rejected");
+                        span.record("output.outcome", "failed");
+                        span.record("otel.status_code", "ERROR");
+                        tracing::error!(owner, peer, %error, "Could not persist private message");
                         Ok(message_error(owner, peer, node, "cancel", "not-allowed"))
                     }
                 }

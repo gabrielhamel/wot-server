@@ -39,7 +39,7 @@ pub struct CrewRoster {
     pub previous_crews: BTreeMap<i64, Vec<Option<i64>>>,
     pub auto_return: BTreeMap<i64, bool>,
     #[serde(default)]
-    pub accelerated_training: BTreeSet<i64>,
+    pub(super) accelerated_training: BTreeSet<i64>,
     next_id: i64,
 }
 
@@ -187,6 +187,38 @@ pub enum CrewCommand {
 }
 
 impl CrewRoster {
+    pub fn accelerated_training_enabled(&self, vehicle: i64) -> bool {
+        self.accelerated_training.contains(&vehicle)
+    }
+
+    #[tracing::instrument(name = "accounts.crew.set_accelerated_training", skip_all, fields(
+        ddd.bounded_context.name = "accounts", input.inventory_id = vehicle,
+        input.accelerated_training = enabled, input.vehicle.elite = elite,
+        output.outcome = tracing::field::Empty
+    ), err)]
+    pub(crate) fn set_accelerated_training(
+        &mut self,
+        vehicle: i64,
+        enabled: bool,
+        elite: bool,
+    ) -> Result<(), ProgressionError> {
+        let span = tracing::Span::current();
+        if enabled && !elite {
+            span.record("output.outcome", "not_elite");
+            return Err(ProgressionError::InvalidRequest);
+        }
+        let changed = if enabled {
+            self.accelerated_training.insert(vehicle)
+        } else {
+            self.accelerated_training.remove(&vehicle)
+        };
+        span.record(
+            "output.outcome",
+            if changed { "changed" } else { "unchanged" },
+        );
+        Ok(())
+    }
+
     pub(crate) fn return_crew_skin(
         &mut self,
         snapshot: &mut AccountSnapshot,
@@ -668,6 +700,17 @@ impl CrewTraining {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accelerated_training_requires_elite_status_only_when_enabling() {
+        let mut roster = CrewRoster::default();
+        assert!(roster.set_accelerated_training(7, true, false).is_err());
+        assert!(!roster.accelerated_training_enabled(7));
+        roster.set_accelerated_training(7, true, true).unwrap();
+        assert!(roster.accelerated_training_enabled(7));
+        roster.set_accelerated_training(7, false, false).unwrap();
+        assert!(!roster.accelerated_training_enabled(7));
+    }
 
     fn battle_account() -> AccountSnapshot {
         let mut crew = CrewRoster::default();

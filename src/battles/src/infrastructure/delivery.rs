@@ -1,15 +1,14 @@
-//! Delivery port used by the arena's Mercury encoders.
+//! Arena output delivery to native clients and bot controllers.
 
 use super::{
     AvatarUpdate, ParticipantId, ScriptValue, bots::BotPeer, mercury::MercuryArena,
     wire::EntryBootstrap, worker::BattleOutput,
 };
-use crate::application::bots::{BotCombatEvent, BotEvent};
+use crate::application::{bots::BotCombatEvent, feedback::DamageFeedback};
 use std::{
     collections::{HashMap, HashSet},
     io,
     net::SocketAddrV4,
-    time::Instant,
 };
 use tokio::sync::mpsc;
 use tracing::{Span, error};
@@ -25,11 +24,19 @@ pub(super) trait ArenaDelivery {
     fn close_bot(&mut self, _participant: ParticipantId) {}
     fn bot_combat(&mut self, participant: ParticipantId, event: BotCombatEvent) {
         if let Some(peer) = self.bot(participant) {
-            peer.send(BotEvent::Combat {
-                tick: peer.tick(Instant::now()),
-                event,
-            });
+            peer.send_combat(event);
         }
+    }
+    fn send_damage_feedback(
+        &mut self,
+        participant: ParticipantId,
+        feedback: DamageFeedback,
+    ) -> io::Result<()> {
+        if let Some(peer) = self.bot(participant) {
+            peer.send_combat(feedback.into());
+            return Ok(());
+        }
+        self.send_avatar(participant, AvatarUpdate::BattleEvents(feedback.into()))
     }
     fn disconnect(&mut self, participant: ParticipantId);
     fn bootstrap(

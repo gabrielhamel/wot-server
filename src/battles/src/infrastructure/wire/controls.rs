@@ -430,17 +430,6 @@ impl ArenaWire {
 
     pub(super) fn validate_controls(&self) -> Result<()> {
         let dispatch = &self.dispatch;
-        let marker_setting = dispatch
-            .entity_from_id(self.avatar_type)
-            .context("Missing Avatar")?
-            .cell_methods
-            .iter()
-            .find(|method| &*method.name == "setServerMarker")
-            .context("Missing Avatar.setServerMarker")?;
-        anyhow::ensure!(
-            matches!(marker_setting.args.as_slice(), [ty] if ty.is_instance(&WireValue::UInt8(1))),
-            "Invalid Avatar.setServerMarker arguments"
-        );
         let own = dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;

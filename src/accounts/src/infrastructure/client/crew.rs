@@ -187,7 +187,6 @@ impl GarageCatalog {
         snapshot: &mut AccountSnapshot,
         crew: &mut CrewRoster,
         command: CrewCommand,
-        defaults: &std::collections::BTreeSet<i32>,
     ) -> Result<Option<i64>, ProgressionError> {
         match command {
             CrewCommand::Hire {
@@ -263,14 +262,11 @@ impl GarageCatalog {
             }
             CrewCommand::AcceleratedTraining { vehicle, enabled } => {
                 let template = self.owned_vehicle_template(snapshot, vehicle)?;
-                if enabled {
-                    if !template.is_elite(defaults, &snapshot.progression.unlocks) {
-                        return Err(ProgressionError::InvalidRequest);
-                    }
-                    crew.accelerated_training.insert(vehicle);
-                } else {
-                    crew.accelerated_training.remove(&vehicle);
-                }
+                let defaults = self
+                    .default_unlocks(snapshot)
+                    .map_err(Self::catalog_failure)?;
+                let elite = template.is_elite(&defaults, &snapshot.progression.unlocks);
+                crew.set_accelerated_training(vehicle, enabled, elite)?;
             }
             CrewCommand::Dismiss(id) => {
                 self.check_crew_seat(snapshot, crew.active(id)?, false)?;

@@ -243,6 +243,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.channel`](../src/player-sessions/src/infrastructure/gateway/social.rs) | Legacy chat channel ID on Mercury dispatch and protocol error responses. |
 | [`input.response`](../src/player-sessions/src/infrastructure/gateway/social.rs) | Legacy chat response code passed to the protocol error-response builder. |
 | [`input.prefix.bytes`](../src/social/src/application/mod.rs) | UTF-8 byte length of a player-search prefix; prefix text is omitted. |
+| [`social.send_private_message`](../src/social/src/application/mod.rs) | Sender and recipient account IDs in `input.owner` and `input.peer`, and UTF-8 length in `input.text.bytes`. A commit records the stored message ID in `output.message.id`. Other `output.outcome` values are `invalid_body`, `invalid_recipient`, `blocked`, `conversation_limit` and `failed`. |
 | [`input.text.bytes`](../src/social/src/application/mod.rs) | Byte length of a private message passed to Social or of the primary Mercury chat string argument, including BW_CHAT2 Training messages. Message text is omitted. |
 
 ## Account, inventory and progression inputs
@@ -286,7 +287,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.credits`](../src/accounts/src/domain/vehicles.rs) | Credit component of a proposed vehicle/item cost before charging; not the account balance. |
 | [`input.attachment_id`](../src/accounts/src/domain/cosmetics.rs) | Numeric catalog ID of the granted 3D attachment. Recorded on the root HTTP span after decoding and on the account operation. |
 | [`input.stat_tracker_id`](../src/accounts/src/domain/cosmetics.rs) | Numeric catalog ID of the granted tracker. Recorded on the root HTTP span and on the account grant operation. |
-| [`accounts.postgres.save_progression`](../src/accounts/src/infrastructure/postgres.rs) | `output.outcome=committed` after the transaction commits, `stale` after rolling back a revision conflict, or `failed` after rolling back a currency update error. |
+| [`accounts.postgres.save_progression`](../src/accounts/src/infrastructure/postgres.rs) | `output.outcome=committed` after the transaction commits, `stale` after rolling back a revision conflict, or `failed` after rolling back a currency or Premium purchase update error. |
 | [`input.amount`](../src/accounts/src/domain/grants.rs) | Requested amount of currency or number of cosmetic copies in a grant, before count and ownership checks. Also recorded on the root HTTP span after decoding the grant. |
 | [`input.currency`](../src/accounts/src/domain/grants.rs) | Parsed currency variant on the Accounts balance grant operation. |
 | [`input.slots`](../src/accounts/src/domain/consumables.rs) | Current garage slot balance on `accounts.vehicles.buy_vehicle_slot`; available consumable-slot count on consumable purchase/fill operations. |
@@ -309,7 +310,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.slot`](../src/accounts/src/domain/crew.rs) | Optional zero-based crew seat index for assignment. An absent index represents vehicle-wide unassignment and is omitted from exported attributes. Mounted equipment upgrades use the zero-based equipment slot. |
 | [`accounts.crew.use_book`](../src/accounts/src/domain/crew_books.rs) | Account ID and display name, book descriptor in `input.item`, book quantity in `input.count`, and optional vehicle inventory ID and crew member ID in `input.inventory_id` and `input.member`. `output.outcome` is `trained` or `rejected`. Success records the number of training recipients in `output.recipients.count`. |
 | [`input.member`](../src/accounts/src/domain/crew.rs) | Optional crew member ID to assign. Omitted when absent (unassignment). |
-| [`input.accelerated_training`](../src/accounts/src/domain/crew.rs) | Whether accelerated crew training is enabled when distributing battle XP. |
+| [`input.accelerated_training`](../src/accounts/src/domain/crew.rs) | Whether accelerated crew training is enabled when distributing battle XP, or the requested boolean on a training mode change. |
+| [`accounts.crew.set_accelerated_training`](../src/accounts/src/domain/crew.rs) | Owned vehicle ID in `input.inventory_id`, requested `input.accelerated_training`, and the resolved boolean `input.vehicle.elite`. The roster records `changed`, `unchanged` or `not_elite` in `output.outcome`. |
 | [`input.combat_xp`](../src/accounts/src/domain/crew.rs) | Combat XP awarded by the battle, used for accelerated-training routing. |
 | [`input.crew_xp`](../src/accounts/src/domain/crew.rs) | Crew XP awarded by the battle before per-member routing. |
 | [`input.packs`](../src/accounts/src/domain/crew.rs) | Number of barracks expansion packs requested. |
@@ -644,7 +646,7 @@ checks representative exported fields and parent links through real entry points
 | [`accounts.crew_skins.check_purchase_limit`](../src/accounts/src/application/crew.rs) | Account ID in `user.id`, crew skin descriptor in `input.item`, and the number of copies requested in `input.count`. |
 | [`training_rooms.join`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, requesting account in `user.id`, and boolean `input.invitation`. `output.outcome` describes admission or rejection. `output.players.count` counts room members on admission. |
 | [`training_rooms.authorize_host`](../src/training-rooms/src/domain/host.rs) | Local `input.room.id`, actor account and display name in `user.id` and `user.name` when the actor is a member, and `output.outcome` of `authorized` or `host_required`. |
-| [`training_rooms.change_settings`](../src/training-rooms/src/domain/host.rs) | Room, requested map in `input.arena_type_id`, requested play time in `input.round_length.seconds`, and `changed` or `unchanged`. |
+| [`training_rooms.change_settings`](../src/training-rooms/src/domain/host.rs) | Room, map in `input.arena_type_id` and play time in `input.round_length.seconds`. The field being edited carries its requested value, and other fields describe the current room. Outcomes are `changed`, `unchanged` and `invalid_request`. |
 | [`training_rooms.swap_teams`](../src/training-rooms/src/domain/host.rs) | Local `input.room.id` and `output.outcome` of `swapped` or `unchanged`. |
 | [`training_rooms.invite` and `training_rooms.kick_member`](../src/training-rooms/src/domain/host.rs) | Room and target account in `input.account_id` when resolved. Outcomes are `invited`, `ineligible`, `kicked` or `invalid_target`. The [gateway kick](../src/player-sessions/src/infrastructure/gateway/training.rs) records remaining members in `output.players.count` on success. |
 | [`training_rooms.assign_roster`](../src/training-rooms/src/domain/host.rs) | Local `input.room.id` and optional `input.team` (1 or 2 for an assigned slot). `output.outcome` describes the assignment decision. |

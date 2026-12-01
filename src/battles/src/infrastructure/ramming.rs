@@ -1,7 +1,8 @@
-use super::avatar::{BattleEvent, IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASON};
+use super::avatar::{IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASON};
 use super::motion::MotionUpdate;
 use super::physics::VehicleImpact;
 use super::*;
+use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike};
 use crate::domain::ramming::{self, RammingDamage, RammingVehicle};
 use tracing::Span;
@@ -403,9 +404,14 @@ impl RammedVehicle {
         }
         if own || (peer == attacker.participant && viewer.visible_vehicles.contains(&self.entity)) {
             let other = if own { attacker.entity } else { self.entity };
-            delivery.send_avatar(
+            delivery.send_damage_feedback(
                 peer,
-                AvatarUpdate::BattleEvents(BattleEvent::ramming_damage(other, self.lost, own)),
+                DamageFeedback {
+                    other_vehicle: other,
+                    amount: self.lost,
+                    received: own,
+                    source: DamageSource::Ramming,
+                },
             )?;
         }
         Ok(())

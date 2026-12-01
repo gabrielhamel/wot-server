@@ -68,6 +68,77 @@ pub(super) fn accelerated_training(
     full
 }
 
+pub(super) fn assert_accelerated_training_traces(account: i64) {
+    use opentelemetry_sdk::trace::SpanData;
+
+    let spans = super::telemetry_capture::exporter()
+        .get_finished_spans()
+        .unwrap();
+    let has = |span: &SpanData, key: &str, value: &str| {
+        span.attributes
+            .iter()
+            .any(|field| field.key.as_str() == key && field.value.to_string() == value)
+    };
+    let child = |parent: &SpanData, name: &str| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == name
+                    && span.parent_span_id == parent.span_context.span_id()
+                    && span.span_context.trace_id() == parent.span_context.trace_id()
+            })
+            .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
+    };
+    for (request, vehicle, enabled, elite, outcome, completion, result) in [
+        ("722", "1", "true", "false", "not_elite", "rejected", "-1"),
+        ("723", "3", "true", "true", "changed", "committed", "0"),
+        ("724", "3", "true", "true", "unchanged", "unchanged", "0"),
+        ("725", "3", "false", "true", "changed", "committed", "0"),
+    ] {
+        let command = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has(span, "user.id", &account.to_string())
+                    && has(span, "input.command_id", "107")
+                    && has(span, "input.request_id", request)
+            })
+            .unwrap();
+        let gateway = child(
+            child(command, "player_sessions.commands.command"),
+            "player_sessions.gateway.change_progression",
+        );
+        let plan = child(gateway, "accounts.progression.plan_progression");
+        let decision = child(plan, "accounts.crew.set_accelerated_training");
+        assert!(has(decision, "ddd.bounded_context.name", "accounts"));
+        assert!(has(decision, "input.inventory_id", vehicle));
+        assert!(has(decision, "input.accelerated_training", enabled));
+        assert!(has(decision, "input.vehicle.elite", elite));
+        assert!(has(decision, "output.outcome", outcome));
+        if outcome == "not_elite" {
+            assert!(matches!(
+                decision.status,
+                opentelemetry::trace::Status::Error { .. }
+            ));
+            assert!(!decision.events.is_empty());
+        }
+        let response = child(gateway, "player_sessions.gateway.progression_response");
+        assert!(has(response, "output.outcome", completion));
+        assert!(spans.iter().any(|span| span.name == "mercury.response"
+            && span.parent_span_id == response.span_context.span_id()
+            && has(span, "input.request_id", request)
+            && has(span, "output.response_code", result)
+            && has(span, "output.delivery", "sent")));
+        assert_eq!(
+            spans
+                .iter()
+                .any(|span| span.name == "accounts.postgres.save_progression"
+                    && span.span_context.trace_id() == command.span_context.trace_id()),
+            completion == "committed"
+        );
+    }
+}
+
 pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pickle) -> Pickle {
     let int = |peer: &mut Peer, id, command, args: &[i64]| {
         let mut values = vec![Value::Int16(id), Value::Int16(command)];

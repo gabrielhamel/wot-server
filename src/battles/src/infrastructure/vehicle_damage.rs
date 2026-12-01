@@ -1,8 +1,8 @@
 use super::avatar::{
-    ABANDONED_ATTACK_REASON, BattleEvent, FIRE_ATTACK_REASON, IMPACT_DESTRUCTION_HEALTH,
-    NO_ATTACK_REASON,
+    ABANDONED_ATTACK_REASON, FIRE_ATTACK_REASON, IMPACT_DESTRUCTION_HEALTH, NO_ATTACK_REASON,
 };
 use super::*;
+use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike, FireOrigin};
 
 #[derive(Clone)]
@@ -536,13 +536,14 @@ impl Battle {
                             || (player.vehicle.entity_id == attacker
                                 && player.visible_vehicles.contains(&id))
                         {
-                            delivery.send_avatar(
+                            delivery.send_damage_feedback(
                                 peer,
-                                AvatarUpdate::BattleEvents(BattleEvent::fire_damage(
-                                    if own { attacker } else { id },
-                                    (previous - health) as u16,
-                                    own,
-                                )),
+                                DamageFeedback {
+                                    other_vehicle: if own { attacker } else { id },
+                                    amount: (previous - health) as u16,
+                                    received: own,
+                                    source: DamageSource::Fire,
+                                },
                             )?;
                         }
                         if ended && player.visible_vehicles.contains(&id) {

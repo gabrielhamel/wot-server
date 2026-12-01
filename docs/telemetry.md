@@ -270,16 +270,17 @@ can contain several query and transaction spans.
 
     xmpp.request                              [player_sessions]
       player_sessions.xmpp.handle              [player_sessions]
-        social.open                           [social]
-          social.open                         [social]
-            social.conversations.open_conversation
-              postgresql.query                [BEGIN / SELECT / INSERT / COMMIT]
-        social.send                           [social]
-          social.send                         [social]
-            social.conversations.send_message
-              postgresql.query                [BEGIN / SELECT / INSERT / COMMIT]
+        social.send_private_message               [social]
+          social.conversations.send_private_message
+            accounts.directory.find               [resolve the two players]
+            postgresql.query                      [BEGIN]
+            social.conversations.lock_pair
+            social.conversations.retain_recent    [once per participant]
+            postgresql.query                      [append, retention, windows, COMMIT]
         player_sessions.enqueue                [player_sessions]
           xmpp.response                       [player_sessions]
+
+A successful send records the committed message ID. An invalid body returns a rejection before opening a database transaction.
 
 The response may run on the recipient's connection task. It carries the
 originating request's parent through the bounded output queue. The enqueue span
@@ -612,6 +613,8 @@ role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,
 email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
+A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
+
 A currency-only grant records a revision-checked UPDATE for the selected balance followed by COMMIT, or ROLLBACK for a stale revision. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
 
 A connected player's garage update has a Mercury response span under the grant

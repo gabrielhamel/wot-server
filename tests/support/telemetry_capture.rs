@@ -1143,7 +1143,9 @@ pub fn assert_operation_traces(account: i64, research_account: i64, online_playe
             root.name == "xmpp.request"
                 && has(root, "ddd.bounded_context.name", "player_sessions")
                 && spans.iter().any(|span| {
-                    span.name == "social.send" && descendant(span, root)
+                    span.name == "social.send_private_message"
+                        && has(span, "output.outcome", "committed")
+                        && descendant(span, root)
                 })
                 && spans.iter().any(|enqueue| {
                     enqueue.name == "player_sessions.enqueue"
@@ -1176,14 +1178,85 @@ pub fn assert_operation_traces(account: i64, research_account: i64, online_playe
             && has(
                 span,
                 "db.query.text",
-                "INSERT INTO social.private_messages(conversation_id,sender_id,body) VALUES($1,$2,$3)",
+                "INSERT INTO social.private_messages(conversation_id,sender_id,body) VALUES($1,$2,$3) RETURNING id,sent_at",
             )
             && has(span, "db.system.name", "postgresql")
     }));
     let send = spans
         .iter()
-        .find(|span| span.name == "social.conversations.send_message" && descendant(span, message))
+        .find(|span| {
+            span.name == "social.conversations.send_private_message" && descendant(span, message)
+        })
         .expect("Social must persist the message under the incoming request");
+    let command = spans
+        .iter()
+        .find(|span| {
+            span.name == "social.send_private_message"
+                && span.span_context.span_id() == send.parent_span_id
+        })
+        .unwrap();
+    assert!(command.attributes.iter().any(|attribute| {
+        attribute.key.as_str() == "output.message.id"
+            && attribute
+                .value
+                .to_string()
+                .parse::<i64>()
+                .is_ok_and(|id| id > 0)
+    }));
+    for boundary in ["BEGIN", "COMMIT"] {
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|span| {
+                    span.name == "postgresql.query"
+                        && descendant(span, message)
+                        && has(span, "ddd.bounded_context.name", "social")
+                        && has(span, "db.query.text", boundary)
+                })
+                .count(),
+            1
+        );
+    }
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "social.conversations.load" && descendant(span, message))
+    );
+    let invalid = spans
+        .iter()
+        .find(|span| {
+            span.name == "social.send_private_message"
+                && has(span, "output.outcome", "invalid_body")
+                && has(span, "input.owner", &account.to_string())
+                && has(span, "input.text.bytes", "3")
+        })
+        .expect("Whitespace message should be rejected before persistence");
+    let invalid_request = spans
+        .iter()
+        .find(|span| span.name == "xmpp.request" && descendant(invalid, span))
+        .unwrap();
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.name == "xmpp.response" && descendant(span, invalid_request))
+    );
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "postgresql.query" && descendant(span, invalid_request))
+    );
+    let blocked = spans
+        .iter()
+        .find(|span| {
+            span.name == "social.send_private_message"
+                && has(span, "output.outcome", "blocked")
+                && has(span, "input.owner", &account.to_string())
+        })
+        .expect("A blocked message should roll back under the participant locks");
+    assert!(spans.iter().any(|span| span.name == "postgresql.query"
+        && descendant(span, blocked)
+        && has(span, "ddd.bounded_context.name", "social")
+        && has(span, "db.query.text", "ROLLBACK")));
     let directory = spans
         .iter()
         .find(|span| {

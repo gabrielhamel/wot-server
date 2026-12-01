@@ -185,7 +185,9 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{RoomMember, RosterSlot, TrainingRoomSettings};
+    use crate::domain::{
+        RoomMember, RoomSetting, RosterSlot, SettingsChange, TrainingRoomSettings,
+    };
 
     fn two_teams() -> TrainingRoom<u8, (), ()> {
         let settings = TrainingRoomSettings::new(1, 600, true, "Training").unwrap();
@@ -230,8 +232,12 @@ mod tests {
         room.cancel_preparation();
 
         confirm(&mut room);
-        let settings = TrainingRoomSettings::new(1, 900, true, "Training").unwrap();
-        assert!(room.as_host(1).unwrap().change_settings(settings));
+        assert_eq!(
+            room.as_host(1)
+                .unwrap()
+                .change_setting(RoomSetting::DurationSeconds(900)),
+            SettingsChange::Changed
+        );
         assert!(room.confirmed_entrants().is_none());
         room.cancel_preparation();
         confirm(&mut room);
@@ -240,6 +246,34 @@ mod tests {
         assert!(room.return_to_room(&2, |_| ()));
         assert!(room.as_host(1).unwrap().kick(2).is_some());
         assert_eq!(room.members().len(), 1);
+    }
+
+    #[test]
+    fn only_a_valid_setting_change_invalidates_confirmed_entrants() {
+        let mut room = two_teams();
+        confirm(&mut room);
+        let mut host = room.as_host(1).unwrap();
+        for setting in [
+            RoomSetting::DurationSeconds(601),
+            RoomSetting::Comment(&"é".repeat(401)),
+        ] {
+            assert_eq!(host.change_setting(setting), SettingsChange::Invalid);
+        }
+        assert_eq!(host.settings().duration_seconds(), 600);
+        assert_eq!(host.settings().comment(), "Training");
+        assert_eq!(
+            host.change_setting(RoomSetting::DurationSeconds(600)),
+            SettingsChange::Unchanged
+        );
+        assert_eq!(host.confirmed_entrants().unwrap().len(), 2);
+
+        let comment = "é".repeat(400);
+        assert_eq!(
+            host.change_setting(RoomSetting::Comment(&comment)),
+            SettingsChange::Changed
+        );
+        assert_eq!(host.settings().comment(), comment);
+        assert!(host.confirmed_entrants().is_none());
     }
 
     #[test]

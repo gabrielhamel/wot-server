@@ -1306,6 +1306,28 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "unchanged",
             "onCmdResponse",
         );
+        for (request, duration) in [("3271", "901"), ("3273", "900")] {
+            let gateway = traces
+                .iter()
+                .find(|span| {
+                    span.name == "player_sessions.change_training_setting"
+                        && has(span, "input.request_id", request)
+                        && has(span, "output.outcome", "invalid_request")
+                })
+                .unwrap();
+            assert!(
+                traces
+                    .iter()
+                    .any(|span| span.name == "training_rooms.change_settings"
+                        && child_of(span, gateway)
+                        && has(span, "input.round_length.seconds", duration)
+                        && has(span, "output.outcome", "invalid_request"))
+            );
+            assert!(traces.iter().any(|span| span.name == "mercury.response"
+                && child_of(span, gateway)
+                && has(span, "rpc.method", "onCmdResponse")
+                && has(span, "output.delivery", "sent")));
+        }
         for (id, outcome, response_code) in [
             ("3281", "invalid_request", "-1"),
             ("3282", "unchanged", "0"),
@@ -1933,6 +1955,14 @@ pub fn exercise_battle(
     assert_eq!(details >> 25 & 0xffff, rolled_damage as u64);
     assert_eq!(details >> 17 & 0xff, 0);
     assert_eq!(details >> 9 & 0x7f, 1);
+    assert_eq!(details & 0xff, 16);
+    assert_eq!(details >> 43, 255);
+    assert!(
+        !host
+            .methods
+            .iter()
+            .any(|(name, _)| name == "onBattleEvents")
+    );
     guest.until(script, |p| {
         p.methods
             .iter()

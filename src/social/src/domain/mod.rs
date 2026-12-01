@@ -199,6 +199,31 @@ pub struct ChatMessage {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivateMessageRejection {
+    InvalidRecipient,
+    InvalidBody,
+    Blocked,
+    ConversationLimit,
+}
+
+impl PrivateMessageRejection {
+    pub fn outcome(self) -> &'static str {
+        match self {
+            Self::InvalidRecipient => "invalid_recipient",
+            Self::InvalidBody => "invalid_body",
+            Self::Blocked => "blocked",
+            Self::ConversationLimit => "conversation_limit",
+        }
+    }
+}
+
+pub(super) fn valid_message_body(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= 2048
+        && !text.chars().any(|c| c.is_control() && c != '\n')
+}
+
 #[derive(Clone, Debug)]
 pub struct PrivateConversation {
     pub id: u32,

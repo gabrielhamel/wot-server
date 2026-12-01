@@ -37,6 +37,9 @@ Callers use [the published contract](src/contract.rs). Player Sessions assigns e
 connected participant the identifier of the current session admission and keeps the
 mapping to the live Mercury client. The Mercury adapter translates incoming
 methods into typed commands and applies outputs from the arena delivery port.
+At startup it registers the supported Avatar and Vehicle cell methods and their
+argument types with BaseApp. The bundle supplies their wire IDs. A spectator
+camera request enters the same dispatch path as vehicle controls.
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live
@@ -102,6 +105,11 @@ solver uses the equipped part meshes and plate materials to resolve armor,
 screens, modern direct-fire HE, artillery splash and modeled device damage. At contact it applies HP loss if applicable,
 sends the outcome and local hit ray, and replicates penetration marks to arena
 viewers. See the [replay and resource evidence](../../docs/battle-replays.md#persistent-vehicle-impact-marks).
+
+The simulation selects damage feedback recipients using the attacker's visibility
+of the damaged vehicle. The victim receives the attacker's entity ID and a
+visible hit gives the attacker the victim's entity ID. Both the Mercury damage
+log and the bot connector project this observation into their own formats.
 
 | Term | Meaning |
 | --- | --- |
