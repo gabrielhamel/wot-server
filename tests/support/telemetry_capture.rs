@@ -102,6 +102,7 @@ impl GatewayMetrics {
 
 struct BattleTransitionGate {
     span: &'static str,
+    ancestor: Option<&'static str>,
     account: Option<i64>,
     entered: mpsc::SyncSender<()>,
     release: mpsc::Receiver<()>,
@@ -113,10 +114,29 @@ pub fn pause_next_transition(
     span: &'static str,
     account: Option<i64>,
 ) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    let ancestor = matches!(span, "battles.prepare" | "battles.encode_entry")
+        .then_some("player_sessions.prepare_training_battle");
+    pause_transition(span, ancestor, account)
+}
+
+pub fn pause_admin_preparation() -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    pause_transition(
+        "battles.prepare",
+        Some("player_sessions.start_admin_battle"),
+        None,
+    )
+}
+
+fn pause_transition(
+    span: &'static str,
+    ancestor: Option<&'static str>,
+    account: Option<i64>,
+) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered, observed) = mpsc::sync_channel(1);
     let (resume, release) = mpsc::sync_channel(1);
     TRANSITION_GATES.lock().unwrap().push(BattleTransitionGate {
         span,
+        ancestor,
         account,
         entered,
         release,
@@ -163,15 +183,7 @@ where
             return;
         };
         let account = match span.name() {
-            "battles.prepare" | "battles.encode_entry" => {
-                if !span
-                    .scope()
-                    .any(|ancestor| ancestor.name() == "player_sessions.prepare_training_battle")
-                {
-                    return;
-                }
-                None
-            }
+            "battles.prepare" | "battles.encode_entry" => None,
             "player_sessions.encode_garage" => span
                 .extensions()
                 .get::<TransitionAccount>()
@@ -182,7 +194,13 @@ where
             let mut gates = TRANSITION_GATES.lock().unwrap();
             gates
                 .iter()
-                .position(|gate| gate.span == span.name() && gate.account == account)
+                .position(|gate| {
+                    gate.span == span.name()
+                        && gate.account == account
+                        && gate
+                            .ancestor
+                            .is_none_or(|name| span.scope().any(|ancestor| ancestor.name() == name))
+                })
                 .map(|index| gates.remove(index))
         };
         if let Some(gate) = gate {

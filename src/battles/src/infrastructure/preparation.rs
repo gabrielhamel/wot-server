@@ -1,7 +1,9 @@
 //! Owns the bounded mailbox for arena preparation and keeps map loads off the tick task.
 
 use super::worker::BattleQueueError;
-use crate::contract::{BattleEntityIds, BattleLaunch, BattlePreparationId, PreparedBattle};
+use crate::contract::{
+    BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattlePreparationId, PreparedBattle,
+};
 use anyhow::Result;
 use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
 use tracing::Span;
@@ -16,9 +18,14 @@ struct Request {
     parent: Span,
 }
 
+pub enum BattlePreparation {
+    Ready(Box<PreparedBattle>),
+    Rejected(BattleLaunchRejection),
+}
+
 pub struct BattlePrepared {
     pub request: BattlePreparationId,
-    pub result: Result<Option<Box<PreparedBattle>>>,
+    pub result: Result<BattlePreparation>,
 }
 
 pub(super) struct PreparationWorker {
@@ -31,7 +38,7 @@ pub(super) struct PreparationWorker {
 impl PreparationWorker {
     pub(super) fn spawn(
         runtime: &Handle,
-        mut prepare: impl FnMut(BattleLaunch, Vec<BattleEntityIds>) -> Result<Option<PreparedBattle>>
+        mut prepare: impl FnMut(BattleLaunch, Vec<BattleEntityIds>) -> Result<BattlePreparation>
         + Send
         + 'static,
     ) -> Self {
@@ -43,8 +50,7 @@ impl PreparationWorker {
             {
                 let result = request
                     .parent
-                    .in_scope(|| prepare(request.launch, request.entity_ids))
-                    .map(|battle| battle.map(Box::new));
+                    .in_scope(|| prepare(request.launch, request.entity_ids));
                 if outbox
                     .blocking_send(BattlePrepared {
                         request: request.id,

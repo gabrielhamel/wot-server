@@ -10,7 +10,7 @@ impl Gateway {
             if session.reported_premium_expiry == Some(expiry) {
                 continue;
             }
-            if let Some(entity) = session.entity.filter(|_| session.garage_synced) {
+            if let Some(entity) = session.location.synchronized_entity() {
                 session.reported_premium_expiry = Some(expiry);
                 Self::send_premium_expiry(
                     &mut self.base,

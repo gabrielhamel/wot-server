@@ -8,6 +8,11 @@ persist rooms across server restarts.
 Player Sessions translates native room commands and supplies the opaque member
 keys and payloads used for delivery. It authenticates the live connection,
 resolves equipped vehicles through Accounts, and handles handoff and return.
+The room authorizes its current host to manage seats, swap teams, change room
+settings, invite accounts and remove other members who are outside the arena.
+The gateway translates entity IDs and delivers the resulting roster, invitation
+or removal. A voluntary departure or disconnect follows the registry's leave
+operation and closes the room when the host leaves.
 Only the host can confirm teams. Each assigned member must have a ready seat,
 each team needs a vehicle, and the host must be among the entrants. When both
 teams confirm, the room publishes the roster for arena preparation. Changing

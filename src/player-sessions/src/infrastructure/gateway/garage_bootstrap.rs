@@ -36,7 +36,7 @@ impl Gateway {
         };
         let participant = ParticipantId(session.generation);
         span.record("input.participant.id", participant.0);
-        if self.battle_participants.contains(&participant) {
+        if session.location == SessionLocation::Arena {
             let result = self.battle_worker.enter(participant);
             if result.is_ok() {
                 span.record("output.outcome", "arena_entry_queued");
@@ -44,7 +44,7 @@ impl Gateway {
             self.handle_battle_submission(client, result);
             return Ok(());
         }
-        if session.entity.is_some() || session.garage_bootstrap_pending {
+        if session.location != SessionLocation::AwaitingGarage {
             span.record("output.outcome", "already_enabled");
             return Ok(());
         }
@@ -128,7 +128,7 @@ impl Gateway {
                 }),
             "Garage bootstrap queue full"
         );
-        session.garage_bootstrap_pending = true;
+        session.location = SessionLocation::PreparingGarage;
         Ok(())
     }
 
@@ -163,23 +163,12 @@ impl Gateway {
         player: Result<PreparedBasePlayer<Account>>,
     ) -> Result<()> {
         let span = tracing::Span::current();
-        let Some(session) = self
-            .sessions
-            .get_mut(&client)
-            .filter(|session| session.generation == generation && session.garage_bootstrap_pending)
-        else {
+        let Some(session) = self.sessions.get_mut(&client).filter(|session| {
+            session.generation == generation && session.location == SessionLocation::PreparingGarage
+        }) else {
             span.record("output.outcome", "stale");
             return Ok(());
         };
-        session.garage_bootstrap_pending = false;
-        if session.entity.is_some()
-            || self
-                .battle_participants
-                .contains(&ParticipantId(generation))
-        {
-            span.record("output.outcome", "stale");
-            return Ok(());
-        }
         let entity = self.base.attach_base_player(client, player?)?;
         span.record(
             "output.account.version_property",
@@ -189,7 +178,7 @@ impl Gateway {
             "output.account.static_components_count",
             self.account_bootstrap.static_components_count,
         );
-        session.entity = Some(entity);
+        session.location = SessionLocation::LoadingGarage(entity);
         let snapshot = &session.account.snapshot;
         let account_id = snapshot.id();
         self.base

@@ -888,6 +888,13 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
                     && has(span, "output.recipients.count", "2")
             })
             .unwrap();
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.invite"
+                    && child_of(span, sent)
+                    && has(span, "output.outcome", "invited"))
+        );
         assert!(has(sent, "input.recipients.count", "3"));
         assert!(has(
             sent,
@@ -927,14 +934,14 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
                 .flat_map(|span| &span.attributes)
                 .any(|attr| attr.value.to_string().contains(invite::MESSAGE))
         );
-        assert!(
-            traces
-                .iter()
-                .any(|span| span.name == "player_sessions.send_training_invites"
-                    && has(span, "output.outcome", "invalid_request")
-                    && has(span, "input.string.bytes", "401")
-                    && !traces.iter().any(|response| child_of(response, span)))
-        );
+        assert!(traces.iter().any(|span| {
+            span.name == "player_sessions.send_training_invites"
+                && has(span, "output.outcome", "invalid_request")
+                && has(span, "input.string.bytes", "401")
+                && !traces
+                    .iter()
+                    .any(|response| response.name == "mercury.response" && child_of(response, span))
+        }));
         assert_player_delivery(
             guest_account_id,
             "player_sessions.join_training_room",
@@ -1110,16 +1117,17 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             && has(span, "rpc.method", "onCmdResponse")
             && has(span, "output.response_code", "0")
             && has(span, "output.delivery", "sent")));
-        let removal = traces
-            .iter()
-            .find(|span| {
-                span.name == "player_sessions.remove_training_member"
+        assert!(has(kicked, "output.players.count", "1"));
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.kick_member"
                     && child_of(span, kicked)
-                    && has(span, "output.players.count", "1")
-            })
-            .unwrap();
+                    && has(span, "input.account_id", &guest_account_id.to_string())
+                    && has(span, "output.outcome", "kicked"))
+        );
         assert!(traces.iter().any(|span| span.name == "mercury.response"
-            && child_of(span, removal)
+            && child_of(span, kicked)
             && has(span, "rpc.method", "updatePrebattle")
             && has(span, "output.delivery", "sent")));
         let chat_closed = traces
@@ -1135,11 +1143,21 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
                 .iter()
                 .any(|span| child_of(span, chat_closed) && is_chat_delivery(span))
         );
-        assert_player_delivery(
+        let rejected_kick = assert_player_delivery(
             guest_account_id,
             "player_sessions.kick_training_player",
             "host_required",
             "onCmdResponse",
+        );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.authorize_host"
+                    && child_of(span, rejected_kick)
+                    && has(span, "user.id", &guest_account_id.to_string())
+                    && has(span, "user.name", "TestPlayerB")
+                    && has(span, "ddd.bounded_context.name", "training_rooms")
+                    && has(span, "output.outcome", "host_required"))
         );
         assert_delivery(
             "player_sessions.kick_training_player",
@@ -1182,6 +1200,13 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "player_sessions.assign_training_roster",
             "assigned",
             "updatePrebattle",
+        );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.assign_roster"
+                    && child_of(span, assigned)
+                    && has(span, "output.outcome", "assigned"))
         );
         assert!(has(assigned, "input.roster.slot", "1"));
         assert!(has(assigned, "output.roster.previous_slot", "17"));
@@ -1231,6 +1256,13 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "swapped",
             "updatePrebattle",
         );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.swap_teams"
+                    && child_of(span, swapped)
+                    && has(span, "output.outcome", "swapped"))
+        );
         assert!(has(swapped, "output.roster.previous_slot", "1"));
         assert!(has(swapped, "output.roster.slot", "2"));
         assert!(traces.iter().any(|span| span.name == "mercury.response"
@@ -1251,6 +1283,13 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "player_sessions.change_training_setting",
             "changed",
             "updatePrebattle",
+        );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.change_settings"
+                    && child_of(span, changed)
+                    && has(span, "output.outcome", "changed"))
         );
         assert!(has(changed, "input.command_id", "408"));
         assert!(traces.iter().any(|span| span.name == "mercury.response"
@@ -1519,7 +1558,14 @@ pub fn exercise_battle(
     command(host, 5116, 411, [1, 0, 0]);
     host.until(script, |p| p.responses.contains(&(5116, 0)));
 
+    let (preparing, resume) = telemetry_capture::pause_next_transition("battles.prepare", None);
     command(host, 5109, 411, [2, 0, 0]);
+    preparing
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    command(guest, 5117, 404, [guest_entity, 18, 0]);
+    guest.until(script, |p| p.responses.contains(&(5117, -1)));
+    drop(resume);
     host.until(script, |p| p.resets == 1);
     guest.until(script, |p| p.resets == 1);
     assert!(host.responses.contains(&(5109, 0)));
@@ -2445,6 +2491,27 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         child.parent_span_id == parent.span_context.span_id()
             && child.span_context.trace_id() == parent.span_context.trace_id()
     };
+    let guest_assignment = traces
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.assign_training_roster"
+                && has(span, "input.request_id", "5117")
+                && has(span, "output.outcome", "host_required")
+        })
+        .unwrap();
+    assert!(
+        traces
+            .iter()
+            .any(|span| span.name == "training_rooms.authorize_host"
+                && child_of(span, guest_assignment)
+                && has(span, "user.id", &guest.to_string())
+                && has(span, "user.name", "TestPlayerB")
+                && has(span, "output.outcome", "host_required"))
+    );
+    assert!(traces.iter().any(|span| span.name == "mercury.response"
+        && child_of(span, guest_assignment)
+        && has(span, "output.response_code", "-1")
+        && has(span, "output.delivery", "sent")));
     let follows_world_motion = |update: &SpanData, cause: &SpanData| {
         traces.iter().any(|motion| {
             motion.name == "battles.world_motion"
@@ -3124,6 +3191,22 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             .iter()
             .find(|s| s.name == "training_rooms.commit_round" && child_of(s, launch));
         if request == "5109" {
+            assert!(has(launch, "output.players.handoff_count", "2"));
+            for player in [host, guest] {
+                let handoff = traces
+                    .iter()
+                    .find(|s| {
+                        s.name == "player_sessions.handoff_to_arena"
+                            && child_of(s, launch)
+                            && has(s, "user.id", &player.to_string())
+                    })
+                    .unwrap();
+                assert!(has(handoff, "output.outcome", "handed_off"));
+                assert!(traces.iter().any(|s| s.name == "mercury.response"
+                    && child_of(s, handoff)
+                    && has(s, "rpc.method", "onArenaCreated")
+                    && has(s, "output.delivery", "sent")));
+            }
             let committed = committed.expect("Training Rooms commits the prepared roster");
             assert!(has(committed, "output.outcome", "started"));
             assert!(has(committed, "output.players.count", "2"));

@@ -2,7 +2,7 @@ use super::{
     bootstrap,
     schema::{Account, AccountBase, AccountBootstrap, ServerStats},
 };
-use crate::domain::{AccountWrites, Admissions};
+use crate::domain::{AccountWrites, Admissions, SessionLocation};
 use anyhow::{Context, Result};
 use blowfish::{Blowfish, cipher::KeyInit};
 use rsa::RsaPrivateKey;
@@ -102,11 +102,9 @@ struct Ticket {
 struct Session {
     generation: u64,
     account: PreparedAccount,
-    entity: Option<EntityKey<Account>>,
+    location: SessionLocation<EntityKey<Account>>,
     training_room: Option<u32>,
     training_invite_next: Instant,
-    garage_synced: bool,
-    garage_bootstrap_pending: bool,
     garage_return: Option<tracing::Span>,
     reported_premium_expiry: Option<u32>,
     store_token: Option<StoreToken>,
@@ -178,10 +176,11 @@ pub struct Gateway {
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
     admin_battles: crate::contract::TrainingBattleLaunches,
     pending_battle_launches: HashMap<BattlePreparationId, training::PendingTrainingBattle>,
-    battle_participants: HashSet<ParticipantId>,
     battle_departures: VecDeque<(ParticipantId, tracing::Span)>,
     battle_clients: HashMap<ParticipantId, ClientKey>,
     metrics: Option<metrics::GatewayMetrics>,
+    #[cfg(feature = "integration-test-support")]
+    disconnect_during_handoff: Option<i64>,
     account_bootstrap: AccountBootstrap,
     garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
@@ -275,10 +274,11 @@ impl Gateway {
             pending_admin_battles: HashMap::new(),
             admin_battles,
             admin_battle_requests,
-            battle_participants: HashSet::new(),
             battle_departures: VecDeque::new(),
             battle_clients: HashMap::new(),
             metrics: None,
+            #[cfg(feature = "integration-test-support")]
+            disconnect_during_handoff: None,
             account_bootstrap,
             garage_bootstraps,
             training_rooms: training::Rooms::default(),
@@ -291,6 +291,12 @@ impl Gateway {
             workers,
             runtime,
         })
+    }
+
+    #[cfg(feature = "integration-test-support")]
+    #[doc(hidden)]
+    pub fn disconnect_during_next_handoff(&mut self, account_id: i64) {
+        self.disconnect_during_handoff = Some(account_id);
     }
 
     pub fn addresses(&self) -> Result<(SocketAddr, SocketAddr)> {
@@ -565,18 +571,14 @@ impl Gateway {
             return;
         };
         if let Some(client) = self.base.answer_login_success(event.addr, ticket.blowfish) {
-            self.battle_clients
-                .insert(ParticipantId(ticket.generation), client);
             self.sessions.insert(
                 client,
                 Session {
                     generation: ticket.generation,
                     account: ticket.account,
-                    entity: None,
+                    location: SessionLocation::AwaitingGarage,
                     training_room: None,
                     training_invite_next: Instant::now(),
-                    garage_synced: false,
-                    garage_bootstrap_pending: false,
                     garage_return: None,
                     reported_premium_expiry: None,
                     store_token: None,

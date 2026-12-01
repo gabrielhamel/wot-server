@@ -1,12 +1,15 @@
-use super::{battles::vehicle_loadout, *};
+use super::{
+    battles::{GarageHandoff, vehicle_loadout},
+    *,
+};
 use crate::application::admin_battles::{
     AvailablePlayer, BattleChoice, BattleLaunchReceipt, BattleOptions, BattleRequest,
     TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattlePlayer, TrainingBattleSetup,
 };
 use tokio::sync::oneshot;
 use wot_battles::contract::{
-    BattleLaunch, BattleMode, BattleParameters, BattleParticipant, BattlePreparationId,
-    PreparedBattle,
+    BattleLaunch, BattleLaunchRejection, BattleMode, BattleParameters, BattleParticipant,
+    BattlePreparation, BattlePreparationId,
     bots::{BotConnectorId, BotId},
 };
 use wot_training_rooms::contract::TrainingRoomSettings;
@@ -20,26 +23,8 @@ pub(super) struct PendingAdminBattle {
 }
 
 struct PendingRoster {
-    players: Vec<SelectedPlayer>,
+    players: Vec<GarageHandoff>,
     connectors: Vec<(usize, BotConnectorId, BotId)>,
-}
-
-struct SelectedPlayer {
-    client: ClientKey,
-    entity: EntityKey<Account>,
-    generation: u64,
-    revision: i64,
-}
-
-impl SelectedPlayer {
-    fn matches(&self, gateway: &Gateway) -> bool {
-        gateway.sessions.get(&self.client).is_some_and(|session| {
-            gateway.admin_battle_unavailable_reason(session).is_none()
-                && session.generation == self.generation
-                && session.entity == Some(self.entity)
-                && session.account.snapshot.revision() == self.revision
-        })
-    }
 }
 
 impl Gateway {
@@ -119,10 +104,7 @@ impl Gateway {
     }
 
     fn admin_battle_unavailable_reason(&self, session: &Session) -> Option<&'static str> {
-        if self
-            .battle_participants
-            .contains(&ParticipantId(session.generation))
-        {
+        if session.location == SessionLocation::Arena {
             return Some("In battle");
         }
         if session.training_room.is_some() {
@@ -133,11 +115,11 @@ impl Gateway {
                 .roster
                 .players
                 .iter()
-                .any(|player| player.generation == session.generation)
+                .any(|player| player.participant == ParticipantId(session.generation))
         }) {
             return Some("Battle is being prepared");
         }
-        if session.entity.is_none() || !session.garage_synced {
+        if session.location.synchronized_entity().is_none() {
             return Some("Garage is loading");
         }
         if session.crew_running
@@ -219,11 +201,8 @@ impl Gateway {
         {
             return Err(InvalidSetup);
         }
-        parameters
-            .validate_round_length(setup.duration_seconds as u64)
-            .map_err(|_| InvalidParameters)?;
         if self.pending_admin_battles.len() >= MAX_PENDING
-            || self.battle_participants.len() + setup.players.len() > self.config.max_clients
+            || self.reserved_battle_seats() + setup.players.len() > self.config.max_clients
         {
             return Err(Unavailable);
         }
@@ -307,10 +286,10 @@ impl Gateway {
     fn select_admin_battle_player(
         &self,
         player: TrainingBattlePlayer,
-    ) -> Result<(SelectedPlayer, BattleParticipant), TrainingBattleError> {
+    ) -> Result<(GarageHandoff, BattleParticipant), TrainingBattleError> {
         use TrainingBattleError::PlayerUnavailable;
         let (client, session) = self.selected_admin_session(player.account_id)?;
-        let entity = session.entity.ok_or(PlayerUnavailable)?;
+        let entity = session.location.garage_entity().ok_or(PlayerUnavailable)?;
         let account = &session.account.snapshot;
         let (vehicle, observer) = if let Some(loadout) = &player.loadout {
             let custom = self
@@ -333,10 +312,10 @@ impl Gateway {
             )
         };
         Ok((
-            SelectedPlayer {
+            GarageHandoff {
                 client,
                 entity,
-                generation: session.generation,
+                participant: ParticipantId(session.generation),
                 revision: account.revision(),
             },
             BattleParticipant {
@@ -356,7 +335,7 @@ impl Gateway {
     pub(super) fn complete_admin_battle(
         &mut self,
         id: BattlePreparationId,
-        result: Result<Option<Box<PreparedBattle>>>,
+        result: Result<BattlePreparation>,
     ) {
         let Some(pending) = self.pending_admin_battles.remove(&id) else {
             return;
@@ -383,15 +362,25 @@ impl Gateway {
     fn activate_admin_battle(
         &mut self,
         roster: &PendingRoster,
-        result: Result<Option<Box<PreparedBattle>>>,
+        result: Result<BattlePreparation>,
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         use TrainingBattleError::*;
         let span = tracing::Span::current();
-        let mut battle = result
-            .map_err(projection_failed)?
-            .ok_or(PreparationFailed)?;
+        let mut battle = match result.map_err(projection_failed)? {
+            BattlePreparation::Ready(battle) => battle,
+            BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength) => {
+                return Err(InvalidParameters);
+            }
+            BattlePreparation::Rejected(
+                BattleLaunchRejection::ArenaUnavailable | BattleLaunchRejection::InvalidRoster,
+            ) => return Err(InvalidSetup),
+        };
         let players = &roster.players;
-        if !players.iter().all(|player| player.matches(self)) {
+        if !players.iter().all(|player| {
+            self.sessions.get(&player.client).is_some_and(|session| {
+                player.matches(session) && self.admin_battle_unavailable_reason(session).is_none()
+            })
+        }) {
             return Err(PlayerUnavailable);
         }
         let start = self
@@ -408,26 +397,15 @@ impl Gateway {
                     .ok_or(BotConnectorUnavailable(*row))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut handed_off = 0;
-        for player in players {
-            let result = (|| -> Result<()> {
-                self.base.entity(player.entity)?.onArenaCreated()?;
-                self.base.reset_player(player.client)?;
-                Ok(())
-            })();
-            if let Err(error) = result {
-                error!(%error, "Admin battle handoff failed");
-                span.record("otel.status_code", "ERROR");
-                self.base.disconnect_client(player.client);
-                continue;
+        let mut failed = Vec::new();
+        for &player in players {
+            if !self.handoff_to_arena(player, None) {
+                failed.push(player.participant);
             }
-            if let Some(session) = self.sessions.get_mut(&player.client) {
-                session.entity = None;
-                session.garage_synced = false;
-            }
-            self.battle_participants
-                .insert(ParticipantId(player.generation));
-            handed_off += 1;
+        }
+        let handed_off = players.len() - failed.len();
+        if !failed.is_empty() {
+            span.record("otel.status_code", "ERROR");
         }
         span.record("output.players.handoff_count", handed_off);
         if handed_off == 0 {
@@ -437,14 +415,11 @@ impl Gateway {
         let id = battle.id();
         span.record("output.battle.id", id);
         start.start_with_connectors(*battle, assignments);
-        // The simulation needs an explicit departure if the gateway could not hand off a seat.
-        for player in players {
-            let participant = ParticipantId(player.generation);
-            if !self.battle_participants.contains(&participant) {
-                self.battle_departures
-                    .push_back((participant, span.clone()));
-            }
-        }
+        self.battle_departures.extend(
+            failed
+                .into_iter()
+                .map(|participant| (participant, span.clone())),
+        );
         Ok(BattleLaunchReceipt {
             battle_id: id,
             players_handed_off: handed_off,

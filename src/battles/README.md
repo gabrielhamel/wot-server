@@ -51,8 +51,11 @@ Player Sessions submits the roster and reserved entity IDs to the dedicated
 [preparation task](src/infrastructure/preparation.rs). Battles returns an opaque
 preparation ID on acceptance and echoes it with the result. Its bounded request
 and result queues are independent of simulation delivery. It validates the
-launch, loads terrain and collision geometry, and builds the client payloads
-while the gateway handles requests and the simulation runs existing arenas.
+roster and the combined loading, countdown, active and results duration for each
+launch. A rejected launch returns a typed reason before Battles allocates an ID.
+Once validation succeeds, preparation loads terrain and collision geometry and
+builds the client payloads while the gateway handles requests and the simulation
+runs existing arenas.
 Player Sessions revalidates the room and account snapshots before acknowledging
 the launch and passing the prepared arena to the simulation task. Both tasks
 share the server process. The gateway assigns native scenery controller IDs
@@ -68,8 +71,7 @@ activation. The launch carries the arena's [battle parameters](src/domain/parame
 The [round model](src/domain/round.rs) decides the outcome from the clock,
 surviving teams and the event that triggered the check. The worker applies
 impacts and departures in simulation order and publishes the resulting period.
-The Battles contract publishes defaults and bounds so Player Sessions can
-validate dashboard overrides before enqueueing preparation.
+The Battles contract publishes defaults and bounds for dashboard overrides.
 Each client requests arena entry independently after its reset. A bounded pool
 encodes the Avatar, space and component messages for up to four players at a
 time. The simulation completes each entry as its encoding finishes and adds

@@ -1,10 +1,10 @@
 //! Translate a locked Training Room roster into a battle launch.
 
 use super::*;
-use crate::infrastructure::gateway::battles::vehicle_loadout;
+use crate::infrastructure::gateway::battles::{GarageHandoff, vehicle_loadout};
 use wot_battles::contract::{
-    BattleLaunch, BattleMode, BattleParticipant, BattlePreparationId, BattleQueueError,
-    BattleStart, PreparedBattle,
+    BattleLaunch, BattleLaunchRejection, BattleMode, BattleParticipant, BattlePreparation,
+    BattlePreparationId, BattleQueueError, BattleStart, PreparedBattle,
 };
 
 pub(in crate::infrastructure::gateway) const TEAM_READY: i16 = 411;
@@ -29,16 +29,13 @@ struct TrainingLaunchRoster {
 
 #[derive(PartialEq, Eq)]
 struct TrainingEntrant {
-    client: ClientKey,
-    participant: ParticipantId,
-    entity_id: u32,
+    player: GarageHandoff,
     seat: ReadySeat,
     team: u8,
-    revision: i64,
 }
 
 impl Gateway {
-    #[tracing::instrument(name = "player_sessions.start_training_battle", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.team = args[0], input.force = args[1], input.ready = ready, output.room.id = tracing::field::Empty, output.arena_type_id = tracing::field::Empty, output.players.count = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
+    #[tracing::instrument(name = "player_sessions.start_training_battle", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.team = args[0], input.force = args[1], input.ready = ready, output.room.id = tracing::field::Empty, output.arena_type_id = tracing::field::Empty, output.players.count = tracing::field::Empty, output.players.handoff_count = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub(in crate::infrastructure::gateway) fn change_training_team_ready(
         &mut self,
         client: ClientKey,
@@ -173,7 +170,7 @@ impl Gateway {
     pub(in crate::infrastructure::gateway) fn complete_training_preparation(
         &mut self,
         id: BattlePreparationId,
-        result: Result<Option<Box<PreparedBattle>>>,
+        result: Result<BattlePreparation>,
     ) {
         let Some(pending) = self.pending_battle_launches.remove(&id) else {
             return;
@@ -192,7 +189,7 @@ impl Gateway {
         &mut self,
         room_id: u32,
         pending: PendingTrainingBattle,
-        result: Result<Option<Box<PreparedBattle>>>,
+        result: Result<BattlePreparation>,
     ) -> Result<()> {
         let span = tracing::Span::current();
         let reject = |gateway: &mut Self, outcome, message: &str| -> Result<()> {
@@ -201,7 +198,7 @@ impl Gateway {
             if gateway
                 .sessions
                 .get(&pending.client)
-                .is_some_and(|session| session.entity == Some(pending.entity))
+                .is_some_and(|session| session.location.garage_entity() == Some(pending.entity))
             {
                 gateway.base.entity(pending.entity)?.onCmdResponse(
                     pending.request_id,
@@ -212,8 +209,17 @@ impl Gateway {
             Ok(())
         };
         let battle = match result {
-            Ok(Some(battle)) => battle,
-            Ok(None) => {
+            Ok(BattlePreparation::Ready(battle)) => battle,
+            Ok(BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength)) => {
+                return reject(
+                    self,
+                    "invalid_round_length",
+                    "The round duration is unavailable",
+                );
+            }
+            Ok(BattlePreparation::Rejected(
+                BattleLaunchRejection::ArenaUnavailable | BattleLaunchRejection::InvalidRoster,
+            )) => {
                 return reject(
                     self,
                     "roster_or_map_unavailable",
@@ -258,8 +264,14 @@ impl Gateway {
             self.cancel_training_preparation(room_id);
             return Err(error.into());
         }
-        self.launch_training_battle(room_id, *battle, start)?;
-        span.record("output.outcome", "launched");
+        let handed_off = self.launch_training_battle(room_id, &pending.roster, *battle, start)?;
+        span.record("output.players.handoff_count", handed_off);
+        if handed_off < pending.roster.entrants.len() {
+            span.record("output.outcome", "launched_partial");
+            span.record("otel.status_code", "ERROR");
+        } else {
+            span.record("output.outcome", "launched");
+        }
         Ok(())
     }
 
@@ -277,29 +289,28 @@ impl Gateway {
             let client = entrant.member;
             let member = room.members().get(&client)?;
             let session = self.sessions.get(&client).filter(|session| {
-                session.entity == Some(member.delivery.entity)
+                session.location.garage_entity() == Some(member.delivery.entity)
                     && !self
                         .account_writes
                         .is_pending(session.account.snapshot.id())
                     && !session.crew_running
             })?;
             let participant = ParticipantId(session.generation);
-            if self.battle_participants.contains(&participant) {
-                return None;
-            }
             entrants.push(TrainingEntrant {
-                client,
-                participant,
-                entity_id: member.delivery.entity.id().0,
+                player: GarageHandoff {
+                    client,
+                    participant,
+                    entity: member.delivery.entity,
+                    revision: session.account.snapshot.revision(),
+                },
                 seat: entrant.seat,
                 team: entrant.team,
-                revision: session.account.snapshot.revision(),
             });
         }
-        if entrants.len() + self.battle_participants.len() > self.config.max_clients {
+        if entrants.len() + self.reserved_battle_seats() > self.config.max_clients {
             return None;
         }
-        entrants.sort_unstable_by_key(|entrant| entrant.entity_id);
+        entrants.sort_unstable_by_key(|entrant| entrant.player.entity.id().0);
         Some(TrainingLaunchRoster {
             arena_type: room.settings().arena_type_id,
             duration: Duration::from_secs(u64::try_from(room.settings().duration_seconds).ok()?),
@@ -318,8 +329,12 @@ impl Gateway {
         };
         let mut entrants = Vec::with_capacity(roster.entrants.len());
         for &TrainingEntrant {
-            client,
-            participant,
+            player:
+                GarageHandoff {
+                    client,
+                    participant,
+                    ..
+                },
             seat,
             team,
             ..
@@ -373,9 +388,10 @@ impl Gateway {
     fn launch_training_battle(
         &mut self,
         room_id: u32,
+        roster: &TrainingLaunchRoster,
         mut battle: PreparedBattle,
         start: BattleStart,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let room = self
             .training_rooms
             .get_mut(&room_id)
@@ -390,33 +406,16 @@ impl Gateway {
             room.commit_round(),
             "Confirmed Training Room roster disappeared"
         );
-        for (&client, member) in room
-            .members()
-            .iter()
-            .filter(|(_, member)| member.in_battle())
-        {
-            let Some(session) = self
-                .sessions
-                .get_mut(&client)
-                .filter(|session| battle.contains(ParticipantId(session.generation)))
-            else {
-                continue;
-            };
-            self.battle_participants
-                .insert(ParticipantId(session.generation));
-            session.entity = None;
-            session.garage_synced = false;
-            let result = (|| -> Result<()> {
-                chat::update_membership(&mut self.base, member.delivery.entity, room_id, false)?;
-                self.base.entity(member.delivery.entity)?.onArenaCreated()?;
-                self.base.reset_player(client)?;
-                Ok(())
-            })();
-            if let Err(error) = result {
-                error!(%error, room_id, "Training arena handoff failed");
-                self.base.disconnect_client(client);
+        let mut failed = Vec::new();
+        for entrant in &roster.entrants {
+            if !self.handoff_to_arena(entrant.player, Some(room_id)) {
+                failed.push(entrant.player.participant);
             }
         }
+        let room = self
+            .training_rooms
+            .get(&room_id)
+            .context("Committed Training Room disappeared")?;
         room.broadcast(
             &mut self.base,
             TEAM_STATES,
@@ -426,6 +425,13 @@ impl Gateway {
         room.broadcast(&mut self.base, ROSTER, room.roster_snapshot(), None);
         battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         start.start(battle);
-        Ok(())
+        let handed_off = roster.entrants.len() - failed.len();
+        let parent = tracing::Span::current();
+        self.battle_departures.extend(
+            failed
+                .into_iter()
+                .map(|participant| (participant, parent.clone())),
+        );
+        Ok(handed_off)
     }
 }

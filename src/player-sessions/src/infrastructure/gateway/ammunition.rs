@@ -184,7 +184,7 @@ impl Gateway {
             span.record("output.delivery", "unavailable");
             return;
         };
-        let Some(entity) = session.entity else {
+        let Some(entity) = session.location.garage_entity() else {
             span.record("output.delivery", "unavailable");
             return;
         };

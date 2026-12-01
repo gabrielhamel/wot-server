@@ -2,15 +2,16 @@
 
 pub use crate::application::bots::BotBehavior;
 pub use crate::application::{
-    AvatarCommand, BattleEntityIds, BattleLaunch, BattleMode, BattleParticipant,
-    BattlePreparationId, ParticipantId, VehicleCommand, VehicleControl, VehicleLoadout,
+    AvatarCommand, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
+    BattleParticipant, BattlePreparationId, ParticipantId, VehicleCommand, VehicleControl,
+    VehicleLoadout,
 };
 pub use crate::domain::parameters::{
     BattleParameterDefinition, BattleParameters, InvalidBattleParameters,
 };
 pub use crate::infrastructure::{
-    BattleDelivery, BattleOutput, BattlePrepared, BattleQueueError, BattleRuntime, BattleStart,
-    BattleWorker, ParticipantDeparture, PreparedBattle, TICK,
+    BattleDelivery, BattleOutput, BattlePreparation, BattlePrepared, BattleQueueError,
+    BattleRuntime, BattleStart, BattleWorker, ParticipantDeparture, PreparedBattle, TICK,
 };
 
 /// Bidirectional player input and observations for an in-process bot controller.

@@ -9,7 +9,7 @@ use wot_training_rooms::contract::{
 
 mod start;
 pub(super) use start::{PendingTrainingBattle, TEAM_NOT_READY, TEAM_READY};
-mod chat;
+pub(super) mod chat;
 mod invites;
 pub(super) use chat::CHAT_BROADCAST;
 pub(super) use invites::{ACCEPT_INVITE, DECLINE_INVITE};
@@ -539,7 +539,7 @@ impl Gateway {
         Ok(())
     }
 
-    #[tracing::instrument(name = "player_sessions.kick_training_player", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.player_entity_id = args[0], output.room.id = tracing::field::Empty, output.outcome = tracing::field::Empty), err)]
+    #[tracing::instrument(name = "player_sessions.kick_training_player", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.player_entity_id = args[0], output.room.id = tracing::field::Empty, output.players.count = tracing::field::Empty, output.outcome = tracing::field::Empty), err)]
     pub(super) fn kick_training_player(
         &mut self,
         client: ClientKey,
@@ -552,38 +552,40 @@ impl Gateway {
             .sessions
             .get(&client)
             .and_then(|session| session.training_room)
-            .and_then(|id| self.training_rooms.get(&id));
-        if let Some(room) = room {
-            span.record("output.room.id", room.id());
-        }
-        let target = match (room, args) {
-            (None, _) => Err(("room_unavailable", "Training Room is unavailable")),
-            (Some(room), _) if room.host() != client => Err((
-                "host_required",
-                "Only the Training Room host can remove players",
-            )),
-            (Some(room), [player_id, 0, 0]) => room
-                .members()
-                .iter()
-                .find(|(key, member)| {
-                    **key != client
-                        && !member.in_battle()
-                        && i64::from(member.delivery.entity.id().0) == player_id
-                })
-                .map(|(&key, member)| (key, member.delivery.entity))
-                .ok_or((
+            .and_then(|id| self.training_rooms.get_mut(&id));
+        let target = room
+            .ok_or(("room_unavailable", "Training Room is unavailable"))
+            .and_then(|room| {
+                span.record("output.room.id", room.id());
+                let mut host = room.as_host(client).map_err(|_| {
+                    (
+                        "host_required",
+                        "Only the Training Room host can remove players",
+                    )
+                })?;
+                let [player_id, 0, 0] = args else {
+                    return Err(("invalid_request", "Invalid Training Room removal"));
+                };
+                let invalid_target = (
                     "invalid_target",
                     "Select another player in this Training Room",
-                )),
-            _ => Err(("invalid_request", "Invalid Training Room removal")),
-        };
-        let result = target.and_then(|(guest, guest_entity)| {
-            self.remove_training_member(guest)
-                .map(|(room_id, _)| (guest, guest_entity, room_id))
-                .ok_or(("invalid_target", "The player has already left"))
-        });
-        let (outcome, code, message) = match result {
-            Ok((guest, guest_entity, room_id)) => {
+                );
+                let guest = host
+                    .members()
+                    .iter()
+                    .find(|(_, member)| i64::from(member.delivery.entity.id().0) == player_id)
+                    .map(|(&key, _)| key)
+                    .ok_or(invalid_target)?;
+                let member = host.kick(guest).ok_or(invalid_target)?;
+                Ok((guest, member, host.id()))
+            });
+        let (outcome, code, message) = match target {
+            Ok((guest, member, room_id)) => {
+                let guest_entity = member.delivery.entity;
+                if let Some(session) = self.sessions.get_mut(&guest) {
+                    session.training_room = None;
+                }
+                self.broadcast_training_departure(room_id, &member);
                 deliver_training_update(&mut self.base, guest, room_id, |base| {
                     base.entity(guest_entity)?
                         .onKickedFromPrebattle(PLAYER_KICK)?;
@@ -625,8 +627,7 @@ impl Gateway {
                     if room
                         .invitations()
                         .contains_key(&session.account.snapshot.id())
-                        && session.garage_synced
-                        && let Some(entity) = session.entity
+                        && let Some(entity) = session.location.synchronized_entity()
                     {
                         invites::settle(
                             &mut self.base,
@@ -652,19 +653,23 @@ impl Gateway {
                 "deleted"
             }
             RoomDeparture::MemberLeft(member) => {
-                if let Some(room) = self.training_rooms.get(&room_id) {
-                    let removed = Pickle(wot_platform::pickle!((
-                        (member.delivery.entity.id().0),
-                        (roster_slot_to_wire(member.roster()))
-                    )));
-                    room.broadcast(&mut self.base, PLAYER_REMOVED, removed, None);
-                    span.record("output.players.count", room.player_count());
-                }
+                self.broadcast_training_departure(room_id, &member);
                 "left"
             }
         };
         span.record("output.outcome", outcome);
         Some((room_id, outcome))
+    }
+
+    fn broadcast_training_departure(&mut self, room_id: u32, member: &RoomPlayer) {
+        if let Some(room) = self.training_rooms.get(&room_id) {
+            let removed = Pickle(wot_platform::pickle!((
+                (member.delivery.entity.id().0),
+                (roster_slot_to_wire(member.roster()))
+            )));
+            room.broadcast(&mut self.base, PLAYER_REMOVED, removed, None);
+            tracing::Span::current().record("output.players.count", room.player_count());
+        }
     }
 
     #[tracing::instrument(name = "player_sessions.assign_training_roster", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.player_entity_id = player_entity_id, input.roster.slot = roster_slot, input.roster.group = group, output.room.id = tracing::field::Empty, output.roster.previous_slot = tracing::field::Empty, output.outcome = tracing::field::Empty), err)]
@@ -694,7 +699,7 @@ impl Gateway {
             return Ok(());
         };
         span.record("output.room.id", room.id());
-        if room.host() != client {
+        let Ok(mut room) = room.as_host(client) else {
             span.record("output.outcome", "host_required");
             self.base.entity(entity)?.onCmdResponse(
                 request_id,
@@ -702,7 +707,7 @@ impl Gateway {
                 "Only the Training Room host can do this".into(),
             )?;
             return Ok(());
-        }
+        };
         let assignment =
             roster_slot_from_wire(roster_slot)
                 .filter(|_| group == 0)
@@ -765,7 +770,7 @@ impl Gateway {
             return Ok(());
         };
         span.record("output.room.id", room.id());
-        if room.host() != client {
+        let Ok(mut room) = room.as_host(client) else {
             span.record("output.outcome", "host_required");
             self.base.entity(entity)?.onCmdResponse(
                 request_id,
@@ -773,7 +778,7 @@ impl Gateway {
                 "Only the Training Room host can do this".into(),
             )?;
             return Ok(());
-        }
+        };
         if args != [0, 0, 0] {
             span.record("output.outcome", "invalid_request");
             self.base.entity(entity)?.onCmdResponse(
@@ -831,7 +836,7 @@ impl Gateway {
             return Ok(());
         };
         span.record("output.room.id", room.id());
-        if room.host() != client {
+        let Ok(mut room) = room.as_host(client) else {
             span.record("output.outcome", "host_required");
             self.base.entity(entity)?.onCmdResponse(
                 request_id,
@@ -839,7 +844,7 @@ impl Gateway {
                 "Only the Training Room host can do this".into(),
             )?;
             return Ok(());
-        }
+        };
         let mut next = room.settings().clone();
         let Some((key, value)) = apply_setting(&mut next, &self.battle_worker, command, argument)
         else {

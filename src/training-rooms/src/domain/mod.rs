@@ -1,5 +1,7 @@
 use std::{collections::HashMap, hash::Hash};
 
+mod host;
+pub use host::{HostRequired, RoomHost};
 mod round;
 use round::Preparation;
 pub use round::{ReadySeat, RoomEntrant, RoundRejection, TeamConfirmation};
@@ -144,15 +146,6 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         &self.settings
     }
 
-    pub fn change_settings(&mut self, settings: TrainingRoomSettings) -> bool {
-        if self.settings == settings {
-            return false;
-        }
-        self.settings = settings;
-        self.clear_team_readiness();
-        true
-    }
-
     pub fn members(&self) -> &HashMap<K, RoomMember<D>> {
         &self.members
     }
@@ -177,22 +170,6 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
 
     pub fn invitation_mut(&mut self, account: i64) -> Option<&mut I> {
         self.invites.get_mut(&account)
-    }
-
-    pub fn can_invite(&self, account: i64) -> bool {
-        self.invites.len() < MAX_INVITE_RECIPIENTS
-            && account > 0
-            && !self.invites.contains_key(&account)
-            && !self
-                .members
-                .values()
-                .any(|member| member.account_id == account)
-    }
-
-    pub fn invite(&mut self, account: i64, invitation: I) {
-        if self.can_invite(account) {
-            self.invites.insert(account, invitation);
-        }
     }
 
     pub fn remove_invitation(&mut self, account: i64) -> Option<I> {
@@ -246,54 +223,6 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
             self.clear_team_readiness();
         }
         Some(member)
-    }
-
-    fn can_assign(&self, key: &K, destination: RosterSlot) -> bool {
-        self.members.get(key).is_some_and(|member| {
-            member.roster == destination
-                || self
-                    .members
-                    .values()
-                    .filter(|member| member.roster == destination)
-                    .count()
-                    < destination.capacity()
-        })
-    }
-
-    #[tracing::instrument(name = "training_rooms.assign_roster", skip_all, fields(
-        ddd.bounded_context.name = "training_rooms", input.room.id = self.id,
-        input.team = destination.assigned_team(), output.outcome = tracing::field::Empty
-    ))]
-    pub fn assign(&mut self, key: &K, destination: RosterSlot) -> bool {
-        let span = tracing::Span::current();
-        if !self.can_assign(key, destination) {
-            span.record("output.outcome", "roster_full");
-            return false;
-        }
-        if let Some(member) = self.members.get_mut(key) {
-            if member.roster == destination {
-                span.record("output.outcome", "unchanged");
-            } else {
-                member.roster = destination;
-                self.clear_team_readiness();
-                span.record("output.outcome", "assigned");
-            }
-            return true;
-        }
-        false
-    }
-
-    pub fn swap_teams(&mut self) -> bool {
-        let mut changed = false;
-        for member in self.members.values_mut() {
-            let destination = member.roster.swap_team();
-            changed |= destination != member.roster;
-            member.roster = destination;
-        }
-        if changed {
-            self.clear_team_readiness();
-        }
-        changed
     }
 
     pub fn set_member_ready(&mut self, key: &K, selection: Option<(ReadySeat, Vec<u8>)>) {
