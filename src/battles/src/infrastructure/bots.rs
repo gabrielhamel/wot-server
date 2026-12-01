@@ -637,6 +637,9 @@ mod tests {
             .build();
         let subscriber = tracing_subscriber::registry()
             .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("damage-feedback")));
+        // The delivery callsite also runs on untraced test threads. Register both dispatches
+        // so tracing checks the current subscriber instead of caching the first thread's choice.
+        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let _subscriber = tracing::subscriber::set_default(subscriber);
         let (outbox, mut mercury) = mpsc::channel(1);
         let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
