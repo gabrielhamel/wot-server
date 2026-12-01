@@ -469,6 +469,107 @@ pub fn assert_friendship_traces(owner: i64, peer: i64) {
     }
 }
 
+pub fn assert_block_list_traces(owner: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    for (id, action, outcome, end, changed, replies) in [
+        (
+            "block-batch",
+            "Block",
+            "changed",
+            Some("COMMIT"),
+            Some("2"),
+            2,
+        ),
+        (
+            "repeat-block",
+            "Block",
+            "unchanged",
+            Some("COMMIT"),
+            Some("0"),
+            2,
+        ),
+        (
+            "unblock-batch",
+            "Unblock",
+            "changed",
+            Some("COMMIT"),
+            Some("2"),
+            2,
+        ),
+        (
+            "block-limit",
+            "Block",
+            "contact_limit",
+            Some("ROLLBACK"),
+            None,
+            1,
+        ),
+        ("block-unknown", "Block", "unknown_player", None, None, 1),
+    ] {
+        let handle = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.xmpp.handle"
+                    && has_attribute(span, "xmpp.stanza.id", id)
+                    && has_attribute(span, "user.id", &owner.to_string())
+            })
+            .unwrap();
+        let trace: Vec<_> = spans
+            .iter()
+            .filter(|span| span.span_context.trace_id() == handle.span_context.trace_id())
+            .collect();
+        let children = |parent: &SpanData, name: &str| {
+            trace
+                .iter()
+                .copied()
+                .filter(|span| {
+                    span.name == name && span.parent_span_id == parent.span_context.span_id()
+                })
+                .collect::<Vec<_>>()
+        };
+        let root = trace
+            .iter()
+            .find(|span| {
+                span.name == "xmpp.request" && span.span_context.span_id() == handle.parent_span_id
+            })
+            .unwrap();
+        assert_eq!(children(root, "xmpp.response").len(), replies);
+        let iq = children(handle, "player_sessions.xmpp.iq")[0];
+        let operation = children(iq, "social.update_block_list")[0];
+        assert!(has_attribute(operation, "input.owner", &owner.to_string()));
+        assert!(has_attribute(
+            operation,
+            "ddd.bounded_context.name",
+            "social"
+        ));
+        assert!(has_attribute(operation, "input.peers.count", "2"));
+        assert!(has_attribute(operation, "input.action", action));
+        assert!(has_attribute(operation, "output.outcome", outcome));
+        assert!(has_attribute(iq, "output.outcome", outcome));
+        if let Some(changed) = changed {
+            assert!(has_attribute(operation, "output.changed.count", changed));
+        }
+        let storage = children(operation, "social.contacts.change_block_list")[0];
+        assert_eq!(children(storage, "accounts.directory.find").len(), 1);
+        assert!(trace.iter().all(|span| span.name != "social.roster"));
+        let queries = children(storage, "postgresql.query");
+        if let Some(end) = end {
+            assert_eq!(children(storage, "social.contacts.decide").len(), 2);
+            for boundary in ["BEGIN", end] {
+                assert_eq!(
+                    queries
+                        .iter()
+                        .filter(|span| has_attribute(span, "db.query.text", boundary))
+                        .count(),
+                    1
+                );
+            }
+        } else {
+            assert!(queries.is_empty());
+        }
+    }
+}
+
 pub fn assert_contact_traces(owner: i64, peer: i64, other: i64) {
     let spans = exporter().get_finished_spans().unwrap();
     for (request, actor, target, change, outcome, writes, response) in [
@@ -1201,6 +1302,25 @@ pub fn assert_operation_traces(account: i64, research_account: i64, online_playe
             outcome == "unchanged"
         );
     }
+
+    let failed_request = command_root("8239", "108");
+    let failed_completion = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.gateway.ammunition_response"
+                && descendant(span, failed_request)
+                && has(span, "output.outcome", "error")
+                && has(span, "output.delivery", "queued")
+        })
+        .expect("failed ammunition write");
+    assert!(matches!(
+        failed_completion.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(spans.iter().any(|span| span.name == "mercury.response"
+        && span.parent_span_id == failed_completion.span_context.span_id()
+        && has(span, "output.response_code", "-1")
+        && has(span, "output.delivery", "sent")));
 
     let replacement = spans
         .iter()

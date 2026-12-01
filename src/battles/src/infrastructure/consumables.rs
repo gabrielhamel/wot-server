@@ -1,6 +1,9 @@
 use super::*;
 use crate::domain::{
-    consumables::{Consumable, ConsumableDefinition, ConsumableKind},
+    consumables::{
+        ActiveVehicleEffects, Consumable, ConsumableDefinition, ConsumableEffect, ConsumableKind,
+        ConsumableRejection,
+    },
     devices::{DeviceEvent, ENGINE_AND_FUEL, TRACKS},
 };
 use wot_resources::catalog::ArtefactFamily;
@@ -156,56 +159,23 @@ impl Battle {
         let Some(player) = self.players.get_mut(&peer) else {
             return Ok("vehicle_unavailable");
         };
-        let Some(index) = player
-            .tank
-            .consumables
-            .iter()
-            .position(|item| item.definition.id == id)
-        else {
-            return Ok("consumable_unavailable");
+        let active = ActiveVehicleEffects {
+            stunned: player.pending_stun.is_some(),
+            on_fire: player.active_fire.is_some(),
         };
-        let Some(item) = player.tank.consumables.get(index) else {
-            return Ok("consumable_unavailable");
+        let activation = match player.tank.activate_consumable(id, active, now) {
+            Ok(activation) => activation,
+            Err(ConsumableRejection::NotInstalled) => return Ok("consumable_unavailable"),
+            Err(ConsumableRejection::NotReady) => return Ok("consumable_not_ready"),
+            Err(ConsumableRejection::NoEffect) => return Ok("consumable_no_effect"),
         };
-        if !item.ready() {
-            return Ok("consumable_not_ready");
-        }
-        let kind = item.definition.kind;
-        let mut restored = Vec::new();
-        let mut fire_stopped = false;
-        let mut stun_removed = false;
-        match kind {
-            ConsumableKind::Repair => restored = player.tank.condition.restore(false),
-            ConsumableKind::Medical => {
-                restored = player.tank.restore_crew();
-                stun_removed = player.pending_stun.take().is_some();
-                if stun_removed {
-                    player.tank.set_stun_traverse(None);
-                }
-            }
-            ConsumableKind::Extinguisher => {
-                fire_stopped = player.active_fire.take().is_some();
-                if fire_stopped {
-                    player.tank.condition.extinguish();
-                }
-            }
-        }
-        if restored.is_empty() && !fire_stopped && !stun_removed {
-            return Ok("consumable_no_effect");
-        }
-        let Some(item) = player.tank.consumables.get_mut(index) else {
-            anyhow::bail!("Installed consumable slot disappeared");
-        };
-        item.consume(now);
-        if item.ready_at.is_some() && player.entered {
+        if activation.cooldown_started && player.entered {
             player
                 .consumable_activations
                 .insert(id, tracing::Span::current());
         }
+        let restored = activation.effect.restored_devices();
         tracing::Span::current().record("output.devices.count", restored.len());
-        let entity = player.vehicle.entity_id;
-        let row = player.roster_row;
-        let time = now.saturating_duration_since(self.started_at).as_secs_f32();
         let events = [TRACKS[0], TRACKS[1], ENGINE_AND_FUEL[0], ENGINE_AND_FUEL[1]]
             .map(|device| restored.contains(&device).then_some(DeviceEvent::Repaired));
         for (parent, event) in player.device_hud_repair_parents.iter_mut().zip(events) {
@@ -213,28 +183,57 @@ impl Battle {
                 *parent = None;
             }
         }
-        if kind == ConsumableKind::Repair {
-            player.device_repair_parent = None;
+        match &activation.effect {
+            ConsumableEffect::ModulesRepaired(_) => player.device_repair_parent = None,
+            ConsumableEffect::CrewTreated {
+                stun_removed: true, ..
+            } => player.pending_stun = None,
+            ConsumableEffect::CrewTreated {
+                stun_removed: false,
+                ..
+            } => (),
+            ConsumableEffect::FireExtinguished => player.active_fire = None,
         }
-        let Some(player) = self.players.get(&peer) else {
-            anyhow::bail!("Consumable user disappeared");
-        };
+        self.publish_consumable_effect(delivery, wire, peer, &activation.effect, events, now)?;
+        Ok("consumable_activated")
+    }
+
+    fn publish_consumable_effect(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        effect: &ConsumableEffect,
+        events: [Option<DeviceEvent>; 4],
+        now: Instant,
+    ) -> Result<()> {
+        let player = self
+            .players
+            .get(&peer)
+            .context("Consumable user disappeared")?;
+        let entity = player.vehicle.entity_id;
+        let row = player.roster_row;
+        let time = now.saturating_duration_since(self.started_at).as_secs_f32();
         for (&recipient, viewer) in self.players.iter().filter(|(_, viewer)| viewer.entered) {
             if viewer.visible_vehicles.contains(&entity) {
-                if fire_stopped
+                if matches!(effect, ConsumableEffect::FireExtinguished)
                     && (recipient == peer || viewer.fire_roots.contains(&row))
                     && let Err(error) = wire.publish_fire_stop(delivery, recipient, row)
                 {
                     report_delivery_error(delivery, recipient, error);
                 }
-                if stun_removed
-                    && let Err(error) = wire.vehicle_properties(
-                        delivery,
-                        recipient,
-                        entity,
-                        [("stunInfo", ScriptValue::Float64(0.0))],
-                    )
-                {
+                if matches!(
+                    effect,
+                    ConsumableEffect::CrewTreated {
+                        stun_removed: true,
+                        ..
+                    }
+                ) && let Err(error) = wire.vehicle_properties(
+                    delivery,
+                    recipient,
+                    entity,
+                    [("stunInfo", ScriptValue::Float64(0.0))],
+                ) {
                     report_delivery_error(delivery, recipient, error);
                 }
                 if events[..2].iter().any(Option::is_some)
@@ -252,19 +251,23 @@ impl Battle {
             wire.publish_crew_damage(
                 delivery,
                 peer,
-                restored.into_iter().filter_map(|device| {
-                    if let Device::Crew(id) = device {
-                        Some(id)
-                    } else {
-                        None
-                    }
-                }),
+                effect
+                    .restored_devices()
+                    .iter()
+                    .copied()
+                    .filter_map(|device| {
+                        if let Device::Crew(id) = device {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    }),
                 0,
                 true,
             )?;
             wire.publish_own_state(delivery, peer, entity, &player.tank, now, time)?;
         }
-        Ok("consumable_activated")
+        Ok(())
     }
 
     pub(super) fn advance_consumables(
@@ -280,12 +283,10 @@ impl Battle {
             }
             let mut ready = Vec::new();
             for item in &mut player.tank.consumables {
-                if item.ready_at.is_some_and(|end| end <= now) {
-                    item.ready_at = None;
-                    if let Some(parent) = player.consumable_activations.remove(&item.definition.id)
-                    {
-                        ready.push((item.definition.id, parent));
-                    }
+                if item.finish_cooldown_if_due(now)
+                    && let Some(parent) = player.consumable_activations.remove(&item.definition.id)
+                {
+                    ready.push((item.definition.id, parent));
                 }
             }
             for (id, parent) in ready {

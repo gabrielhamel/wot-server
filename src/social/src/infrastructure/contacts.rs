@@ -1,6 +1,7 @@
 use super::PostgresSocial;
 use crate::domain::{
-    ContactChange, ContactEntry, ContactPair, ContactTransition, Friendship, FriendshipRejection,
+    BlockListAction, BlockListUpdate, ContactChange, ContactEntry, ContactPair, ContactTransition,
+    Friendship, FriendshipRejection, Player,
 };
 use sqlx::{Postgres, Transaction};
 use wot_platform::observability::database;
@@ -76,11 +77,6 @@ async fn apply_contact_change(
     peer: i64,
     change: ContactChange,
 ) -> anyhow::Result<ContactTransition> {
-    if matches!(change, ContactChange::Ignore) {
-        lock_pair(tx, owner, peer).await?;
-    } else {
-        lock_roster(tx, owner).await?;
-    }
     let statement = "SELECT owner_id,ignored,friendship FROM social.social_contacts WHERE (owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)";
     let rows: Vec<(i64, bool, i16)> = database(
         "social",
@@ -130,7 +126,71 @@ async fn apply_contact_change(
     Ok(decision)
 }
 
+async fn apply_block_list(
+    tx: &mut Tx<'_>,
+    participants: &[i64],
+    owner: i64,
+    players: Vec<Player>,
+    action: BlockListAction,
+) -> anyhow::Result<BlockListUpdate> {
+    for &participant in participants {
+        lock_roster(tx, participant).await?;
+    }
+    let mut changed = 0;
+    for player in &players {
+        match apply_contact_change(tx, owner, player.id, action.into()).await? {
+            ContactTransition::Changed(_) => changed += 1,
+            ContactTransition::Unchanged => {}
+            ContactTransition::Rejected(reason) => return Ok(BlockListUpdate::Rejected(reason)),
+        }
+    }
+    Ok(BlockListUpdate::Applied { players, changed })
+}
+
 impl PostgresSocial {
+    pub(super) async fn change_block_list(
+        &self,
+        owner: i64,
+        peers: &[i64],
+        action: BlockListAction,
+    ) -> anyhow::Result<BlockListUpdate> {
+        let mut participants = peers.to_vec();
+        participants.push(owner);
+        participants.sort_unstable();
+        participants.dedup();
+        let names = self.player_names(&participants).await?;
+        if !names.contains_key(&owner) {
+            return Ok(BlockListUpdate::Rejected(
+                FriendshipRejection::UnknownPlayer,
+            ));
+        }
+        let players: Option<Vec<_>> = peers
+            .iter()
+            .map(|&id| {
+                Some(Player {
+                    id,
+                    name: names.get(&id)?.clone(),
+                })
+            })
+            .collect();
+        let Some(players) = players else {
+            return Ok(BlockListUpdate::Rejected(
+                FriendshipRejection::UnknownPlayer,
+            ));
+        };
+        let mut tx = database("social", "BEGIN", self.pool.begin()).await?;
+        match apply_block_list(&mut tx, &participants, owner, players, action).await {
+            Ok(update @ BlockListUpdate::Applied { .. }) => {
+                database("social", "COMMIT", tx.commit()).await?;
+                Ok(update)
+            }
+            result => {
+                database("social", "ROLLBACK", tx.rollback()).await?;
+                result
+            }
+        }
+    }
+
     #[tracing::instrument(name = "social.contacts.change", skip_all, fields(
         ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.change = ?change
     ), err)]
@@ -146,7 +206,16 @@ impl PostgresSocial {
             ));
         }
         let mut tx = database("social", "BEGIN", self.pool.begin()).await?;
-        match apply_contact_change(&mut tx, owner, peer, change).await {
+        let decision = async {
+            if matches!(change, ContactChange::Ignore) {
+                lock_pair(&mut tx, owner, peer).await?;
+            } else {
+                lock_roster(&mut tx, owner).await?;
+            }
+            apply_contact_change(&mut tx, owner, peer, change).await
+        }
+        .await;
+        match decision {
             Ok(decision) => {
                 database("social", "COMMIT", tx.commit()).await?;
                 Ok(decision)

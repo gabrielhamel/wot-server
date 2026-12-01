@@ -15,7 +15,7 @@ pub struct Player {
 }
 
 mod contacts;
-pub use contacts::ContactChange;
+pub use contacts::{BlockListAction, BlockListUpdate, ContactChange, MAX_BLOCK_LIST_ITEMS};
 pub(crate) use contacts::{ContactEntry, ContactPair, ContactTransition, MAX_ROSTER_CONTACTS};
 
 mod friendship;

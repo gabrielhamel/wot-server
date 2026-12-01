@@ -169,7 +169,7 @@ pub async fn verify_storage(repository: &PostgresAccounts, catalog: &GarageCatal
             },
         )
         .unwrap();
-    assert_eq!(rebuy.acquired_vehicle, Some(6));
+    assert_eq!(rebuy.acquired_vehicle(), Some(6));
 
     let sale = |dismiss_crew| {
         ProgressionCommand::SellVehicle(VehicleSaleRequest {

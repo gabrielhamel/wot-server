@@ -183,18 +183,40 @@ pub(crate) enum GarageMutation {
     Balance(super::GrantCurrency),
     DepotStock(super::GrantedDepotStock),
     PremiumAccount,
-    Progression,
+    Progression(OwnedVehicleChange),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OwnedVehicleChange {
+    None,
+    Acquired(i64),
+    Sold(i64),
+    Ammunition(i64),
 }
 
 pub struct ProgressionChange {
     pub(crate) mutation: GarageMutation,
-    pub acquired_vehicle: Option<i64>,
-    pub sold_vehicle: Option<i64>,
     pub consumable_purchases: Vec<super::ConsumablePurchase>,
     pub shell_purchases: Vec<ShellPurchase>,
     pub hired_crew_member: Option<i64>,
     pub snapshot: AccountSnapshot,
     pub previous_revision: i64,
+}
+
+impl ProgressionChange {
+    pub fn acquired_vehicle(&self) -> Option<i64> {
+        match self.mutation {
+            GarageMutation::Progression(OwnedVehicleChange::Acquired(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn sold_vehicle(&self) -> Option<i64> {
+        match self.mutation {
+            GarageMutation::Progression(OwnedVehicleChange::Sold(id)) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

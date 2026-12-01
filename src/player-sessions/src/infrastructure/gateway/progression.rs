@@ -1,10 +1,9 @@
-use super::{Account, ClientKey, EntityKey, FAILURE, Gateway, Pickle, PreparedAccount, SUCCESS};
+use super::garage_response::{GarageCommandCompletion, queue_response};
+use super::{Account, ClientKey, EntityKey, Gateway, Pickle};
 use wot_accounts::contract::{
     DepotSaleRequest, EquipmentChange, EquipmentUpgradeSource, MAX_DEPOT_SALE_LINES,
     MAX_EQUIPMENT_SLOTS, ProgressionCommand, ProgressionError, VehicleSaleRequest,
-    garage::GarageWrite,
 };
-use wot_platform::client_formats::pickle::Value;
 
 pub(super) const RESEARCH: i16 = 201;
 pub(super) const EQUIP: i16 = 101;
@@ -21,23 +20,7 @@ pub(super) const DISASSEMBLE_DEVICE: i16 = 10115;
 pub(super) const UPGRADE_DEVICE: i16 = 10050;
 pub(super) const BUY_AND_EQUIP: i16 = 308;
 
-pub(super) struct Completion {
-    client: ClientKey,
-    account_id: i64,
-    request_id: i16,
-    result: anyhow::Result<Outcome>,
-}
-
-enum Outcome {
-    Unchanged,
-    Committed {
-        prepared: Box<PreparedAccount>,
-        diff: Value,
-        response: Value,
-    },
-    Rejected(ProgressionError),
-    Stale,
-}
+pub(super) type Completion = GarageCommandCompletion<ProgressionError>;
 
 impl Gateway {
     #[tracing::instrument(name = "player_sessions.gateway.change_progression", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.has_command = command.is_some(), input.shop_revision = shop_revision, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
@@ -110,106 +93,32 @@ impl Gateway {
             .spawn(tracing::Instrument::in_current_span(async move {
                 let result = garage
                     .change_progression(account_id, revision, command)
-                    .await
-                    .map(|outcome| match outcome {
-                        GarageWrite::Unchanged => Outcome::Unchanged,
-                        GarageWrite::Rejected(error) => Outcome::Rejected(error),
-                        GarageWrite::Stale => Outcome::Stale,
-                        GarageWrite::Committed { change, receipt } => Outcome::Committed {
-                            prepared: Box::new(change.prepared),
-                            diff: change.diff,
-                            response: receipt,
-                        },
-                    });
-                tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
-                    move || {
-                        let _permit = permit;
-                        let _ = sender.send(super::TracedCompletion::new(
-                            super::Completion::Progression(Completion {
-                                client,
-                                account_id,
-                                request_id,
-                                result,
-                            }),
-                        ));
-                    },
-                ))
-                .await
-                .ok();
+                    .await;
+                queue_response(
+                    sender,
+                    permit,
+                    super::Completion::Progression(Completion {
+                        client,
+                        account_id,
+                        request_id,
+                        result,
+                    }),
+                )
+                .await;
             }));
         Ok(())
     }
 
     #[tracing::instrument(name = "player_sessions.gateway.progression_response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
     pub(super) fn complete_progression(&mut self, completion: Completion) {
-        let Completion {
-            client,
-            account_id,
-            request_id,
-            result,
-        } = completion;
-        let span = tracing::Span::current();
-        span.record(
-            "output.outcome",
-            match &result {
-                Ok(Outcome::Committed { .. }) => "committed",
-                Ok(Outcome::Unchanged) => "unchanged",
-                Ok(Outcome::Rejected(_)) => "rejected",
-                Ok(Outcome::Stale) => "stale",
-                Err(_) => "error",
-            },
-        );
-        if let Err(error) = &result {
-            span.record("otel.status_code", "ERROR");
-            tracing::error!(%error, account_id, "Save garage progression failed");
+        let client = completion.client;
+        let account_id = completion.account_id;
+        if let Some(session) = self.sessions.get_mut(&client) {
+            session.crew_running = false;
         }
-        self.account_writes.release(account_id);
-        let Some(session) = self.sessions.get_mut(&client) else {
-            span.record("output.delivery", "unavailable");
+        let Some(entity) = self.finish_garage_command(completion) else {
             return;
         };
-        session.crew_running = false;
-        let Some(entity) = session.location.garage_entity() else {
-            span.record("output.delivery", "unavailable");
-            return;
-        };
-        let response = self
-            .base
-            .entity(entity)
-            .and_then(|mut account| match result {
-                Ok(Outcome::Committed {
-                    prepared,
-                    diff,
-                    response,
-                }) => {
-                    session.account = *prepared;
-                    account.update(Pickle(diff))?;
-                    account.onCmdResponseExt(request_id, SUCCESS, String::new(), Pickle(response))
-                }
-                Ok(Outcome::Unchanged) => account.onCmdResponseExt(
-                    request_id,
-                    SUCCESS,
-                    String::new(),
-                    Pickle(wot_platform::pickle!({})),
-                ),
-                Ok(Outcome::Rejected(error)) => {
-                    account.onCmdResponse(request_id, FAILURE, error.to_string())
-                }
-                Ok(Outcome::Stale) => {
-                    account.onCmdResponse(request_id, FAILURE, "accountChanged".into())
-                }
-                Err(_) => account.onCmdResponse(request_id, FAILURE, "databaseUnavailable".into()),
-            });
-        match response {
-            Ok(()) => {
-                span.record("output.delivery", "queued");
-            }
-            Err(error) => {
-                span.record("output.delivery", "failed");
-                span.record("otel.status_code", "ERROR");
-                tracing::error!(%error,account_id,"Send garage progression response failed");
-            }
-        }
         while let Some(queued) = self.sessions.get_mut(&client).and_then(|session| {
             if self.account_writes.is_pending(account_id) {
                 return None;

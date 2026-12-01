@@ -1523,8 +1523,16 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     await user.type(gravity, "-42.125");
     await user.click(parameters);
     expect(parameters).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
+    await user.selectOptions(screen.getByLabelText("Vehicle for Commander"), "Observer");
     await user.click(start);
     expect(await screen.findByText("A selected player is no longer available.")).toBeVisible();
+    expect(posts[0]?.body).toHaveProperty("players.0", {
+      account_id: 123,
+      team: 1,
+      inventory_id: null,
+    });
+    await user.click(screen.getByRole("button", { name: "Choose custom tank for Commander" }));
     await user.click(screen.getByRole("button", { name: "Refresh players" }));
     expect(await screen.findByText("In battle", { exact: true })).toBeVisible();
     expect(screen.getByLabelText("Vehicle for Wingmate")).toBeDisabled();

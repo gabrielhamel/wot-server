@@ -1,6 +1,6 @@
-use super::{Account, ClientKey, EntityKey, FAILURE, Gateway, Pickle, PreparedAccount, SUCCESS};
-use wot_accounts::contract::{AmmoError, ShellSelection, garage::GarageWrite};
-use wot_platform::client_formats::pickle::Value;
+use super::garage_response::{GarageCommandCompletion, queue_response};
+use super::{Account, ClientKey, EntityKey, Gateway, Pickle};
+use wot_accounts::contract::{AmmoError, ShellSelection};
 
 pub(super) const SET_AND_FILL_LAYOUTS: i16 = 108;
 const WRONG_ARGS: i16 = -2;
@@ -56,23 +56,7 @@ pub(super) fn decode_shells(shells: &[i32]) -> Option<Vec<ShellSelection>> {
         .collect()
 }
 
-pub(super) struct Completion {
-    client: ClientKey,
-    account_id: i64,
-    request_id: i16,
-    result: anyhow::Result<Outcome>,
-}
-
-enum Outcome {
-    Unchanged,
-    Committed {
-        prepared: Box<PreparedAccount>,
-        diff: Value,
-        receipt: Value,
-    },
-    Rejected(AmmoError),
-    StaleAccount,
-}
+pub(super) type Completion = GarageCommandCompletion<AmmoError>;
 
 impl Gateway {
     #[tracing::instrument(name = "player_sessions.gateway.change_ammunition", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.args.count = args.len(), input.inventory_id = tracing::field::Empty, input.shop_revision = tracing::field::Empty, input.requested.count = tracing::field::Empty, output.outcome = tracing::field::Empty), err)]
@@ -126,104 +110,25 @@ impl Gateway {
             .spawn(tracing::Instrument::in_current_span(async move {
                 let result = garage
                     .change_ammunition(account_id, revision, request.inventory_id, request.shells)
-                    .await
-                    .map(|outcome| match outcome {
-                        GarageWrite::Unchanged => Outcome::Unchanged,
-                        GarageWrite::Rejected(error) => Outcome::Rejected(error),
-                        GarageWrite::Stale => Outcome::StaleAccount,
-                        GarageWrite::Committed { change, receipt } => Outcome::Committed {
-                            prepared: Box::new(change.prepared),
-                            diff: change.diff,
-                            receipt,
-                        },
-                    });
-                // Hold the worker permit until the completion is queued, even after disconnect.
-                tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
-                    move || {
-                        let _permit = permit;
-                        let _ = sender.send(super::TracedCompletion::new(
-                            super::Completion::Ammunition(Completion {
-                                client,
-                                account_id,
-                                request_id,
-                                result,
-                            }),
-                        ));
-                    },
-                ))
-                .await
-                .ok();
+                    .await;
+                queue_response(
+                    sender,
+                    permit,
+                    super::Completion::Ammunition(Completion {
+                        client,
+                        account_id,
+                        request_id,
+                        result,
+                    }),
+                )
+                .await;
             }));
         Ok(())
     }
 
-    #[tracing::instrument(name = "player_sessions.gateway.ammunition_response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty))]
+    #[tracing::instrument(name = "player_sessions.gateway.ammunition_response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
     pub(super) fn complete_ammunition(&mut self, completion: Completion) {
-        let Completion {
-            client,
-            account_id,
-            request_id,
-            result,
-        } = completion;
-        let span = tracing::Span::current();
-        span.record(
-            "output.outcome",
-            match &result {
-                Ok(Outcome::Committed { .. }) => "committed",
-                Ok(Outcome::Unchanged) => "unchanged",
-                Ok(Outcome::Rejected(_)) => "rejected",
-                Ok(Outcome::StaleAccount) => "stale",
-                Err(_) => "error",
-            },
-        );
-        if let Err(error) = &result {
-            tracing::error!(%error, account_id, "Apply ammunition layout failed");
-        }
-        self.account_writes.release(account_id);
-        let Some(session) = self.sessions.get_mut(&client) else {
-            span.record("output.delivery", "unavailable");
-            return;
-        };
-        let Some(entity) = session.location.garage_entity() else {
-            span.record("output.delivery", "unavailable");
-            return;
-        };
-        let response = self
-            .base
-            .entity(entity)
-            .and_then(|mut account| match result {
-                Ok(Outcome::Unchanged) => account.onCmdResponseExt(
-                    request_id,
-                    SUCCESS,
-                    String::new(),
-                    Pickle(wot_platform::pickle!({})),
-                ),
-                Ok(Outcome::Committed {
-                    prepared,
-                    diff,
-                    receipt,
-                }) => {
-                    session.account = *prepared;
-                    account.update(Pickle(diff))?;
-                    account.onCmdResponseExt(request_id, SUCCESS, String::new(), Pickle(receipt))
-                }
-                Ok(Outcome::Rejected(error)) => {
-                    account.onCmdResponse(request_id, FAILURE, error.to_string())
-                }
-                Ok(Outcome::StaleAccount) => {
-                    account.onCmdResponse(request_id, FAILURE, "accountChanged".into())
-                }
-                Err(_) => account.onCmdResponse(request_id, FAILURE, "databaseUnavailable".into()),
-            });
-        match response {
-            Ok(()) => {
-                span.record("output.delivery", "queued");
-            }
-            Err(error) => {
-                span.record("output.delivery", "failed");
-                tracing::error!(%error, account_id, "Send ammunition response failed");
-            }
-        }
+        self.finish_garage_command(completion);
     }
 }
 

@@ -176,8 +176,11 @@ into the battle HUD. Repair kits restore damaged modules, and first aid restores
 injured crew and clears stun. An automatic extinguisher activates when a fire
 starts and the item is ready. The current item definitions supply cooldowns and
 reuse counts. Activation requires a living player in an active round, a fitted,
-ready item and an applicable condition. The arena tracks usage for the current
-battle. See the [replay and client-definition evidence](battle-replays.md#battle-hud-events-in-lakeville-and-live-oaks).
+ready item and an applicable condition. The [tank](../src/battles/src/domain/vehicle.rs)
+updates the fitted item's remaining uses and cooldown only after applying an effect.
+The [arena adapter](../src/battles/src/infrastructure/consumables.rs) uses that
+effect to update visible vehicles and the driver's HUD. See the
+[replay and client-definition evidence](battle-replays.md#battle-hud-events-in-lakeville-and-live-oaks).
 
 ## Movement, aiming and projectiles
 

@@ -30,6 +30,7 @@ four Account creations at a time. The gateway attaches completed Accounts to
 their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
+The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. The progression handler resumes any queued crew commands after delivery.
 Each admission has one session location. Garage creation moves through awaiting entities,
 encoding, loading and synchronization. Both launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They

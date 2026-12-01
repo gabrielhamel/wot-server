@@ -613,6 +613,8 @@ role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,
 email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
+Ammunition and progression completions retain the command parent across worker and delivery queues. Both record the write outcome and the delivery outcome, including an error status when storage fails and the client receives a failure reply. Crew retraining records its course, target specialization and decision below the progression planner. Vehicle row writes in a general progression transaction identify an acquisition, sale or change of ammunition. A garage-slot purchase requires only the conditional account update.
+
 A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
 
 A currency-only grant records a revision-checked UPDATE for the selected balance. A depot grant updates the single stock entry and revision. Both commit on a match and roll back a stale revision. For a special recruit, `accounts.grants.add_special_recruit` parents the roster decision `accounts.crew.grant_special_recruit`, which records ownership, compatibility and capacity outcomes. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
@@ -718,6 +720,8 @@ When the game session ends and revokes the chat credential, the XMPP
 connection closes with `output.outcome=disconnected` and
 `output.disconnect.reason=session_revoked`. The connection span stays open
 through offline presence cleanup. XMPP connection failures set error status.
+
+An XMPP block or unblock request calls `social.update_block_list` once. The service resolves the players before opening the Social transaction. The trace contains the individual contact decisions and a single commit or rollback for the batch. The IQ response records the batch outcome. A malformed JID is rejected before the Social call.
 
 Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. The decision records the requested change and whether it changed the roster, left it unchanged or reached its contact limit.
 

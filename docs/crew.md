@@ -53,6 +53,9 @@ member without a seat occupies one barracks berth. An empty seat is represented 
 Recruitment preserves the milestone's fully qualified initial recruits. The
 legacy recruitment price indices remain 0, 1 and 2 for free, 20,000 credits and
 200 gold. These prices apply to both individual hires and vehicle purchases.
+The [crew roster](../src/accounts/src/domain/crew.rs) decides retraining eligibility,
+price and efficiency using the current seat and target vehicle facts supplied
+by the resource catalog. It debits the account and updates specialization together.
 The three courses have distinct effects when used for retraining.
 
 ## Persistence and wire contract

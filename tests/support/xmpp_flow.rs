@@ -195,13 +195,107 @@ pub fn exercise_game_disconnect(
     );
 }
 
+fn assert_block_list_batches(
+    chat: &mut Chat,
+    pool: &sqlx::PgPool,
+    owner: i64,
+    first: i64,
+    second: i64,
+) {
+    assert_block_list_rejections(chat, pool, owner, first, second);
+    for (request, action) in [
+        ("block-batch", "block"),
+        ("repeat-block", "block"),
+        ("unblock-batch", "unblock"),
+    ] {
+        chat.write(&format!("<iq type='set' id='{request}'><{action} xmlns='urn:xmpp:blocking'><item jid='{first}@wot-server.local'/><item jid='{second}@wot-server.local'/></{action}></iq>"));
+        assert!(chat.until("</iq>").contains("type='result'"));
+        let push = chat.until("</iq>");
+        assert!(
+            push.contains("<nickname>TestPlayerA</nickname>")
+                && push.contains("<nickname>EquipmentPlayer</nickname>"),
+            "{push}"
+        );
+        chat.write("<iq type='get' id='batch-state'><blocklist xmlns='urn:xmpp:blocking'/></iq>");
+        let block_list = chat.until("</iq>");
+        for peer in [first, second] {
+            assert_eq!(
+                block_list.contains(&format!("<userid>{peer}</userid>")),
+                action == "block"
+            );
+        }
+    }
+    crate::telemetry_capture::assert_block_list_traces(owner);
+    chat.write(&format!("<iq type='set' id='restore-batch-roster'><query xmlns='jabber:iq:roster'><item jid='{first}@wot-server.local'/></query></iq>"));
+    assert!(chat.until("</iq>").contains("type='result'"));
+    assert!(
+        chat.until("</iq>")
+            .contains("name='TestPlayerA' subscription='none'")
+    );
+}
+
+fn assert_block_list_rejections(
+    chat: &mut Chat,
+    pool: &sqlx::PgPool,
+    owner: i64,
+    first: i64,
+    second: i64,
+) {
+    for (request, jid) in [
+        ("block-unknown", "9223372036854775807@wot-server.local"),
+        ("block-invalid", "invalid"),
+    ] {
+        chat.write(&format!("<iq type='set' id='{request}'><block xmlns='urn:xmpp:blocking'><item jid='{first}@wot-server.local'/><item jid='{jid}'/></block></iq>"));
+        assert!(chat.until("</iq>").contains("not-allowed"));
+        chat.write(
+            "<iq type='get' id='after-rejection'><blocklist xmlns='urn:xmpp:blocking'/></iq>",
+        );
+        assert!(!chat.until("</iq>").contains("<item "));
+    }
+
+    let runtime = tokio::runtime::Handle::current();
+    let fixture_start = i64::MAX - 300;
+    let fill_roster = "INSERT INTO social.social_contacts(owner_id, peer_id)
+        SELECT $1, $2::bigint + n FROM generate_series(
+            1, 300 - (SELECT count(*) FROM social.social_contacts WHERE owner_id=$1)
+        ) AS n";
+    runtime
+        .block_on(
+            sqlx::query(fill_roster)
+                .bind(owner)
+                .bind(fixture_start)
+                .execute(pool),
+        )
+        .unwrap();
+    chat.write(&format!("<iq type='set' id='block-limit'><block xmlns='urn:xmpp:blocking'><item jid='{first}@wot-server.local'/><item jid='{second}@wot-server.local'/></block></iq>"));
+    assert!(chat.until("</iq>").contains("not-allowed"));
+    chat.write("<iq type='get' id='after-limit'><blocklist xmlns='urn:xmpp:blocking'/></iq>");
+    assert!(!chat.until("</iq>").contains("<item "));
+    chat.write("<iq type='get' id='after-limit-roster'><query xmlns='jabber:iq:roster'/></iq>");
+    let roster = chat.until("</iq>");
+    assert!(
+        roster.contains(&format!(
+            "jid='{first}@wot-server.local' name='TestPlayerA' subscription='none'"
+        )),
+        "{roster}"
+    );
+    runtime
+        .block_on(
+            sqlx::query("DELETE FROM social.social_contacts WHERE owner_id=$1 AND peer_id>$2")
+                .bind(owner)
+                .bind(fixture_start)
+                .execute(pool),
+        )
+        .unwrap();
+}
+
 pub fn exercise(
     a: &mut Peer,
     b: &mut Peer,
     script: &ScriptDispatch,
     address: SocketAddr,
-    a_id: i64,
-    b_id: i64,
+    [a_id, b_id, equipment]: [i64; 3],
+    pool: &sqlx::PgPool,
 ) {
     let a_token = token(a, script, 4001);
     let b_token = token(b, script, 4002);
@@ -422,6 +516,10 @@ pub fn exercise(
     assert!(second.until("</iq>").contains("name='TestPlayerA'"));
     first.close();
     second.close();
+    let mut batch_client = Chat::connect(address, b_id, &b_token);
+    batch_client.before_ping();
+    assert_block_list_batches(&mut batch_client, pool, b_id, a_id, equipment);
+    batch_client.close();
     let mut malformed = TcpStream::connect(address).unwrap();
     malformed
         .set_read_timeout(Some(Duration::from_secs(5)))

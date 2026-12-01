@@ -1,3 +1,4 @@
+use super::{GarageMutation, OwnedVehicleChange};
 use crate::{
     AccountSnapshot, EquipmentUpgradeSource, FREE_VEHICLE_SLOTS, GarageCatalog, ModuleKind,
     ProgressionChange, ProgressionCommand, ProgressionError, VEHICLE_SLOT_CREDITS,
@@ -35,9 +36,7 @@ pub(crate) fn plan_progression(
             .default_unlocks(account)
             .map_err(GarageCatalog::catalog_failure)
     };
-    let mut mutation = super::GarageMutation::Progression;
-    let mut acquired_vehicle = None;
-    let mut sold_vehicle = None;
+    let mut mutation = GarageMutation::Progression(OwnedVehicleChange::None);
     let mut hired_crew_member = None;
     let mut changed = true;
     let mut consumable_purchases = Vec::new();
@@ -67,7 +66,7 @@ pub(crate) fn plan_progression(
                 .crew_roster(&snapshot)
                 .map_err(GarageCatalog::catalog_failure)?;
             snapshot = sale.settle(snapshot, vehicle, &sale_catalog, roster, crate::unix_now())?;
-            sold_vehicle = Some(id);
+            mutation = GarageMutation::Progression(OwnedVehicleChange::Sold(id));
         }
         ProgressionCommand::Buy { item, count } if catalog.native_equipment_item(item) => {
             catalog.equipment_rules().buy(&mut snapshot, item, count)?;
@@ -132,7 +131,11 @@ pub(crate) fn plan_progression(
                 let ammunition = catalog
                     .plan_ammunition(snapshot, inventory_id, &shells)
                     .map_err(ProgressionError::Ammunition)?;
-                changed |= ammunition.changed();
+                if ammunition.changed() {
+                    changed = true;
+                    mutation =
+                        GarageMutation::Progression(OwnedVehicleChange::Ammunition(inventory_id));
+                }
                 shell_purchases = ammunition.purchases;
                 snapshot = ammunition.snapshot;
             }
@@ -234,7 +237,7 @@ pub(crate) fn plan_progression(
         }
         ProgressionCommand::BuyPremium { days } => {
             snapshot.extend_premium(days, crate::unix_now())?;
-            mutation = super::GarageMutation::PremiumAccount;
+            mutation = GarageMutation::PremiumAccount;
         }
         ProgressionCommand::BuyVehicleSlot => {
             let credits = if snapshot.balances.slots < FREE_VEHICLE_SLOTS {
@@ -274,7 +277,7 @@ pub(crate) fn plan_progression(
                 .crew_roster(&snapshot)
                 .map_err(GarageCatalog::catalog_failure)?;
             let inventory_id = rules.buy(&mut snapshot, options, researched)?;
-            acquired_vehicle = Some(inventory_id);
+            mutation = GarageMutation::Progression(OwnedVehicleChange::Acquired(inventory_id));
             if !consumables.is_empty() {
                 let template = catalog
                     .vehicle(offer.key)
@@ -343,9 +346,14 @@ pub(crate) fn plan_progression(
                         snapshot.depot_shells.insert(id, stock);
                     }
                 }
-                owned.ammunition = Some(VehicleAmmunition {
+                let unloaded = VehicleAmmunition {
                     loaded: new_rules.defaults.iter().map(|&(id, _)| (id, 0)).collect(),
-                });
+                };
+                if owned.ammunition.as_ref() != Some(&unloaded) {
+                    owned.ammunition = Some(unloaded);
+                    mutation =
+                        GarageMutation::Progression(OwnedVehicleChange::Ammunition(inventory_id));
+                }
             }
             if let Some(slots) = template.exterior_slots(&next) {
                 snapshot.progression.cosmetics.retain_supported_slots(
@@ -363,8 +371,6 @@ pub(crate) fn plan_progression(
     }
     Ok(ProgressionChange {
         mutation,
-        acquired_vehicle,
-        sold_vehicle,
         consumable_purchases,
         shell_purchases,
         hired_crew_member,

@@ -1,6 +1,40 @@
 use super::{Friendship, FriendshipRejection};
 
 pub(crate) const MAX_ROSTER_CONTACTS: i64 = 300;
+pub const MAX_BLOCK_LIST_ITEMS: usize = 300;
+
+#[derive(Clone, Copy, Debug)]
+pub enum BlockListAction {
+    Block,
+    Unblock,
+}
+
+impl From<BlockListAction> for ContactChange {
+    fn from(action: BlockListAction) -> Self {
+        match action {
+            BlockListAction::Block => Self::Ignore,
+            BlockListAction::Unblock => Self::RemoveIgnored,
+        }
+    }
+}
+
+pub enum BlockListUpdate {
+    Applied {
+        players: Vec<super::Player>,
+        changed: usize,
+    },
+    Rejected(FriendshipRejection),
+}
+
+impl BlockListUpdate {
+    pub fn outcome(&self) -> &'static str {
+        match self {
+            Self::Applied { changed: 0, .. } => "unchanged",
+            Self::Applied { .. } => "changed",
+            Self::Rejected(reason) => reason.outcome(),
+        }
+    }
+}
 
 pub(super) fn roster_has_room(other_contacts: i64) -> bool {
     other_contacts < MAX_ROSTER_CONTACTS

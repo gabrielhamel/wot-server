@@ -1,4 +1,4 @@
-use super::GarageMutation;
+use super::{GarageMutation, OwnedVehicleChange};
 use crate::{
     AccountSnapshot, DepotGrantKind, GarageCatalog, GrantError, PlayerGrant, ProgressionChange,
     ProgressionError,
@@ -12,7 +12,6 @@ pub(crate) fn plan_grant(
 ) -> Result<ProgressionChange, GrantError> {
     let previous_revision = snapshot.revision;
     let mut hired_crew_member = None;
-    let mut acquired_vehicle = None;
     let mutation = match grant {
         PlayerGrant::Currency { currency, amount } => {
             currency.grant(&mut snapshot.balances, amount)?;
@@ -54,7 +53,7 @@ pub(crate) fn plan_grant(
                 .cosmetics
                 .add_style(id, count, limit)
                 .map_err(|_| GrantError::StyleLimit)?;
-            GarageMutation::Progression
+            GarageMutation::Progression(OwnedVehicleChange::None)
         }
         PlayerGrant::CrewSkin { id, count } => {
             if !(1..=100).contains(&count) {
@@ -73,7 +72,7 @@ pub(crate) fn plan_grant(
         }
         PlayerGrant::SpecialRecruit { id } => {
             hired_crew_member = Some(add_special_recruit(catalog, &mut snapshot, id)?);
-            GarageMutation::Progression
+            GarageMutation::Progression(OwnedVehicleChange::None)
         }
         PlayerGrant::Attachment { id, count } => {
             let limit = catalog
@@ -83,7 +82,7 @@ pub(crate) fn plan_grant(
                 .progression
                 .cosmetics
                 .grant_attachment(id, count, limit)?;
-            GarageMutation::Progression
+            GarageMutation::Progression(OwnedVehicleChange::None)
         }
         PlayerGrant::StatTracker { vehicle, id, count } => {
             let (vehicle_type, limit) = catalog
@@ -93,7 +92,7 @@ pub(crate) fn plan_grant(
                 .progression
                 .cosmetics
                 .grant_stat_tracker(vehicle_type, id, count, limit)?;
-            GarageMutation::Progression
+            GarageMutation::Progression(OwnedVehicleChange::None)
         }
         PlayerGrant::Vehicle { vehicle } => {
             let key = catalog
@@ -117,8 +116,7 @@ pub(crate) fn plan_grant(
             catalog.add_vehicle_crew(&mut roster, &spec)?;
             snapshot.crew = Some(roster);
             snapshot.progression.unlocks.insert(vehicle);
-            acquired_vehicle = Some(inventory_id);
-            GarageMutation::Progression
+            GarageMutation::Progression(OwnedVehicleChange::Acquired(inventory_id))
         }
     };
     snapshot.revision = previous_revision
@@ -127,8 +125,6 @@ pub(crate) fn plan_grant(
     tracing::Span::current().record("output.revision", snapshot.revision);
     Ok(ProgressionChange {
         mutation,
-        acquired_vehicle,
-        sold_vehicle: None,
         consumable_purchases: Vec::new(),
         shell_purchases: Vec::new(),
         hired_crew_member,

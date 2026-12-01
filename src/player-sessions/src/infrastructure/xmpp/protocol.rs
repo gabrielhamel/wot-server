@@ -10,8 +10,9 @@ use std::{
 };
 use tokio::sync::mpsc;
 use wot_social::contract::{
-    ChatMessage, ContactChange, Friendship, FriendshipAction, FriendshipChange, Player,
-    PrivateConversationBlocked, PrivateMessageRejection, RequestBudget,
+    BlockListAction, BlockListUpdate, ChatMessage, Friendship, FriendshipAction, FriendshipChange,
+    MAX_BLOCK_LIST_ITEMS, Player, PrivateConversationBlocked, PrivateMessageRejection,
+    RequestBudget,
 };
 
 const WG_CLIENT: &str = "http://wargaming.net/xmpp#client";
@@ -593,38 +594,36 @@ impl Connection {
                     return Ok(unimplemented_iq(id, "blocking"));
                 }
                 if kind == "set" {
-                    let items: Vec<_> = query
+                    let span = tracing::Span::current();
+                    span.record("input.xmpp.query", "blocking");
+                    let peers = query
                         .children()
                         .filter(|n| n.is_element())
-                        .take(301)
-                        .collect();
-                    anyhow::ensure!(
-                        (1..=300).contains(&items.len()),
-                        "Invalid block-list request size"
-                    );
-                    let mut updated = String::new();
-                    for item in items {
-                        let peer = player_id(item.attribute("jid").context("Missing block JID")?)?;
-                        let player = self
-                            .shared
-                            .social
-                            .player(peer)
-                            .await?
-                            .context("Unknown blocked account")?;
-                        self.shared
-                            .social
-                            .change(
-                                owner,
-                                peer,
-                                if tag == "unblock" {
-                                    ContactChange::RemoveIgnored
-                                } else {
-                                    ContactChange::Ignore
-                                },
-                            )
-                            .await?;
-                        updated.push_str(&block_item(&player));
-                    }
+                        .take(MAX_BLOCK_LIST_ITEMS + 1)
+                        .map(|item| player_id(item.attribute("jid").context("Missing block JID")?))
+                        .collect::<Result<Vec<_>>>()
+                        .inspect_err(|_| {
+                            span.record("output.outcome", "invalid_request");
+                        })?;
+                    let action = if tag == "block" {
+                        BlockListAction::Block
+                    } else {
+                        BlockListAction::Unblock
+                    };
+                    let update = self
+                        .shared
+                        .social
+                        .update_block_list(owner, &peers, action)
+                        .await
+                        .inspect_err(|_| {
+                            span.record("otel.status_code", "ERROR");
+                            span.record("output.outcome", "failed");
+                        })?;
+                    span.record("output.outcome", update.outcome());
+                    let BlockListUpdate::Applied { players, .. } = update else {
+                        return Ok(vec![error(id, "not-allowed")]);
+                    };
+                    let updated: String = players.iter().map(block_item).collect();
                     return Ok(vec![
                         result(id, ""),
                         format!(

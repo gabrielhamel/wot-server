@@ -172,7 +172,7 @@ impl GarageCatalog {
             .map(|vehicle| (vehicle.inventory_id, vehicle))
             .collect();
         for owned in &next.vehicles {
-            if change.acquired_vehicle == Some(owned.inventory_id) {
+            if change.acquired_vehicle() == Some(owned.inventory_id) {
                 continue;
             }
             let modules_changed = previous.progression.installed.get(&owned.inventory_id)
@@ -249,8 +249,8 @@ impl GarageCatalog {
             inventory.insert(Value::from(1), Value::Dict(vehicle_tables));
         }
         let mut recycle_bin = Value::Dict(BTreeMap::new());
-        if change.acquired_vehicle.is_some()
-            || change.sold_vehicle.is_some()
+        if change.acquired_vehicle().is_some()
+            || change.sold_vehicle().is_some()
             || previous.crew != next.crew
         {
             inventory.extend(self.crew_inventory_diff(previous, next)?);
@@ -278,8 +278,8 @@ impl GarageCatalog {
             }
         }
         if previous.progression.cosmetics != next.progression.cosmetics
-            || change.acquired_vehicle.is_some()
-            || change.sold_vehicle.is_some()
+            || change.acquired_vehicle().is_some()
+            || change.sold_vehicle().is_some()
         {
             let project = |snapshot: &AccountSnapshot| {
                 let vehicle_types = snapshot
@@ -310,7 +310,7 @@ impl GarageCatalog {
         }
         let remaining_crew_capacity = crew.remaining_member_capacity();
         let mut unlocks = self.default_unlocks(next)?;
-        let (elite_key, elite) = if change.sold_vehicle.is_some() {
+        let (elite_key, elite) = if change.sold_vehicle().is_some() {
             (
                 Value::Tuple(vec![Value::from("eliteVehicles"), Value::from("_r")]),
                 self.elite_vehicles(next, &unlocks)?
@@ -318,7 +318,7 @@ impl GarageCatalog {
                     .map(Value::from)
                     .collect(),
             )
-        } else if change.acquired_vehicle.is_some()
+        } else if change.acquired_vehicle().is_some()
             || previous.progression.unlocks != next.progression.unlocks
         {
             let previous_elite = self.elite_vehicles(previous, &self.default_unlocks(previous)?)?;

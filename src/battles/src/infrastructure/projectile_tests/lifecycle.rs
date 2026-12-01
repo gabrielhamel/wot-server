@@ -216,6 +216,7 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
         .find(|definition| {
             definition.kind == crate::domain::consumables::ConsumableKind::Repair
                 && definition.cooldown > 0
+                && (definition.reusable || definition.quantity > 1)
         })
         .copied()
         .unwrap();
@@ -281,9 +282,26 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
                     .condition
                     .disabled(Device::TrackLeft)
             );
+            assert!(
+                delivery
+                    .track_updates
+                    .iter()
+                    .any(|(peer, _, _)| *peer == SHOOTER)
+            );
+            let delivered = (
+                delivery.track_updates.len(),
+                delivery.avatar_properties.len(),
+            );
             assert_eq!(
                 activate(&mut battle, &mut delivery, i32::from(repair.id)),
                 "consumable_not_ready"
+            );
+            assert_eq!(
+                delivered,
+                (
+                    delivery.track_updates.len(),
+                    delivery.avatar_properties.len()
+                )
             );
             battle.advance_consumables(
                 &mut delivery,
@@ -303,6 +321,31 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
         .find(|span| span.span_context.span_id() == ready.parent_span_id)
         .unwrap();
     assert_eq!(activation.name, "battles.activate_consumable");
+    let request = spans
+        .iter()
+        .find(|span| span.name == "game.equipment")
+        .unwrap();
+    for outcome in ["consumable_activated", "consumable_not_ready"] {
+        let activated = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.activate_consumable"
+                    && span.attributes.iter().any(|attr| {
+                        attr.key.as_str() == "output.outcome" && attr.value.as_str() == outcome
+                    })
+            })
+            .unwrap();
+        let control = spans
+            .iter()
+            .find(|span| span.span_context.span_id() == activated.parent_span_id)
+            .unwrap();
+        assert_eq!(control.name, "battles.control");
+        assert_eq!(control.parent_span_id, request.span_context.span_id());
+        assert_eq!(
+            control.span_context.trace_id(),
+            request.span_context.trace_id()
+        );
+    }
     assert!(
         activation
             .attributes
@@ -310,6 +353,73 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
             .any(|attr| attr.key.as_str() == "input.equipment.id"
                 && attr.value.to_string() == repair.id.to_string())
     );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn first_aid_clears_a_pending_stun_until_the_expiry_tick_runs() {
+    let (_, mut battle, wire) = projectile_battle(&[1, 2]);
+    let first_aid = wire
+        .consumables
+        .values()
+        .find(|definition| definition.kind == crate::domain::consumables::ConsumableKind::Medical)
+        .unwrap();
+    let fitted = [(i32::from(first_aid.id) << 8) | 11];
+    let now = battle.started_at;
+    let mut delivery = ImpactDelivery::default();
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    player.tank.consumables = wire.installed_consumables(&fitted);
+    player.pending_stun = Some((now, tracing::Span::none()));
+    assert_eq!(
+        battle.activate_consumable(&mut delivery, &wire, SHOOTER, first_aid.id, now, false),
+        "consumable_activated"
+    );
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    assert!(player.pending_stun.is_none());
+    player.tank.consumables = wire.installed_consumables(&fitted);
+    player.pending_stun = Some((now, tracing::Span::none()));
+    player.tank.set_stun_traverse(Some(0.5));
+    battle.expire_stuns(&mut delivery, &wire, now);
+    assert_eq!(
+        battle.activate_consumable(&mut delivery, &wire, SHOOTER, first_aid.id, now, false),
+        "consumable_no_effect"
+    );
+    assert!(battle.players[&SHOOTER].tank.consumables[0].ready());
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn automatic_consumable_extinguishes_projectile_fire_for_each_viewer() {
+    let (id, mut battle, wire) = engine_fire_battle();
+    let extinguisher = wire
+        .consumables
+        .values()
+        .find(|definition| {
+            definition.automatic
+                && definition.kind == crate::domain::consumables::ConsumableKind::Extinguisher
+        })
+        .unwrap();
+    let target = battle.players.get_mut(&VICTIM).unwrap();
+    target.tank.consumables = wire.installed_consumables(&[(i32::from(extinguisher.id) << 8) | 11]);
+    let now = battle.started_at;
+    let mut delivery = ImpactDelivery::default();
+    assert_eq!(
+        battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
+        "launched"
+    );
+    battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(100));
+    let target = &battle.players[&VICTIM];
+    assert!(!target.tank.condition.burning());
+    assert!(target.active_fire.is_none());
+    assert!(!target.tank.consumables[0].ready());
+    for participant in [SHOOTER, VICTIM, NEARBY_VICTIM] {
+        assert!(
+            delivery
+                .track_updates
+                .iter()
+                .any(|&(peer, kind, _)| peer == participant && kind == ApplyNrlUnlink::ID)
+        );
+    }
 }
 
 #[test]

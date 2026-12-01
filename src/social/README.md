@@ -33,6 +33,12 @@ locks both participants in account ID order and reads the same bilateral block
 rule as durable opens and sends. Durable operations retain the locks through
 their write transaction.
 
+Native block-list updates take one action and up to 300 peer IDs. Social resolves the
+participants through Accounts before opening its transaction. The transaction locks
+the participants in ascending account ID order and applies the same directed contact
+rules as the legacy commands. A rejected item rolls back the batch. A successful
+update returns the selected players with their canonical names for one XMPP push.
+
 For native direct messages, `SocialService::send_private_message` accepts the
 sender, recipient and text. It validates the body before opening the conversation.
 One transaction checks the block and capacity rules, saves the message, and

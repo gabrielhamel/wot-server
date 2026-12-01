@@ -24,6 +24,7 @@ mod cosmetics;
 mod crew;
 mod expendables;
 mod garage_bootstrap;
+mod garage_response;
 mod grants;
 mod metrics;
 mod premium;

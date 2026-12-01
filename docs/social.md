@@ -138,6 +138,13 @@ The native Blacklist reads the canonical nickname from the nested
 the nickname empty and prevented name-validated actions such as adding the
 player again. The server supplies this metadata from the account directory.
 
+An XMPP block or unblock IQ changes the selected peers together. Player Sessions
+decodes the complete bounded request, then Social resolves every identity before
+opening one transaction. Social locks participants in ascending account ID order
+and applies the directed contact rules. Unknown peers and roster-capacity
+rejections leave the roster as it was before the IQ. The success push contains
+the canonical names of all requested players, including repeated no-op changes.
+
 A direct message blocked in either direction is discarded before saving or
 forwarding. For game compatibility this is silent: the stock client displays
 the same generic retry toast for message stanza errors and already echoes its
