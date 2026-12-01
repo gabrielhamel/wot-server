@@ -237,7 +237,11 @@ pub fn exercise(
     assert!(!roster_push.contains("ForgedName"));
     assert!(roster_push.contains("subscription='none'") && !roster_push.contains("ask="));
     first.write(&format!(
-        "<presence type='subscribe' to='{b_id}@wot-server.local'/>"
+        "<presence id='request-friend' type='subscribe' to='{b_id}@wot-server.local'/>"
+    ));
+    assert!(first.until("</iq>").contains("ask='subscribe'"));
+    first.write(&format!(
+        "<presence id='repeat-friend' type='subscribe' to='{b_id}@wot-server.local'/>"
     ));
     assert!(first.until("</iq>").contains("ask='subscribe'"));
     first.write("<iq type='get' id='saved-roster'><query xmlns='http://wargaming.net/xmpp#filter-roster'/></iq>");
@@ -267,6 +271,13 @@ pub fn exercise(
         announcement.contains("Offline &amp; durable é"),
         "{announcement}"
     );
+    second.write("<iq type='get' id='before-accept'><query xmlns='http://wargaming.net/xmpp#filter-roster'/></iq>");
+    let prior_roster = second.until("id='before-accept'");
+    let prior_item = second.until("</iq>");
+    assert!(prior_roster.contains("type='result'"));
+    assert!(
+        prior_item.contains("name='TestPlayerA'") && prior_item.contains("subscription='both'")
+    );
     second.write(&format!(
         "<presence type='unsubscribed' to='{a_id}@wot-server.local'/>"
     ));
@@ -279,7 +290,7 @@ pub fn exercise(
     second.until("type='subscribe'");
     assert!(second.until("</presence>").contains("TestPlayerA"));
     second.write(&format!(
-        "<presence type='subscribed' to='{a_id}@wot-server.local'/>"
+        "<presence id='accept-friend' type='subscribed' to='{a_id}@wot-server.local'/>"
     ));
     assert!(first.until("</iq>").contains("subscription='both'"));
     let online = first.until("</wgexts-client></presence>");
@@ -360,6 +371,10 @@ pub fn exercise(
     assert!(blocklist.contains(&format!("<userid>{a_id}</userid>")));
 
     crate::social_flow::assert_blocked_private_chat(a, b, script, legacy_room, b_id);
+    first.write(&format!(
+        "<presence id='blocked-friend' type='subscribe' to='{b_id}@wot-server.local'/>"
+    ));
+    assert!(first.until("</error></presence>").contains("not-allowed"));
     let blocked_history = first.history(b_id, "blocked-history");
     assert!(!blocked_history.contains("<body"), "{blocked_history}");
     let blocker_history = second.history(a_id, "blocker-history");

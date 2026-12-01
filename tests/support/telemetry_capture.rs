@@ -389,6 +389,68 @@ pub fn assert_unimplemented_chat_traces(account: i64) {
     }
 }
 
+pub fn assert_friendship_traces(owner: i64, peer: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    let child = |parent: &SpanData, name: &str| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == name
+                    && span.span_context.trace_id() == parent.span_context.trace_id()
+                    && span.parent_span_id == parent.span_context.span_id()
+            })
+            .unwrap_or_else(|| panic!("missing {name} under {}", parent.name))
+    };
+    for (id, actor, target, action, outcome, writes) in [
+        ("request-friend", owner, peer, "Request", "changed", 1),
+        ("repeat-friend", owner, peer, "Request", "unchanged", 0),
+        ("accept-friend", peer, owner, "Accept", "changed", 1),
+        ("blocked-friend", owner, peer, "Request", "blocked", 0),
+    ] {
+        let handle = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.xmpp.handle"
+                    && has_attribute(span, "xmpp.stanza.id", id)
+                    && has_attribute(span, "user.id", &actor.to_string())
+            })
+            .unwrap();
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "xmpp.request" && span.span_context.span_id() == handle.parent_span_id
+            })
+            .unwrap();
+        child(root, "xmpp.response");
+        let operation = child(handle, "social.friendship");
+        assert!(has_attribute(operation, "input.owner", &actor.to_string()));
+        assert!(has_attribute(operation, "input.peer", &target.to_string()));
+        assert!(has_attribute(operation, "input.action", action));
+        assert!(has_attribute(operation, "output.outcome", outcome));
+        let transaction = child(operation, "social.friendships.change_friendship");
+        let decision = child(transaction, "social.friendships.decide");
+        assert!(has_attribute(decision, "output.outcome", outcome));
+        let related = || {
+            spans
+                .iter()
+                .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
+        };
+        assert_eq!(
+            related()
+                .filter(|span| span.name == "social.friendships.save"
+                    && span.parent_span_id == transaction.span_context.span_id())
+                .count(),
+            writes,
+            "directed contact writes for {id}"
+        );
+        assert!(related().any(
+            |span| span.parent_span_id == transaction.span_context.span_id()
+                && has_attribute(span, "db.query.text", "COMMIT")
+        ));
+        assert!(!related().any(|span| span.name == "social.roster"));
+    }
+}
+
 pub fn assert_private_chat_eligibility(owner: i64, peer: i64) {
     let spans = exporter().get_finished_spans().unwrap();
     let owner = owner.to_string();

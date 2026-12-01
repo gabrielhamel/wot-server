@@ -8,6 +8,7 @@ license = "MIT"
 anyhow.workspace = true
 async-trait.workspace = true
 sqlx.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 wot-accounts.workspace = true
 wot-platform.workspace = true

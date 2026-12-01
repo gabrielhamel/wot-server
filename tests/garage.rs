@@ -708,6 +708,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         telemetry_capture::assert_player_spans(a.id, &first, "TestPlayerA");
         telemetry_capture::assert_unimplemented_command_traces(a.id);
         telemetry_capture::assert_unimplemented_chat_traces(a.id);
+        telemetry_capture::assert_friendship_traces(a.id, b.id);
         telemetry_capture::assert_garage_bootstrap(
             training_room_visible,
             &account_version_property,

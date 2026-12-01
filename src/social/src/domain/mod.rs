@@ -22,22 +22,11 @@ pub enum ContactChange {
     RemoveIgnored,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Friendship {
-    Saved,
-    Pending,
-    Accepted,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum FriendshipAction {
-    Save,
-    Request,
-    Accept,
-    Decline,
-    Cancel,
-    Remove,
-}
+mod friendship;
+pub(crate) use friendship::FriendshipPair;
+pub use friendship::{
+    Friendship, FriendshipAction, FriendshipChange, FriendshipRejection, FriendshipStates,
+};
 
 #[derive(Clone, Debug)]
 pub struct Contact {

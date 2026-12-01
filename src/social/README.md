@@ -11,6 +11,8 @@ users, own socket connections, alter account identities, or implement battles.
 | `domain/` | Player/contact concepts, typed changes, durable private-conversation/message models, legacy room subscriptions and request budgets. |
 | `application/` | Validated search, contact, private-open/send/restore operations through `SocialRepository`. |
 | `infrastructure/mod.rs` | Accounts directory adapter, PostgreSQL contacts and presence-observer queries. |
+| [`domain/friendship.rs`](src/domain/friendship.rs) | Decides both directed roster states from the requested action, block status and remaining capacity. |
+| [`infrastructure/friendships.rs`](src/infrastructure/friendships.rs) | Locks both participants, loads the current states and counts, and commits the changed entries together. |
 | `infrastructure/conversations.rs` | Durable pairs, atomic message writes, recent restoration and bounded history. |
 
 Social owns the `social` PostgreSQL schema and its
@@ -39,6 +41,7 @@ is not the durable native conversation contract.
 | --- | --- |
 | Player | Durable account ID and canonical display name, without credentials. |
 | Contact | Owner's directed roster or ignored-player entry; never both. |
+| Friendship change | A changed or unchanged pair of directed roster states, or a typed rejection. XMPP translates the committed pair into each player’s roster push. |
 | Friendship request | Pending permission to share presence; approval adds both players to each other's rosters. |
 | Friend | Saved player, independent of whether they saved the owner. |
 | Private conversation | Durable, unique unordered pair of player IDs. |
