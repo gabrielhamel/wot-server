@@ -98,6 +98,15 @@ impl Conversations {
         Some(room)
     }
 
+    pub fn peer(&self, id: u32, player: i64) -> Option<i64> {
+        let [first, second] = self.rooms.get(&id)?.participants;
+        match player {
+            id if id == first => Some(second),
+            id if id == second => Some(first),
+            _ => None,
+        }
+    }
+
     pub fn joined(&self, id: u32, player: i64) -> Option<&Conversation> {
         self.rooms.get(&id).filter(|r| r.is_subscribed(player))
     }
@@ -157,6 +166,28 @@ impl RequestBudget {
         }
         self.remaining -= 1;
         true
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivateChatEligibility {
+    Allowed,
+    Blocked,
+}
+
+impl PrivateChatEligibility {
+    pub(super) fn require_allowed(self) -> Result<(), PrivateConversationBlocked> {
+        match self {
+            Self::Allowed => Ok(()),
+            Self::Blocked => Err(PrivateConversationBlocked),
+        }
+    }
+
+    pub(super) fn outcome(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Blocked => "blocked",
+        }
     }
 }
 

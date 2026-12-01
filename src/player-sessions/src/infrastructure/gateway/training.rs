@@ -2,8 +2,9 @@ use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 use wot_platform::mercury::app::entity::EntityId;
 use wot_training_rooms::contract::{
-    JoinRejection, MAX_ASSIGNED_PLAYERS, MAX_ROOM_PLAYERS, RoomDeparture, RoomMember, RosterSlot,
-    TrainingRoom, TrainingRoomSettings, TrainingRooms, VoiceChatMode,
+    JoinRejection, MAX_ASSIGNED_PLAYERS, MAX_ROOM_PLAYERS, ReadySeat, RoomDeparture, RoomMember,
+    RosterSlot, RoundRejection, TeamConfirmation, TrainingRoom, TrainingRoomSettings,
+    TrainingRooms, VoiceChatMode,
 };
 
 mod start;
@@ -492,14 +493,10 @@ impl Gateway {
             span.record("output.outcome", "no_membership");
             return Ok(());
         };
-        let Some(member) = room.member_mut(&client).filter(|member| member.in_battle()) else {
+        if !room.return_to_room(&client, |delivery| delivery.entity = entity) {
             span.record("output.outcome", "already_in_room");
             return Ok(());
-        };
-        member.return_to_room(RoomDelivery {
-            entity,
-            role: member.delivery.role,
-        });
+        }
         let id = room.id();
         span.record("input.room.id", id);
         span.record("output.players.count", room.player_count());
@@ -896,7 +893,7 @@ impl Gateway {
             return Ok(());
         };
         span.record("output.room.id", room.id());
-        let Some(member) = room.member_mut(&client) else {
+        let Some(member) = room.members().get(&client) else {
             span.record("output.outcome", "room_unavailable");
             self.base.entity(entity)?.onCmdResponse(
                 request_id,
@@ -944,7 +941,11 @@ impl Gateway {
         let player_entity = entity.id().0;
         let roster = roster_slot_to_wire(member.roster());
         let role = member.delivery.role;
-        room.set_member_ready(&client, vehicle_id, descriptor);
+        let seat = vehicle_id.map(|id| match id {
+            OBSERVER_INVENTORY_ID => ReadySeat::Observer,
+            inventory => ReadySeat::Vehicle(inventory),
+        });
+        room.set_member_ready(&client, seat.zip(descriptor));
         room.broadcast(
             &mut self.base,
             PLAYER_STATE,

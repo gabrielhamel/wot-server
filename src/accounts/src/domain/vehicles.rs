@@ -178,19 +178,53 @@ impl VehiclePurchaseRules {
         if options.ammunition {
             cost = cost.checked_add(self.ammunition_cost.ok_or(ProgressionError::NotForSale)?)?;
         }
+        let inventory_id = snapshot.next_vehicle_id()?;
+        cost.charge(snapshot)?;
+        self.add_vehicle(snapshot, inventory_id, options);
+        Ok(inventory_id)
+    }
+
+    #[tracing::instrument(name = "accounts.vehicles.buy_store_vehicle", skip_all, fields(
+        ddd.bounded_context.name = "accounts", user.id = snapshot.id,
+        input.price.currency = price.currency(), input.price.amount = price.amount(),
+        output.inventory_id = tracing::field::Empty
+    ), err)]
+    pub(crate) fn buy_store_vehicle(
+        &self,
+        snapshot: &mut AccountSnapshot,
+        price: super::StorePrice,
+    ) -> Result<i64, ProgressionError> {
+        snapshot.check_vehicle_capacity(&self.catalog_key)?;
+        let inventory_id = snapshot.next_vehicle_id()?;
+        price.charge(snapshot)?;
+        self.add_vehicle(
+            snapshot,
+            inventory_id,
+            VehiclePurchaseOptions {
+                crew: None,
+                ammunition: false,
+            },
+        );
+        tracing::Span::current().record("output.inventory_id", inventory_id);
+        Ok(inventory_id)
+    }
+
+    fn add_vehicle(
+        &self,
+        snapshot: &mut AccountSnapshot,
+        inventory_id: i64,
+        options: VehiclePurchaseOptions,
+    ) {
         let ammunition = self
             .ammunition
             .iter()
             .map(|&(id, count)| (id, if options.ammunition { count } else { 0 }))
             .collect();
-        let inventory_id = snapshot.next_vehicle_id()?;
-        cost.charge(snapshot)?;
         snapshot.add_vehicle(
             inventory_id,
             &self.catalog_key,
             ammunition,
             options.crew.is_some(),
         );
-        Ok(inventory_id)
     }
 }

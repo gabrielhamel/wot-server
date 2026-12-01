@@ -23,6 +23,10 @@ conversation-to-message foreign key. A missing identity is omitted from roster
 and history responses. Native friendship changes lock both participants in ID
 order. Legacy contact changes lock the owner, and private writes lock both
 participants in ID order, keeping ignore checks and writes coherent.
+Social publishes private chat eligibility for live legacy windows. Each lookup
+locks both participants in account ID order and reads the same bilateral block
+rule as durable opens and sends. Durable operations retain the locks through
+their write transaction.
 
 Player Sessions consumes the [published Social contract](src/contract.rs), which
 exposes Social operations without the repository or PostgreSQL adapter. Server

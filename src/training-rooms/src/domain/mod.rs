@@ -1,5 +1,8 @@
 use std::{collections::HashMap, hash::Hash};
 
+mod round;
+use round::Preparation;
+pub use round::{ReadySeat, RoomEntrant, RoundRejection, TeamConfirmation};
 mod settings;
 pub use settings::{TrainingRoomSettings, VoiceChatMode};
 
@@ -58,7 +61,7 @@ pub struct RoomMember<D> {
     pub joined_at: f64,
     in_battle: bool,
     ready_vehicle: Option<Vec<u8>>,
-    ready_inventory: Option<i64>,
+    ready_seat: Option<ReadySeat>,
     roster: RosterSlot,
 }
 
@@ -71,7 +74,7 @@ impl<D> RoomMember<D> {
             joined_at,
             in_battle: false,
             ready_vehicle: None,
-            ready_inventory: None,
+            ready_seat: None,
             roster: RosterSlot::UnassignedFromTeamOne,
         }
     }
@@ -80,27 +83,8 @@ impl<D> RoomMember<D> {
         self.in_battle
     }
 
-    pub fn ready_inventory(&self) -> Option<i64> {
-        self.ready_inventory
-    }
-
     pub fn ready_vehicle(&self) -> Option<&[u8]> {
         self.ready_vehicle.as_deref()
-    }
-
-    pub fn return_to_room(&mut self, delivery: D) {
-        self.delivery = delivery;
-        self.in_battle = false;
-        self.ready_vehicle = None;
-    }
-
-    pub fn begin_round(&mut self, entering_battle: bool) {
-        self.ready_inventory = None;
-        if entering_battle {
-            self.in_battle = true;
-        } else {
-            self.ready_vehicle = None;
-        }
     }
 
     pub fn roster(&self) -> RosterSlot {
@@ -122,6 +106,7 @@ pub struct TrainingRoom<K, D, I> {
     members: HashMap<K, RoomMember<D>>,
     invites: HashMap<i64, I>,
     teams_ready: (bool, bool),
+    preparation: Preparation<K>,
 }
 
 impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
@@ -139,6 +124,7 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
             members: HashMap::from([(host, member)]),
             invites: HashMap::new(),
             teams_ready: (false, false),
+            preparation: Preparation::Idle,
         }
     }
 
@@ -171,12 +157,14 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         &self.members
     }
 
-    pub fn members_mut(&mut self) -> impl Iterator<Item = (&K, &mut RoomMember<D>)> {
-        self.members.iter_mut()
-    }
-
-    pub fn member_mut(&mut self, key: &K) -> Option<&mut RoomMember<D>> {
-        self.members.get_mut(key)
+    pub fn return_to_room(&mut self, key: &K, update_delivery: impl FnOnce(&mut D)) -> bool {
+        let Some(member) = self.members.get_mut(key).filter(|member| member.in_battle) else {
+            return false;
+        };
+        update_delivery(&mut member.delivery);
+        member.in_battle = false;
+        member.ready_vehicle = None;
+        true
     }
 
     pub fn into_members(self) -> HashMap<K, RoomMember<D>> {
@@ -240,7 +228,13 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
             return Err(reason);
         }
         let invited = self.invites.remove(&member.account_id).is_some();
-        self.members.insert(key, member);
+        if self
+            .members
+            .insert(key, member)
+            .is_some_and(|previous| previous.roster.assigned_team().is_some())
+        {
+            self.clear_team_readiness();
+        }
         span.record("output.outcome", "joined");
         span.record("output.players.count", self.members.len());
         Ok(invited)
@@ -302,15 +296,11 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         changed
     }
 
-    pub fn set_member_ready(
-        &mut self,
-        key: &K,
-        inventory: Option<i64>,
-        descriptor: Option<Vec<u8>>,
-    ) {
+    pub fn set_member_ready(&mut self, key: &K, selection: Option<(ReadySeat, Vec<u8>)>) {
         if let Some(member) = self.members.get_mut(key) {
-            let changed = member.ready_inventory != inventory || member.ready_vehicle != descriptor;
-            member.ready_inventory = inventory;
+            let (seat, descriptor) = selection.unzip();
+            let changed = member.ready_seat != seat || member.ready_vehicle != descriptor;
+            member.ready_seat = seat;
             member.ready_vehicle = descriptor;
             if changed && member.roster.assigned_team().is_some() {
                 self.clear_team_readiness();
@@ -318,45 +308,8 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         }
     }
 
-    #[tracing::instrument(name = "training_rooms.set_team_ready", skip_all, fields(
-        ddd.bounded_context.name = "training_rooms", input.room.id = self.id,
-        input.team = team, input.ready = ready, output.outcome = tracing::field::Empty
-    ))]
-    pub fn set_team_ready(&mut self, team: u8, ready: bool, observer_inventory: i64) -> bool {
-        if ready {
-            let mut assigned = self
-                .members
-                .values()
-                .filter(|member| member.roster.assigned_team() == Some(team));
-            let mut has_vehicle = false;
-            if !assigned.all(|member| {
-                has_vehicle |= member
-                    .ready_inventory
-                    .is_some_and(|id| id != observer_inventory);
-                member.ready_inventory.is_some()
-            }) || !has_vehicle
-            {
-                tracing::Span::current().record("output.outcome", "team_not_ready");
-                return false;
-            }
-        }
-        match team {
-            1 => self.teams_ready.0 = ready,
-            2 => self.teams_ready.1 = ready,
-            _ => return false,
-        }
-        tracing::Span::current().record(
-            "output.outcome",
-            if ready { "team_ready" } else { "team_unlocked" },
-        );
-        true
-    }
-
-    pub fn clear_team_readiness(&mut self) {
+    fn clear_team_readiness(&mut self) {
         self.teams_ready = (false, false);
-    }
-
-    pub fn teams_ready(&self) -> bool {
-        self.teams_ready == (true, true)
+        self.preparation.invalidate();
     }
 }

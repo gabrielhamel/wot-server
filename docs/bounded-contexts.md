@@ -76,20 +76,21 @@ lint check enforces this entry point for relative imports, including dynamic
 imports and TypeScript type imports. Pass context-specific behavior through the
 published API, such as the dashboard's HTTP transport for the embedded Store.
 
-For example, Social resolves numeric player IDs through Accounts'
-[`PlayerDirectory`](../src/accounts/src/contract.rs). Player Sessions submits
-revision-checked commands through [Accounts' garage API](../src/accounts/src/application/garage.rs)
-and delivers the committed result to the connected client. Player Sessions
-also submits a confirmed roster to the [Battles contract](../src/battles/src/contract.rs).
-Battles owns the preparation ID and arena lifecycle. Player Sessions associates
-that ID with the originating room or dashboard launch. Training Rooms decides
-which members are ready to launch and Player Sessions translates the roster
-into live participants. Store's application layer projects Accounts' published
-offers into its quote model and sends the selected offer or quote rejection
-through Player Sessions' authenticated garage write contract. Accounts
-publishes Garage reads and writes separately from identity
-and access operations. Both models share one schema and preserve atomic
-account and starter garage provisioning.
+The following workflows show where the implementing context makes its decision
+and what its callers must supply.
+
+| Workflow | Decision owner | Caller or adapter responsibility |
+| --- | --- | --- |
+| [Launch a hosted training round](../src/training-rooms/src/domain/round.rs) | Training Rooms authorizes the host, confirms the team and seat of each entrant, invalidates the confirmation when settings or the assigned roster change, and commits the room's transition into battle. | Player Sessions resolves live participants and loadouts, correlates the Battles preparation ID, checks session identity and garage revision, and handles client handoff. |
+| [Buy a Store offer](../src/accounts/src/domain/store.rs) | Store selects bond vehicles, sets their prices and validates the quote. The Accounts garage checks ownership, collector research, garage capacity, item limits and affordability. It uses one eligibility decision for both display and purchase and commits against the expected revision. | Server composition passes Store's bond terms into the Accounts catalog factory. Player Sessions authenticates native entry, coordinates garage writes and delivers the committed result. |
+| [Finish a round](../src/battles/src/domain/round.rs) | Battles' round model decides the result from elapsed time or the surviving teams and the cause of the check. A departure can yield a technical result while simultaneous lethal ramming can yield a draw. | The simulation applies events in order. The wire adapter translates the recorded result for the native client. |
+| [Sell a garage vehicle](../src/accounts/src/domain/vehicle_sales.rs) | The Accounts garage model settles proceeds and demount fees and decides which fittings the player keeps and whether crew move to barracks or leave the roster. | The Accounts resource adapter resolves sale facts about the vehicle and its items. Player Sessions submits the revision-checked command and delivers the result. |
+| [Open or send private chat](../src/social/src/application/mod.rs) | Social owns the bilateral ignore decision. Its durable conversation writes recheck the same rule under the pair lock. | Player Sessions adapts XMPP and legacy commands. Legacy checks Social for private-chat eligibility and verifies that the participants still have live sessions before delivery. |
+
+Social resolves account identities through Accounts' `PlayerDirectory`.
+Accounts publishes Garage reads and writes separately from identity and
+access operations. The two models share a schema so account and starter
+garage provisioning remains atomic.
 
 ## PostgreSQL ownership and migrations
 
@@ -116,11 +117,11 @@ The [context map](../CONTEXT_MAP.md) uses the names found in the code today.
 | Current name | Assessment |
 | --- | --- |
 | Accounts | Familiar domain language for identity and account ownership. The context also owns much of the garage and progression. Revisit that boundary if those rules grow into a separate model. |
-| Social | Fits contacts, presence as seen by other players, and private conversations. |
+| Social | Owns contacts, private chat eligibility, durable conversations and retained history. |
 | Player Sessions | Names the lifecycle it owns, from admission and handoff to disconnection. Mercury, XMPP, and garage command translation are responsibilities of its adapters. |
 | Battles | Owns the live arena, participants, round progression and combat simulation. |
-| Training Rooms | Owns hosted rooms, invitations, membership and readiness between rounds. |
-| Store | Owns the storefront, offer selection at checkout and quote validation for both channels. |
+| Training Rooms | Owns hosted rooms, invitations, membership, confirmation of entrants and their room state through the round. |
+| Store | Owns the storefront, bond vehicle selection and pricing, and quote validation for both channels. |
 | Player Administration | Names the operator workflow for provisioning players, inspecting garages, and granting resources or vehicles. |
 | Shared Kernel | Names the small domain model maintained for use across contexts. It currently defines the local account ID. |
 | Platform | Names the shared technical services used by the runtime contexts. It currently provides codecs and trace adapters. |

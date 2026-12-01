@@ -376,8 +376,7 @@ preparation and the participants' `EnableEntities` acknowledgments.
 game.command                                      [doCmdInt3, 411]
   player_sessions.commands.command
     player_sessions.start_training_battle
-      training_rooms.set_team_ready               [team_ready]
-      mercury.response                            [onCmdResponse]
+      training_rooms.set_team_ready               [round_ready]
       player_sessions.prepare_training_battle
         accounts.battle_vehicle                   [for each combat vehicle, outfit byte count]
           accounts.battle_mobility                 [equipment and supply counts, collision bounds availability, effective profile]
@@ -387,6 +386,8 @@ game.command                                      [doCmdInt3, 411]
           battles.enter                            [one per participant handoff]
             battles.encode_entry                   [parallel per-player encoding]
             mercury.arena_delivery                 [arena elements and delivery]
+      mercury.response                            [onCmdResponse]
+      training_rooms.commit_round                 [started, entrant count]
 ```
 
 Avatar commands record the player's account and entity ID. The readiness
@@ -543,6 +544,12 @@ same garage trace under its `leaveArena` command.
             mercury.response                      [update, sent]
           player_sessions.publish_training_invite  [active]
             mercury.response                      [update, sent]
+
+Legacy private opens, new subscriptions and sends retain the Mercury command
+trace through the Social worker, the `social.private_chat_eligibility`
+decision, its pair locks and PostgreSQL read, and the outgoing chat response. The decision records the two account IDs
+and whether the pair was allowed or blocked. The completion records a stale
+session when the entity changed while the lookup was pending.
 
 Training text chat opens and closes under the room membership trace.
 Each broadcast records the message size, the room and the number of queued
@@ -730,6 +737,12 @@ extracts a valid, sampled parent before entering the request span. Missing,
 malformed, duplicate and unsampled headers start an independent server
 trace. Baggage and tracestate are ignored. Queue, database and delivery spans
 then use the same trace ID through the existing Rust propagation.
+
+Store purchase planning records Garage eligibility on the Accounts span after
+the revision check. The HTTP span reports the same reason for an ineligible
+purchase. A native vehicle sale records the selected inventory ID, item counts
+and crew disposition on `accounts.vehicles.settle_sale`, below the progression
+planner. A rejected settlement ends before the database commit.
 
 The expected sequence for a purchase is `web.store.purchase` →
 `web.http.request` → `store.http.request` → Store use case → SQL and garage

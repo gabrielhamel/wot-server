@@ -187,6 +187,25 @@ pub enum CrewCommand {
 }
 
 impl CrewRoster {
+    pub(crate) fn return_crew_skin(
+        &mut self,
+        snapshot: &mut AccountSnapshot,
+        member: i64,
+        depot_item: impl FnOnce(u16) -> i32,
+    ) -> Result<(), ProgressionError> {
+        if let Some(skin) = self.active_mut(member)?.skin.take() {
+            let stock = snapshot
+                .progression
+                .depot
+                .entry(depot_item(skin))
+                .or_default();
+            *stock = stock
+                .checked_add(1)
+                .ok_or(ProgressionError::InvalidRequest)?;
+        }
+        Ok(())
+    }
+
     #[tracing::instrument(name = "accounts.crew.insert", skip_all, fields(ddd.bounded_context.name = "accounts", input.roster.count = self.members.len()), err)]
     pub fn insert(&mut self, member: CrewMember) -> Result<i64, ProgressionError> {
         if self.members.len() >= MAX_CREW_MEMBERS {

@@ -48,7 +48,7 @@ ContextMap Server {
     implementationTechnology = "The offline extractor publishes the versioned manifest and extracted resource tree used by the shared wot-resources readers."
   }
   GameResources [U] -> [D,ACL] Accounts {
-    implementationTechnology = "Vehicle, module, armor, crew, item, customization and translation catalog readers supply the Accounts garage adapter."
+    implementationTechnology = "Vehicle, module, armor, crew, item, customization and translation catalog readers supply the Accounts garage adapter. The adapter resolves vehicle and fitting facts for a sale. The Garage domain settles proceeds, demount fees, retained fittings and crew disposition."
   }
   GameResources [U] -> [D] Platform {
     implementationTechnology = "Ordered script definitions, extension-aware parent resolution and component client class presence supply the Mercury ABI builder."
@@ -81,7 +81,7 @@ ContextMap Server {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
   }
   Accounts [U,OHS,PL] -> [D,ACL] Store {
-    implementationTechnology = "Garage publishes opaque purchasable offers, availability and stock projections. Store adapts offers to its own checkout model. Accounts plans and commits purchases against the submitted revision. Dashboard catalog reads use an Accounts snapshot without entering the gateway."
+    implementationTechnology = "Server composition supplies Store's bond vehicle selection and prices to the Accounts catalog factory. Garage resolves those terms against resource definitions and publishes opaque offers, stock and typed restrictions. Store validates the quote. Garage uses the same eligibility rule for listings and checkout and commits against the submitted revision."
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] Store {
     implementationTechnology = "GarageStoreAccess verifies live Store tokens and coordinates fulfillment with pending garage writes and account-cache delivery."
@@ -90,13 +90,13 @@ ContextMap Server {
     implementationTechnology = "Dashboard-authenticated Store routes and embedded Store browser entry point accepting the dashboard transport."
   }
   TrainingRooms [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "In-process room registry and rules for membership, invitations, roster assignment and team confirmation. Player Sessions adapts native requests and carries delivery identifiers."
+    implementationTechnology = "The room registry manages membership and invitations. Host confirmation yields combat and observer seats. The room invalidates stale confirmations and commits member participation after preparation. Player Sessions translates native requests, verifies live sessions and garage revisions, and delivers the handoff."
   }
   Accounts [U,OHS,PL] -> [D,ACL] Social {
     implementationTechnology = "Accounts Rust library PlayerDirectory operations resolve account IDs and display names in the Accounts schema. Social persists scalar IDs in its own schema."
   }
   Social [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Social Rust library contract for contacts/search and durable private message APIs adapted to native XMPP, game-issued chat admission, history and legacy BW/BW_CHAT2 RPCs"
+    implementationTechnology = "Social publishes contacts, search, durable private conversation operations and bilateral ignore eligibility. XMPP open and send check eligibility inside the Social transaction. Legacy private chat consults Social before Player Sessions verifies live delivery and returns the native RPC response."
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and bots with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. Accounts plans progression and grants from catalog facts. Player Sessions reserves one pending write per account and delivers committed results."
@@ -122,11 +122,11 @@ BoundedContext PlayerSessions {
 }
 
 BoundedContext Battles {
-  domainVisionStatement = "Own live arenas, battle IDs, participants, round phases, map and terrain use, vehicle simulation, combat resolution, typed round outcomes, native battle state replication and external bot sessions."
+  domainVisionStatement = "Own live arenas, participants, vehicle simulation, combat resolution, native replication and bot sessions. The round decides its result from the clock, surviving teams and the event that triggered the check. The worker preserves simulation order and publishes the result."
 }
 
 BoundedContext Social {
-  domainVisionStatement = "Own persistent directed friends and ignored contacts, bounded durable private conversations and retained offline history, legacy window subscriptions, and validated nickname searches over the account directory."
+  domainVisionStatement = "Own persistent directed friends and ignored contacts, bilateral private chat eligibility, bounded durable conversations and retained offline history, legacy window subscriptions, and validated nickname searches over the account directory."
 }
 
 BoundedContext PlayerAdministration {
@@ -134,11 +134,11 @@ BoundedContext PlayerAdministration {
 }
 
 BoundedContext Store {
-  domainVisionStatement = "Serve the in-game and dashboard storefront, resolve item and currency to a published server offer, validate the quoted price and orchestrate checkout."
+  domainVisionStatement = "Choose bond vehicle offers and prices, serve the in-game and dashboard storefront, resolve item and currency to a published garage offer, validate the quoted price and orchestrate checkout."
 }
 
 BoundedContext TrainingRooms {
-  domainVisionStatement = "Own hosted Training Room settings, invitations, membership, roster assignment, readiness and room closure between battles."
+  domainVisionStatement = "Own hosted Training Room settings, invitations, membership, roster assignment, host confirmation, round participation and room closure between battles."
 }
 
 BoundedContext SharedKernel {

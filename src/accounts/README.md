@@ -26,8 +26,12 @@ client's quote and passes the selected server offer for fulfillment. The
 facts such as stock vehicle rules, researched tiers and ownership limits.
 The [native progression planner](src/application/progression.rs) and
 [admin grant planner](src/application/grants.rs) also use catalog facts and
-domain rules to produce garage changes. The client adapter resolves resource
-descriptors and encodes the resulting deltas and receipts.
+domain rules to produce garage changes. Garage checks the same inventory eligibility for Store listings and checkout.
+Store supplies the bond vehicle assortment and prices at startup. The
+[vehicle sale decision](src/domain/vehicle_sales.rs) settles vehicle proceeds,
+demount fees, returned stock and crew disposition. The client adapter supplies
+resource prices and loadouts, resolves descriptors and encodes the resulting
+deltas and receipts.
 Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through
 the [PostgreSQL entry point](src/postgres.rs).

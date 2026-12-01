@@ -6,5 +6,6 @@ mod presentation;
 
 pub mod contract {
     pub use crate::application::Store;
+    pub use crate::domain::bond_vehicles::BOND_VEHICLES;
     pub use crate::presentation::store::{DashboardStorePlayer, dashboard_router, router};
 }

@@ -102,7 +102,7 @@ The crew flag is 0 for barracks or 1 for dismissal. Sending crew to barracks
 requires enough berths. Dismissal uses the crew recovery buffer and returns
 equipped skins through the existing dismissal rules.
 
-The server values the tank at its shop resale price and adjusts it by the
+The Accounts vehicle sale decision values the tank at its shop resale price and adjusts it by the
 difference between each installed and stock module's resale price. Selected
 mounted shells, consumables, equipment and directives are sold using server-owned
 counts and the same price rules as Depot sales. The remaining fittings go to the
@@ -227,6 +227,7 @@ reconnect, and inventory ID allocation after a sale.
 | `src/accounts/src/infrastructure/client/vehicle_defs.rs` | Resource-backed offers and purchase definitions. |
 | `src/accounts/src/infrastructure/client/mod.rs` | Lazy template cache and account projection. |
 | `src/accounts/src/infrastructure/client/progression.rs` | Research/purchase coordination and cache deltas. |
-| `src/accounts/src/infrastructure/client/vehicle_sales.rs` | Resource-backed vehicle and fitting valuation, crew disposition and sale planning. |
+| `src/accounts/src/domain/vehicle_sales.rs` | Settles vehicle proceeds, retained fittings, demount fees and crew disposition from the proposed sale. |
+| `src/accounts/src/infrastructure/client/vehicle_sales.rs` | Supplies loadout, compatible Depot items and resale and demount prices from the resource bundle. |
 | `src/accounts/src/infrastructure/postgres.rs` | Atomic progression and ownership persistence. |
 | `src/player-sessions/src/infrastructure/gateway/progression.rs` | Native request decoding and bounded persistence jobs. |

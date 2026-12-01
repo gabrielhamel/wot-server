@@ -60,7 +60,11 @@ pub(crate) fn plan_progression(
         ProgressionCommand::Sell(items) => catalog.sell_depot_items(&mut snapshot, items)?,
         ProgressionCommand::SellVehicle(sale) => {
             let id = sale.inventory_id;
-            catalog.sell_vehicle(&mut snapshot, sale)?;
+            let (vehicle, sale_catalog) = catalog.vehicle_for_sale(&snapshot, id)?;
+            let roster = catalog
+                .crew_roster(&snapshot)
+                .map_err(GarageCatalog::catalog_failure)?;
+            snapshot = sale.settle(snapshot, vehicle, &sale_catalog, roster, crate::unix_now())?;
             sold_vehicle = Some(id);
         }
         ProgressionCommand::Buy { item, count } if catalog.native_equipment_item(item) => {

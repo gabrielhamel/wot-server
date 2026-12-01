@@ -1,3 +1,5 @@
+pub(crate) mod bond_vehicles;
+
 pub(crate) struct Quote {
     pub item: i32,
     pub currency: &'static str,

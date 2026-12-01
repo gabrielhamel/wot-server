@@ -296,6 +296,48 @@ pub fn exercise(a: &mut Peer, b: &mut Peer, script: &ScriptDispatch, a_id: i64, 
     );
 }
 
+pub fn open_private(peer: &mut Peer, script: &ScriptDispatch, request: i64, target: i64) -> u32 {
+    chat(peer, script, request, 7, 0, target, "");
+    wait_event(peer, script, request, 7);
+    event(peer, request, 7).unwrap()["channel"]
+        .as_i64()
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+
+pub fn assert_blocked_private_chat(
+    sender: &mut Peer,
+    recipient: &mut Peer,
+    script: &ScriptDispatch,
+    room: u32,
+    target: i64,
+) {
+    recipient.methods.clear();
+    chat(sender, script, 1121, 7, 0, target, "");
+    sender.until(script, |peer| event(peer, 1121, 18).is_some());
+    assert_eq!(
+        event(sender, 1121, 18).unwrap()["actionResponse"].as_i64(),
+        Some(25)
+    );
+
+    chat(sender, script, 1122, 39, room, 0, "Private message");
+    sender.until(script, |peer| event(peer, 1122, 1).is_some());
+    assert_eq!(
+        event(sender, 1122, 1).unwrap()["actionResponse"].as_i64(),
+        Some(19)
+    );
+    chat(sender, script, 1124, 38, room, 0, "");
+    wait_event(sender, script, 1124, 8);
+    chat(sender, script, 1125, 37, room, 0, "");
+    sender.until(script, |peer| event(peer, 1125, 7).is_some());
+    assert_eq!(
+        event(sender, 1125, 7).unwrap()["actionResponse"].as_i64(),
+        Some(9)
+    );
+    assert_no_room_events(recipient, script);
+}
+
 pub fn wait_presence(peer: &mut Peer, script: &ScriptDispatch, id: i64, online: bool) {
     peer.methods.clear();
     peer.until(script, |peer| {

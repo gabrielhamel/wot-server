@@ -1,33 +1,23 @@
-#[path = "vehicle_offers.rs"]
-mod vehicle_offers;
-
 use crate::infrastructure::client::{
     item_defs::NATIONS,
-    item_prices::{ItemPrices, NO_NATION, Price},
+    item_prices::{NO_NATION, Price},
     items::{IntCompactDescr, item_type},
     localization::humanize_item_name,
     vehicle_defs::{MAX_PLACEHOLDER_VEHICLE_PRICE, VehicleOffer},
 };
-use crate::{
-    ConsumableRules, DirectivePrice, DirectiveRules, EquipmentPrice, EquipmentRules,
-    PREMIUM_PACKAGES, VehicleCost,
-};
+use crate::{BondVehicleOffer, DirectivePrice, EquipmentPrice, PREMIUM_PACKAGES, VehicleCost};
 use crate::{StoreCategory as Category, StoreOffer, StorePrice};
 use anyhow::Result;
 use std::collections::BTreeMap;
-use wot_resources::ResourceBundle;
 use wot_resources::catalog::ArtefactFamily;
 use wot_resources::catalog::TranslationCatalog;
 
 pub(in crate::infrastructure::client) fn load(
-    fs: &ResourceBundle,
-    prices: &ItemPrices,
-    vehicles: &BTreeMap<i32, VehicleOffer>,
-    equipment: &EquipmentRules,
-    consumables: &ConsumableRules,
-    directives: &DirectiveRules,
-    crew_skins: &BTreeMap<u16, super::super::crew_skins::CrewSkin>,
+    catalog: &super::GarageCatalog,
+    bond_vehicles: &[BondVehicleOffer],
 ) -> Result<Vec<StoreOffer>> {
+    let fs = &catalog.filesystem;
+    let prices = &catalog.prices;
     let mut offers = PREMIUM_PACKAGES
         .into_iter()
         .map(|(days, price)| {
@@ -65,7 +55,7 @@ pub(in crate::infrastructure::client) fn load(
             if prices.not_in_shop.contains(&cd) {
                 continue;
             }
-            let offer = if let Some(equipment) = equipment.items.get(&item) {
+            let offer = if let Some(equipment) = catalog.equipment.items.get(&item) {
                 if prices.not_for_sale.contains(&cd) {
                     continue;
                 }
@@ -78,7 +68,7 @@ pub(in crate::infrastructure::client) fn load(
                     }
                     _ => None,
                 }
-            } else if let Some(consumable) = consumables.items.get(&item) {
+            } else if let Some(consumable) = catalog.consumables.items.get(&item) {
                 match consumable.price {
                     Some(VehicleCost { credits, gold: 0 }) => {
                         Some((Category::Consumables, StorePrice::Credits(credits)))
@@ -86,7 +76,7 @@ pub(in crate::infrastructure::client) fn load(
                     _ => None,
                 }
             } else {
-                match directives.items.get(&item).copied().flatten() {
+                match catalog.directives.items.get(&item).copied().flatten() {
                     Some(DirectivePrice::Credits(amount)) if matches!(id, 109..=113 | 115..=116 | 205..=206) => {
                         Some((Category::CrewDirectives, StorePrice::Credits(amount)))
                     }
@@ -117,8 +107,11 @@ pub(in crate::infrastructure::client) fn load(
             }
         }
     }
-    offers.extend(vehicle_listings(vehicles));
-    offers.extend(super::super::crew_skins::store_offers(crew_skins, prices));
+    offers.extend(vehicle_listings(&catalog.offers, bond_vehicles));
+    offers.extend(super::super::crew_skins::store_offers(
+        &catalog.crew_skins,
+        prices,
+    ));
     offers.sort_by(|a, b| {
         a.category
             .cmp(&b.category)
@@ -134,12 +127,18 @@ pub(in crate::infrastructure::client) fn load(
     Ok(offers)
 }
 
-fn vehicle_listings(
-    vehicles: &BTreeMap<i32, VehicleOffer>,
-) -> impl Iterator<Item = StoreOffer> + '_ {
-    let bonds: BTreeMap<_, _> = vehicle_offers::BONDS
+fn vehicle_listings<'a>(
+    vehicles: &'a BTreeMap<i32, VehicleOffer>,
+    bond_vehicles: &[BondVehicleOffer],
+) -> impl Iterator<Item = StoreOffer> + 'a {
+    let bonds: BTreeMap<_, _> = bond_vehicles
         .iter()
-        .map(|&(key, name, price)| (key, (name, StorePrice::Bonds(price))))
+        .map(|offer| {
+            (
+                offer.vehicle_key,
+                (offer.name, StorePrice::Bonds(i64::from(offer.bonds))),
+            )
+        })
         .collect();
     vehicles
         .iter()

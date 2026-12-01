@@ -2,7 +2,8 @@
 
 Store serves the same catalog and checkout workflow to the in-game browser and
 the player dashboard. It resolves the item and currency against the server's
-published offers and checks the quoted price. Accounts translates the resource
+published offers and checks the quoted price. Store supplies the bond vehicle
+assortment, display names and prices at server startup. Accounts translates the resource
 definitions into offers and inventory availability, then fulfills the selected
 offer in an atomic garage transaction against the submitted revision.
 
@@ -14,7 +15,7 @@ Store owns no persistent state.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Match a quote by item, currency and amount. Distinguish an unavailable item from a stale quote. |
+| `domain/` | Own bond vehicle offers and match a quote by item, currency and amount. Distinguish an unavailable item from a stale quote. |
 | `application/` | Own checkout inputs and outcomes, adapt Accounts offers and Player Sessions access to the Store workflow, and project the updated catalog from the committed account. |
 | `presentation/store/` | Extract HTTP inputs, map checkout outcomes to HTTP status and messages, and render the shared storefront components. |
 | `infrastructure/` | Browser HTTP transport and native purchase notifications. |

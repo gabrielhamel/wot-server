@@ -73,7 +73,9 @@ impl Battle {
             });
         }
         if let Some((_, _, _, cause)) = drowned.last() {
-            cause.in_scope(|| self.finish_elimination(delivery, battle_id, now));
+            cause.in_scope(|| {
+                self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
+            });
         }
     }
 }

@@ -236,6 +236,12 @@ from `entity_defs/interfaces/{Chat,PlayerMessenger_chat2}.def` and `alias.xml`.
 
 These legacy rooms retain independent subscriptions, cap 16 rooms per player and
 are reclaimed on both subscriptions closing or either game session disconnecting.
+Legacy room opens, new subscriptions and private sends ask Social whether either
+participant has blocked the other. Each decision acquires both account locks in
+ID order and reads committed contacts. The gateway retains the recipients' live entity identities while the
+lookup runs and checks the session and room before delivery. An XMPP block or
+unblock therefore applies to the next legacy request, including an already-open
+window. An unavailable eligibility check rejects the operation.
 The native service, rather than a client patch or fake online presence, provides
 the requested offline and persistent behavior.
 

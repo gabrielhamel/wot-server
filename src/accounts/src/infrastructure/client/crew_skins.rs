@@ -110,17 +110,7 @@ impl GarageCatalog {
         crew: &mut CrewRoster,
         member: i64,
     ) -> Result<(), ProgressionError> {
-        if let Some(skin) = crew.active_mut(member)?.skin.take() {
-            let stock = snapshot
-                .progression
-                .depot
-                .entry(descriptor(skin).to_int() as i32)
-                .or_default();
-            *stock = stock
-                .checked_add(1)
-                .ok_or(ProgressionError::InvalidRequest)?;
-        }
-        Ok(())
+        crew.return_crew_skin(snapshot, member, |skin| descriptor(skin).to_int() as i32)
     }
 }
 

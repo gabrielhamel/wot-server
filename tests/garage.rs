@@ -310,7 +310,14 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         reconnected.snapshot(a.id).await.unwrap().settings,
         stored.settings
     );
-    let catalog = Arc::new(GarageCatalog::load(resources.clone(), &[tank_a, tank_b]).unwrap());
+    let catalog = Arc::new(
+        GarageCatalog::load_with_bond_vehicles(
+            resources.clone(),
+            &[tank_a, tank_b],
+            wot_store::contract::BOND_VEHICLES,
+        )
+        .unwrap(),
+    );
     let has_camouflage = resources
         .customization()
         .contains(CustomizationTable::Camouflages);

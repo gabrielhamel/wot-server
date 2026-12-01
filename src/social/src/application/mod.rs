@@ -1,4 +1,6 @@
-use super::domain::{Contact, ContactChange, FriendshipAction, Player, PrivateConversation};
+use super::domain::{
+    Contact, ContactChange, FriendshipAction, Player, PrivateChatEligibility, PrivateConversation,
+};
 use std::sync::Arc;
 
 #[async_trait::async_trait]
@@ -16,6 +18,11 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
     async fn inbound_requests(&self, owner: i64) -> anyhow::Result<Vec<Player>>;
     async fn observers(&self, player: i64, online: &[i64]) -> anyhow::Result<Vec<i64>>;
     async fn player(&self, id: i64) -> anyhow::Result<Option<Player>>;
+    async fn private_chat_eligibility(
+        &self,
+        owner: i64,
+        peer: i64,
+    ) -> anyhow::Result<PrivateChatEligibility>;
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation>;
     async fn send(
         &self,
@@ -119,6 +126,31 @@ impl SocialService {
     pub async fn player(&self, id: i64) -> anyhow::Result<Option<Player>> {
         self.repository.player(id).await
     }
+    #[tracing::instrument(name = "social.private_chat_eligibility", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
+    pub async fn private_chat_eligibility(
+        &self,
+        owner: i64,
+        peer: i64,
+    ) -> anyhow::Result<PrivateChatEligibility> {
+        let span = tracing::Span::current();
+        if !super::domain::distinct_accounts(owner, peer) {
+            span.record("output.outcome", "invalid_pair");
+            return Ok(PrivateChatEligibility::Blocked);
+        }
+        let result = self.repository.private_chat_eligibility(owner, peer).await;
+        match &result {
+            Ok(eligibility) => {
+                span.record("output.outcome", eligibility.outcome());
+            }
+            Err(error) => {
+                span.record("output.outcome", "unavailable");
+                span.record("otel.status_code", "ERROR");
+                tracing::error!(%error, "Could not check private chat eligibility");
+            }
+        }
+        result
+    }
+
     #[tracing::instrument(name = "social.open", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
     pub async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation> {
         anyhow::ensure!(

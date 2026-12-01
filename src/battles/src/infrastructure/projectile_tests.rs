@@ -8,6 +8,7 @@ mod ramming;
 mod simultaneous_ramming;
 use crate::{
     application::BattleParticipant,
+    domain::round::RoundWinner,
     infrastructure::{
         avatar::ShotResult,
         delivery::{BattlePositions, QueuedDelivery},
@@ -123,9 +124,8 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
     let loading = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
     loading.entered = false;
     loading.entry_pending = true;
-    let now = Instant::now();
-    battle.round.finish(now, RoundOutcome::TimeLimit);
-    battle.round.deadline = now;
+    assert!(battle.round.advance(battle.round.deadline, false));
+    let now = battle.round.deadline;
     let mut simulation = BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id), (VICTIM, id), (NEARBY_VICTIM, id)].into(),

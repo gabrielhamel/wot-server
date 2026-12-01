@@ -112,6 +112,24 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
             .count(),
         2
     );
+    let period = spans
+        .iter()
+        .find(|span| span.name == "battles.period")
+        .unwrap();
+    assert_eq!(period.parent_span_id, abandoned.span_context.span_id());
+    for (key, value) in [
+        ("ddd.bounded_context.name", "battles"),
+        ("output.phase", "finished"),
+        ("output.battle.winner_team", "1"),
+        ("output.battle.finish_reason", "1"),
+    ] {
+        assert!(
+            period
+                .attributes
+                .iter()
+                .any(|attr| attr.key.as_str() == key && attr.value.to_string() == value)
+        );
+    }
 }
 
 #[test]

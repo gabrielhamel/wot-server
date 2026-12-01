@@ -65,6 +65,9 @@ dashboard choices and reserve connector seats. HTTP and gRPC carry its
 string representation.
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
+The [round model](src/domain/round.rs) decides the outcome from the clock,
+surviving teams and the event that triggered the check. The worker applies
+impacts and departures in simulation order and publishes the resulting period.
 The Battles contract publishes defaults and bounds so Player Sessions can
 validate dashboard overrides before enqueueing preparation.
 Each client requests arena entry independently after its reset. A bounded pool

@@ -416,7 +416,6 @@ impl Battle {
             ref span,
             ..
         } = *impact;
-        let mut defeated = false;
         let mut vehicle_hit = None;
         let mut destructibles = Vec::new();
         let mut continuation = None;
@@ -600,10 +599,6 @@ impl Battle {
                         fire_stopped,
                         detonated: critical.detonated,
                     });
-                    defeated = self
-                        .players
-                        .values()
-                        .all(|p| p.team == team || p.observer || p.tank.health == 0);
                     hit.outcome.name()
                 } else {
                     "target_unavailable"
@@ -914,7 +909,8 @@ impl Battle {
                 });
             }
         }
-        if continuation.is_none() && shot.ballistics.explosive.is_some() {
+        let exploded = continuation.is_none() && shot.ballistics.explosive.is_some();
+        if exploded {
             let (splash, direct_hit) = match impact.contact {
                 Contact::Scene(_) => (true, None),
                 Contact::Vehicle {
@@ -948,15 +944,14 @@ impl Battle {
                 },
                 splash,
             );
-            defeated = self
-                .players
-                .values()
-                .all(|player| player.team == team || player.observer || player.tank.health == 0);
         }
-        if defeated {
-            self.round
-                .finish(now, RoundOutcome::Elimination(RoundWinner::from_team(team)));
-            self.publish_period(delivery, battle_id, now);
+        if vehicle_hit.is_some() || exploded {
+            self.check_round_result(
+                delivery,
+                battle_id,
+                now,
+                RoundEvent::ProjectileImpact { firing_team: team },
+            );
         }
     }
 }

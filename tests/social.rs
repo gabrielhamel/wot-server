@@ -8,6 +8,9 @@ fn private_rooms_authorize_both_participants_bound_capacity_and_reclaim_disconne
     let room = rooms.open(1, 2).unwrap();
     assert_eq!(rooms.open(2, 1).unwrap().id, room.id);
     assert!(rooms.between(1, 2).unwrap().is_subscribed(2));
+    assert_eq!(rooms.peer(room.id, 1), Some(2));
+    assert_eq!(rooms.peer(room.id, 2), Some(1));
+    assert!(rooms.peer(room.id, 3).is_none());
     assert!(rooms.joined(room.id, 3).is_none());
     assert!(rooms.close(room.id, 3).is_none());
     assert!(rooms.joined(room.id, 2).is_some());

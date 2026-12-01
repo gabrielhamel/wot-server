@@ -25,6 +25,15 @@ the same tank through the Battles contract. The native roster marks bots with
 an empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client
 reference.
 
+The [round model](../src/battles/src/domain/round.rs) decides results from the
+trigger and the teams with surviving combat vehicles. Projectile impacts award
+the firing team a win when the opposing team has no surviving tank. When a
+physics substep destroys both teams through ramming, the result is an
+elimination draw. A departure that leaves both teams without a surviving tank
+produces a technical result. Departures can decide the round during loading or
+countdown as well as during combat. Once the results period begins, the winner
+and finish reason are final.
+
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
 | Base capture | Occupying an objective can accrue capture progress and decide a round. The objective and victory conditions depend on the mode. | **Partial.** Training supports team elimination, departure-based outcomes and a time-limit draw. Capture zones, progress, resets and capture wins are open. See [round state](../src/battles/src/domain/round.rs) and [outcome delivery](../src/battles/src/infrastructure/mod.rs). |

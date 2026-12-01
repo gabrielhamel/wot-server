@@ -26,24 +26,27 @@ tracing adapters to runtime infrastructure and server composition. The admin and
 opaque account view upstream of [Player Sessions](src/player-sessions/README.md), which adapts them into login
 and garage sessions. Both translate external client data through anti-corruption
 layers. Accounts' PostgreSQL adapter persists user state, including revision-checked
-ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. Its resource adapter builds the garage projection. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
+ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. For a vehicle sale, the Garage domain determines proceeds, demount charges, retained fittings and what happens to the crew. Its resource adapter supplies the vehicle and item facts for that sale. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
 
-[Store](src/store/README.md) owns catalog requests, quote resolution and
-checkout for the native and dashboard storefronts. Store's application layer
-adapts Accounts' resource-backed offers to its quote model and publishes checkout
-outcomes to both Store HTTP adapters. Accounts plans the purchase from catalog
-facts and fulfills checkout atomically. Player Sessions
+[Store](src/store/README.md) chooses the vehicles sold for bonds and their
+prices, resolves quotes, and orchestrates checkout for both storefronts.
+Server composition supplies those terms when Accounts builds the garage
+catalog. Accounts resolves vehicle definitions, publishes opaque offers and
+applies the same purchasing restrictions to the catalog listing and checkout.
+It commits the purchase against the submitted account revision. Player Sessions
 authenticates native Store entry and reserves one pending write per account
 across purchases, grants, preferences and inventory commands.
 Dashboard catalog reads use Accounts directly.
 
 [Training Rooms](src/training-rooms/README.md) owns hosted room state,
-invitations, roster assignment and team confirmations. Player Sessions adapts
-the game protocol to that contract and delivers updates to native clients.
+invitations, roster assignment and team confirmations. It authorizes the host,
+confirms a roster of combat and observer seats, invalidates the prepared roster
+when a confirmation no longer holds, and marks entrants in battle at handoff.
+Player Sessions resolves those seats to live sessions and garage loadouts.
 
 [Resource Extraction](tools/wot-extract/README.md) runs offline and publishes one
 bundle for the server and QuickyBaby. [Game Resources](src/resources/README.md)
@@ -61,9 +64,10 @@ connections. The local Mercury adapter translates client messages into typed
 battle commands. Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
-The simulation owns live arena state and advances the tick. The battle domain
-records a typed round outcome and the wire adapter encodes it for delivery.
-Player Sessions checks preparation results against the current roster,
+The simulation owns live arena state and advances the tick. The round decides
+the winner and finish reason from the surviving teams, triggering event and
+clock. The wire adapter encodes the result for delivery.
+Player Sessions rechecks the room confirmation, live session identities and garage revisions,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
@@ -76,7 +80,10 @@ membership, durable history and legacy per-player subscriptions. Accounts publis
 PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. See [social protocol](docs/social.md).
+messenger RPC versions, presence and committed participant delivery. Social
+checks whether either player ignores the other for both XMPP conversations and
+legacy private chat. Player Sessions checks live delivery eligibility and maps
+the Social decision to each protocol. See [social protocol](docs/social.md).
 
 [Player Administration](src/player-administration/README.md) authenticates operators and adapts Accounts' player
 listing, bootstrap, provisioning, roles, garage inspection and dashboard sessions to HTTP and the React Admin dashboard. It submits

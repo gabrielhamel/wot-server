@@ -176,15 +176,10 @@ async fn respond(
                     "offer_unavailable",
                     "This offer is unavailable.",
                 ),
-                CheckoutError::InsufficientFunds => (
+                CheckoutError::Restricted(reason) => (
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    "insufficient_funds",
-                    "You need more funds for this offer.",
-                ),
-                CheckoutError::ResearchRequired => (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "research_required",
-                    "Research a Tech Tree vehicle of this tier or higher in the same nation.",
+                    reason.outcome(),
+                    reason.message(),
                 ),
                 CheckoutError::Failed(error) => {
                     span.record("otel.status_code", "ERROR");

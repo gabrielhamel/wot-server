@@ -7,7 +7,7 @@ The game HUD and the dashboard’s **My garage** tab display account balances.
 The Store displays each offer’s price, stock, and purchase eligibility.
 
 The [Store context](../src/store/README.md) publishes both HTTP adapters and
-owns the checkout input, quote matching and outcomes. Its HTTP adapters
+owns the bond vehicle assortment, its prices, quote matching and checkout outcomes. Its HTTP adapters
 translate those outcomes into status codes and messages. Resources and account
 ownership determine the available offers through Accounts' Garage contract.
 The dashboard authorizes its own session, and its catalog reads go directly
@@ -51,8 +51,9 @@ also applies to vehicles with a mapped bond offer. Eligible variants priced
 at 100 or less, or with a missing price, can still be granted through the admin
 dashboard.
 The `notInShop` flag governs native Tech Tree purchases.
-Bond vehicle offers come from the live mapping and resolve
-to client definitions by catalog key. A vehicle may have a gold offer and a
+The [Store bond assortment](../src/store/src/domain/bond_vehicles.rs) sets the
+display name and price in bonds. At startup, Accounts resolves the supplied
+vehicle keys against sellable vehicles in the resource bundle. A vehicle may have a gold offer and a
 bond offer. Checkout identifies the offer by item and currency, and buying
 either offer updates both cards to show that the vehicle is in the garage.
 
@@ -233,7 +234,10 @@ logs to invalidate the token.
 - `POST /api/shop/orders` accepts an offer item ID, a `price` object
   with `currency` and `amount`, and the displayed account `revision` as
   a decimal string. The gateway holds the account’s write slot and reloads
-  its persisted snapshot. Accounts verifies the quote and eligibility.
+  its persisted snapshot. Store verifies the quote against the published offer.
+  Accounts checks the submitted revision, then evaluates the same Garage
+  eligibility rule used for the listing. An owned vehicle takes precedence
+  over research, capacity or insufficient funds and returns HTTP 422.
   PostgreSQL commits the debit, entitlement or inventory change and next
   revision in one transaction.
 - The gateway publishes the committed diff to the garage. Replaying an order

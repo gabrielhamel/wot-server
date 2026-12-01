@@ -1,21 +1,24 @@
 use super::{
-    GarageCatalog,
-    crew::now,
+    CatalogVehicle, GarageCatalog, crew_skins,
     items::{IntCompactDescr, item_type},
 };
 use crate::{
-    AccountSnapshot, DepotSaleRequest, EquipmentPrice, MAX_DEPOT_SALE_LINES, ProgressionError,
-    VehicleSaleRequest,
+    AccountSnapshot, DepotStock, EquipmentPrice, ProgressionError,
+    domain::vehicle_sales::{VehicleForSale, VehicleSaleCatalog},
 };
-use std::collections::BTreeSet;
+use std::sync::Arc;
+
+pub(crate) struct VehicleSaleResources<'a> {
+    catalog: &'a GarageCatalog,
+    vehicle: Arc<CatalogVehicle>,
+}
 
 impl GarageCatalog {
-    pub(crate) fn sell_vehicle(
+    pub(crate) fn vehicle_for_sale(
         &self,
-        snapshot: &mut AccountSnapshot,
-        sale: VehicleSaleRequest,
-    ) -> Result<(), ProgressionError> {
-        let id = sale.inventory_id;
+        snapshot: &AccountSnapshot,
+        id: i64,
+    ) -> Result<(VehicleForSale, VehicleSaleResources<'_>), ProgressionError> {
         let owned = snapshot
             .vehicles
             .iter()
@@ -24,171 +27,85 @@ impl GarageCatalog {
         let vehicle = self
             .vehicle(&owned.catalog_key)
             .map_err(Self::catalog_failure)?;
-        if vehicle.equipment.tags.contains("cannot_be_sold") {
-            return Err(ProgressionError::VehicleCannotBeSold);
-        }
-        let mounted_items = unique_items(&sale.mounted_items)?;
-        let depot_items = unique_items(&sale.depot_items)?;
         let rules = &vehicle.modules.rules;
         let loadout = rules.loadout(snapshot, id);
-        let fittings = vehicle
-            .project(owned, snapshot)
-            .map_err(Self::catalog_failure)?;
-        let depot_sales = depot_items
-            .into_iter()
-            .map(|item| {
-                let cd = IntCompactDescr::from_int(i64::from(item));
-                let count = match cd.item_type {
-                    item_type::SHELL
-                        if vehicle
-                            .modules
-                            .ammunition
-                            .values()
-                            .any(|ammo| ammo.prices.contains_key(&item)) =>
-                    {
-                        snapshot.depot_shells.get(&item)
-                    }
-                    item_type::CHASSIS..=item_type::RADIO if rules.modules.contains_key(&item) => {
-                        snapshot.progression.depot.get(&item)
-                    }
-                    _ => return Err(ProgressionError::InvalidRequest),
-                }
-                .copied()
-                .filter(|&count| count > 0)
-                .ok_or(ProgressionError::InsufficientDepotStock)?;
-                self.price_depot_sale(DepotSaleRequest {
-                    item_type: cd.item_type,
-                    item,
-                    count,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let mut credits = self.vehicle_sale_value(rules.vehicle)?;
+        let mut replaced_modules = Vec::new();
         for (&kind, &stock) in &rules.stock {
             let installed = loadout
                 .get(&kind)
                 .copied()
                 .ok_or(ProgressionError::InvalidRequest)?;
             if installed != stock {
-                let installed_value = self.vehicle_sale_value(installed)?;
-                credits = credits
-                    .checked_sub(self.vehicle_sale_value(stock)?)
-                    .and_then(|price| price.checked_add(installed_value))
-                    .ok_or(ProgressionError::InvalidRequest)?;
+                replaced_modules.push((stock, installed));
             }
         }
-        // Depot sales use the stock before any fittings from this vehicle are returned.
-        snapshot.sell_depot_stock(depot_sales)?;
-        let mut selected = mounted_items;
-        for (item, count) in fittings.shells {
-            if selected.remove(&item) {
-                credits = add_proceeds(credits, self.vehicle_sale_value(item)?, count)?;
-            } else {
-                return_to_depot(&mut snapshot.depot_shells, item, count)?;
-            }
-        }
-        for item in fittings
-            .consumables
-            .into_iter()
-            .chain(fittings.directive)
-            .chain(fittings.equipment)
-            .filter(|&item| item != 0)
-        {
-            if selected.remove(&item) {
-                credits = add_proceeds(credits, self.vehicle_sale_value(item)?, 1)?;
-            } else {
-                if let Some(device) = self.equipment.items.get(&item)
-                    && !device.removable
-                {
-                    device
-                        .demount_cost
-                        .charge(&mut snapshot.balances, 1)
-                        .map_err(|error| match (error, device.demount_cost) {
-                            (ProgressionError::NotEnoughMoney, EquipmentPrice::Bonds(_)) => {
-                                ProgressionError::NotEnoughSaleBonds
-                            }
-                            (ProgressionError::NotEnoughMoney, EquipmentPrice::Gold(_)) => {
-                                ProgressionError::NotEnoughSaleGold
-                            }
-                            _ => error,
-                        })?;
-                }
-                return_to_depot(&mut snapshot.progression.depot, item, 1)?;
-            }
-        }
-        if !selected.is_empty() {
+        let fittings = vehicle
+            .project(owned, snapshot)
+            .map_err(Self::catalog_failure)?;
+        let facts = VehicleForSale {
+            vehicle_type: rules.vehicle,
+            sellable: !vehicle.equipment.tags.contains("cannot_be_sold"),
+            replaced_modules,
+            shells: fittings.shells,
+            fittings: fittings
+                .consumables
+                .into_iter()
+                .chain(fittings.directive)
+                .chain(fittings.equipment)
+                .filter(|&item| item != 0)
+                .collect(),
+        };
+        Ok((
+            facts,
+            VehicleSaleResources {
+                catalog: self,
+                vehicle,
+            },
+        ))
+    }
+}
+
+impl VehicleSaleCatalog for VehicleSaleResources<'_> {
+    fn unit_credits(&self, item: i32) -> Result<i64, ProgressionError> {
+        self.catalog
+            .sale_unit_credits(IntCompactDescr::from_int(i64::from(item)))
+    }
+
+    fn compatible_depot_stock(&self, item: i32) -> Result<DepotStock, ProgressionError> {
+        let cd = IntCompactDescr::from_int(i64::from(item));
+        if cd.to_int() != i64::from(item) {
             return Err(ProgressionError::InvalidRequest);
         }
-        snapshot.balances.credits = snapshot
-            .balances
-            .credits
-            .checked_add(credits)
-            .ok_or(ProgressionError::InvalidRequest)?;
-        if snapshot.balances.credits < 0 {
-            return Err(ProgressionError::NotEnoughSaleCredits);
-        }
-
-        let mut roster = self.crew_roster(snapshot).map_err(Self::catalog_failure)?;
-        let crew: Vec<_> = roster
-            .members
-            .iter()
-            .filter(|(_, member)| member.seat.is_some_and(|seat| seat.vehicle == id))
-            .map(|(&id, _)| id)
-            .collect();
-        if sale.dismiss_crew {
-            let at = now();
-            for member in crew {
-                Self::return_crew_skin(snapshot, &mut roster, member)?;
-                roster.dismiss(member, at)?;
+        match cd.item_type {
+            item_type::SHELL
+                if self
+                    .vehicle
+                    .modules
+                    .ammunition
+                    .values()
+                    .any(|ammo| ammo.prices.contains_key(&item)) =>
+            {
+                Ok(DepotStock::Shells)
             }
-        } else if !crew.is_empty() {
-            for member in crew {
-                roster.active_mut(member)?.seat = None;
+            item_type::CHASSIS..=item_type::RADIO
+                if self.vehicle.modules.rules.modules.contains_key(&item) =>
+            {
+                Ok(DepotStock::Fittings)
             }
-            roster.validate_berths(snapshot.balances.berths)?;
+            _ => Err(ProgressionError::InvalidRequest),
         }
-        roster.previous_crews.remove(&id);
-        roster.auto_return.remove(&id);
-        roster.accelerated_training.remove(&id);
-        snapshot.crew = Some(roster);
-        snapshot.progression.unlocks.insert(rules.vehicle);
-        snapshot.remove_sold_vehicle(id);
-        Ok(())
     }
 
-    fn vehicle_sale_value(&self, item: i32) -> Result<i64, ProgressionError> {
-        self.sale_unit_credits(IntCompactDescr::from_int(i64::from(item)))
+    fn demount_cost(&self, item: i32) -> Option<EquipmentPrice> {
+        self.catalog
+            .equipment
+            .items
+            .get(&item)
+            .filter(|device| !device.removable)
+            .map(|device| device.demount_cost)
     }
-}
 
-fn unique_items(items: &[i32]) -> Result<BTreeSet<i32>, ProgressionError> {
-    if items.len() > MAX_DEPOT_SALE_LINES {
-        return Err(ProgressionError::InvalidRequest);
+    fn crew_skin_item(&self, skin: u16) -> i32 {
+        crew_skins::descriptor(skin).to_int() as i32
     }
-    let unique: BTreeSet<_> = items.iter().copied().collect();
-    if unique.len() != items.len() || unique.first().is_some_and(|&item| item <= 0) {
-        return Err(ProgressionError::InvalidRequest);
-    }
-    Ok(unique)
-}
-
-fn add_proceeds(credits: i64, unit: i64, count: u32) -> Result<i64, ProgressionError> {
-    unit.checked_mul(i64::from(count))
-        .and_then(|proceeds| credits.checked_add(proceeds))
-        .ok_or(ProgressionError::InvalidRequest)
-}
-
-fn return_to_depot(
-    depot: &mut std::collections::BTreeMap<i32, u32>,
-    item: i32,
-    count: u32,
-) -> Result<(), ProgressionError> {
-    if count > 0 {
-        let stock = depot.entry(item).or_default();
-        *stock = stock
-            .checked_add(count)
-            .ok_or(ProgressionError::InvalidRequest)?;
-    }
-    Ok(())
 }
