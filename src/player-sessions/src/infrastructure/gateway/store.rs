@@ -104,7 +104,7 @@ impl Gateway {
                 StoreCustomer::Dashboard(account_id) => account_id,
                 StoreCustomer::Garage(token) => {
                     let Some(session) = self.sessions.values().find(|session| {
-                        session.garage_synced
+                        session.location.synchronized_entity().is_some()
                             && session
                                 .store_token
                                 .as_ref()

@@ -127,7 +127,7 @@ pending (`subscription='none' ask='subscribe'`) or approved
 incoming `subscribe` presence with the requester's nickname.
 `subscribed` approves a persisted incoming request; `unsubscribed` declines it.
 The native contact table bounds pending inbound requests at 100 per recipient.
-The BW adapter retains its original contact operations.
+Social evaluates the two directed roster entries and their limits under the participant locks. A successful command returns both committed states, including an unchanged state on a repeated request. XMPP uses them to build its roster pushes. Blocked requests return a typed rejection. The BW adapter retains its original contact operations.
 
 The native Blacklist reads the canonical nickname from the nested
 `wgexts/nickname` extension on block-list items and block or unblock pushes

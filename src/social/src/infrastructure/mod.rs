@@ -2,7 +2,7 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    Contact, ContactChange, Friendship, FriendshipAction, Player, PrivateChatEligibility,
+    Contact, ContactChange, FriendshipAction, FriendshipChange, Player, PrivateChatEligibility,
     PrivateConversation,
 };
 use sqlx::PgPool;
@@ -82,11 +82,7 @@ impl SocialRepository for PostgresSocial {
                         name: names.remove(&id)?,
                     },
                     ignored,
-                    friendship: match friendship {
-                        1 => Friendship::Pending,
-                        2 => Friendship::Accepted,
-                        _ => Friendship::Saved,
-                    },
+                    friendship: friendships::stored_friendship(friendship),
                 })
             })
             .collect())
@@ -181,13 +177,12 @@ impl SocialRepository for PostgresSocial {
         wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
         Ok(())
     }
-    #[tracing::instrument(name = "social.friendship", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.action = ?action), err)]
     async fn friendship(
         &self,
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<FriendshipChange> {
         self.change_friendship(owner, peer, action).await
     }
 

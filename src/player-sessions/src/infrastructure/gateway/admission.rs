@@ -236,7 +236,7 @@ impl Gateway {
         if let Some(entity) = self
             .sessions
             .get(&client)
-            .and_then(|session| session.entity)
+            .and_then(|session| session.location.garage_entity())
         {
             let result = self
                 .base
@@ -268,11 +268,10 @@ impl Gateway {
             self.xmpp.revoke(session.account.snapshot.id());
             self.social_disconnect(client);
             self.remove_training_member(client);
-            if self.battle_participants.contains(&participant) {
+            if self.battle_clients.remove(&participant).is_some() {
                 self.battle_departures
                     .push_back((participant, tracing::Span::current()));
             }
-            self.battle_clients.remove(&participant);
             self.sessions.remove(&client);
         }
     }

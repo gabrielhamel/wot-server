@@ -4,7 +4,8 @@ use super::{
     item_prices::ItemPrices,
     items::{IntCompactDescr, item_type},
 };
-use crate::{AccountSnapshot, CrewRoster, ProgressionError};
+use crate::domain::crew_books::{CrewBookAudience, CrewBookTraining, CrewBookVehicles};
+use crate::{AccountSnapshot, CrewMember, CrewVehicle, ProgressionError};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use wot_resources::ResourceBundle;
@@ -12,9 +13,7 @@ use wot_resources::catalog::TranslationCatalog;
 
 pub(super) struct CrewBook {
     pub(super) name: String,
-    xp: u32,
-    nation: Option<u8>,
-    personal: bool,
+    pub(super) training: CrewBookTraining,
 }
 
 pub(super) fn load(
@@ -83,9 +82,15 @@ pub(super) fn load(
             cd.to_int() as i32,
             CrewBook {
                 name: name.replace('\u{a0}', " "),
-                xp,
-                nation,
-                personal: kind == "personalBook",
+                training: CrewBookTraining {
+                    item: cd.to_int() as i32,
+                    xp,
+                    audience: if kind == "personalBook" {
+                        CrewBookAudience::Personal
+                    } else {
+                        CrewBookAudience::Vehicle { nation }
+                    },
+                },
             },
         );
     }
@@ -108,7 +113,11 @@ impl GarageCatalog {
                     .crew_books
                     .iter()
                     .find(|(_, book)| {
-                        book.nation == Some(nation) && !book.personal && book.xp == amount
+                        book.training.audience
+                            == (CrewBookAudience::Vehicle {
+                                nation: Some(nation),
+                            })
+                            && book.training.xp == amount
                     })
                     .ok_or(ProgressionError::CatalogUnavailable)?;
                 let count = xp / (amount + 1) + u32::from(amount == 20_000);
@@ -117,78 +126,17 @@ impl GarageCatalog {
             })
             .collect()
     }
+}
 
-    pub(super) fn use_crew_book(
+impl CrewBookVehicles for GarageCatalog {
+    fn owned(&self, account: &AccountSnapshot, id: i64) -> Result<CrewVehicle, ProgressionError> {
+        self.owned_crew_vehicle(account, id)
+    }
+
+    fn specialization_class(
         &self,
-        snapshot: &mut AccountSnapshot,
-        crew: &mut CrewRoster,
-        book: i32,
-        count: u32,
-        vehicle: Option<i64>,
-        member: Option<i64>,
-    ) -> Result<(), ProgressionError> {
-        let definition = self
-            .crew_books
-            .get(&book)
-            .ok_or(ProgressionError::InvalidRequest)?;
-        let stock = snapshot
-            .progression
-            .depot
-            .get(&book)
-            .copied()
-            .unwrap_or_default();
-        let remaining = stock
-            .checked_sub(count)
-            .filter(|_| (1..=100).contains(&count))
-            .ok_or(ProgressionError::InsufficientDepotStock)?;
-        let xp = definition
-            .xp
-            .checked_mul(count)
-            .ok_or(ProgressionError::InvalidRequest)?;
-        if definition.personal {
-            let member = crew.active_mut(member.ok_or(ProgressionError::InvalidRequest)?)?;
-            self.check_crew_seat(snapshot, member, true)?;
-            if member.training.xp_capacity() == 0 {
-                return Err(ProgressionError::InvalidRequest);
-            }
-            member.training.add_xp(xp);
-        } else {
-            let id = vehicle.ok_or(ProgressionError::InvalidRequest)?;
-            let vehicle = self.owned_crew_vehicle(snapshot, id)?;
-            if vehicle.perks_locked
-                || definition
-                    .nation
-                    .is_some_and(|nation| vehicle.nation != nation)
-            {
-                return Err(ProgressionError::InvalidRequest);
-            }
-            let seats = crew.seats(id, vehicle.roles.len());
-            if seats.is_empty() {
-                return Err(ProgressionError::InvalidRequest);
-            }
-            let mut applied = false;
-            for member in seats {
-                let member = crew.active_mut(member.ok_or(ProgressionError::InvalidRequest)?)?;
-                let trained = member.specialization == vehicle.specialization
-                    || vehicle.no_transfer_penalty
-                    || (vehicle.premium
-                        && vehicle.class_tag.is_some()
-                        && vehicle.class_tag == self.specialization_vehicle(member)?.class_tag);
-                if !trained || member.training.efficiency_xp < crate::MAX_EFFICIENCY_XP {
-                    return Err(ProgressionError::InvalidRequest);
-                }
-                applied |= member.training.xp_capacity() != 0;
-                member.training.add_xp(xp);
-            }
-            if !applied {
-                return Err(ProgressionError::InvalidRequest);
-            }
-        }
-        if remaining == 0 {
-            snapshot.progression.depot.remove(&book);
-        } else {
-            snapshot.progression.depot.insert(book, remaining);
-        }
-        Ok(())
+        member: &CrewMember,
+    ) -> Result<Option<&'static str>, ProgressionError> {
+        Ok(self.specialization_vehicle(member)?.class_tag)
     }
 }

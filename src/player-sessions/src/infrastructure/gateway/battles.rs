@@ -22,7 +22,76 @@ pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct GarageHandoff {
+    pub client: ClientKey,
+    pub participant: ParticipantId,
+    pub entity: EntityKey<Account>,
+    pub revision: i64,
+}
+
+impl GarageHandoff {
+    pub(super) fn matches(self, session: &Session) -> bool {
+        self.participant == ParticipantId(session.generation)
+            && session.location.garage_entity() == Some(self.entity)
+            && session.account.snapshot.revision() == self.revision
+    }
+}
+
+fn queue_arena_handoff(
+    base: &mut base::App,
+    player: GarageHandoff,
+    room_id: Option<u32>,
+) -> Result<()> {
+    if let Some(room_id) = room_id {
+        training::chat::update_membership(base, player.entity, room_id, false)?;
+    }
+    base.entity(player.entity)?.onArenaCreated()?;
+    base.reset_player(player.client)?;
+    Ok(())
+}
+
 impl Gateway {
+    pub(super) fn reserved_battle_seats(&self) -> usize {
+        self.battle_clients.len() + self.battle_departures.len()
+    }
+
+    #[tracing::instrument(name = "player_sessions.handoff_to_arena", skip_all, fields(
+        ddd.bounded_context.name = "player_sessions", input.participant.id = player.participant.0,
+        input.entity_id = player.entity.id().0, input.room.id = room_id, user.id = tracing::field::Empty,
+        user.name = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
+    ))]
+    pub(super) fn handoff_to_arena(&mut self, player: GarageHandoff, room_id: Option<u32>) -> bool {
+        let span = tracing::Span::current();
+        let Some(session) = self
+            .sessions
+            .get_mut(&player.client)
+            .filter(|session| player.matches(session))
+        else {
+            span.record("output.outcome", "stale");
+            return false;
+        };
+        span.record("user.id", session.account.snapshot.id());
+        span.record("user.name", session.account.snapshot.display_name());
+        #[cfg(feature = "integration-test-support")]
+        if self.disconnect_during_handoff == Some(session.account.snapshot.id()) {
+            self.disconnect_during_handoff = None;
+            self.base.disconnect_client(player.client);
+        }
+        if let Err(error) = queue_arena_handoff(&mut self.base, player, room_id) {
+            span.record("output.outcome", "delivery_failed");
+            span.record("otel.status_code", "ERROR");
+            error!(%error, "Could not hand player off to the arena");
+            self.base.disconnect_client(player.client);
+            return false;
+        }
+        session.location = SessionLocation::Arena;
+        self.battle_clients
+            .insert(player.participant, player.client);
+        span.record("output.outcome", "handed_off");
+        true
+    }
+
     pub(super) fn observer_battle_loadout(&self) -> Option<VehicleLoadout> {
         self.catalog
             .training_observer_descriptor()
@@ -54,9 +123,7 @@ impl Gateway {
             match output {
                 BattleOutput::Deliver(delivery) => {
                     let participant = delivery.participant();
-                    if self.battle_participants.contains(&participant)
-                        && let Some(&client) = self.battle_clients.get(&participant)
-                    {
+                    if let Some(&client) = self.battle_clients.get(&participant) {
                         let mut adapter = MercuryArena::new(&mut self.base, &self.battle_clients);
                         if delivery.deliver(&mut adapter).is_err() {
                             self.base.disconnect_client(client);
@@ -94,7 +161,6 @@ impl Gateway {
         while let Some((participant, parent)) = self.battle_departures.front() {
             match parent.in_scope(|| self.battle_worker.disconnect(*participant)) {
                 Ok(()) => {
-                    self.battle_participants.remove(participant);
                     self.battle_departures.pop_front();
                 }
                 Err(BattleQueueError::Full | BattleQueueError::Closed) => break,
@@ -125,15 +191,13 @@ impl Gateway {
                 self.complete_training_preparation(id, Err(anyhow::anyhow!("{reason}")));
             }
         }
-        if self.battle_worker.is_stopped() && !self.battle_participants.is_empty() {
+        if self.battle_worker.is_stopped() && self.reserved_battle_seats() > 0 {
             error!(
-                participants = self.battle_participants.len(),
+                participants = self.reserved_battle_seats(),
                 "Battle worker stopped during active battles"
             );
-            for participant in self.battle_participants.drain() {
-                if let Some(&client) = self.battle_clients.get(&participant) {
-                    self.base.disconnect_client(client);
-                }
+            for (_, client) in self.battle_clients.drain() {
+                self.base.disconnect_client(client);
             }
             self.battle_departures.clear();
         }
@@ -144,8 +208,9 @@ impl Gateway {
             return;
         };
         let participant = ParticipantId(session.generation);
+        let in_arena = session.location == SessionLocation::Arena;
         event.span.in_scope(|| {
-            if !self.battle_participants.contains(&participant) {
+            if !in_arena {
                 event.span.record("output.outcome", "arena_unavailable");
                 return;
             }
@@ -175,12 +240,7 @@ impl Gateway {
     ))]
     fn return_from_battle(&mut self, participant: ParticipantId, departure: ParticipantDeparture) {
         let span = tracing::Span::current();
-        let Some(&client) = self
-            .battle_participants
-            .remove(&participant)
-            .then(|| self.battle_clients.get(&participant))
-            .flatten()
-        else {
+        let Some(client) = self.battle_clients.remove(&participant) else {
             span.record("output.outcome", "stale");
             return;
         };
@@ -190,6 +250,7 @@ impl Gateway {
                 Ok(()) => {
                     span.record("output.outcome", "garage_reset");
                     if let Some(session) = self.sessions.get_mut(&client) {
+                        session.location = SessionLocation::AwaitingGarage;
                         session.garage_return = Some(span.clone());
                     }
                 }

@@ -356,8 +356,7 @@ Training Room roster assignment records the requested player entity, slot and
 group. A team swap records the previous and resulting slots. A valid request,
 including an unchanged assignment or swap, sends a full roster and a command
 acknowledgement under the originating trace. Invalid requests and full
-destination rosters send a failed acknowledgement. Assignment records
-`roster_full` when the destination is at capacity.
+destination rosters send a failed acknowledgement. The gateway calls `training_rooms.authorize_host` before assigning or swapping seats, changing settings, inviting or kicking. The room records `authorized` or `host_required`. Assignment records `roster_full` when the destination is at capacity.
 
 Each Modify Room command and voice-chat mode change retains its own `game.command`
 trace. The decoded command span carries the numeric input or the comment's byte length. The
@@ -388,7 +387,10 @@ game.command                                      [doCmdInt3, 411]
             mercury.arena_delivery                 [arena elements and delivery]
       mercury.response                            [onCmdResponse]
       training_rooms.commit_round                 [started, entrant count]
+      player_sessions.handoff_to_arena            [per admission, successful or failed delivery]
 ```
+
+Both launch paths trace `battles.prepare` with the combined round phases. An excessive duration records `invalid_round_length` before arena allocation. For each attempted handoff, `player_sessions.handoff_to_arena` records the prepared admission generation, garage entity and delivery outcome. Native and dashboard launch spans report how many admissions transferred. A partial launch records `launched_partial` and failed delivery records an error on the handoff span.
 
 Avatar commands record the player's account and entity ID. The readiness
 command that starts the countdown also parents the period broadcast.
@@ -610,6 +612,8 @@ role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,
 email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
+A currency-only grant records a revision-checked UPDATE for the selected balance followed by COMMIT, or ROLLBACK for a stale revision. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
+
 A connected player's garage update has a Mercury response span under the grant
 completion. Grants and Store gold purchases of eligible `private` and
 `testTank` vehicles use the same traces as other vehicle acquisitions. Catalog
@@ -711,6 +715,8 @@ When the game session ends and revokes the chat credential, the XMPP
 connection closes with `output.outcome=disconnected` and
 `output.disconnect.reason=session_revoked`. The connection span stays open
 through offline presence cleanup. XMPP connection failures set error status.
+
+A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states or rejection and records delivery under the request.
 
 The telemetry capture helper under tests/support inspects exported spans
 from normal garage and XMPP flows. Regression coverage verifies same-trace

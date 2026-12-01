@@ -28,7 +28,7 @@ impl Gateway {
         {
             let previous_revision = session.account.snapshot.revision();
             session.account = change.prepared;
-            if let Some(entity) = session.entity.filter(|_| session.garage_synced) {
+            if let Some(entity) = session.location.synchronized_entity() {
                 let send = if previous_revision == change.previous_revision {
                     self.base
                         .entity(entity)

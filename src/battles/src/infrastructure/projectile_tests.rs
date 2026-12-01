@@ -38,62 +38,118 @@ fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
     prepare_projectile_battle(teams, BattleParameters::default(), None)
 }
 
-fn prepare_projectile_battle(
-    teams: &[u8],
-    parameters: BattleParameters,
-    last_bot: Option<crate::contract::BotBehavior>,
-) -> (u32, Battle, Arc<ArenaWire>) {
+fn battle_runtime() -> BattleRuntime {
     let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
     let dispatch = Arc::new(ScriptDispatch::new(
         wot_platform::mercury::script::load(&resources).unwrap(),
     ));
-    let mut runtime = BattleRuntime::load(dispatch, &resources, true).unwrap();
-    let wire = runtime.wire.clone().unwrap();
-    let prepared = runtime
-        .prepare(
-            BattleLaunch {
-                parameters,
-                arena_type: (1 << 16) | 5,
-                duration: Duration::from_secs(60),
-                mode: BattleMode::Training,
-                participants: teams
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &team)| {
-                        let player = index as u64 + 1;
-                        let mut vehicle = Entrant::sample().vehicle;
-                        vehicle.performance = Some(profile());
-                        let bot_behavior = last_bot.filter(|_| index + 1 == teams.len());
-                        BattleParticipant {
-                            id: if bot_behavior.is_some() {
-                                ParticipantId::bot(player as u32 * 10 + 2)
-                            } else {
-                                ParticipantId(player)
-                            },
-                            account_id: player as i64,
-                            name: format!("Player {player}"),
-                            team,
-                            is_host: index == 0,
-                            observer: false,
-                            bot_behavior,
-                            customization_display_type: 0,
-                            vehicle,
-                        }
-                    })
-                    .collect(),
-            },
-            (1..=teams.len() as u32)
-                .map(|player| BattleEntityIds {
-                    avatar: player * 10 + 1,
-                    vehicle: player * 10 + 2,
-                    info: player * 10 + 3,
+    BattleRuntime::load(dispatch, &resources, true).unwrap()
+}
+
+fn battle_launch(
+    teams: &[u8],
+    parameters: BattleParameters,
+    last_bot: Option<crate::contract::BotBehavior>,
+) -> (BattleLaunch, Vec<BattleEntityIds>) {
+    (
+        BattleLaunch {
+            parameters,
+            arena_type: (1 << 16) | 5,
+            duration: Duration::from_secs(60),
+            mode: BattleMode::Training,
+            participants: teams
+                .iter()
+                .enumerate()
+                .map(|(index, &team)| {
+                    let player = index as u64 + 1;
+                    let mut vehicle = Entrant::sample().vehicle;
+                    vehicle.performance = Some(profile());
+                    let bot_behavior = last_bot.filter(|_| index + 1 == teams.len());
+                    BattleParticipant {
+                        id: if bot_behavior.is_some() {
+                            ParticipantId::bot(player as u32 * 10 + 2)
+                        } else {
+                            ParticipantId(player)
+                        },
+                        account_id: player as i64,
+                        name: format!("Player {player}"),
+                        team,
+                        is_host: index == 0,
+                        observer: false,
+                        bot_behavior,
+                        customization_display_type: 0,
+                        vehicle,
+                    }
                 })
                 .collect(),
-        )
+        },
+        (1..=teams.len() as u32)
+            .map(|player| BattleEntityIds {
+                avatar: player * 10 + 1,
+                vehicle: player * 10 + 2,
+                info: player * 10 + 3,
+            })
+            .collect(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launch() {
+    use crate::contract::BattleWorker;
+    use tokio::{runtime::Handle, time::timeout};
+
+    async fn prepare(worker: &mut BattleWorker, duration: Duration) -> BattlePreparation {
+        let (mut launch, ids) = battle_launch(&[1, 2], Default::default(), None);
+        launch.duration = duration;
+        let id = worker.prepare(launch, ids).unwrap();
+        timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(result) = worker.try_prepared() {
+                    assert_eq!(result.request, id);
+                    break result.result.unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    let handle = Handle::current();
+    let mut worker = battle_runtime().spawn_worker(
+        &handle,
+        std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+    );
+    let full_clock = Duration::from_secs(u64::from(u32::MAX) / 10);
+    assert!(matches!(
+        prepare(&mut worker, full_clock).await,
+        BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength)
+    ));
+    let BattlePreparation::Ready(battle) = prepare(&mut worker, Duration::from_secs(60)).await
+    else {
+        panic!("expected prepared arena");
+    };
+    assert_eq!(battle.id(), 1);
+    tokio::task::spawn_blocking(move || worker.shutdown(&handle))
+        .await
         .unwrap()
         .unwrap();
-    let crate::contract::PreparedBattle { id, mut battle } = prepared;
+}
+
+fn prepare_projectile_battle(
+    teams: &[u8],
+    parameters: BattleParameters,
+    last_bot: Option<crate::contract::BotBehavior>,
+) -> (u32, Battle, Arc<ArenaWire>) {
+    let mut runtime = battle_runtime();
+    let wire = runtime.wire.clone().unwrap();
+    let (launch, ids) = battle_launch(teams, parameters, last_bot);
+    let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
+        panic!("expected prepared arena")
+    };
+    let crate::contract::PreparedBattle { id, mut battle } = *prepared;
     battle.round.phase = RoundPhase::Battle;
     battle.ground = Arc::new(terrain::Terrain::flat());
     battle.obstacles = obstacles::Scenery::default();

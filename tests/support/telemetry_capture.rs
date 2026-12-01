@@ -102,6 +102,7 @@ impl GatewayMetrics {
 
 struct BattleTransitionGate {
     span: &'static str,
+    ancestor: Option<&'static str>,
     account: Option<i64>,
     entered: mpsc::SyncSender<()>,
     release: mpsc::Receiver<()>,
@@ -113,10 +114,29 @@ pub fn pause_next_transition(
     span: &'static str,
     account: Option<i64>,
 ) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    let ancestor = matches!(span, "battles.prepare" | "battles.encode_entry")
+        .then_some("player_sessions.prepare_training_battle");
+    pause_transition(span, ancestor, account)
+}
+
+pub fn pause_admin_preparation() -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    pause_transition(
+        "battles.prepare",
+        Some("player_sessions.start_admin_battle"),
+        None,
+    )
+}
+
+fn pause_transition(
+    span: &'static str,
+    ancestor: Option<&'static str>,
+    account: Option<i64>,
+) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered, observed) = mpsc::sync_channel(1);
     let (resume, release) = mpsc::sync_channel(1);
     TRANSITION_GATES.lock().unwrap().push(BattleTransitionGate {
         span,
+        ancestor,
         account,
         entered,
         release,
@@ -163,15 +183,7 @@ where
             return;
         };
         let account = match span.name() {
-            "battles.prepare" | "battles.encode_entry" => {
-                if !span
-                    .scope()
-                    .any(|ancestor| ancestor.name() == "player_sessions.prepare_training_battle")
-                {
-                    return;
-                }
-                None
-            }
+            "battles.prepare" | "battles.encode_entry" => None,
             "player_sessions.encode_garage" => span
                 .extensions()
                 .get::<TransitionAccount>()
@@ -182,7 +194,13 @@ where
             let mut gates = TRANSITION_GATES.lock().unwrap();
             gates
                 .iter()
-                .position(|gate| gate.span == span.name() && gate.account == account)
+                .position(|gate| {
+                    gate.span == span.name()
+                        && gate.account == account
+                        && gate
+                            .ancestor
+                            .is_none_or(|name| span.scope().any(|ancestor| ancestor.name() == name))
+                })
                 .map(|index| gates.remove(index))
         };
         if let Some(gate) = gate {
@@ -386,6 +404,68 @@ pub fn assert_unimplemented_chat_traces(account: i64) {
             assert_error(handling, "XMPP stanza is not implemented");
             assert!(has_attribute(root, "output.stanza_count", "0"));
         }
+    }
+}
+
+pub fn assert_friendship_traces(owner: i64, peer: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    let child = |parent: &SpanData, name: &str| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == name
+                    && span.span_context.trace_id() == parent.span_context.trace_id()
+                    && span.parent_span_id == parent.span_context.span_id()
+            })
+            .unwrap_or_else(|| panic!("missing {name} under {}", parent.name))
+    };
+    for (id, actor, target, action, outcome, writes) in [
+        ("request-friend", owner, peer, "Request", "changed", 1),
+        ("repeat-friend", owner, peer, "Request", "unchanged", 0),
+        ("accept-friend", peer, owner, "Accept", "changed", 1),
+        ("blocked-friend", owner, peer, "Request", "blocked", 0),
+    ] {
+        let handle = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.xmpp.handle"
+                    && has_attribute(span, "xmpp.stanza.id", id)
+                    && has_attribute(span, "user.id", &actor.to_string())
+            })
+            .unwrap();
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "xmpp.request" && span.span_context.span_id() == handle.parent_span_id
+            })
+            .unwrap();
+        child(root, "xmpp.response");
+        let operation = child(handle, "social.friendship");
+        assert!(has_attribute(operation, "input.owner", &actor.to_string()));
+        assert!(has_attribute(operation, "input.peer", &target.to_string()));
+        assert!(has_attribute(operation, "input.action", action));
+        assert!(has_attribute(operation, "output.outcome", outcome));
+        let transaction = child(operation, "social.friendships.change_friendship");
+        let decision = child(transaction, "social.friendships.decide");
+        assert!(has_attribute(decision, "output.outcome", outcome));
+        let related = || {
+            spans
+                .iter()
+                .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
+        };
+        assert_eq!(
+            related()
+                .filter(|span| span.name == "social.friendships.save"
+                    && span.parent_span_id == transaction.span_context.span_id())
+                .count(),
+            writes,
+            "directed contact writes for {id}"
+        );
+        assert!(related().any(
+            |span| span.parent_span_id == transaction.span_context.span_id()
+                && has_attribute(span, "db.query.text", "COMMIT")
+        ));
+        assert!(!related().any(|span| span.name == "social.roster"));
     }
 }
 

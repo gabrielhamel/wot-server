@@ -83,9 +83,8 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         team: u8,
         ready: bool,
     ) -> Result<TeamConfirmation, RoundRejection> {
-        if self.host != actor {
-            return Err(RoundRejection::NotHost);
-        }
+        self.authorize_host(actor)
+            .map_err(|_| RoundRejection::NotHost)?;
         if self.members.values().any(|member| member.in_battle) {
             return Err(RoundRejection::BattleInProgress);
         }
@@ -193,8 +192,8 @@ mod tests {
         let member = |key| RoomMember::new((), key, format!("Player {key}"), 0.0);
         let mut room = TrainingRoom::new(1, settings, 1, member(1));
         assert!(room.join(2, member(2), false).is_ok());
-        room.assign(&1, RosterSlot::TeamOne);
-        room.assign(&2, RosterSlot::TeamTwo);
+        room.as_host(1).unwrap().assign(&1, RosterSlot::TeamOne);
+        room.as_host(1).unwrap().assign(&2, RosterSlot::TeamTwo);
         room.set_member_ready(&1, Some((ReadySeat::Vehicle(10), vec![10])));
         room.set_member_ready(&2, Some((ReadySeat::Vehicle(20), vec![20])));
         room
@@ -209,6 +208,38 @@ mod tests {
             room.confirm_team(1, 2, true),
             Ok(TeamConfirmation::RoundReady)
         );
+    }
+
+    #[test]
+    fn only_the_host_can_manage_a_confirmed_room() {
+        let mut room = two_teams();
+        confirm(&mut room);
+        assert!(matches!(room.as_host(2), Err(crate::domain::HostRequired)));
+        assert!(matches!(room.as_host(3), Err(crate::domain::HostRequired)));
+        assert_eq!(room.confirmed_entrants().unwrap().len(), 2);
+
+        let mut host = room.as_host(1).unwrap();
+        assert!(host.kick(1).is_none());
+        assert!(host.kick(3).is_none());
+        assert!(host.invite(2, ()).is_none());
+        assert!(host.invite(3, ()).is_some());
+        assert!(host.invite(3, ()).is_none());
+        assert_eq!(host.confirmed_entrants().unwrap().len(), 2);
+        assert!(host.swap_teams());
+        assert!(room.confirmed_entrants().is_none());
+        room.cancel_preparation();
+
+        confirm(&mut room);
+        let settings = TrainingRoomSettings::new(1, 900, true, "Training").unwrap();
+        assert!(room.as_host(1).unwrap().change_settings(settings));
+        assert!(room.confirmed_entrants().is_none());
+        room.cancel_preparation();
+        confirm(&mut room);
+        assert!(room.commit_round());
+        assert!(room.as_host(1).unwrap().kick(2).is_none());
+        assert!(room.return_to_room(&2, |_| ()));
+        assert!(room.as_host(1).unwrap().kick(2).is_some());
+        assert_eq!(room.members().len(), 1);
     }
 
     #[test]
@@ -251,9 +282,11 @@ mod tests {
             room.join(3, RoomMember::new((), 3, "Third".into(), 0.0), false)
                 .is_ok()
         );
-        room.assign(&3, RosterSlot::TeamOne);
+        room.as_host(1).unwrap().assign(&3, RosterSlot::TeamOne);
         room.set_member_ready(&3, Some((ReadySeat::Vehicle(30), vec![30])));
-        room.assign(&1, RosterSlot::UnassignedFromTeamOne);
+        room.as_host(1)
+            .unwrap()
+            .assign(&1, RosterSlot::UnassignedFromTeamOne);
         room.set_member_ready(&2, Some((ReadySeat::Vehicle(20), vec![20])));
         assert_eq!(
             room.confirm_team(1, 1, true),
@@ -264,7 +297,7 @@ mod tests {
             Err(RoundRejection::HostUnassigned)
         );
         assert!(room.confirmed_entrants().is_none());
-        room.assign(&1, RosterSlot::TeamOne);
+        room.as_host(1).unwrap().assign(&1, RosterSlot::TeamOne);
         confirm(&mut room);
         room.cancel_preparation();
         confirm(&mut room);

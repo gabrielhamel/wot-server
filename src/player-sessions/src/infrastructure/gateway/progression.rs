@@ -169,7 +169,7 @@ impl Gateway {
             return;
         };
         session.crew_running = false;
-        let Some(entity) = session.entity else {
+        let Some(entity) = session.location.garage_entity() else {
             span.record("output.delivery", "unavailable");
             return;
         };

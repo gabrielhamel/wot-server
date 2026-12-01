@@ -10,8 +10,8 @@ use std::{
 };
 use tokio::sync::mpsc;
 use wot_social::contract::{
-    ChatMessage, ContactChange, Friendship, FriendshipAction, Player, PrivateConversationBlocked,
-    RequestBudget,
+    ChatMessage, ContactChange, Friendship, FriendshipAction, FriendshipChange, Player,
+    PrivateConversationBlocked, RequestBudget,
 };
 
 const WG_CLIENT: &str = "http://wargaming.net/xmpp#client";
@@ -422,25 +422,15 @@ impl Connection {
         )
     }
 
-    #[tracing::instrument(name = "player_sessions.xmpp.roster_state", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.owner = owner, input.peer = peer), err)]
-    async fn roster_state(&self, owner: i64, peer: i64) -> Result<Option<Friendship>> {
-        Ok(self
-            .shared
-            .social
-            .roster(owner)
-            .await?
-            .into_iter()
-            .find(|contact| contact.player.id == peer && !contact.ignored)
-            .map(|contact| contact.friendship))
-    }
-
     async fn change_subscription(
         &self,
         owner: i64,
         peer: i64,
         action: FriendshipAction,
     ) -> Result<Vec<String>> {
-        let changed = self.shared.social.friendship(owner, peer, action).await?;
+        let decision = self.shared.social.friendship(owner, peer, action).await?;
+        let states = decision.committed()?;
+        let changed = matches!(decision, FriendshipChange::Changed(_));
         let other = self
             .shared
             .social
@@ -454,49 +444,35 @@ impl Connection {
             .await?
             .context("Unknown account")?;
         match action {
-            FriendshipAction::Request if changed => {
-                self.shared
-                    .push_available(peer, subscription_request(&current, peer))
-                    .await;
-                Ok(vec![self.roster_push(
-                    owner,
-                    &other,
-                    Some(Friendship::Pending),
-                )])
-            }
             FriendshipAction::Request => {
-                let state = self.roster_state(owner, peer).await?;
-                Ok(vec![self.roster_push(owner, &other, state)])
+                if changed {
+                    self.shared
+                        .push_available(peer, subscription_request(&current, peer))
+                        .await;
+                }
+                Ok(vec![self.roster_push(owner, &other, states.owner)])
             }
             FriendshipAction::Accept if changed => {
                 self.shared
-                    .push(
-                        peer,
-                        self.roster_push(peer, &current, Some(Friendship::Accepted)),
-                    )
+                    .push(peer, self.roster_push(peer, &current, states.peer))
                     .await;
                 self.shared
                     .push(peer, self.shared.contact_presence(peer, &current).await)
                     .await;
                 Ok(vec![
-                    self.roster_push(owner, &other, Some(Friendship::Accepted)),
+                    self.roster_push(owner, &other, states.owner),
                     self.shared.contact_presence(owner, &other).await,
                 ])
             }
             FriendshipAction::Decline if changed => {
                 self.shared
-                    .push(
-                        peer,
-                        self.roster_push(peer, &current, Some(Friendship::Saved)),
-                    )
+                    .push(peer, self.roster_push(peer, &current, states.peer))
                     .await;
                 Ok(Vec::new())
             }
-            FriendshipAction::Cancel if changed => Ok(vec![self.roster_push(
-                owner,
-                &other,
-                Some(Friendship::Saved),
-            )]),
+            FriendshipAction::Cancel if changed => {
+                Ok(vec![self.roster_push(owner, &other, states.owner)])
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -561,7 +537,8 @@ impl Connection {
                     let item = query.first_element_child().context("Missing roster item")?;
                     let peer = player_id(item.attribute("jid").context("Missing roster JID")?)?;
                     let remove = item.attribute("subscription") == Some("remove");
-                    self.shared
+                    let states = self
+                        .shared
                         .social
                         .friendship(
                             owner,
@@ -572,14 +549,14 @@ impl Connection {
                                 FriendshipAction::Save
                             },
                         )
-                        .await?;
+                        .await?
+                        .committed()?;
                     let player = self
                         .shared
                         .social
                         .player(peer)
                         .await?
                         .context("Unknown roster account")?;
-                    let state = self.roster_state(owner, peer).await?;
                     if remove {
                         let current = self
                             .shared
@@ -587,9 +564,8 @@ impl Connection {
                             .player(owner)
                             .await?
                             .context("Unknown account")?;
-                        let reverse = self.roster_state(peer, owner).await?;
                         self.shared
-                            .push(peer, self.roster_push(peer, &current, reverse))
+                            .push(peer, self.roster_push(peer, &current, states.peer))
                             .await;
                         self.shared
                             .push(peer, presence(&current, false, None))
@@ -597,7 +573,7 @@ impl Connection {
                     }
                     return Ok(vec![
                         result(id, ""),
-                        self.roster_push(owner, &player, state),
+                        self.roster_push(owner, &player, states.owner),
                     ]);
                 }
                 let contacts = self.shared.social.roster(owner).await?;

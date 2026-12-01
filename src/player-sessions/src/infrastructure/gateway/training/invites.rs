@@ -32,10 +32,10 @@ impl Gateway {
         let Some(session) = self.sessions.get_mut(&client) else {
             return;
         };
-        let Some(room) = session
+        let Some(mut room) = session
             .training_room
             .and_then(|id| self.training_rooms.get_mut(&id))
-            .filter(|room| room.host() == client)
+            .and_then(|room| room.as_host(client).ok())
         else {
             span.record("output.outcome", "host_required");
             return;
@@ -68,27 +68,35 @@ impl Gateway {
         let mut sent = 0;
         let mut queued = 0;
         let mut failed = false;
+        let room_id = room.id();
         for &account_id in recipients {
-            if !room.can_invite(account_id) {
+            let Some(invitation) = room.invite(
+                account_id,
+                Invitation {
+                    payload: invite.clone(),
+                    queued_by: None,
+                },
+            ) else {
                 continue;
-            }
+            };
             let recipient = self.sessions.values().find(|session| {
-                session.account.snapshot.id() == account_id && session.garage_synced
+                session.account.snapshot.id() == account_id
+                    && session.location.synchronized_entity().is_some()
             });
             let delivery = recipient.and_then(|session| {
-                session.entity.map(|entity| {
+                session.location.garage_entity().map(|entity| {
                     publish(
                         &mut self.base,
                         session,
                         entity,
-                        room.id(),
+                        room_id,
                         self.config.periphery_id,
                         State::Active,
                         invite.clone(),
                     )
                 })
             });
-            let queued_by = match delivery {
+            invitation.queued_by = match delivery {
                 Some(Ok(())) => {
                     sent += 1;
                     None
@@ -102,13 +110,6 @@ impl Gateway {
                     Some(span.clone())
                 }
             };
-            room.invite(
-                account_id,
-                Invitation {
-                    payload: invite.clone(),
-                    queued_by,
-                },
-            );
         }
         span.record("output.invites.queued_count", queued);
         span.record("output.recipients.count", sent);

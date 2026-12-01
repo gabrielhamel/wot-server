@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::{collections::HashSet, time::Duration};
 
 pub(crate) mod bots;
 mod commands;
@@ -61,23 +61,54 @@ pub struct VehicleLoadout {
     pub ammunition: Vec<(i32, u16)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BattleLaunchRejection {
+    InvalidRoundLength,
+    InvalidRoster,
+    ArenaUnavailable,
+}
+
+impl BattleLaunchRejection {
+    pub(crate) fn outcome(self) -> &'static str {
+        match self {
+            Self::InvalidRoundLength => "invalid_round_length",
+            Self::InvalidRoster => "invalid_roster",
+            Self::ArenaUnavailable => "arena_unavailable",
+        }
+    }
+}
+
 impl BattleLaunch {
-    pub(super) fn valid_roster(&self) -> bool {
-        !self.duration.is_zero()
-            && Instant::now().checked_add(self.duration).is_some()
+    pub(crate) fn validate(&self, reserved: usize) -> Result<(), BattleLaunchRejection> {
+        if self.duration.is_zero()
+            || self
+                .parameters
+                .validate_round_length(self.duration)
+                .is_err()
+        {
+            return Err(BattleLaunchRejection::InvalidRoundLength);
+        }
+        let mut ids = HashSet::new();
+        let valid = self.participants.len() == reserved
             && self.participants.len() <= 256
             && self
                 .participants
                 .iter()
                 .any(|player| player.bot_behavior.is_none())
             && self.participants.iter().all(|player| {
-                matches!(player.team, 1 | 2)
+                ids.insert(player.id)
+                    && matches!(player.team, 1 | 2)
                     && (player.observer || player.vehicle.performance.is_some())
             })
             && [1, 2].into_iter().all(|team| {
                 self.participants
                     .iter()
                     .any(|player| player.team == team && !player.observer)
-            })
+            });
+        if valid {
+            Ok(())
+        } else {
+            Err(BattleLaunchRejection::InvalidRoster)
+        }
     }
 }

@@ -356,6 +356,7 @@ pub(crate) fn plan_progression(
             .ok_or(ProgressionError::InvalidRequest)?;
     }
     Ok(ProgressionChange {
+        mutation: super::GarageMutation::Progression,
         acquired_vehicle,
         sold_vehicle,
         consumable_purchases,

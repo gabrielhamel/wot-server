@@ -4428,6 +4428,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "sqlx",
+ "thiserror 1.0.69",
  "tracing",
  "wot-accounts",
  "wot-platform",

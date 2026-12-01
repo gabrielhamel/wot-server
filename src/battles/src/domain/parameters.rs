@@ -175,13 +175,15 @@ macro_rules! battle_parameters {
 }
 
 impl BattleParameters {
-    pub fn validate_round_length(
+    pub(crate) fn validate_round_length(
         &self,
-        duration_seconds: u64,
+        duration: Duration,
     ) -> Result<(), InvalidBattleParameters> {
         let phase_seconds =
             self.load_timeout_seconds + self.countdown_seconds + self.results_seconds;
-        if phase_seconds.saturating_add(duration_seconds) > MAX_ARENA_SECONDS {
+        if Duration::from_secs(phase_seconds).saturating_add(duration)
+            > Duration::from_secs(MAX_ARENA_SECONDS)
+        {
             return Err(InvalidBattleParameters);
         }
         Ok(())
@@ -448,7 +450,15 @@ mod tests {
             ..BattleParameters::default()
         };
 
-        assert!(parameters.validate_round_length(600).is_ok());
-        assert!(parameters.validate_round_length(601).is_err());
+        assert!(
+            parameters
+                .validate_round_length(Duration::from_secs(600))
+                .is_ok()
+        );
+        assert!(
+            parameters
+                .validate_round_length(Duration::from_secs(600) + Duration::from_nanos(1))
+                .is_err()
+        );
     }
 }

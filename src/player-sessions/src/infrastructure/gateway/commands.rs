@@ -13,9 +13,9 @@ impl Gateway {
                 .span
                 .record("user.id", session.account.snapshot.id().to_string());
         }
-        if let Some(participant) = session.map(|session| ParticipantId(session.generation))
-            && self.battle_participants.contains(&participant)
+        if let Some(session) = session.filter(|session| session.location == SessionLocation::Arena)
         {
+            let participant = ParticipantId(session.generation);
             event.span.in_scope(|| {
                 let entity_id = event.entity.id().0;
                 let adapter = MercuryArena::new(&mut self.base, &self.battle_clients);
@@ -30,7 +30,7 @@ impl Gateway {
         }
         let span = event.span;
         let owns_entity = session
-            .and_then(|session| session.entity)
+            .and_then(|session| session.location.garage_entity())
             .is_some_and(|entity| entity.any() == event.entity);
         span.in_scope(|| {
             if !owns_entity {
@@ -635,8 +635,7 @@ impl Gateway {
             self.stream(client, entity, request_id, cache)?;
         }
         if let Some(session) = self.sessions.get_mut(&client) {
-            let first_sync = !session.garage_synced;
-            session.garage_synced = true;
+            let first_sync = session.location.synchronize(entity);
             session.reported_premium_expiry = None;
             if first_sync {
                 self.restore_training_room(client, entity)?;

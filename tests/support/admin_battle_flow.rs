@@ -116,6 +116,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     .await
     .unwrap();
 
+    let interrupted_login = format!("{prefix}_interrupted@example.test");
+    let interrupted_account = player_fixture::insert_player(
+        &repository,
+        &interrupted_login,
+        "Interrupted Driver",
+        "password",
+        std::slice::from_ref(&tank),
+    )
+    .await
+    .unwrap();
+
     let catalog =
         Arc::new(GarageCatalog::load(resources.clone(), std::slice::from_ref(&tank)).unwrap());
     let garage = accounts::garage_queries(catalog.clone());
@@ -156,7 +167,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     let secret = URL_SAFE_NO_PAD.encode(Sha256::digest(&prefix));
     assert!(
         access
-            .open_web_session(account, Sha256::digest(&secret).as_ref(), 60)
+            .open_web_session(account, Sha256::digest(&secret).as_ref(), 600)
             .await
             .unwrap()
     );
@@ -181,6 +192,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         tokio::runtime::Handle::current(),
     )
     .unwrap();
+    gateway.disconnect_during_next_handoff(interrupted_account);
     let metrics = telemetry_capture::GatewayMetrics::attach(&mut gateway);
     let bot_control = gateway.bot_control();
     let registry = gateway.bot_connectors();
@@ -940,6 +952,53 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.until(&script, |p| p.resets == 2);
         drop(connector);
 
+        traced_peer.enable_entities();
+        traced_peer.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut traced_peer, &script);
+        let mut interrupted = Peer::new(None);
+        interrupted.connect(login, &interrupted_login, "password");
+        interrupted.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut interrupted, &script);
+        let launch_pair = || request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [
+                {"account_id": interrupted_account, "team": 2, "inventory_id": 1},
+                {"account_id": traced_player, "team": 1, "inventory_id": 1}
+            ],
+            "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
+            "parameters": {"countdown_seconds": 0, "results_seconds": 0},
+        }));
+        let (preparing, resume) = telemetry_capture::pause_admin_preparation();
+        std::thread::scope(|scope| {
+            let launch = scope.spawn(launch_pair);
+            if preparing.recv_timeout(std::time::Duration::from_secs(10)).is_err() {
+                drop(resume);
+                panic!("Launch did not reach arena preparation: {:?}", launch.join().unwrap());
+            }
+            let mut replacement = Peer::new(None);
+            replacement.connect(login, &interrupted_login, "password");
+            replacement.until(&script, |p| p.created && p.shown);
+            equipment_flow::full_cache(&mut replacement, &script);
+            drop(resume);
+            let (status, rejected) = launch.join().unwrap();
+            assert_eq!(status, 409, "{rejected}");
+            assert_eq!(replacement.resets, 0);
+            interrupted = replacement;
+        });
+        let (status, partial) = launch_pair();
+        assert_eq!(status, 200, "{partial}");
+        assert_eq!(partial["players_handed_off"], 1);
+        traced_peer.until(&script, |p| p.resets == 3);
+        traced_peer.enable_entities();
+        traced_peer.until(&script, |p| p.arena_roster.is_some());
+        assert_eq!(interrupted.resets, 0);
+        traced_peer.command(&script, "leaveArena", vec![]);
+        traced_peer.until(&script, |p| p.resets == 4);
+        let mut recovered = Peer::new(None);
+        recovered.connect(login, &interrupted_login, "password");
+        recovered.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut recovered, &script);
+
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
@@ -971,6 +1030,69 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let partial = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_admin_battle"
+                && get(span, "output.outcome").as_deref() == Some("launched_partial")
+        })
+        .unwrap();
+    assert_eq!(
+        get(partial, "output.players.handoff_count").as_deref(),
+        Some("1")
+    );
+    for (account_id, outcome) in [
+        (interrupted_account, "delivery_failed"),
+        (traced_player, "handed_off"),
+    ] {
+        let handoff = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.handoff_to_arena"
+                    && span.parent_span_id == partial.span_context.span_id()
+                    && get(span, "user.id") == Some(account_id.to_string())
+            })
+            .unwrap();
+        assert_eq!(get(handoff, "output.outcome").as_deref(), Some(outcome));
+        assert_eq!(
+            get(handoff, "ddd.bounded_context.name").as_deref(),
+            Some("player_sessions")
+        );
+        assert!(get(handoff, "input.participant.id").is_some());
+        assert!(get(handoff, "input.entity_id").is_some());
+        if outcome == "delivery_failed" {
+            assert!(matches!(
+                handoff.status,
+                opentelemetry::trace::Status::Error { .. }
+            ));
+        } else {
+            assert!(
+                spans
+                    .iter()
+                    .any(|delivery| delivery.name == "mercury.response"
+                        && delivery.parent_span_id == handoff.span_context.span_id()
+                        && get(delivery, "rpc.method").as_deref() == Some("onArenaCreated")
+                        && get(delivery, "output.delivery").as_deref() == Some("sent"))
+            );
+        }
+    }
+    let stale = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_admin_battle"
+                && get(span, "output.outcome").as_deref() == Some("player_unavailable")
+                && spans.iter().any(|child| {
+                    child.name == "battles.prepare"
+                        && child.parent_span_id == span.span_context.span_id()
+                })
+        })
+        .unwrap();
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "player_sessions.handoff_to_arena"
+                && span.parent_span_id == stale.span_context.span_id())
+    );
     let options = spans
         .iter()
         .find(|span| span.name == "player_sessions.admin_battle_options")
@@ -1477,6 +1599,25 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     && get(parent, "output.outcome").as_deref() == Some("invalid_parameters")
             })
     }));
+    let invalid_duration = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.prepare"
+                && get(span, "output.outcome").as_deref() == Some("invalid_round_length")
+        })
+        .expect("Battles rejected the combined arena duration");
+    assert_eq!(
+        get(invalid_duration, "input.battle.countdown.seconds").as_deref(),
+        Some("429496729")
+    );
+    assert!(
+        spans
+            .iter()
+            .any(|launch| launch.name == "player_sessions.start_admin_battle"
+                && launch.span_context.trace_id() == invalid_duration.span_context.trace_id()
+                && launch.span_context.span_id() == invalid_duration.parent_span_id
+                && get(launch, "output.outcome").as_deref() == Some("invalid_parameters"))
+    );
     for expected in [
         "invalid_bot",
         "invalid_parameters",

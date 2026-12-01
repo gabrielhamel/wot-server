@@ -1,5 +1,7 @@
 mod account_writes;
+mod location;
 pub(crate) use account_writes::AccountWrites;
+pub(crate) use location::SessionLocation;
 
 use std::{
     collections::HashMap,

@@ -6,8 +6,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use wot_accounts::test_support::{
-    Accounts, GarageCatalog, GrantCurrency, GrantError, PlayerGrant, PostgresAccounts,
-    ProgressionError,
+    AccountRepository, Accounts, GarageCatalog, GrantCurrency, GrantError, PlayerGrant,
+    PostgresAccounts, ProgressionError,
 };
 use wot_platform::mercury::app::{dispatch::ScriptDispatch, login::element::LoginResponse};
 use wot_player_sessions::{
@@ -46,6 +46,15 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     .unwrap();
     let catalog = Arc::new(GarageCatalog::load(resources.clone(), &[starter]).unwrap());
     let snapshot = accounts.snapshot(id).await.unwrap();
+    let stale_grant = catalog
+        .plan_grant(
+            snapshot.clone(),
+            PlayerGrant::Currency {
+                currency: GrantCurrency::Credits,
+                amount: 1,
+            },
+        )
+        .unwrap();
     for key in [
         "germany:G90_DW_II_MapsTraining_Dummy_HT_1",
         "france:F28_105_leFH18B2_IGR",
@@ -111,6 +120,11 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             .iter()
             .any(|(_, name)| name.contains("Personal Training Manual"))
     );
+    let universal_guide = books
+        .iter()
+        .find(|(_, name)| name.contains("Universal Guide"))
+        .unwrap()
+        .0;
     let book = books
         .iter()
         .find(|(_, name)| name.contains("Personal Training Manual"))
@@ -496,9 +510,17 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             vehicle == carro.inventory_id && kind == wot_accounts::test_support::CosmeticKind::Style && item == veteran
         }));
 
+        grant(PlayerGrant::CrewBook { id: universal_guide, count: 1 }).unwrap();
+        exercise_crew_book(&mut peer, &script, &accounts, id, universal_guide, &runtime);
+
     }).await;
     stop.store(true, Ordering::Relaxed);
     worker.await.unwrap().unwrap();
+    let before = repository.snapshot(id).await.unwrap();
+    assert!(!repository.save_progression(&stale_grant).await.unwrap());
+    let after = repository.snapshot(id).await.unwrap();
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.balances, before.balances);
     sqlx::query("DELETE FROM accounts.accounts WHERE id = $1")
         .bind(id)
         .execute(&repository.connection_pool())
@@ -507,6 +529,8 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     test.unwrap();
     let spans = exporter.get_finished_spans().unwrap();
     assert_depot_grant_trace(id, book, &spans);
+    assert_crew_book_trace(id, universal_guide, &spans);
+    assert_currency_grant_writes(id, &spans);
     assert_new_grant_traces(veteran, skin_item, &spans);
     let vehicle_plans: Vec<_> = spans
         .iter()
@@ -539,6 +563,207 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
                 && span.parent_span_id == gateway.span_context.span_id()
         }));
     }
+}
+
+fn exercise_crew_book(
+    peer: &mut Peer,
+    script: &ScriptDispatch,
+    accounts: &Accounts,
+    player: i64,
+    book: i32,
+    runtime: &tokio::runtime::Handle,
+) {
+    let snapshot = || runtime.block_on(accounts.snapshot(player)).unwrap();
+    let before = snapshot();
+    let members = &before.crew.as_ref().unwrap().members;
+    let (&last_member, last_seat) = members
+        .iter()
+        .filter_map(|(id, member)| {
+            member
+                .seat
+                .filter(|seat| seat.vehicle == 2)
+                .map(|seat| (id, seat.slot))
+        })
+        .max_by_key(|(_, slot)| *slot)
+        .unwrap();
+    assert!(last_seat > 0);
+    let send = |peer: &mut Peer, request: i16, command: i16, args: &[i32], expected| {
+        peer.command(
+            script,
+            "doCmdIntArr",
+            vec![
+                Value::Int16(request),
+                Value::Int16(command),
+                Value::Seq(args.iter().copied().map(Value::Int32).collect()),
+            ],
+        );
+        peer.until(script, |peer| {
+            peer.responses.iter().any(|&(id, _)| id == request)
+        });
+        assert!(
+            peer.responses.contains(&(request, expected)),
+            "Command {request}: {:?}",
+            peer.responses
+        );
+    };
+    let slot = i32::try_from(last_seat).unwrap();
+    send(peer, 450, 105, &[2, slot, -1, 0, 1], 0);
+    let incomplete = snapshot();
+    send(peer, 451, 162, &[book, 1, 2, -1, 0, 1], -1);
+    let rejected = snapshot();
+    assert_eq!(rejected.revision, incomplete.revision);
+    assert_eq!(rejected.crew, incomplete.crew);
+    assert_eq!(rejected.progression.depot.get(&book), Some(&1));
+
+    send(
+        peer,
+        452,
+        105,
+        &[2, slot, last_member.try_into().unwrap(), 0, 1],
+        0,
+    );
+    send(peer, 453, 162, &[book, 1, 2, -1, 0, 1], 0);
+    assert_eq!(
+        ammunition_flow::receipt(peer, 453),
+        wot_platform::pickle!([((book), 1)])
+    );
+    let trained = snapshot();
+    assert_eq!(trained.revision, incomplete.revision + 2);
+    assert!(!trained.progression.depot.contains_key(&book));
+    for (id, original) in members {
+        let training = &trained.crew.as_ref().unwrap().members[id].training;
+        if original.seat.is_some_and(|seat| seat.vehicle == 2) {
+            assert!(training.skill_xp() > original.training.skill_xp());
+        } else {
+            assert_eq!(training, &original.training);
+        }
+    }
+}
+
+fn assert_crew_book_trace(player: i64, item: i32, spans: &[opentelemetry_sdk::trace::SpanData]) {
+    for (request, outcome, reply_outcome) in [
+        ("451", "rejected", "rejected"),
+        ("453", "trained", "committed"),
+    ] {
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has_field(span, "user.id", &player.to_string())
+                    && has_field(span, "input.request_id", request)
+            })
+            .unwrap();
+        let same_trace = |name| {
+            spans
+                .iter()
+                .find(|span| {
+                    span.name == name
+                        && span.span_context.trace_id() == root.span_context.trace_id()
+                })
+                .unwrap()
+        };
+        let gateway = same_trace("player_sessions.gateway.change_progression");
+        let plan = same_trace("accounts.progression.plan_progression");
+        let training = same_trace("accounts.crew.use_book");
+        let dispatch = same_trace("player_sessions.commands.command");
+        assert_eq!(dispatch.parent_span_id, root.span_context.span_id());
+        assert_eq!(gateway.parent_span_id, dispatch.span_context.span_id());
+        assert_eq!(plan.parent_span_id, gateway.span_context.span_id());
+        assert_eq!(training.parent_span_id, plan.span_context.span_id());
+        assert!(has_field(training, "ddd.bounded_context.name", "accounts"));
+        assert!(has_field(training, "input.item", &item.to_string()));
+        assert!(has_field(training, "input.count", "1"));
+        assert!(has_field(training, "input.inventory_id", "2"));
+        assert!(has_field(training, "output.outcome", outcome));
+        assert_eq!(
+            matches!(training.status, opentelemetry::trace::Status::Error { .. }),
+            outcome == "rejected"
+        );
+        let reply = same_trace("player_sessions.gateway.progression_response");
+        assert_eq!(reply.parent_span_id, gateway.span_context.span_id());
+        assert!(has_field(reply, "output.outcome", reply_outcome));
+        assert!(has_field(reply, "output.delivery", "queued"));
+        assert!(spans.iter().any(|span| span.name == "mercury.response"
+            && span.parent_span_id == reply.span_context.span_id()
+            && has_field(span, "input.request_id", request)
+            && has_field(span, "output.delivery", "sent")));
+        if outcome == "trained" {
+            let committed = same_trace("accounts.postgres.save_progression");
+            assert!(has_field(committed, "output.outcome", "committed"));
+            assert!(
+                training
+                    .attributes
+                    .iter()
+                    .any(|field| field.key.as_str() == "output.recipients.count"
+                        && field.value.to_string().parse::<usize>().unwrap() > 1)
+            );
+        }
+    }
+}
+
+fn has_field(span: &opentelemetry_sdk::trace::SpanData, key: &str, value: &str) -> bool {
+    span.attributes
+        .iter()
+        .any(|field| field.key.as_str() == key && field.value.to_string() == value)
+}
+
+fn assert_currency_grant_writes(id: i64, spans: &[opentelemetry_sdk::trace::SpanData]) {
+    for (currency, column) in [
+        ("Credits", "credits"),
+        ("Gold", "gold"),
+        ("Bonds", "bonds"),
+        ("FreeXp", "free_xp"),
+        ("EquipmentComponents", "equipment_components"),
+    ] {
+        let decision = spans
+            .iter()
+            .find(|span| {
+                span.name == "accounts.grants.grant"
+                    && has_field(span, "input.currency", currency)
+                    && has_field(span, "input.amount", "31")
+                    && spans.iter().any(|parent| {
+                        parent.span_context.span_id() == span.parent_span_id
+                            && has_field(parent, "user.id", &id.to_string())
+                    })
+            })
+            .unwrap();
+        let transaction = spans
+            .iter()
+            .find(|span| {
+                span.name == "accounts.postgres.save_progression"
+                    && span.span_context.trace_id() == decision.span_context.trace_id()
+            })
+            .unwrap();
+        assert!(has_field(transaction, "output.outcome", "committed"));
+        let statement = format!(
+            "UPDATE accounts.accounts SET {column}=$3, revision=$4 WHERE id=$1 AND revision=$2"
+        );
+        let sql: Vec<_> = spans
+            .iter()
+            .filter(|span| span.parent_span_id == transaction.span_context.span_id())
+            .filter_map(|span| {
+                span.attributes
+                    .iter()
+                    .find(|field| field.key.as_str() == "db.query.text")
+            })
+            .map(|field| field.value.to_string())
+            .collect();
+        assert_eq!(sql, ["BEGIN", statement.as_str(), "COMMIT"]);
+    }
+    let stale = spans
+        .iter()
+        .find(|span| {
+            span.name == "accounts.postgres.save_progression"
+                && has_field(span, "user.id", &id.to_string())
+                && has_field(span, "output.outcome", "stale")
+        })
+        .unwrap();
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.parent_span_id == stale.span_context.span_id()
+                && has_field(span, "db.query.text", "ROLLBACK"))
+    );
 }
 
 fn depot_count(cache: &Pickle, item_type: i32, id: i32) -> i64 {

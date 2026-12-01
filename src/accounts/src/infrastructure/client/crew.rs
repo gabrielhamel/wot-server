@@ -384,7 +384,11 @@ impl GarageCatalog {
                 vehicle,
                 member,
             } => {
-                self.use_crew_book(snapshot, crew, book, count, vehicle, member)?;
+                self.crew_books
+                    .get(&book)
+                    .ok_or(ProgressionError::InvalidRequest)?
+                    .training
+                    .apply(snapshot, crew, count, vehicle, member, self)?;
             }
         }
         crew.validate_berths(snapshot.balances.berths)?;

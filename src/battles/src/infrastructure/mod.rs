@@ -2,7 +2,8 @@
 
 use super::{
     application::{
-        AvatarCommand, BattleEntityIds, BattleLaunch, BattleMode, ParticipantId, VehicleLoadout,
+        AvatarCommand, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
+        ParticipantId, VehicleLoadout,
     },
     domain::{
         parameters::BattleParameters,
@@ -69,7 +70,7 @@ mod worker;
 pub use bots::{BotControl, BotControlError, BotSession};
 pub use connectors::{BotAssignment, BotConnectorChoice, BotConnectors};
 pub use delivery::BattleDelivery;
-pub use preparation::BattlePrepared;
+pub use preparation::{BattlePreparation, BattlePrepared};
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
 pub use wot_resources::maps::MapGeometry as BotMap;
 
@@ -357,10 +358,6 @@ impl PreparedBattle {
         self.battle.areas.assign(&self.battle.obstacles, allocate);
     }
 
-    pub fn contains(&self, client: ParticipantId) -> bool {
-        self.battle.players.contains_key(&client)
-    }
-
     pub fn id(&self) -> u32 {
         self.id
     }
@@ -457,24 +454,18 @@ impl BattleRuntime {
         &mut self,
         launch: BattleLaunch,
         entity_ids: Vec<BattleEntityIds>,
-    ) -> Result<Option<PreparedBattle>> {
+    ) -> Result<BattlePreparation> {
         let span = tracing::Span::current();
         let arena_type = launch.arena_type;
-        let (Some(Some(map)), Some(wire)) = (self.maps.get(&arena_type), &self.wire) else {
-            span.record("output.outcome", "arena_unavailable");
-            return Ok(None);
-        };
-        let mut clients = HashSet::new();
-        if entity_ids.len() != launch.participants.len()
-            || !launch.valid_roster()
-            || launch
-                .participants
-                .iter()
-                .any(|player| !clients.insert(player.id))
-        {
-            span.record("output.outcome", "invalid_roster");
-            return Ok(None);
+        if let Err(reason) = launch.validate(entity_ids.len()) {
+            span.record("output.outcome", reason.outcome());
+            return Ok(BattlePreparation::Rejected(reason));
         }
+        let (Some(Some(map)), Some(wire)) = (self.maps.get(&arena_type), &self.wire) else {
+            let reason = BattleLaunchRejection::ArenaUnavailable;
+            span.record("output.outcome", reason.outcome());
+            return Ok(BattlePreparation::Rejected(reason));
+        };
         let battle_id = self
             .next_id
             .checked_add(1)
@@ -651,7 +642,7 @@ impl BattleRuntime {
         span.record("output.players.count", players.len());
         span.record("output.outcome", "prepared");
         let now = Instant::now();
-        Ok(Some(PreparedBattle {
+        Ok(BattlePreparation::Ready(Box::new(PreparedBattle {
             id: battle_id,
             battle: Battle {
                 parameters: launch.parameters,
@@ -673,7 +664,7 @@ impl BattleRuntime {
                 finish_span: None,
                 roster_count: roster.len(),
             },
-        }))
+        })))
     }
 }
 

@@ -27,7 +27,7 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
         })
         .min()
         .expect("Training arena in the extracted resource bundle");
-    let prepared = runtime
+    let BattlePreparation::Ready(prepared) = runtime
         .prepare(
             BattleLaunch {
                 arena_type: arena,
@@ -61,14 +61,16 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
                 .collect(),
         )
         .unwrap()
-        .unwrap();
+    else {
+        panic!("expected prepared arena")
+    };
     let id = prepared.id;
     let mut simulation = BattleSimulation {
         active: Default::default(),
         engagements: Default::default(),
         wire: runtime.wire,
     };
-    simulation.start(prepared);
+    simulation.start(*prepared);
     let arena = simulation.active.get_mut(&id).unwrap();
     for player in arena.players.values_mut() {
         player.ready = true;

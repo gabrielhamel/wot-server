@@ -1,5 +1,6 @@
 use super::domain::{
-    Contact, ContactChange, FriendshipAction, Player, PrivateChatEligibility, PrivateConversation,
+    Contact, ContactChange, FriendshipAction, FriendshipChange, FriendshipRejection, Player,
+    PrivateChatEligibility, PrivateConversation,
 };
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<bool>;
+    ) -> anyhow::Result<FriendshipChange>;
     async fn inbound_requests(&self, owner: i64) -> anyhow::Result<Vec<Player>>;
     async fn observers(&self, player: i64, online: &[i64]) -> anyhow::Result<Vec<i64>>;
     async fn player(&self, id: i64) -> anyhow::Result<Option<Player>>;
@@ -89,18 +90,28 @@ impl SocialService {
             tracing::Span::current().record("output.count", values.len());
         })
     }
-    #[tracing::instrument(name = "social.friendship", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.action = ?action), err)]
+    #[tracing::instrument(name = "social.friendship", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.action = ?action, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub async fn friendship(
         &self,
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<bool> {
-        anyhow::ensure!(
-            super::domain::distinct_accounts(owner, peer),
-            "Invalid friendship participants"
-        );
-        self.repository.friendship(owner, peer, action).await
+    ) -> anyhow::Result<FriendshipChange> {
+        let span = tracing::Span::current();
+        let decision = if super::domain::distinct_accounts(owner, peer) {
+            self.repository.friendship(owner, peer, action).await
+        } else {
+            Ok(FriendshipChange::Rejected(
+                FriendshipRejection::InvalidParticipants,
+            ))
+        };
+        match &decision {
+            Ok(change) => span.record("output.outcome", change.outcome()),
+            Err(_) => span
+                .record("otel.status_code", "ERROR")
+                .record("output.outcome", "failed"),
+        };
+        decision
     }
 
     #[tracing::instrument(name = "social.inbound_requests", skip_all, fields(ddd.bounded_context.name = "social", output.count = tracing::field::Empty, input.owner = owner), err)]

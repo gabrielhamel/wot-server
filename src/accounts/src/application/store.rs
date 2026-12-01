@@ -80,6 +80,7 @@ pub(crate) fn plan_store_purchase(
         .checked_add(1)
         .ok_or(ProgressionError::InvalidRequest)?;
     Ok(ProgressionChange {
+        mutation: super::GarageMutation::Progression,
         acquired_vehicle,
         sold_vehicle: None,
         consumable_purchases: Vec::new(),

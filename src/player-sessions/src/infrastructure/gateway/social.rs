@@ -120,7 +120,7 @@ impl Gateway {
     fn online_player(&self, id: i64) -> Option<(EntityKey<Account>, Player)> {
         self.sessions.values().find_map(|s| {
             (s.account.snapshot.id() == id).then_some(s).and_then(|s| {
-                s.entity.map(|entity| {
+                s.location.garage_entity().map(|entity| {
                     (
                         entity,
                         Player {
@@ -144,7 +144,7 @@ impl Gateway {
                         .as_ref()
                         .is_some_and(|pending| pending.changes_contacts)
             })
-            .and_then(|session| session.entity)
+            .and_then(|session| session.location.garage_entity())
     }
 
     #[tracing::instrument(name = "player_sessions.social.social_command", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.client.address = %client, input.request_id = tracing::field::Empty, input.action = tracing::field::Empty, input.channel = tracing::field::Empty, input.text.bytes = tracing::field::Empty, input.prefix.bytes = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
@@ -495,7 +495,7 @@ impl Gateway {
         let online_ids: Vec<_> = if matches!(&request, Request::Search { online: true, .. }) {
             self.sessions
                 .values()
-                .filter(|s| s.entity.is_some())
+                .filter(|s| s.location.garage_entity().is_some())
                 .map(|s| s.account.snapshot.id())
                 .collect()
         } else {
@@ -564,7 +564,7 @@ impl Gateway {
             return Ok(());
         };
         session.social_pending = None;
-        if session.entity != Some(entity) {
+        if session.location.garage_entity() != Some(entity) {
             tracing::Span::current().record("output.outcome", "stale");
             return Ok(());
         }
@@ -707,7 +707,7 @@ impl Gateway {
             .sessions
             .values()
             .filter(|s| s.contacts.iter().any(|c| c.player.id == id && !c.ignored))
-            .filter_map(|s| s.entity)
+            .filter_map(|s| s.location.garage_entity())
             .collect();
         for target in targets {
             let _ = self.send_chat(

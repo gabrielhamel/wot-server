@@ -19,7 +19,7 @@ const MAX_MESSAGE_CHARS: usize = 512;
 const MESSAGE_COOLDOWN: Duration = Duration::from_millis(500);
 
 #[tracing::instrument(name = "player_sessions.training_chat_membership", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.room.id = room_id, input.chat.joining = joining), err)]
-pub(super) fn update_membership(
+pub(in crate::infrastructure::gateway) fn update_membership(
     base: &mut base::App,
     entity: EntityKey<Account>,
     room_id: u32,

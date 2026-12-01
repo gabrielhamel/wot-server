@@ -487,6 +487,7 @@ impl BattleSimulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::{BattleLaunchRejection, BattlePreparation};
 
     #[tokio::test]
     async fn commands_respect_reserved_capacity_without_waiting() {
@@ -498,7 +499,11 @@ mod tests {
             bot_commands,
             connectors: BotConnectors::default(),
             outputs,
-            preparation: PreparationWorker::spawn(&Handle::current(), |_, _| Ok(None)),
+            preparation: PreparationWorker::spawn(&Handle::current(), |_, _| {
+                Ok(BattlePreparation::Rejected(
+                    BattleLaunchRejection::ArenaUnavailable,
+                ))
+            }),
             active: Arc::new(AtomicUsize::new(0)),
             maps: BTreeMap::new(),
             task: tokio::spawn(async {}),
@@ -537,7 +542,9 @@ mod tests {
         let preparation = PreparationWorker::spawn(&handle, move |_, _| {
             started.blocking_send(()).unwrap();
             let _ = release.recv();
-            Ok(None)
+            Ok(BattlePreparation::Rejected(
+                BattleLaunchRejection::ArenaUnavailable,
+            ))
         });
         let mut worker = BattleWorker::spawn(
             &handle,
@@ -624,7 +631,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(prepared.request, request);
-        assert!(prepared.result.unwrap().is_none());
+        assert!(matches!(
+            prepared.result.unwrap(),
+            BattlePreparation::Rejected(BattleLaunchRejection::ArenaUnavailable)
+        ));
 
         tokio::task::spawn_blocking(move || worker.shutdown(&handle))
             .await
