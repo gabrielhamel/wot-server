@@ -17,6 +17,22 @@ pub const CREW_RESTORE_DURATION: u64 = 2_764_800;
 pub const CREW_FREE_RESTORE_DURATION: u64 = 172_800;
 pub const CREW_RESTORE_CREDITS: i64 = 60_000;
 
+pub(crate) struct CrewSkinPurchaseLimit {
+    pub depot: u32,
+    pub equipped: usize,
+    pub limit: u32,
+}
+
+impl CrewSkinPurchaseLimit {
+    pub fn check(&self, count: u32) -> Result<(), ProgressionError> {
+        let owned = u64::from(self.depot) + u64::from(count) + self.equipped as u64;
+        if owned > u64::from(self.limit) {
+            return Err(ProgressionError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CrewRoster {
     pub members: BTreeMap<i64, CrewMember>,

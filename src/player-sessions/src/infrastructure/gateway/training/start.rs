@@ -12,6 +12,7 @@ pub(in crate::infrastructure::gateway) const TEAM_NOT_READY: i16 = 412;
 const TEAM_STATES: u8 = 6;
 
 pub(in crate::infrastructure::gateway) struct PendingTrainingBattle {
+    room_id: u32,
     client: ClientKey,
     entity: EntityKey<Account>,
     request_id: i16,
@@ -94,11 +95,10 @@ impl Gateway {
             span.record("output.outcome", "team_unlocked");
             return Ok(());
         }
-        if self.pending_battle_launches.contains_key(&room_id)
-            || self
-                .pending_battle_launches
-                .values()
-                .any(|pending| pending.client == client)
+        if self
+            .pending_battle_launches
+            .values()
+            .any(|pending| pending.room_id == room_id || pending.client == client)
         {
             return reject(
                 &mut self.base,
@@ -137,10 +137,11 @@ impl Gateway {
             );
         }
         match self.queue_training_preparation(room_id, &roster) {
-            Ok(true) => {
+            Ok(Some(id)) => {
                 self.pending_battle_launches.insert(
-                    room_id,
+                    id,
                     PendingTrainingBattle {
+                        room_id,
                         client,
                         entity,
                         request_id,
@@ -149,7 +150,7 @@ impl Gateway {
                     },
                 );
             }
-            Ok(false) => {
+            Ok(None) => {
                 self.unlock_training_teams(room_id);
                 return reject(
                     &mut self.base,
@@ -180,12 +181,13 @@ impl Gateway {
 
     pub(in crate::infrastructure::gateway) fn complete_training_preparation(
         &mut self,
-        room_id: u32,
+        id: BattlePreparationId,
         result: Result<Option<Box<PreparedBattle>>>,
     ) {
-        let Some(pending) = self.pending_battle_launches.remove(&room_id) else {
+        let Some(pending) = self.pending_battle_launches.remove(&id) else {
             return;
         };
+        let room_id = pending.room_id;
         let launch = pending.launch.clone();
         launch.in_scope(|| {
             if let Err(error) = self.finish_training_preparation(room_id, pending, result) {
@@ -328,9 +330,9 @@ impl Gateway {
         &mut self,
         room_id: u32,
         roster: &TrainingLaunchRoster,
-    ) -> Result<bool> {
+    ) -> Result<Option<BattlePreparationId>> {
         let Some(room) = self.training_rooms.get(&room_id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut entrants = Vec::with_capacity(roster.entrants.len());
         for &TrainingEntrant {
@@ -344,7 +346,7 @@ impl Gateway {
             let (Some(member), Some(session)) =
                 (room.members().get(&client), self.sessions.get(&client))
             else {
-                return Ok(false);
+                return Ok(None);
             };
             let observer = inventory_id == OBSERVER_INVENTORY_ID;
             let vehicle = if observer {
@@ -355,7 +357,7 @@ impl Gateway {
                     .map(vehicle_loadout)
             };
             let Some(vehicle) = vehicle else {
-                return Ok(false);
+                return Ok(None);
             };
             entrants.push(BattleParticipant {
                 id: participant,
@@ -374,8 +376,7 @@ impl Gateway {
             .map(|_| self.reserve_battle_entity_ids())
             .collect();
         tracing::Span::current().record("output.players.count", entrants.len());
-        self.battle_worker.prepare(
-            BattlePreparationId::TrainingRoom(room_id),
+        let id = self.battle_worker.prepare(
             BattleLaunch {
                 parameters: Default::default(),
                 arena_type: roster.arena_type,
@@ -385,7 +386,7 @@ impl Gateway {
             },
             entity_ids,
         )?;
-        Ok(true)
+        Ok(Some(id))
     }
 
     fn launch_training_battle(

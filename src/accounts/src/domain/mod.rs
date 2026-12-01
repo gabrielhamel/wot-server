@@ -18,6 +18,8 @@ mod premium;
 pub(crate) use premium::{PREMIUM_PACKAGES, unix_now};
 mod players;
 pub use players::*;
+pub(crate) mod store;
+pub use store::{StoreCategory, StoreOffer, StoreOrderError, StorePrice};
 mod vehicles;
 pub use ammunition::*;
 pub use modules::*;

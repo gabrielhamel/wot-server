@@ -31,9 +31,7 @@ mod special_recruits;
 pub use special_recruits::{SpecialRecruitCountry, SpecialRecruitGrantEntry};
 mod starter_garage;
 mod store;
-pub use store::{
-    StoreAvailability, StoreCategory, StoreListing, StoreOffer, StoreOrderError, StorePrice,
-};
+pub use store::{StoreAvailability, StoreListing};
 mod supply_slots;
 mod vehicle_defs;
 pub use grants::{CosmeticGrantEntry, VehicleCatalogEntry};
@@ -41,7 +39,7 @@ mod vehicle_sales;
 
 use crate::{
     AccountSnapshot, AmmoError, AmmunitionChange, AmmunitionRules, ShellCurrency, ShellPrice,
-    ShellSelection,
+    ShellSelection, StoreOffer,
     contract::{AccountView, PreparedAccount},
 };
 use anyhow::{Context, Result};

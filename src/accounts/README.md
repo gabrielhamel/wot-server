@@ -7,8 +7,8 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Account snapshots, balances, owned vehicles and ammunition, progression, equipment, consumables, directives, depot sales, crew rosters, training and vehicle purchase rules; registration validation. Contains no SQL or protocol types. |
-| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries, preferences and ammunition/progression proposals/commit use cases. |
+| `domain/` | Account snapshots, balances, owned vehicles and ammunition, progression, equipment, consumables, directives, depot sales, crew rosters, training, Store offers and purchase rules, and registration validation. |
+| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries, preferences, and ammunition, progression and Store purchase planning and commit. |
 | `infrastructure/postgres.rs` | PostgreSQL adapter, coherent snapshot reads, atomic preference updates and revision-checked inventory transactions. |
 | `infrastructure/directory.rs` | PostgreSQL adapter for the published player directory. |
 | `infrastructure/players.rs` | PostgreSQL player directory pages and atomic creation with initial balances and starter garage provisioning. |
@@ -21,7 +21,10 @@ accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and
 `GarageCommands`. Queries publish session projections, resource-backed Store
 offers and dashboard inspections. Commands validate and commit garage changes
 against the current revision. [Store](../store/README.md) verifies the
-client's quote and passes the selected server offer for fulfillment. Player Sessions delivers the committed
+client's quote and passes the selected server offer for fulfillment. The
+[purchase use case](src/application/store.rs) applies domain rules to catalog
+facts such as stock vehicle rules, researched tiers and ownership limits.
+Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through
 the [PostgreSQL entry point](src/postgres.rs).
 

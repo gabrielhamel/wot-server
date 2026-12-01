@@ -33,8 +33,9 @@ activation, renewal and expiry to the garage. Both contexts use the shared
 
 [Store](src/store/README.md) owns catalog requests, quote resolution and
 checkout for the native and dashboard storefronts. Store's application layer
-adapts Accounts' resource-backed offers to its quote model. Accounts atomically
-fulfills checkout. Player Sessions
+adapts Accounts' resource-backed offers to its quote model and publishes checkout
+outcomes to both Store HTTP adapters. Accounts plans the purchase from catalog
+facts and fulfills checkout atomically. Player Sessions
 authenticates native Store entry and orders purchases alongside garage writes.
 Dashboard catalog reads use Accounts directly.
 
@@ -56,7 +57,9 @@ confirmed Training Room roster using the Battles launch contract and handles
 the garage handoff and return. Player Sessions maps participant IDs to live
 connections. The local Mercury adapter translates client messages into typed
 battle commands. Separate bounded in-process queues link Player Sessions to
-the Battles preparation and simulation tasks. The simulation owns live arena
+the Battles preparation and simulation tasks. Battles issues opaque preparation
+IDs and Player Sessions associates them with the workflows awaiting results.
+The simulation owns live arena
 state and advances the tick.
 Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active

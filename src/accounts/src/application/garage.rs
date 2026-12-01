@@ -42,7 +42,8 @@ impl GarageCommands {
         let previous = self.accounts.snapshot(id).await?;
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
-            let change = match catalog.fulfill_store_offer(
+            let change = match super::store::plan_store_purchase(
+                &catalog,
                 previous.clone(),
                 expected_revision,
                 offer.offer(),

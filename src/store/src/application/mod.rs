@@ -2,9 +2,64 @@ use crate::domain::{Quote, QuoteRejection};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use wot_accounts::contract::{
-    AccountView, GameAccounts, StoreListing, StoreOrderError, StorePrice, garage::GarageQueries,
+    AccountView, GameAccounts, ProgressionError, StoreListing, StoreOrderError, StorePrice,
+    garage::GarageQueries,
 };
-use wot_player_sessions::contract::{GarageStoreAccess, StoreCheckout, StoreCustomer, StoreError};
+use wot_player_sessions::contract::{
+    GarageStoreAccess, StoreCheckout, StoreCustomer as GarageCustomer, StoreError, StoreToken,
+};
+
+pub(crate) enum StoreCustomer<'a> {
+    Garage(&'a str),
+    Dashboard(i64),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(
+    tag = "currency",
+    content = "amount",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub(crate) enum CheckoutPrice {
+    Credits(i64),
+    Gold(i64),
+    Bonds(i64),
+}
+
+#[derive(Debug)]
+pub(crate) enum CheckoutError {
+    Unauthorized,
+    Busy,
+    Unavailable,
+    Stale,
+    OfferUnavailable,
+    InsufficientFunds,
+    ResearchRequired,
+    Rejected,
+    Failed(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl From<StoreError> for CheckoutError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Unauthorized => Self::Unauthorized,
+            StoreError::Busy => Self::Busy,
+            StoreError::Unavailable => Self::Unavailable,
+            StoreError::Rejected(StoreOrderError::Stale) => Self::Stale,
+            StoreError::Rejected(StoreOrderError::Unavailable) => Self::OfferUnavailable,
+            StoreError::Rejected(StoreOrderError::ResearchRequired) => Self::ResearchRequired,
+            StoreError::Rejected(StoreOrderError::Purchase(ProgressionError::NotEnoughMoney)) => {
+                Self::InsufficientFunds
+            }
+            StoreError::Rejected(StoreOrderError::Purchase(
+                ProgressionError::CatalogUnavailable,
+            ))
+            | StoreError::Internal(_) => Self::Failed(Box::new(error)),
+            StoreError::Rejected(_) => Self::Rejected,
+        }
+    }
+}
 
 pub(crate) struct StoreOrder {
     quote: Quote,
@@ -12,9 +67,18 @@ pub(crate) struct StoreOrder {
 }
 
 impl StoreOrder {
-    pub fn new(item: i32, revision: i64, price: StorePrice) -> Self {
+    pub fn new(item: i32, revision: i64, price: CheckoutPrice) -> Self {
+        let (currency, amount) = match price {
+            CheckoutPrice::Credits(amount) => ("credits", amount),
+            CheckoutPrice::Gold(amount) => ("gold", amount),
+            CheckoutPrice::Bonds(amount) => ("bonds", amount),
+        };
         Self {
-            quote: quote_from_price(item, price),
+            quote: Quote {
+                item,
+                currency,
+                amount,
+            },
             revision,
         }
     }
@@ -59,22 +123,28 @@ impl Store {
 
     pub(crate) async fn request(
         &self,
-        customer: StoreCustomer,
+        customer: StoreCustomer<'_>,
         order: Option<StoreOrder>,
-    ) -> Result<StoreCatalog, StoreError> {
+    ) -> Result<StoreCatalog, CheckoutError> {
+        let customer = match customer {
+            StoreCustomer::Garage(token) => {
+                GarageCustomer::Garage(StoreToken::parse(token).ok_or(CheckoutError::Unauthorized)?)
+            }
+            StoreCustomer::Dashboard(id) => GarageCustomer::Dashboard(id),
+        };
         let permit = self
             .catalog_slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| StoreError::Busy)?;
+            .map_err(|_| CheckoutError::Busy)?;
         let account = match (customer, order) {
             (customer, Some(order)) => {
                 self.garage
                     .checkout(customer, self.resolve_quote(order))
                     .await?
             }
-            (StoreCustomer::Garage(token), None) => self.garage.garage_account(token).await?,
-            (StoreCustomer::Dashboard(id), None) => self.dashboard_account(id).await?,
+            (GarageCustomer::Garage(token), None) => self.garage.garage_account(token).await?,
+            (GarageCustomer::Dashboard(id), None) => self.dashboard_account(id).await?,
         };
         tracing::Span::current().record("user.id", account.id());
         let catalog = self.catalog.clone();
@@ -87,7 +157,7 @@ impl Store {
             }
         }))
         .await
-        .map_err(|error| StoreError::Internal(error.into()))
+        .map_err(|error| CheckoutError::Failed(Box::new(error)))
     }
 
     #[tracing::instrument(name = "store.resolve_quote", skip_all, fields(

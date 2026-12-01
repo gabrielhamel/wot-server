@@ -229,10 +229,10 @@ impl GarageCatalog {
         tier: Option<i64>,
     ) -> bool {
         let nation = IntCompactDescr::from_int(i64::from(item)).nation;
-        tier.is_some_and(|tier| tiers.get(&nation).copied().unwrap_or(1) >= tier)
+        crate::domain::store::collector_tier_unlocked(tiers.get(&nation).copied(), tier)
     }
 
-    pub(super) fn purchase_rules(&self, id: i32) -> Result<VehiclePurchaseRules> {
+    pub(crate) fn purchase_rules(&self, id: i32) -> Result<VehiclePurchaseRules> {
         let offer = self.offers.get(&id).context("Unknown vehicle offer")?;
         let template = self.vehicle(&offer.key)?;
         let ammo = template
@@ -274,7 +274,7 @@ impl GarageCatalog {
         self.vehicle(&self.offers.get(&id).context("Unknown vehicle type")?.key)
     }
 
-    pub(super) fn catalog_failure(error: anyhow::Error) -> ProgressionError {
+    pub(crate) fn catalog_failure(error: anyhow::Error) -> ProgressionError {
         tracing::error!(%error,"Load garage vehicle definitions failed");
         ProgressionError::CatalogUnavailable
     }

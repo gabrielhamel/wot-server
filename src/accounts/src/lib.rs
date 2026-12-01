@@ -27,8 +27,7 @@ use application::{CreatePlayerError, PlayerAccessRepository, PlayerProvision, Pl
 use contract::PreparedAccount;
 use domain::*;
 use infrastructure::client::{
-    CosmeticGrantEntry, GarageCatalog, StoreListing, StoreOffer, StoreOrderError,
-    VehicleCatalogEntry,
+    CosmeticGrantEntry, GarageCatalog, StoreListing, VehicleCatalogEntry,
 };
 use infrastructure::postgres::PostgresAccounts;
 

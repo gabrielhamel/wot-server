@@ -67,7 +67,7 @@ pub(super) fn recycle_bin(crew: &CrewRoster) -> Value {
 }
 
 impl GarageCatalog {
-    pub(super) fn crew_roster(&self, snapshot: &AccountSnapshot) -> anyhow::Result<CrewRoster> {
+    pub(crate) fn crew_roster(&self, snapshot: &AccountSnapshot) -> anyhow::Result<CrewRoster> {
         if let Some(crew) = &snapshot.crew {
             return Ok(crew.clone());
         }

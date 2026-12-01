@@ -193,7 +193,7 @@ impl Gateway {
     fn queue_admin_battle(
         &mut self,
         setup: TrainingBattleSetup,
-    ) -> Result<(u32, PendingRoster), TrainingBattleError> {
+    ) -> Result<(BattlePreparationId, PendingRoster), TrainingBattleError> {
         use TrainingBattleError::*;
         if setup.players.iter().any(|player| {
             (player.inventory_id.is_some() && player.loadout.is_some())
@@ -262,12 +262,8 @@ impl Gateway {
             ids.push(entities);
         }
         let id = self
-            .last_admin_battle_request
-            .checked_add(1)
-            .ok_or(Unavailable)?;
-        self.battle_worker
+            .battle_worker
             .prepare(
-                BattlePreparationId::Admin(id),
                 BattleLaunch {
                     arena_type: setup.arena_type,
                     duration: Duration::from_secs(
@@ -280,7 +276,6 @@ impl Gateway {
                 ids,
             )
             .map_err(|_| Unavailable)?;
-        self.last_admin_battle_request = id;
         Ok((
             id,
             PendingRoster {
@@ -355,7 +350,7 @@ impl Gateway {
 
     pub(super) fn complete_admin_battle(
         &mut self,
-        id: u32,
+        id: BattlePreparationId,
         result: Result<Option<Box<PreparedBattle>>>,
     ) {
         let Some(pending) = self.pending_admin_battles.remove(&id) else {

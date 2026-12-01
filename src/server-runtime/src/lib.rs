@@ -14,13 +14,14 @@ use wot_player_sessions::{Gateway, GatewayAccounts, GatewayConfig};
 use wot_resources::ResourceBundle;
 
 mod infrastructure;
+mod presentation;
 
 use infrastructure::{
     bot_listener::BotListener,
     browser_telemetry,
     configuration::{self, Configuration},
     database::connect_database,
-    logging, login_key, telemetry, web,
+    logging, login_key, telemetry,
 };
 
 #[cfg(any(test, feature = "integration-test-support"))]
@@ -137,7 +138,7 @@ async fn serve(
         } else {
             Vec::new()
         };
-        let mut router = web::pages(
+        let mut router = presentation::web::pages(
             config.web_ui_dir.as_deref(),
             admin_enabled,
             store_enabled,

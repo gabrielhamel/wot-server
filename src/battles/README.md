@@ -43,7 +43,8 @@ disconnects a participant whose command cannot be queued and retries cleanup
 as capacity becomes available.
 
 Player Sessions submits the roster and reserved entity IDs to the dedicated
-[preparation task](src/infrastructure/preparation.rs). Its bounded request
+[preparation task](src/infrastructure/preparation.rs). Battles returns an opaque
+preparation ID on acceptance and echoes it with the result. Its bounded request
 and result queues are independent of simulation delivery. It validates the
 launch, loads terrain and collision geometry, and builds the client payloads
 while the gateway handles requests and the simulation runs existing arenas.

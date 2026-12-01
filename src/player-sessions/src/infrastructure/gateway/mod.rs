@@ -11,7 +11,7 @@ use wot_accounts::contract::{
     garage::{GarageCommands, GarageQueries},
 };
 use wot_battles::{
-    contract::{BattleRuntime, BattleWorker, ParticipantId},
+    contract::{BattlePreparationId, BattleRuntime, BattleWorker, ParticipantId},
     mercury::MercuryArena,
 };
 mod account_updates;
@@ -174,12 +174,11 @@ pub struct Gateway {
     tickets: HashMap<u32, Ticket>,
     sessions: HashMap<ClientKey, Session>,
     battle_worker: BattleWorker,
-    last_admin_battle_request: u32,
-    pending_admin_battles: HashMap<u32, admin_battles::PendingAdminBattle>,
+    pending_admin_battles: HashMap<BattlePreparationId, admin_battles::PendingAdminBattle>,
     admin_battle_requests:
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
     admin_battles: crate::contract::TrainingBattleLaunches,
-    pending_battle_launches: HashMap<u32, training::PendingTrainingBattle>,
+    pending_battle_launches: HashMap<BattlePreparationId, training::PendingTrainingBattle>,
     battle_participants: HashSet<ParticipantId>,
     battle_departures: VecDeque<(ParticipantId, tracing::Span)>,
     battle_clients: HashMap<ParticipantId, ClientKey>,
@@ -276,7 +275,6 @@ impl Gateway {
             battle_worker,
             pending_battle_launches: HashMap::new(),
             pending_admin_battles: HashMap::new(),
-            last_admin_battle_request: 0,
             admin_battles,
             admin_battle_requests,
             battle_participants: HashSet::new(),

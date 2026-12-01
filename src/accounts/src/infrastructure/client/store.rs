@@ -1,99 +1,8 @@
 use super::{GarageCatalog, items::IntCompactDescr};
-use crate::{
-    AccountSnapshot, EquipmentPrice, ProgressionChange, ProgressionCommand, ProgressionError,
-    VehicleCost, VehiclePurchaseOptions,
-};
+use crate::{AccountSnapshot, StoreCategory, StoreOffer};
 
 mod catalog;
 pub(super) use catalog::{listing, load};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(
-    tag = "currency",
-    content = "amount",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum StorePrice {
-    Credits(i64),
-    Gold(i64),
-    Bonds(i64),
-}
-
-impl StorePrice {
-    pub fn currency(self) -> &'static str {
-        match self {
-            Self::Credits(_) => "credits",
-            Self::Gold(_) => "gold",
-            Self::Bonds(_) => "bonds",
-        }
-    }
-
-    pub fn amount(self) -> i64 {
-        match self {
-            Self::Credits(amount) | Self::Gold(amount) | Self::Bonds(amount) => amount,
-        }
-    }
-
-    fn available(self, account: &AccountSnapshot) -> i64 {
-        match self {
-            Self::Credits(_) => account.balances.credits,
-            Self::Gold(_) => account.balances.gold,
-            Self::Bonds(_) => account.balances.bonds,
-        }
-    }
-
-    fn charge(self, account: &mut AccountSnapshot) -> Result<(), ProgressionError> {
-        match self {
-            Self::Credits(amount) => EquipmentPrice::Credits(amount),
-            Self::Gold(amount) => EquipmentPrice::Gold(amount),
-            Self::Bonds(amount) => EquipmentPrice::Bonds(amount),
-        }
-        .charge(&mut account.balances, 1)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoreCategory {
-    PremiumAccount,
-    PremiumVehicles,
-    CollectorsVehicles,
-    CrewSkins,
-    Styles2d,
-    Styles3d,
-    Equipment,
-    Consumables,
-    CrewDirectives,
-    BondVehicles,
-    ImprovedEquipment,
-    EquipmentDirectives,
-}
-
-impl StoreCategory {
-    fn is_style(self) -> bool {
-        matches!(self, Self::Styles2d | Self::Styles3d)
-    }
-
-    fn is_vehicle(self) -> bool {
-        matches!(
-            self,
-            Self::PremiumVehicles | Self::CollectorsVehicles | Self::BondVehicles
-        )
-    }
-}
-
-#[derive(Clone, serde::Serialize)]
-pub struct StoreOffer {
-    pub item: i32,
-    pub name: String,
-    pub category: StoreCategory,
-    pub price: StorePrice,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub nation: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tier: Option<i64>,
-}
 
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,18 +13,6 @@ pub enum StoreAvailability {
     InGarage,
     GarageFull,
     OwnershipLimit,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum StoreOrderError {
-    #[error("The offer or account changed. Review the current price and try again.")]
-    Stale,
-    #[error("This offer is unavailable.")]
-    Unavailable,
-    #[error("Research a Tech Tree vehicle of this tier or higher in the same nation.")]
-    ResearchRequired,
-    #[error(transparent)]
-    Purchase(#[from] ProgressionError),
 }
 
 impl GarageCatalog {
@@ -180,12 +77,8 @@ impl GarageCatalog {
             }
         }
         if offer.category.is_style() {
-            let id = IntCompactDescr::from_int(i64::from(offer.item)).id;
-            if self
-                .cosmetics
-                .store_style_limit(id)
-                .is_some_and(|limit| account.progression.cosmetics.style_owned(id) >= limit)
-            {
+            let (id, limit) = self.store_style_rules(offer.item);
+            if limit.is_some_and(|limit| account.progression.cosmetics.style_owned(id) >= limit) {
                 return StoreAvailability::OwnershipLimit;
             }
         }
@@ -212,100 +105,18 @@ impl GarageCatalog {
         StoreAvailability::Available
     }
 
-    #[tracing::instrument(name = "accounts.store.plan_purchase", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = account.id, input.revision = account.revision, input.previous_revision = expected_revision, input.item = offer.item, input.price.currency = offer.price.currency(), input.price.amount = offer.price.amount()), err)]
-    pub(crate) fn fulfill_store_offer(
-        &self,
-        mut account: AccountSnapshot,
-        expected_revision: i64,
-        offer: &StoreOffer,
-    ) -> Result<ProgressionChange, StoreOrderError> {
-        if expected_revision != account.revision {
-            return Err(StoreOrderError::Stale);
-        }
+    pub(crate) fn store_style_rules(&self, item: i32) -> (u16, Option<u32>) {
+        let id = IntCompactDescr::from_int(i64::from(item)).id;
+        (id, self.cosmetics.store_style_limit(id))
+    }
 
-        let acquired_vehicle = match offer.category {
-            StoreCategory::PremiumAccount => {
-                return Ok(self.plan_progression(
-                    account,
-                    ProgressionCommand::BuyPremium { days: -offer.item },
-                )?);
-            }
-            category if category.is_vehicle() => {
-                if category == StoreCategory::CollectorsVehicles
-                    && !Self::collector_unlocked(
-                        &self.max_researched_tiers(&account),
-                        offer.item,
-                        offer.tier,
-                    )
-                {
-                    return Err(StoreOrderError::ResearchRequired);
-                }
-                let mut rules = self
-                    .purchase_rules(offer.item)
-                    .map_err(Self::catalog_failure)?;
-                account.crew = Some(self.crew_roster(&account).map_err(Self::catalog_failure)?);
-                // The Store quote covers the vehicle. Crew and ammunition are acquired separately in the garage.
-                offer.price.charge(&mut account)?;
-                rules.price = Some(VehicleCost::default());
-                rules.requires_research = false;
-                let inventory_id = rules.buy(
-                    &mut account,
-                    VehiclePurchaseOptions {
-                        crew: None,
-                        ammunition: false,
-                    },
-                    false,
-                )?;
-                account.progression.unlocks.insert(offer.item);
-                Some(inventory_id)
-            }
-            category if category.is_style() => {
-                let id = IntCompactDescr::from_int(i64::from(offer.item)).id;
-                account.progression.cosmetics.add_style(
-                    id,
-                    1,
-                    self.cosmetics.store_style_limit(id),
-                )?;
-                offer.price.charge(&mut account)?;
-                None
-            }
-            StoreCategory::CrewSkins => {
-                self.check_crew_skin_limit(&account, offer.item, 1)?;
-                let stock = account
-                    .progression
-                    .depot
-                    .get(&offer.item)
-                    .copied()
-                    .unwrap_or_default()
-                    .checked_add(1)
-                    .ok_or(ProgressionError::InvalidRequest)?;
-                offer.price.charge(&mut account)?;
-                account.progression.depot.insert(offer.item, stock);
-                None
-            }
-            _ => {
-                return Ok(self.plan_progression(
-                    account,
-                    ProgressionCommand::Buy {
-                        item: offer.item,
-                        count: 1,
-                    },
-                )?);
-            }
-        };
-        let previous_revision = account.revision;
-        account.revision = previous_revision
-            .checked_add(1)
-            .ok_or(ProgressionError::InvalidRequest)?;
-        Ok(ProgressionChange {
-            acquired_vehicle,
-            sold_vehicle: None,
-            consumable_purchases: Vec::new(),
-            shell_purchases: Vec::new(),
-            hired_crew_member: None,
-            snapshot: account,
-            previous_revision,
-        })
+    pub(crate) fn store_vehicle_researched_tier(
+        &self,
+        account: &AccountSnapshot,
+        item: i32,
+    ) -> Option<i64> {
+        let nation = IntCompactDescr::from_int(i64::from(item)).nation;
+        self.max_researched_tiers(account).get(&nation).copied()
     }
 }
 

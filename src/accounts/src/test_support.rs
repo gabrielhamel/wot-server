@@ -17,9 +17,7 @@ pub use super::application::{
 };
 pub use super::domain::*;
 pub use super::infrastructure::{
-    client::{
-        GarageCatalog, StoreCategory, StoreOffer, StoreOrderError, StorePrice, decode_outfits,
-    },
+    client::{GarageCatalog, decode_outfits},
     players::PostgresPlayers,
     postgres::PostgresAccounts,
 };
@@ -58,5 +56,5 @@ pub fn plan_store_fulfillment(
     offer: &StoreOffer,
 ) -> Result<ProgressionChange, StoreOrderError> {
     let revision = account.revision;
-    catalog.fulfill_store_offer(account, revision, offer)
+    super::application::store::plan_store_purchase(catalog, account, revision, offer)
 }

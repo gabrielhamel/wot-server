@@ -224,12 +224,11 @@ impl GarageCatalog {
                     return Err(GrantError::UnknownCrewSkin);
                 }
                 let item = super::crew_skins::descriptor(id).to_int() as i32;
-                self.check_crew_skin_limit(&snapshot, item, count).map_err(
-                    |error| match error {
+                crate::application::crew::check_crew_skin_limit(self, &snapshot, item, count)
+                    .map_err(|error| match error {
                         ProgressionError::InvalidRequest => GrantError::CrewSkinLimit,
                         other => GrantError::Vehicle(other),
-                    },
-                )?;
+                    })?;
                 snapshot.progression.grant_depot_stock(item, count)?;
                 None
             }

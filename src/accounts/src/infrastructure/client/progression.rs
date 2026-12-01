@@ -223,7 +223,7 @@ impl GarageCatalog {
                     return Err(ProgressionError::InvalidRequest);
                 }
                 if cd.item_type == items::item_type::CREW_SKIN {
-                    self.check_crew_skin_limit(&snapshot, item, count)?;
+                    crate::application::crew::check_crew_skin_limit(self, &snapshot, item, count)?;
                 }
                 let cost = self
                     .prices

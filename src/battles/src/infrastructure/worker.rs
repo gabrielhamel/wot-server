@@ -209,15 +209,14 @@ impl BattleWorker {
     }
 
     pub fn prepare(
-        &self,
-        request: BattlePreparationId,
+        &mut self,
         launch: BattleLaunch,
         entity_ids: Vec<BattleEntityIds>,
-    ) -> Result<(), BattleQueueError> {
+    ) -> Result<BattlePreparationId, BattleQueueError> {
         if self.is_stopped() {
             return Err(BattleQueueError::Closed);
         }
-        self.preparation.submit(request, launch, entity_ids)
+        self.preparation.submit(launch, entity_ids)
     }
 
     pub fn try_prepared(&mut self) -> Option<BattlePrepared> {
@@ -591,9 +590,8 @@ mod tests {
             tokio::time::timeout(timeout, worker.outputs.recv()).await,
             Ok(Some(BattleOutput::Tick { .. }))
         ));
-        worker
+        let request = worker
             .prepare(
-                BattlePreparationId::TrainingRoom(2),
                 BattleLaunch {
                     parameters: Default::default(),
                     arena_type: 2,
@@ -616,7 +614,19 @@ mod tests {
             ));
         }
         assert!(worker.try_prepared().is_none());
-        drop(resume);
+        resume.send(()).unwrap();
+        let prepared = tokio::time::timeout(timeout, async {
+            loop {
+                if let Some(prepared) = worker.try_prepared() {
+                    break prepared;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(prepared.request, request);
+        assert!(prepared.result.unwrap().is_none());
 
         tokio::task::spawn_blocking(move || worker.shutdown(&handle))
             .await

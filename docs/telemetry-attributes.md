@@ -19,7 +19,7 @@ and [server configuration](server.md#logging-and-telemetry) for export setup.
 
 Supporting sources: [Admin HTTP middleware](../src/player-administration/src/presentation/mod.rs),
 [Store API middleware](../src/store/src/presentation/store/mod.rs),
-[Web UI middleware](../src/server-runtime/src/infrastructure/web.rs),
+[Web UI middleware](../src/server-runtime/src/presentation/web.rs),
 [HTTP address validation](../src/shared-infrastructure/src/infrastructure/http.rs),
 [Mercury gateway](../src/player-sessions/src/infrastructure/gateway/mod.rs), and
 [XMPP listener](../src/player-sessions/src/infrastructure/xmpp/mod.rs).
@@ -628,6 +628,8 @@ checks representative exported fields and parent links through real entry points
 | --- | --- |
 | [`store.resolve_quote`](../src/store/src/application/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
 | [`store.dashboard_account`](../src/store/src/application/mod.rs) | `user.id` is the authenticated account ID supplied for a dashboard catalog read. |
+| [`accounts.store.plan_purchase`](../src/accounts/src/application/store.rs) | Account ID in `user.id`, current revision in `input.revision`, submitted revision in `input.previous_revision`, offer ID in `input.item`, and the selected server offer's `input.price.currency` and `input.price.amount` in whole currency units. |
+| [`accounts.crew_skins.check_purchase_limit`](../src/accounts/src/application/crew.rs) | Account ID in `user.id`, crew skin descriptor in `input.item`, and the number of copies requested in `input.count`. |
 | [`training_rooms.join`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, requesting account in `user.id`, and boolean `input.invitation`. `output.outcome` describes admission or rejection. `output.players.count` counts room members on admission. |
 | [`training_rooms.assign_roster`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id` and optional `input.team` (1 or 2 for an assigned slot). `output.outcome` describes the assignment decision. |
 | [`training_rooms.set_team_ready`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, `input.team`, boolean `input.ready`, and `output.outcome` for confirmation, rejection or unlock. |

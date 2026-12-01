@@ -28,7 +28,9 @@ their current sessions and queues `showGUI` on each client's channel. The dashbo
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
 Pending launches recheck the current session, entity and account
-revision before transferring players.
+revision before transferring players. Player Sessions associates the preparation
+IDs issued by Battles with pending Training Room and dashboard launches and
+routes each result to the corresponding workflow.
 
 | Layer | Responsibilities |
 | --- | --- |
