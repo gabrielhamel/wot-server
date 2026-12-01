@@ -34,7 +34,7 @@ for publication.
 The domain owns pursuit, steering and firing decisions. The application
 keeps one controller per seat, applies the chosen settings and schedules
 commands. The infrastructure adapters load local map geometry, open the gRPC
-stream and export telemetry. The shared [bot protocol](../../src/bot-protocol/README.md)
+stream and export telemetry. The shared [bot protocol](../../src/battles/wot-bot-protocol/README.md)
 defines the connector boundary.
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces, logs and metrics to the same

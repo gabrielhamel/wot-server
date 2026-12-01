@@ -2,7 +2,7 @@
 members = [
   "src/accounts",
   "src/battles",
-  "src/bot-protocol",
+  "src/battles/wot-bot-protocol",
   "src/player-administration",
   "src/player-sessions",
   "src/resources",
@@ -100,7 +100,7 @@ tracing-subscriber = "0.3"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 wot-accounts = { path = "src/accounts" }
 wot-battles = { path = "src/battles" }
-wot-bot-protocol = { path = "src/bot-protocol" }
+wot-bot-protocol = { path = "src/battles/wot-bot-protocol" }
 wot-platform = { path = "src/shared-infrastructure" }
 wot-player-administration = { path = "src/player-administration" }
 wot-player-sessions = { path = "src/player-sessions" }

@@ -7,7 +7,7 @@ by intended controllers, or bind it to loopback for a local controller.
 
 ## Register and launch
 
-Generate a client from [bot.proto](../src/bot-protocol/bot.proto) and call
+Generate a client from [bot.proto](../src/battles/wot-bot-protocol/bot.proto) and call
 `wot.bot.v1.BotConnector/Open` with a bidirectional stream. Send `Register`
 first with a display name of 1 to 64 UTF-8 bytes after trimming. Keep the request
 and response streams open. The first response, `Registered`, carries the

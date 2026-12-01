@@ -16,6 +16,8 @@ the same Training battle mode and can include bots. Battles
 gives bots a vehicle and a roster row and marks them ready. Bots share the
 player simulation. Stationary seats start idle. An admin can assign seats to
 a connected client through the [gRPC bot contract](../../docs/bot-control.md).
+Battles publishes the Protobuf schema and Rust bindings through the separate
+[`wot-bot-protocol` crate](wot-bot-protocol/README.md).
 One connector stream can control seats across multiple arenas.
 The last connected player's departure releases the arena and its bots.
 

@@ -60,7 +60,7 @@ state and advances the tick.
 Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
-[Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
+[Bot Protocol](src/battles/wot-bot-protocol/README.md) over gRPC to external controllers
 such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
 policy and uses Platform's OTLP and W3C adapters to continue command traces
 across the gRPC stream. Player Administration lists live connectors and sends selected assignments through Player Sessions.
