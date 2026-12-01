@@ -358,10 +358,6 @@ impl PreparedBattle {
         self.battle.areas.assign(&self.battle.obstacles, allocate);
     }
 
-    pub fn contains(&self, client: ParticipantId) -> bool {
-        self.battle.players.contains_key(&client)
-    }
-
     pub fn id(&self) -> u32 {
         self.id
     }
