@@ -75,7 +75,7 @@ ContextMap Server {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
   }
   Accounts [U,OHS,PL] -> [D,ACL] Store {
-    implementationTechnology = "Garage publishes an opaque purchasable offer, account availability and stock projections. Dashboard catalog reads use an Accounts snapshot without entering the gateway."
+    implementationTechnology = "Garage publishes opaque purchasable offers, availability and stock projections. Store adapts offers to its own quote model. Dashboard catalog reads use an Accounts snapshot without entering the gateway."
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] Store {
     implementationTechnology = "GarageStoreAccess verifies live Store tokens and coordinates fulfillment with pending garage writes and account-cache delivery."

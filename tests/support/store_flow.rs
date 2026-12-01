@@ -229,6 +229,10 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let mut unknown = order.clone();
         unknown["item"] = json!(-42);
         assert_eq!(
+            request(Some(&"A".repeat(43)), Some(&unknown)).0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
             request(Some(&token), Some(&unknown)).0,
             StatusCode::NOT_FOUND
         );

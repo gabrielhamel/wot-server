@@ -1,38 +1,75 @@
-use wot_accounts::contract::{PurchasableOffer, PurchasableOfferRef, StoreOrderError, StorePrice};
-
-pub(crate) struct StoreOrder {
+pub(crate) struct Quote {
     pub item: i32,
-    pub revision: i64,
-    pub price: StorePrice,
+    pub currency: &'static str,
+    pub amount: i64,
 }
 
-#[tracing::instrument(name = "store.resolve_quote", skip_all, fields(
-    ddd.bounded_context.name = "store", input.item = order.item,
-    input.revision = order.revision, input.price.currency = order.price.currency(),
-    input.price.amount = order.price.amount(),
-    output.outcome = tracing::field::Empty
-))]
-pub(crate) fn resolve_quote<'a>(
-    offers: impl Iterator<Item = PurchasableOfferRef<'a>>,
-    order: StoreOrder,
-) -> Result<PurchasableOffer, StoreOrderError> {
-    let mut matching_item = offers.filter(|offer| offer.item() == order.item);
-    let result = match matching_item.next() {
-        None => Err(StoreOrderError::Unavailable),
-        Some(first) => std::iter::once(first)
+pub(crate) enum QuoteRejection {
+    Unavailable,
+    Stale,
+}
+
+impl Quote {
+    pub fn resolve<Offer>(
+        &self,
+        offers: impl Iterator<Item = (Quote, Offer)>,
+    ) -> Result<Offer, QuoteRejection> {
+        let mut matching_item = offers.filter(|(quote, _)| quote.item == self.item);
+        let first = matching_item.next().ok_or(QuoteRejection::Unavailable)?;
+        std::iter::once(first)
             .chain(matching_item)
-            .find(|offer| offer.price().currency() == order.price.currency())
-            .filter(|offer| offer.price() == order.price)
-            .map(|offer| offer.to_owned())
-            .ok_or(StoreOrderError::Stale),
-    };
-    tracing::Span::current().record(
-        "output.outcome",
-        match &result {
-            Ok(_) => "quoted",
-            Err(StoreOrderError::Unavailable) => "offer_unavailable",
-            Err(_) => "stale",
-        },
-    );
-    result
+            .find(|(quote, _)| quote.currency == self.currency)
+            .filter(|(quote, _)| quote.amount == self.amount)
+            .map(|(_, offer)| offer)
+            .ok_or(QuoteRejection::Stale)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quote(item: i32, currency: &'static str, amount: i64) -> Quote {
+        Quote {
+            item,
+            currency,
+            amount,
+        }
+    }
+
+    #[test]
+    fn selects_the_offer_for_the_quoted_currency_and_item() {
+        let offers = [
+            (quote(1, "gold", 50), "other item"),
+            (quote(2, "credits", 50), "other currency"),
+            (quote(2, "gold", 50), "matching offer"),
+        ];
+        assert!(matches!(
+            quote(2, "gold", 50).resolve(offers.into_iter()),
+            Ok("matching offer")
+        ));
+    }
+
+    #[test]
+    fn distinguishes_an_unavailable_item_from_a_stale_quote() {
+        let offers = || {
+            [
+                (quote(1, "gold", 100), "current price"),
+                (quote(1, "gold", 50), "later price"),
+            ]
+            .into_iter()
+        };
+        assert!(matches!(
+            quote(2, "gold", 50).resolve(offers()),
+            Err(QuoteRejection::Unavailable)
+        ));
+        assert!(matches!(
+            quote(1, "credits", 100).resolve(offers()),
+            Err(QuoteRejection::Stale)
+        ));
+        assert!(matches!(
+            quote(1, "gold", 50).resolve(offers()),
+            Err(QuoteRejection::Stale)
+        ));
+    }
 }

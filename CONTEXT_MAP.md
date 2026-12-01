@@ -32,8 +32,9 @@ activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
 
 [Store](src/store/README.md) owns catalog requests, quote resolution and
-checkout for the native and dashboard storefronts. Accounts supplies
-resource-backed offers and atomically fulfills checkout. Player Sessions
+checkout for the native and dashboard storefronts. Store's application layer
+adapts Accounts' resource-backed offers to its quote model. Accounts atomically
+fulfills checkout. Player Sessions
 authenticates native Store entry and orders purchases alongside garage writes.
 Dashboard catalog reads use Accounts directly.
 

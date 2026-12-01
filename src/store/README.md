@@ -14,8 +14,8 @@ Store owns no persistent state.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Match the submitted item and price to a server offer and reject unavailable or stale quotes. |
-| `application/` | Read the authenticated player's catalog, dispatch checkout and project the updated Store view from the committed account. |
+| `domain/` | Match a quote by item, currency and amount. Distinguish an unavailable item from a stale quote. |
+| `application/` | Project Accounts offers into Store quotes, submit the selected offer or quote rejection through the authenticated checkout path, and project the updated Store view from the committed account. |
 | `presentation/store/` | Catalog and checkout endpoints for both channels and the shared storefront components. |
 | `infrastructure/` | Browser HTTP transport and native purchase notifications. |
 

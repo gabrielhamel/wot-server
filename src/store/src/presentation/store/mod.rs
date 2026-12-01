@@ -1,4 +1,4 @@
-use crate::{application::Store, domain::StoreOrder};
+use crate::application::{Store, StoreOrder};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, MatchedPath, Request, State, rejection::JsonRejection},
@@ -93,11 +93,11 @@ struct OrderPayload {
 
 impl OrderPayload {
     fn into_order(self) -> Option<StoreOrder> {
-        Some(StoreOrder {
-            item: self.item,
-            revision: self.revision.parse().ok()?,
-            price: self.price,
-        })
+        Some(StoreOrder::new(
+            self.item,
+            self.revision.parse().ok()?,
+            self.price,
+        ))
     }
 }
 
@@ -113,7 +113,7 @@ async fn purchase(
         tracing::Span::current().record("output.outcome", "invalid_order");
         return (StatusCode::BAD_REQUEST, "Invalid order.").into_response();
     };
-    tracing::Span::current().record("input.item", order.item);
+    tracing::Span::current().record("input.item", order.item());
     respond(&store, player, &headers, Some(order)).await
 }
 

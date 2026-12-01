@@ -626,7 +626,7 @@ checks representative exported fields and parent links through real entry points
 
 | Span | Attributes and emission |
 | --- | --- |
-| [`store.resolve_quote`](../src/store/src/domain/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
+| [`store.resolve_quote`](../src/store/src/application/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
 | [`store.dashboard_account`](../src/store/src/application/mod.rs) | `user.id` is the authenticated account ID supplied for a dashboard catalog read. |
 | [`training_rooms.join`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, requesting account in `user.id`, and boolean `input.invitation`. `output.outcome` describes admission or rejection. `output.players.count` counts room members on admission. |
 | [`training_rooms.assign_roster`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id` and optional `input.team` (1 or 2 for an assigned slot). `output.outcome` describes the assignment decision. |
