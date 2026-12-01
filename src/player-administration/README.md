@@ -20,7 +20,7 @@ uses Accounts options for owned tanks, custom player tanks and bots. Each bot se
 
 | Layer | Responsibilities |
 | --- | --- |
-| `application/mod.rs` | Sign-in orchestration and session secret generation. |
+| `application/mod.rs` | Dashboard session status, sign-in, lookup and revocation, with session secret generation and hashing. |
 | `application/admin-contracts.ts` | Browser contracts for player accounts, dashboard sessions, garages, catalogs and grants. |
 | `infrastructure/admin-api.ts` | React Admin authentication and data providers, HTTP serialization and browser operation spans. |
 | `presentation/` | HTTP routes, session cookies, JSON contracts and status mapping. |

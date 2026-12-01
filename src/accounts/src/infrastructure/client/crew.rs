@@ -81,7 +81,7 @@ impl GarageCatalog {
         Ok(crew)
     }
 
-    pub(super) fn add_vehicle_crew(
+    pub(crate) fn add_vehicle_crew(
         &self,
         crew: &mut CrewRoster,
         vehicle: &CrewVehicle,
@@ -97,7 +97,7 @@ impl GarageCatalog {
         Ok(())
     }
 
-    pub(super) fn owned_crew_vehicle(
+    pub(crate) fn owned_crew_vehicle(
         &self,
         snapshot: &AccountSnapshot,
         id: i64,
@@ -182,7 +182,7 @@ impl GarageCatalog {
         Ok(())
     }
 
-    pub(super) fn apply_crew(
+    pub(crate) fn apply_crew(
         &self,
         snapshot: &mut AccountSnapshot,
         crew: &mut CrewRoster,

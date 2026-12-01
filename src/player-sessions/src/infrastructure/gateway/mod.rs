@@ -2,7 +2,7 @@ use super::{
     bootstrap,
     schema::{Account, AccountBase, AccountBootstrap, ServerStats},
 };
-use crate::domain::Admissions;
+use crate::domain::{AccountWrites, Admissions};
 use anyhow::{Context, Result};
 use blowfish::{Blowfish, cipher::KeyInit};
 use rsa::RsaPrivateKey;
@@ -110,7 +110,6 @@ struct Session {
     garage_return: Option<tracing::Span>,
     reported_premium_expiry: Option<u32>,
     store_token: Option<StoreToken>,
-    saving: bool,
     crew_running: bool,
     crew_queue: VecDeque<crew::QueuedCrewCommand>,
     social_pending: bool,
@@ -186,8 +185,7 @@ pub struct Gateway {
     account_bootstrap: AccountBootstrap,
     garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
-    pending_writes: HashSet<i64>,
-    account_change_epoch: u64,
+    account_writes: AccountWrites,
     grants: tokio::sync::mpsc::Receiver<crate::application::grants::GrantRequest>,
     grant_handle: crate::PlayerGrants,
     store: Option<store::StoreAccess>,
@@ -284,8 +282,7 @@ impl Gateway {
             account_bootstrap,
             garage_bootstraps,
             training_rooms: training::Rooms::default(),
-            pending_writes: HashSet::new(),
-            account_change_epoch: 0,
+            account_writes: AccountWrites::default(),
             grants,
             grant_handle,
             store: None,
@@ -470,7 +467,7 @@ impl Gateway {
         let accounts = self.accounts.clone();
         let catalog = self.catalog.clone();
         let sender = self.sender.clone();
-        let account_change_epoch = self.account_change_epoch;
+        let account_change_epoch = self.account_writes.epoch();
         self.runtime.spawn(
             async move {
                 let result = async {
@@ -568,7 +565,6 @@ impl Gateway {
             return;
         };
         if let Some(client) = self.base.answer_login_success(event.addr, ticket.blowfish) {
-            let saving = self.pending_writes.contains(&ticket.account.snapshot.id());
             self.battle_clients
                 .insert(ParticipantId(ticket.generation), client);
             self.sessions.insert(
@@ -584,7 +580,6 @@ impl Gateway {
                     garage_return: None,
                     reported_premium_expiry: None,
                     store_token: None,
-                    saving,
                     crew_running: false,
                     crew_queue: VecDeque::new(),
                     social_pending: false,

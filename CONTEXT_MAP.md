@@ -26,7 +26,7 @@ tracing adapters to runtime infrastructure and server composition. The admin and
 opaque account view upstream of [Player Sessions](src/player-sessions/README.md), which adapts them into login
 and garage sessions. Both translate external client data through anti-corruption
 layers. Accounts' PostgreSQL adapter persists user state, including revision-checked
-ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Its resource adapter builds the garage projection. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
+ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. Its resource adapter builds the garage projection. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
@@ -37,7 +37,8 @@ checkout for the native and dashboard storefronts. Store's application layer
 adapts Accounts' resource-backed offers to its quote model and publishes checkout
 outcomes to both Store HTTP adapters. Accounts plans the purchase from catalog
 facts and fulfills checkout atomically. Player Sessions
-authenticates native Store entry and orders purchases alongside garage writes.
+authenticates native Store entry and reserves one pending write per account
+across purchases, grants, preferences and inventory commands.
 Dashboard catalog reads use Accounts directly.
 
 [Training Rooms](src/training-rooms/README.md) owns hosted room state,
@@ -61,8 +62,8 @@ connections. The local Mercury adapter translates client messages into typed
 battle commands. Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
-The simulation owns live arena
-state and advances the tick.
+The simulation owns live arena state and advances the tick. The battle domain
+records a typed round outcome and the wire adapter encodes it for delivery.
 Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the

@@ -270,7 +270,7 @@ impl GarageCatalog {
         })
     }
 
-    pub(super) fn vehicle_by_id(&self, id: i32) -> Result<std::sync::Arc<super::CatalogVehicle>> {
+    pub(crate) fn vehicle_by_id(&self, id: i32) -> Result<std::sync::Arc<super::CatalogVehicle>> {
         self.vehicle(&self.offers.get(&id).context("Unknown vehicle type")?.key)
     }
 

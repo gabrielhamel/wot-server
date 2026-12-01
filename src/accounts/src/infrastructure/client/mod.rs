@@ -79,7 +79,7 @@ pub struct GarageCatalog {
     pub(crate) shop: Arc<Vec<u8>>,
 }
 
-struct CatalogVehicle {
+pub(crate) struct CatalogVehicle {
     template: account::Vehicle,
     crew_roles: Vec<Vec<u8>>,
     modules: module_defs::VehicleModules,
@@ -91,6 +91,29 @@ struct CatalogVehicle {
 }
 
 impl CatalogVehicle {
+    pub(crate) fn module_rules(&self) -> &crate::ModuleRules {
+        &self.modules.rules
+    }
+
+    pub(crate) fn equipment(&self) -> &crate::EquipmentVehicle {
+        &self.equipment
+    }
+
+    pub(crate) fn consumable_slots(&self) -> usize {
+        self.supply_slots.consumables
+    }
+
+    pub(crate) fn directive_slots(&self) -> usize {
+        self.supply_slots.directives
+    }
+
+    pub(crate) fn exterior_slots(
+        &self,
+        loadout: &crate::ModuleLoadout,
+    ) -> Option<crate::VehicleCosmeticSlots> {
+        self.modules.exterior_slots(loadout)
+    }
+
     fn is_elite(&self, defaults: &BTreeSet<i32>, unlocks: &BTreeSet<i32>) -> bool {
         !self.elite_by_progression
             && self
@@ -136,7 +159,10 @@ impl CatalogVehicle {
         Ok(vehicle)
     }
 
-    fn ammunition_rules(&self, installed: &crate::ModuleLoadout) -> Option<&AmmunitionRules> {
+    pub(crate) fn ammunition_rules(
+        &self,
+        installed: &crate::ModuleLoadout,
+    ) -> Option<&AmmunitionRules> {
         self.modules.ammunition.get(&(
             *installed.get(&crate::ModuleKind::Turret)?,
             *installed.get(&crate::ModuleKind::Gun)?,
@@ -390,7 +416,7 @@ impl GarageCatalog {
         Ok(catalog)
     }
 
-    fn vehicle(&self, key: &str) -> Result<Arc<CatalogVehicle>> {
+    pub(crate) fn vehicle(&self, key: &str) -> Result<Arc<CatalogVehicle>> {
         let offer = self
             .keys
             .get(key)

@@ -8,6 +8,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use wot_accounts::contract::{GrantCurrency, PlayerGrant};
 use wot_accounts::test_support::{GarageCatalog, PostgresAccounts};
 use wot_platform::mercury::{app::dispatch::ScriptDispatch, script::StringValue};
 use wot_player_sessions::{Gateway, GatewayConfig};
@@ -86,6 +87,7 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
     )
     .unwrap();
     let (login, _) = gateway.addresses().unwrap();
+    let grants = gateway.player_grants();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
@@ -148,6 +150,22 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let grant = tokio::time::timeout(
+            Duration::from_secs(2),
+            grants.grant(
+                account_id,
+                PlayerGrant::Currency {
+                    currency: GrantCurrency::Credits,
+                    amount: 1,
+                },
+            ),
+        )
+        .await
+        .expect("Grant should get a busy response while a settings write is pending");
+        assert!(matches!(
+            grant,
+            Err(wot_player_sessions::contract::GrantRequestError::Busy)
+        ));
         start.send(()).unwrap();
         while !spans
             .get_finished_spans()
@@ -190,6 +208,18 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
         .iter()
         .find(|span| is_deferred(span, account_id))
         .unwrap();
+    let grant = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.grants.grant"
+                && has(span, "input.account_id", &account_id.to_string())
+        })
+        .expect("Missing concurrent grant trace");
+    let rejected = find_child(grant, "player_sessions.gateway.grant");
+    assert!(has(rejected, "output.outcome", "busy"));
+    assert!(!spans.iter().any(|span| span.span_context.trace_id()
+        == grant.span_context.trace_id()
+        && span.name == "accounts.grants.plan_grant"));
     let login = spans
         .iter()
         .find(|span| {

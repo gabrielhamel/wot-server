@@ -296,7 +296,9 @@ impl Gateway {
             let inventory_id = member.ready_inventory()?;
             let session = self.sessions.get(&client).filter(|session| {
                 session.entity == Some(member.delivery.entity)
-                    && !session.saving
+                    && !self
+                        .account_writes
+                        .is_pending(session.account.snapshot.id())
                     && !session.crew_running
             })?;
             let participant = ParticipantId(session.generation);

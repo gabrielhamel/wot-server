@@ -76,7 +76,7 @@ impl GarageCommands {
         let previous = self.accounts.snapshot(id).await?;
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
-            let change = match catalog.plan_grant(previous.clone(), grant) {
+            let change = match super::grants::plan_grant(&catalog, previous.clone(), grant) {
                 Ok(change) => change,
                 Err(error) => return Ok(Err(error)),
             };
@@ -109,7 +109,11 @@ impl GarageCommands {
         }
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
-            let change = match catalog.plan_progression(previous.clone(), command.clone()) {
+            let change = match super::progression::plan_progression(
+                &catalog,
+                previous.clone(),
+                command.clone(),
+            ) {
                 Ok(change) => change,
                 Err(error) => return Ok(Err(error)),
             };

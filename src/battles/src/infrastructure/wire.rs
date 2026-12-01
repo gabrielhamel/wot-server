@@ -18,7 +18,10 @@ use wot_platform::mercury::{
 mod controls;
 mod fire;
 mod roster;
+mod round;
 mod spotting;
+
+pub(super) use round::{round_outcome_fields, send_round_period};
 
 pub(super) use controls::{DamageStickers, ShotImpact, pack_wheel_speed, pack_wheel_steering};
 

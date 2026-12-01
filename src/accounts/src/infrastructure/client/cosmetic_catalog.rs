@@ -906,7 +906,7 @@ impl GarageCatalog {
             .default_emblem
     }
 
-    pub(super) fn change_cosmetics(
+    pub(crate) fn change_cosmetics(
         &self,
         snapshot: &mut AccountSnapshot,
         inventory_id: i64,

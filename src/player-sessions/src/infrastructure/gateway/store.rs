@@ -135,22 +135,10 @@ impl Gateway {
                 }
             };
 
-            if self.pending_writes.contains(&account_id) {
-                let _ = reply.send(Err(StoreError::Busy));
-                return;
-            }
-            let Ok(permit) = self.workers.clone().try_acquire_owned() else {
+            let Some(permit) = self.reserve_worker_write(account_id) else {
                 let _ = reply.send(Err(StoreError::Busy));
                 return;
             };
-            self.pending_writes.insert(account_id);
-            if let Some(session) = self
-                .sessions
-                .values_mut()
-                .find(|session| session.account.snapshot.id() == account_id)
-            {
-                session.saving = true;
-            }
             self.start_store_purchase(account_id, checkout, reply, permit);
         });
     }
@@ -195,7 +183,7 @@ impl Gateway {
 
     #[tracing::instrument(name = "player_sessions.store.complete_purchase", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, output.success = completion.result.is_ok()))]
     pub(super) fn complete_store(&mut self, completion: Completion) {
-        self.release_account_write(completion.account_id);
+        self.account_writes.release(completion.account_id);
         let result = completion.result.map(|change| {
             let snapshot = change.prepared.snapshot.clone();
             self.publish_account_change(change);

@@ -1,5 +1,8 @@
 use super::{AccountSnapshot, OwnedVehicle, ProgressionError, ShellLayout, VehicleAmmunition};
 
+pub(crate) const FREE_VEHICLE_SLOTS: i64 = 12;
+pub(crate) const VEHICLE_SLOT_CREDITS: i64 = 250_000;
+
 const MAX_OWNED_VEHICLES: usize = 1024;
 
 impl AccountSnapshot {

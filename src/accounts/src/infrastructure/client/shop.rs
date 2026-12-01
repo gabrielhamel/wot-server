@@ -9,7 +9,8 @@ use std::io;
 
 use crate::{
     BERTH_PACK_GOLD, BERTH_PACK_SIZE, CREW_FREE_RESTORE_DURATION, CREW_RESTORE_CREDITS,
-    CREW_RESTORE_DURATION, CREW_RESTORE_LIMIT, EquipmentPrice, EquipmentRules, FREE_XP_RATE,
+    CREW_RESTORE_DURATION, CREW_RESTORE_LIMIT, EquipmentPrice, EquipmentRules, FREE_VEHICLE_SLOTS,
+    FREE_XP_RATE, VEHICLE_SLOT_CREDITS,
 };
 use wot_platform::client_formats::pickle::{Global, Value};
 
@@ -27,8 +28,6 @@ pub(super) const AMMO_EXCHANGE_RATE: i64 = 400;
 pub(super) const GOLD_EXCHANGE_RATE: i64 = 400;
 pub(super) const CRYSTAL_EXCHANGE_RATE: i64 = 200;
 pub(super) const SELL_PRICE_DIVISOR: i64 = 2;
-pub(super) const FREE_VEHICLE_SLOTS: i64 = 12;
-pub(super) const VEHICLE_SLOT_CREDITS: i64 = 250_000;
 
 /// The shop, as streamed.
 #[derive(Debug)]

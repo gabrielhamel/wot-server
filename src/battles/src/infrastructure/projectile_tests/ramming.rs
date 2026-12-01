@@ -77,7 +77,10 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming")));
     tracing::subscriber::with_default(subscriber, || {
         let (battle, delivery) = collision(&[1, 2], 42, None, |_| {});
-        assert_eq!(battle.result, Some((0, ELIMINATION)));
+        assert_eq!(
+            battle.round.outcome(),
+            Some(RoundOutcome::Elimination(RoundWinner::Draw))
+        );
         for player in battle.players.values() {
             assert_eq!(player.tank.health, 0);
             assert_eq!(player.visible_health(), -2);
@@ -172,7 +175,7 @@ fn allied_contact_preserves_health_and_delivery_failure_is_isolated() {
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("allied_ramming")));
     tracing::subscriber::with_default(subscriber, || {
         let (battle, delivery) = collision(&[1, 1, 2], 42, Some(SHOOTER), |_| {});
-        assert_eq!(battle.result, None);
+        assert_eq!(battle.round.outcome(), None);
         assert_eq!(battle.players[&SHOOTER].tank.health, 42);
         assert_eq!(battle.players[&VICTIM].tank.health, 100);
         assert!(delivery.ramming_health.is_empty() && delivery.ramming_logs.is_empty());

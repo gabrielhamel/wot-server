@@ -91,10 +91,9 @@ impl Gateway {
                 });
             return Ok(());
         }
-        let permit = (!session.saving)
-            .then(|| self.workers.clone().try_acquire_owned().ok())
-            .flatten();
-        let Some(permit) = permit else {
+        let revision = session.account.snapshot.revision();
+        let account_id = session.account.snapshot.id();
+        let Some(permit) = self.reserve_worker_write(account_id) else {
             tracing::Span::current().record("output.outcome", "busy");
             self.base
                 .entity(entity)?
@@ -102,11 +101,9 @@ impl Gateway {
             return Ok(());
         };
         tracing::Span::current().record("output.outcome", "started");
-        let revision = session.account.snapshot.revision();
-        let account_id = session.account.snapshot.id();
-        session.saving = true;
-        session.crew_running = is_crew;
-        self.pending_writes.insert(account_id);
+        if let Some(session) = self.sessions.get_mut(&client) {
+            session.crew_running = is_crew;
+        }
         let garage = self.garage.clone();
         let sender = self.sender.clone();
         self.runtime
@@ -166,12 +163,11 @@ impl Gateway {
             span.record("otel.status_code", "ERROR");
             tracing::error!(%error, account_id, "Save garage progression failed");
         }
-        self.finish_account_write(account_id);
+        self.account_writes.release(account_id);
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.delivery", "unavailable");
             return;
         };
-        session.saving = false;
         session.crew_running = false;
         let Some(entity) = session.entity else {
             span.record("output.delivery", "unavailable");
@@ -215,7 +211,7 @@ impl Gateway {
             }
         }
         while let Some(queued) = self.sessions.get_mut(&client).and_then(|session| {
-            if session.saving {
+            if self.account_writes.is_pending(account_id) {
                 return None;
             }
             session.crew_queue.pop_front()

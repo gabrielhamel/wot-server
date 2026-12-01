@@ -110,7 +110,7 @@ impl GarageCatalog {
         (id, self.cosmetics.store_style_limit(id))
     }
 
-    pub(crate) fn store_vehicle_researched_tier(
+    pub(crate) fn researched_tier_for_vehicle(
         &self,
         account: &AccountSnapshot,
         item: i32,

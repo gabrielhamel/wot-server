@@ -7,7 +7,7 @@ use super::{
     domain::{
         parameters::BattleParameters,
         recovery::OverturnStatus,
-        round::{Round, RoundPhase},
+        round::{Round, RoundOutcome, RoundPhase, RoundWinner},
         vehicle::Tank,
     },
 };
@@ -15,13 +15,12 @@ use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io::Write,
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tracing::error;
 use wot_platform::{
-    client_formats::pickle::{self, Value},
+    client_formats::pickle::Value,
     mercury::{
         app::{
             client::element::arena::{CreateArenaEntity, LeaveArenaEntity, VehiclePosition},
@@ -75,11 +74,6 @@ pub use delivery::BattleDelivery;
 pub use preparation::BattlePrepared;
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
 
-const ARENA_PERIOD: u8 = 3;
-const AFTERBATTLE_PERIOD: Duration = Duration::from_secs(60);
-const ELIMINATION: u8 = 1;
-const TIME_LIMIT: u8 = 3;
-const TECHNICAL: u8 = 5;
 pub use crate::domain::parameters::TICK;
 
 struct Entrant {
@@ -204,7 +198,6 @@ struct Battle {
     launch: Option<tracing::Span>,
     shot_sequence: i32,
     projectiles: Vec<PendingImpact>,
-    result: Option<(i8, u8)>,
     finish_span: Option<tracing::Span>,
     roster_count: usize,
 }
@@ -309,12 +302,11 @@ impl Battle {
         };
         let result = match (team_present(1), team_present(2)) {
             (true, true) => return false,
-            (true, false) => (1, ELIMINATION),
-            (false, true) => (2, ELIMINATION),
-            (false, false) => (0, TECHNICAL),
+            (true, false) => RoundOutcome::Elimination(RoundWinner::TeamOne),
+            (false, true) => RoundOutcome::Elimination(RoundWinner::TeamTwo),
+            (false, false) => RoundOutcome::Technical,
         };
-        self.result = Some(result);
-        self.round.finish(now);
+        self.round.finish(now, result);
         true
     }
 
@@ -332,8 +324,8 @@ impl Battle {
     ))]
     fn publish_period(&mut self, delivery: &mut impl ArenaDelivery, battle_id: u32, now: Instant) {
         let span = tracing::Span::current();
-        if self.round.phase == RoundPhase::Finished {
-            let (winner, reason) = self.result.unwrap_or((0, TIME_LIMIT));
+        if let Some(outcome) = self.round.outcome() {
+            let (winner, reason) = wire::round_outcome_fields(outcome);
             span.record("output.battle.winner_team", winner);
             span.record("output.battle.finish_reason", reason);
             self.finish_span = Some(span.clone());
@@ -343,7 +335,7 @@ impl Battle {
             if !player.entered {
                 continue;
             }
-            match self.send_period(delivery, client, now) {
+            match wire::send_round_period(delivery, client, &self.round, self.ticks(now), now) {
                 Ok(()) => delivered += 1,
                 Err(error) => {
                     span.record("otel.status_code", "ERROR");
@@ -353,59 +345,6 @@ impl Battle {
             }
         }
         span.record("output.delivered.count", delivered);
-    }
-
-    fn send_period(
-        &self,
-        delivery: &mut impl ArenaDelivery,
-        participant: ParticipantId,
-        now: Instant,
-    ) -> Result<()> {
-        let (winner, reason) = self.result.unwrap_or((0, TIME_LIMIT));
-        let (period, extra) = match self.round.phase {
-            RoundPhase::Loading => return Ok(()),
-            RoundPhase::Countdown => (2, Value::List(Vec::new())),
-            RoundPhase::Battle => (3, Value::List(Vec::new())),
-            RoundPhase::Finished => (
-                4,
-                wot_platform::pickle!(((i32::from(winner)), (i32::from(reason)))),
-            ),
-        };
-        let length = if self.round.phase == RoundPhase::Finished {
-            AFTERBATTLE_PERIOD
-        } else {
-            self.round.phase_length
-        };
-        let end = f64::from(self.ticks(now)) * TICK.as_secs_f64()
-            + self
-                .round
-                .deadline
-                .saturating_duration_since(now)
-                .as_secs_f64()
-            + length.saturating_sub(self.round.phase_length).as_secs_f64();
-        let length = if self.round.phase == RoundPhase::Finished {
-            Value::F64(length.as_secs_f64())
-        } else {
-            Value::I64(length.as_secs() as i64)
-        };
-        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-        encoder.write_all(&pickle::to_bytes(&wot_platform::pickle!((
-            (period),
-            (end),
-            (length),
-            (extra)
-        ))))?;
-        if matches!(self.round.phase, RoundPhase::Finished) {
-            delivery.send_avatar(participant, AvatarUpdate::RoundFinished { winner, reason })?;
-        }
-        delivery.send_avatar(
-            participant,
-            AvatarUpdate::Arena {
-                kind: ARENA_PERIOD,
-                data: encoder.finish()?,
-            },
-        )?;
-        Ok(())
     }
 }
 
@@ -734,7 +673,6 @@ impl BattleRuntime {
                 launch: Some(tracing::Span::current()),
                 shot_sequence: 0,
                 projectiles: Vec::new(),
-                result: None,
                 finish_span: None,
                 roster_count: roster.len(),
             },
@@ -978,7 +916,8 @@ impl BattleSimulation {
                     )?;
                 }
             }
-            battle.send_period(delivery, client, Instant::now())?;
+            let now = Instant::now();
+            wire::send_round_period(delivery, client, &battle.round, battle.ticks(now), now)?;
             delivery.enable_arena_cell(client, player.vehicle.entity_id)?;
             Ok(())
         })();
@@ -1205,12 +1144,8 @@ impl BattleSimulation {
             }
         }
         if connected == 0 {
-            let reason = if battle.round.phase == RoundPhase::Finished {
-                TIME_LIMIT
-            } else {
-                TECHNICAL
-            };
-            battle.finish_bots(delivery, now, battle.result.unwrap_or((0, reason)));
+            let outcome = battle.round.outcome().unwrap_or(RoundOutcome::Technical);
+            battle.finish_bots(delivery, now, outcome);
             self.active.remove(&id);
         } else if battle
             .players
@@ -1242,16 +1177,8 @@ impl BattleSimulation {
             .values()
             .all(|player| player.entry.is_none() || player.departed)
         {
-            let reason = if battle.round.phase == RoundPhase::Finished {
-                TIME_LIMIT
-            } else {
-                TECHNICAL
-            };
-            battle.finish_bots(
-                delivery,
-                Instant::now(),
-                battle.result.unwrap_or((0, reason)),
-            );
+            let outcome = battle.round.outcome().unwrap_or(RoundOutcome::Technical);
+            battle.finish_bots(delivery, Instant::now(), outcome);
             self.active.remove(&id);
         } else {
             if removed.ready

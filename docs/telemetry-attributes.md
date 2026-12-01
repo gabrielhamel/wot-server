@@ -79,7 +79,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.content_length`](../src/player-administration/src/presentation/mod.rs) | Declared body length in bytes when a valid nonnegative `Content-Length` fits in a signed 64-bit integer. This is request metadata and does not count bytes read. |
 | [`http.response.status_code`](../src/player-administration/src/presentation/mod.rs) | HTTP response status after the admin API, Store API or web UI handler returns. |
 | [`input.channel`](../src/store/src/presentation/store/mod.rs) | Store request credential channel, `garage` or `dashboard`, on the catalog and purchase handler spans. |
-| [`input.session.present`](../src/player-administration/src/presentation/access.rs) | Whether a well-formed session cookie was supplied on an admin session check or sign-out. |
+| [`input.session.present`](../src/player-administration/src/application/mod.rs) | Whether the HTTP adapter supplied a well-formed session secret to dashboard authentication or sign-out. |
 | [`input.session.lifetime_seconds`](../src/accounts/src/infrastructure/player_access.rs) | Configured admin session lifetime in seconds when a session is opened. |
 | [`input.role`](../src/player-administration/src/presentation/access.rs) | Requested account role (`player` or `admin`) on a role change. Bootstrap records `admin`. |
 | [`input.id.bytes`](../src/player-administration/src/presentation/garage.rs) | Byte length of the admin account-ID path parameter before parsing. |
@@ -450,6 +450,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.response`](../src/player-sessions/src/infrastructure/gateway/social.rs) | Legacy chat `actionResponse` code sent by `player_sessions.social.send_chat`. |
 | [`output.stanza_count`](../src/player-sessions/src/infrastructure/xmpp/mod.rs) | Number of immediate replies returned by the XMPP handler, recorded before writing them. Does not count separate queued pushes or prove all writes succeeded. |
 | [`output.success`](../src/player-sessions/src/infrastructure/gateway/grants.rs) | Whether a Social job or admin-grant completion contains an `Ok` result; does not by itself prove recipient delivery. |
+| [`output.outcome`](../src/player-sessions/src/infrastructure/gateway/grants.rs) | On `player_sessions.gateway.grant`, `queued` when the account write and worker slot are reserved or `busy` when either is unavailable. |
 
 ## Startup, database and OpenTelemetry controls
 
@@ -630,6 +631,8 @@ checks representative exported fields and parent links through real entry points
 | [`store.resolve_quote`](../src/store/src/application/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
 | [`store.dashboard_account`](../src/store/src/application/mod.rs) | `user.id` is the authenticated account ID supplied for a dashboard catalog read. |
 | [`accounts.store.plan_purchase`](../src/accounts/src/application/store.rs) | Account ID in `user.id`, current revision in `input.revision`, submitted revision in `input.previous_revision`, offer ID in `input.item`, and the selected server offer's `input.price.currency` and `input.price.amount` in whole currency units. |
+| [`accounts.progression.plan_progression`](../src/accounts/src/application/progression.rs) | Account ID in `user.id`, current revision in `input.revision`, and progression command kind in `input.operation`. |
+| [`accounts.grants.plan_grant`](../src/accounts/src/application/grants.rs) | Account ID in `user.id`, current revision in `input.revision`, grant type and its item or amount fields in `input.grant`, and proposed revision in `output.revision` on success. |
 | [`accounts.crew_skins.check_purchase_limit`](../src/accounts/src/application/crew.rs) | Account ID in `user.id`, crew skin descriptor in `input.item`, and the number of copies requested in `input.count`. |
 | [`training_rooms.join`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, requesting account in `user.id`, and boolean `input.invitation`. `output.outcome` describes admission or rejection. `output.players.count` counts room members on admission. |
 | [`training_rooms.assign_roster`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id` and optional `input.team` (1 or 2 for an assigned slot). `output.outcome` describes the assignment decision. |

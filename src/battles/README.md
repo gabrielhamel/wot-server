@@ -24,7 +24,7 @@ game's rules to the current Training implementation and identifies open work.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Round timing and phase transitions, vehicle movement and world contact, aim, ammunition, hit resolution, fire progression, direct detection and radio sharing. |
+| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, fire progression, direct detection and radio sharing. |
 | `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 
@@ -68,7 +68,9 @@ time. The simulation completes each entry as its encoding finishes and adds
 current vehicle, roster and round state. The Battle ID is allocated
 independently of the Training Room ID. When a participant leaves early, Battles
 updates the remaining players. At the end of a round, Battles publishes the
-outcome and continues pose and chassis replication while vehicles coast to a
+outcome through the [round wire adapter](src/infrastructure/wire/round.rs),
+which converts it into the native result and period messages. Battles
+continues pose and chassis replication while vehicles coast to a
 stop. When the results timer expires, the simulation closes the arena and
 queues one return for the remaining roster. Each Avatar receives
 its player’s customization display preference at entry. Battles selects each

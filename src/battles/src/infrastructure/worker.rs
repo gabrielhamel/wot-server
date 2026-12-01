@@ -438,7 +438,10 @@ impl BattleSimulation {
             "otel.status_code" = tracing::field::Empty,
         );
         span.in_scope(|| {
-            let result = battle.result.unwrap_or((0, super::TIME_LIMIT));
+            let result = battle
+                .round
+                .outcome()
+                .unwrap_or(super::RoundOutcome::TimeLimit);
             battle.finish_bots(delivery, Instant::now(), result);
             let participants: Vec<_> = battle
                 .players
@@ -579,7 +582,6 @@ mod tests {
                 launch: None,
                 shot_sequence: 0,
                 projectiles: Vec::new(),
-                result: None,
                 finish_span: None,
                 roster_count: 0,
             },

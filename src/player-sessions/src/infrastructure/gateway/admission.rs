@@ -77,7 +77,7 @@ impl Gateway {
             self.reject_login(&attempt, LoginError::AlreadyLoggedIn);
             return;
         }
-        if self.pending_writes.contains(&account_id) {
+        if self.account_writes.is_pending(account_id) {
             span.record("output.outcome", "waiting_for_write");
             self.deferred_logins.insert(
                 attempt.addr,
@@ -89,7 +89,7 @@ impl Gateway {
             );
             return;
         }
-        if attempt.account_change_epoch != self.account_change_epoch {
+        if attempt.account_change_epoch != self.account_writes.epoch() {
             span.record("output.outcome", "refreshing_snapshot");
             self.refresh_admission(attempt, account_id);
             return;
@@ -177,7 +177,7 @@ impl Gateway {
         });
         let ready: Vec<_> = self
             .deferred_logins
-            .extract_if(|_, login| !self.pending_writes.contains(&login.account_id))
+            .extract_if(|_, login| !self.account_writes.is_pending(login.account_id))
             .map(|(_, login)| login)
             .collect();
         for DeferredLogin {
@@ -203,7 +203,7 @@ impl Gateway {
             self.reject_login(&attempt, LoginError::RateLimited);
             return;
         };
-        attempt.account_change_epoch = self.account_change_epoch;
+        attempt.account_change_epoch = self.account_writes.epoch();
         let accounts = self.accounts.clone();
         let catalog = self.catalog.clone();
         let sender = self.sender.clone();

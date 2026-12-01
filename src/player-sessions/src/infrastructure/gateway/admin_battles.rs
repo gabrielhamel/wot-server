@@ -140,9 +140,10 @@ impl Gateway {
         if session.entity.is_none() || !session.garage_synced {
             return Some("Garage is loading");
         }
-        if session.saving
-            || session.crew_running
-            || self.pending_writes.contains(&session.account.snapshot.id())
+        if session.crew_running
+            || self
+                .account_writes
+                .is_pending(session.account.snapshot.id())
         {
             return Some("Garage update in progress");
         }

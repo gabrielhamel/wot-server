@@ -18,7 +18,8 @@ pub(crate) fn plan_store_purchase(
 
     let acquired_vehicle = match offer.category {
         StoreCategory::PremiumAccount => {
-            return Ok(catalog.plan_progression(
+            return Ok(super::progression::plan_progression(
+                catalog,
                 account,
                 ProgressionCommand::BuyPremium { days: -offer.item },
             )?);
@@ -26,7 +27,7 @@ pub(crate) fn plan_store_purchase(
         category if category.is_vehicle() => {
             if category == StoreCategory::CollectorsVehicles
                 && !collector_tier_unlocked(
-                    catalog.store_vehicle_researched_tier(&account, offer.item),
+                    catalog.researched_tier_for_vehicle(&account, offer.item),
                     offer.tier,
                 )
             {
@@ -76,7 +77,8 @@ pub(crate) fn plan_store_purchase(
             None
         }
         _ => {
-            return Ok(catalog.plan_progression(
+            return Ok(super::progression::plan_progression(
+                catalog,
                 account,
                 ProgressionCommand::Buy {
                     item: offer.item,

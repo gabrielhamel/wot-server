@@ -8,7 +8,7 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 | Layer | Responsibilities |
 | --- | --- |
 | `domain/` | Account snapshots, balances, owned vehicles and ammunition, progression, equipment, consumables, directives, depot sales, crew rosters, training, Store offers and purchase rules, and registration validation. |
-| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries, preferences, and ammunition, progression and Store purchase planning and commit. |
+| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries, preferences, and ammunition, progression, grant and Store purchase planning and commit. |
 | `infrastructure/postgres.rs` | PostgreSQL adapter, coherent snapshot reads, atomic preference updates and revision-checked inventory transactions. |
 | `infrastructure/directory.rs` | PostgreSQL adapter for the published player directory. |
 | `infrastructure/players.rs` | PostgreSQL player directory pages and atomic creation with initial balances and starter garage provisioning. |
@@ -24,6 +24,10 @@ against the current revision. [Store](../store/README.md) verifies the
 client's quote and passes the selected server offer for fulfillment. The
 [purchase use case](src/application/store.rs) applies domain rules to catalog
 facts such as stock vehicle rules, researched tiers and ownership limits.
+The [native progression planner](src/application/progression.rs) and
+[admin grant planner](src/application/grants.rs) also use catalog facts and
+domain rules to produce garage changes. The client adapter resolves resource
+descriptors and encodes the resulting deltas and receipts.
 Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through
 the [PostgreSQL entry point](src/postgres.rs).

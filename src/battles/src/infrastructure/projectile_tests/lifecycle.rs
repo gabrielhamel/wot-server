@@ -73,7 +73,10 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
 
             simulation.remove_participant_with_delivery(&mut delivery, NEARBY_VICTIM);
             let active = &simulation.active[&id];
-            assert_eq!(active.result, Some((1, ELIMINATION)));
+            assert_eq!(
+                active.round.outcome(),
+                Some(RoundOutcome::Elimination(RoundWinner::TeamOne))
+            );
             for participant in [VICTIM, NEARBY_VICTIM] {
                 let player = &active.players[&participant];
                 assert_eq!(player.tank.health, 0);
@@ -323,7 +326,10 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
         (death.victim, death.attacker, death.reason),
         (22, 22, avatar::DROWNING_ATTACK_REASON)
     );
-    assert_eq!(battle.result, Some((1, ELIMINATION)));
+    assert_eq!(
+        battle.round.outcome(),
+        Some(RoundOutcome::Elimination(RoundWinner::TeamOne))
+    );
     assert!(
         !battle
             .project_visibility(&battle.players[&SHOOTER])

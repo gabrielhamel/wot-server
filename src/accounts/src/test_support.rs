@@ -58,3 +58,21 @@ pub fn plan_store_fulfillment(
     let revision = account.revision;
     super::application::store::plan_store_purchase(catalog, account, revision, offer)
 }
+
+impl GarageCatalog {
+    pub fn plan_grant(
+        &self,
+        account: AccountSnapshot,
+        grant: PlayerGrant,
+    ) -> Result<ProgressionChange, GrantError> {
+        super::application::grants::plan_grant(self, account, grant)
+    }
+
+    pub fn plan_progression(
+        &self,
+        account: AccountSnapshot,
+        command: ProgressionCommand,
+    ) -> Result<ProgressionChange, ProgressionError> {
+        super::application::progression::plan_progression(self, account, command)
+    }
+}

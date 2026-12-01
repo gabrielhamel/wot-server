@@ -1,5 +1,12 @@
 use super::{Balances, ProgressionState};
 
+pub(crate) enum DepotGrantKind {
+    CrewBook,
+    ImprovedEquipment,
+    BountyEquipment,
+    ExperimentalEquipment,
+}
+
 pub const MAX_GRANTED_BALANCE: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Copy)]
