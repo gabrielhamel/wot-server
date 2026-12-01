@@ -226,6 +226,12 @@ fn assert_block_list_batches(
         }
     }
     crate::telemetry_capture::assert_block_list_traces(owner);
+    chat.write(&format!("<iq type='set' id='restore-batch-roster'><query xmlns='jabber:iq:roster'><item jid='{first}@wot-server.local'/></query></iq>"));
+    assert!(chat.until("</iq>").contains("type='result'"));
+    assert!(
+        chat.until("</iq>")
+            .contains("name='TestPlayerA' subscription='none'")
+    );
 }
 
 fn assert_block_list_rejections(
