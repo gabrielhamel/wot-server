@@ -140,7 +140,12 @@ impl Entrant {
                         let gun = &value.gun;
                         let shell = gun.shell_ballistics.get(id)?;
                         let range = gun.shell_ranges.get(id)?.min(shell.damage_limited_range);
-                        Some((*id, range, shell.speed, shell.gravity))
+                        Some((
+                            *id,
+                            range,
+                            self.parameters.shell_velocity_mps(shell.speed),
+                            shell.gravity,
+                        ))
                     })
                     .collect()
             }),
@@ -420,6 +425,7 @@ impl BattleRuntime {
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
         input.battle.hull_rotation_speed_multiplier = launch.parameters.hull_rotation_speed_multiplier,
         input.battle.reload_time_multiplier = launch.parameters.reload_time_multiplier,
+        input.battle.shell_velocity_multiplier = launch.parameters.shell_velocity_multiplier,
         input.battle.speed_limit_enabled = launch.parameters.speed_limit_enabled,
         input.battle.unlimited_ammo = launch.parameters.unlimited_ammo,
         input.battle.max_hp = launch.parameters.max_hp,

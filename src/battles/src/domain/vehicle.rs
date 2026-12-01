@@ -101,6 +101,9 @@ impl Tank {
             for seconds in &mut loading.autoreload_times {
                 *seconds = scale_reload(*seconds);
             }
+            for shell in vehicle.gun.shell_ballistics.values_mut() {
+                shell.speed = parameters.shell_velocity_mps(shell.speed);
+            }
         }
         let capacity = performance
             .as_ref()
@@ -987,6 +990,36 @@ mod tests {
             trace_ricochet: true,
             obstacle_damage: None,
             obstacle_penetration_loss: 0.0,
+        }
+    }
+
+    #[test]
+    fn shell_velocity_multiplier_scales_launch_and_flight() {
+        let stock = tank(vec![(10, 1)]);
+        for (multiplier, expected_speed) in [(2.0, 900.0), (0.001, 0.45), (0.0, 0.0)] {
+            let parameters = BattleParameters {
+                shell_velocity_multiplier: multiplier,
+                ..BattleParameters::default()
+            };
+            let mut tuned = Tank::new(
+                parameters,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                100,
+                vec![(10, 1)],
+                stock.performance.clone(),
+            );
+            let shot = tuned.fire(Instant::now()).unwrap();
+            assert!((shot.ballistics.speed - expected_speed).abs() < 0.001);
+            assert_eq!(tuned.gun_ray().speed, shot.ballistics.speed);
+            let segment = shot.flight_segments(&parameters).next();
+            if expected_speed == 0.0 {
+                assert!(segment.is_none());
+            } else {
+                let segment = segment.unwrap();
+                assert_eq!(segment.distance, shot.max_distance);
+                assert!((segment.seconds - shot.max_distance / expected_speed).abs() < 0.001);
+            }
         }
     }
 

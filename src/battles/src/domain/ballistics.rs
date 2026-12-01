@@ -1,4 +1,7 @@
-use super::{parameters::BattleParameters, vehicle::Shot};
+use super::{
+    parameters::{BattleParameters, MAX_ARENA_SECONDS},
+    vehicle::Shot,
+};
 use glam::Vec3;
 
 pub(crate) struct FlightSegment {
@@ -28,15 +31,17 @@ impl Shot {
         let step_seconds = parameters.flight_step_seconds;
         (0..parameters.max_flight_segments).map_while(move |_| {
             let remaining = self.max_distance - travelled;
-            if remaining <= 0.0 {
+            let remaining_seconds = MAX_ARENA_SECONDS as f32 - elapsed;
+            if remaining <= 0.0 || remaining_seconds <= 0.0 {
                 return None;
             }
-            let speed = velocity.length().max(1.0);
+            let speed = velocity.length();
             let step = if self.ballistics.gravity > 0.0 {
                 step_seconds
             } else {
                 remaining / speed
-            };
+            }
+            .min(remaining_seconds);
             let displacement = (velocity + acceleration * (0.5 * step)) * step;
             let length = displacement.length();
             if length < 0.00001 {

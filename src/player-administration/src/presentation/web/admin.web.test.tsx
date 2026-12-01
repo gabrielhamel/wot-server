@@ -1750,6 +1750,10 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
             ...gameplay("reload_time_multiplier", "Reload time multiplier", 1, "number"),
             max: 3.4028234663852886e38,
           },
+          {
+            ...gameplay("shell_velocity_multiplier", "Shell velocity multiplier", 1, "number"),
+            max: 3.4028234663852886e38,
+          },
           gameplay("speed_limit_enabled", "Vehicle speed limit", 1),
           gameplay("unlimited_ammo", "Unlimited ammo", 0),
           gameplay("max_hp", "Max HP", 0),
@@ -1840,6 +1844,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
       1,
     );
     expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "Shell velocity multiplier" })).toHaveValue(1);
     expect(screen.getByRole("switch", { name: "Disable module damage" })).not.toBeChecked();
     expect(screen.getByRole("heading", { name: "Ramming" })).toBeVisible();
     expect(screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" })).toHaveValue(0.1);
@@ -1920,6 +1925,9 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     expect(start).toBeDisabled();
     await second.user.clear(reload);
     await second.user.type(reload, "0.5");
+    const shellVelocity = screen.getByRole("spinbutton", { name: "Shell velocity multiplier" });
+    await second.user.clear(shellVelocity);
+    await second.user.type(shellVelocity, "2");
     await second.user.clear(weight);
     await second.user.type(weight, "0");
     expect(start).toBeDisabled();
@@ -1949,6 +1957,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         horsepower_multiplier: 2.5,
         hull_rotation_speed_multiplier: 1.5,
         reload_time_multiplier: 0.5,
+        shell_velocity_multiplier: 2,
         disable_module_damage: 1,
         speed_limit_enabled: 0,
         unlimited_ammo: 1,
@@ -1992,6 +2001,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
       1.5,
     );
     expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(0.5);
+    expect(screen.getByRole("spinbutton", { name: "Shell velocity multiplier" })).toHaveValue(2);
     expect(screen.getByRole("switch", { name: "Max HP" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Regeneration" })).toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Regeneration delay (seconds)" })).toHaveValue(7);

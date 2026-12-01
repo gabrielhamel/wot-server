@@ -175,6 +175,13 @@ macro_rules! battle_parameters {
 }
 
 impl BattleParameters {
+    pub(crate) fn shell_velocity_mps(&self, base: f32) -> f32 {
+        // World-point aiming uses the fourth power of the launch speed.
+        let max_speed = MAX_SQUARED_DISTANCE_METRES.sqrt() * 0.5;
+        (f64::from(base) * f64::from(self.shell_velocity_multiplier)).min(f64::from(max_speed))
+            as f32
+    }
+
     pub(crate) fn validate_round_length(
         &self,
         duration: Duration,
@@ -196,6 +203,7 @@ battle_parameters! {
         horsepower_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Horsepower multiplier";
         hull_rotation_speed_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Hull rotation speed multiplier";
         reload_time_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Reload time multiplier";
+        shell_velocity_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Shell velocity multiplier";
         speed_limit_enabled: bool = 1, 0, 1, true, "Vehicle speed limit", ParameterControl::Switch;
         unlimited_ammo: bool = 0, 0, 1, true, "Unlimited ammo", ParameterControl::Switch;
         max_hp: bool = 0, 0, 1, true, "Max HP", ParameterControl::Switch;
