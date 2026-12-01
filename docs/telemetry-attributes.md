@@ -588,6 +588,8 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.load_timeout.seconds`](../src/battles/src/infrastructure/mod.rs), `input.battle.countdown.seconds`, `input.battle.results.seconds` | Effective arena phase durations in whole seconds, including defaults, recorded on battle preparation. |
 | [`input.battle.spotting_system`](../src/battles/src/infrastructure/spotting.rs) | Effective spotting mode, `arcade` or `everyone_visible`, on battle preparation and each spotting pass. |
 | [`input.battle.horsepower_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.weight_multiplier` | Effective dimensionless multipliers on battle preparation, including defaults. |
+| [`input.battle.hull_rotation_speed_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.reload_time_multiplier` | Effective dimensionless multipliers for base chassis traverse and fitted gun reload durations, recorded on battle preparation. |
+| [`input.battle.disable_module_damage`](../src/battles/src/infrastructure/mod.rs) | Whether the battle suppresses module damage, recorded on battle preparation. |
 | [`input.battle.speed_limit_enabled`](../src/battles/src/infrastructure/mod.rs) | Whether vehicle speed limits are enabled on battle preparation. |
 | [`input.battle.unlimited_ammo`](../src/battles/src/infrastructure/projectiles.rs) | Effective unlimited-ammo switch on battle preparation and shot handling. |
 | [`input.battle.max_hp`](../src/battles/src/infrastructure/mod.rs), `input.battle.regeneration` | Effective health switches on battle preparation. |

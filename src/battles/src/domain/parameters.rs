@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{collections::BTreeMap, f32::consts::PI, time::Duration};
 
 pub const TICK: Duration = Duration::from_millis(100);
-const MAX_ARENA_SECONDS: u64 = u32::MAX as u64 * TICK.as_millis() as u64 / 1000;
+pub(super) const MAX_ARENA_SECONDS: u64 = u32::MAX as u64 * TICK.as_millis() as u64 / 1000;
 // Greatest finite f32 whose square is also finite.
 const MAX_SQUARED_DISTANCE_METRES: f32 = f32::from_bits(0x5f7f_ffff);
 pub(crate) const PHYSICS_HZ: u32 = 60;
@@ -194,6 +194,8 @@ battle_parameters! {
     "Gameplay" {
         spotting_system: SpottingSystem = 0, 0, 1, true, "Spotting system", ParameterControl::Select { options: SPOTTING_OPTIONS };
         horsepower_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Horsepower multiplier";
+        hull_rotation_speed_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Hull rotation speed multiplier";
+        reload_time_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Reload time multiplier";
         speed_limit_enabled: bool = 1, 0, 1, true, "Vehicle speed limit", ParameterControl::Switch;
         unlimited_ammo: bool = 0, 0, 1, true, "Unlimited ammo", ParameterControl::Switch;
         max_hp: bool = 0, 0, 1, true, "Max HP", ParameterControl::Switch;
@@ -201,6 +203,7 @@ battle_parameters! {
         regeneration_delay_seconds: u64 = 10, 0, MAX_ARENA_SECONDS, true, "Regeneration delay (seconds)";
         weight_multiplier: f32 = 1.0, f32::from_bits(1), f32::MAX, false, "Weight multiplier";
         combat_rng: bool = 1, 0, 1, true, "Combat RNG", ParameterControl::Switch;
+        disable_module_damage: bool = 0, 0, 1, true, "Disable module damage", ParameterControl::Switch;
     }
     "Round timing" {
         load_timeout_seconds: u64 = 60, 0, MAX_ARENA_SECONDS, true, "Loading timeout (seconds)";

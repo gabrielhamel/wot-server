@@ -1196,6 +1196,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
             vehicles: [
               { id: 208, name: "FT", unavailable_reason: "Crew incomplete" },
               { id: 209, name: "T1 Cunningham" },
+              { id: 211, name: "T-100" },
+              { id: 212, name: "T-2" },
             ],
           },
           {
@@ -1208,7 +1210,11 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
         ],
         observer_available: true,
         bot_connectors: connected ? [quickyBabyConnector] : [],
-        custom_vehicles: [{ id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 }],
+        custom_vehicles: [
+          { id: 82, key: "ussr:T-100", name: "T-100", tier: 10 },
+          { id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 },
+          { id: 83, key: "ussr:T-2", name: "T-2", tier: 2 },
+        ],
         parameters: [
           {
             key: "spotting_retention_ticks",
@@ -1327,24 +1333,31 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       await user.click(await screen.findByRole("option", { name }));
     }
     const commanderVehicle = screen.getByLabelText("Vehicle for Commander");
-    const unreadyTank = within(commanderVehicle).getByRole("option", {
-      name: "FT · Crew incomplete",
-    });
-    expect(unreadyTank).toBeDisabled();
-    expect(commanderVehicle).toHaveValue("209");
-    await user.selectOptions(commanderVehicle, unreadyTank);
-    expect(commanderVehicle).toHaveValue("209");
+    await user.click(commanderVehicle);
+    const garageOptions = within(await screen.findByRole("listbox"));
+    expect(garageOptions.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "FT · Crew incomplete",
+      "Observer",
+      "T1 Cunningham",
+      "T-2",
+      "T-100",
+    ]);
+    const unreadyTank = garageOptions.getByRole("option", { name: "FT · Crew incomplete" });
+    expect(unreadyTank).toHaveAttribute("aria-disabled", "true");
+    expect(commanderVehicle).toHaveValue("T1 Cunningham");
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Start battle" })).toBeDisabled();
     const chooseCustom = () =>
       user.click(screen.getByRole("button", { name: "Choose custom tank for Commander" }));
     await chooseCustom();
     expect(screen.queryByLabelText("Vehicle for Commander", { exact: true })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
-    expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("209");
+    expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("T1 Cunningham");
     await chooseCustom();
     const customize = screen.getByRole("button", { name: "Customize tank for Commander" });
     expect(customize).toBeDisabled();
-    await user.click(screen.getByRole("combobox", { name: "Custom vehicle for Commander" }));
+    await user.type(screen.getByRole("combobox", { name: "Custom vehicle for Commander" }), "34");
+    expect(within(await screen.findByRole("listbox")).getAllByRole("option")).toHaveLength(1);
     await user.click(
       within(await screen.findByRole("listbox")).getByRole("option", { name: "T-34" }),
     );
@@ -1394,7 +1407,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
 
     await user.click(applyPlayer);
     await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
-    expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("209");
+    expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("T1 Cunningham");
     await chooseCustom();
     expect(screen.getByRole("combobox", { name: "Custom vehicle for Commander" })).toHaveValue(
       "T-34",
@@ -1439,6 +1452,11 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     await within(behavior).findByRole("option", { name: "QuickyBaby" }, { timeout: 4500 });
     await user.selectOptions(behavior, "QuickyBaby");
     await user.click(screen.getByRole("combobox", { name: "Vehicle for Bot 1" }));
+    expect(
+      within(await screen.findByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["T-2", "T-34", "T-100"]);
     await user.click(
       within(await screen.findByRole("listbox")).getByRole("option", { name: "T-34" }),
     );
@@ -1524,7 +1542,10 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     await user.click(parameters);
     expect(parameters).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "Show owned tanks for Commander" }));
-    await user.selectOptions(screen.getByLabelText("Vehicle for Commander"), "Observer");
+    const garageVehicle = screen.getByRole("combobox", { name: "Vehicle for Commander" });
+    await user.clear(garageVehicle);
+    await user.type(garageVehicle, "obser");
+    await user.click(await screen.findByRole("option", { name: "Observer" }));
     await user.click(start);
     expect(await screen.findByText("A selected player is no longer available.")).toBeVisible();
     expect(posts[0]?.body).toHaveProperty("players.0", {
@@ -1661,7 +1682,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   }
 });
 
-it("restores the last battle, resets the whole form and replaces the save only after a successful launch", async () => {
+it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
   const previous = {
     arena_type: 5,
     duration_seconds: 600,
@@ -1716,6 +1737,19 @@ it("restores the last battle, resets the whole form and replaces the save only a
             ],
           },
           { ...gameplay("horsepower_multiplier", "Horsepower multiplier", 1, "number"), max: 100 },
+          {
+            ...gameplay(
+              "hull_rotation_speed_multiplier",
+              "Hull rotation speed multiplier",
+              1,
+              "number",
+            ),
+            max: 3.4028234663852886e38,
+          },
+          {
+            ...gameplay("reload_time_multiplier", "Reload time multiplier", 1, "number"),
+            max: 3.4028234663852886e38,
+          },
           gameplay("speed_limit_enabled", "Vehicle speed limit", 1),
           gameplay("unlimited_ammo", "Unlimited ammo", 0),
           gameplay("max_hp", "Max HP", 0),
@@ -1731,6 +1765,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
             max: 100,
           },
           gameplay("combat_rng", "Combat RNG", 1),
+          gameplay("disable_module_damage", "Disable module damage", 0),
           {
             key: "ramming_damage_per_kilojoule",
             label: "Ramming damage (HP per kJ)",
@@ -1801,6 +1836,11 @@ it("restores the last battle, resets the whole form and replaces the save only a
     ).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Spotting system" })).toHaveTextContent("Arcade");
     expect(screen.getByRole("spinbutton", { name: "Horsepower multiplier" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "Hull rotation speed multiplier" })).toHaveValue(
+      1,
+    );
+    expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(1);
+    expect(screen.getByRole("switch", { name: "Disable module damage" })).not.toBeChecked();
     expect(screen.getByRole("heading", { name: "Ramming" })).toBeVisible();
     expect(screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" })).toHaveValue(0.1);
     expect(screen.getByRole("spinbutton", { name: "Weight multiplier" })).toHaveValue(1);
@@ -1855,6 +1895,7 @@ it("restores the last battle, resets the whole form and replaces the save only a
       "Max HP",
       "Regeneration",
       "Combat RNG",
+      "Disable module damage",
     ]) {
       await second.user.click(screen.getByRole("switch", { name }));
     }
@@ -1870,6 +1911,15 @@ it("restores the last battle, resets the whole form and replaces the save only a
     const weight = screen.getByRole("spinbutton", { name: "Weight multiplier" });
     await second.user.clear(horsepower);
     await second.user.type(horsepower, "2.5");
+    const rotation = screen.getByRole("spinbutton", { name: "Hull rotation speed multiplier" });
+    const reload = screen.getByRole("spinbutton", { name: "Reload time multiplier" });
+    await second.user.clear(rotation);
+    await second.user.type(rotation, "1.5");
+    await second.user.clear(reload);
+    await second.user.type(reload, "-1");
+    expect(start).toBeDisabled();
+    await second.user.clear(reload);
+    await second.user.type(reload, "0.5");
     await second.user.clear(weight);
     await second.user.type(weight, "0");
     expect(start).toBeDisabled();
@@ -1897,6 +1947,9 @@ it("restores the last battle, resets the whole form and replaces the save only a
         ...previous.parameters,
         spotting_system: 1,
         horsepower_multiplier: 2.5,
+        hull_rotation_speed_multiplier: 1.5,
+        reload_time_multiplier: 0.5,
+        disable_module_damage: 1,
         speed_limit_enabled: 0,
         unlimited_ammo: 1,
         max_hp: 1,
@@ -1934,6 +1987,11 @@ it("restores the last battle, resets the whole form and replaces the save only a
       "Everyone visible",
     );
     expect(screen.getByRole("switch", { name: "Unlimited ammo" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Disable module damage" })).toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "Hull rotation speed multiplier" })).toHaveValue(
+      1.5,
+    );
+    expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(0.5);
     expect(screen.getByRole("switch", { name: "Max HP" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Regeneration" })).toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Regeneration delay (seconds)" })).toHaveValue(7);

@@ -7,7 +7,7 @@ use super::{
     },
     devices::{Condition, Criticals, DeviceStrike, TRACKS},
     movement::{BRAKE, Drive, DriveDemand, GroundContact, approach},
-    parameters::{BattleParameters, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
+    parameters::{BattleParameters, MAX_ARENA_SECONDS, MAX_VEHICLE_MASS_KG, MIN_VEHICLE_MASS_KG},
     recovery::OverturnRecovery,
     spotting::{Combatant, SightGeometry, local_checkpoints},
 };
@@ -82,8 +82,26 @@ impl Tank {
         direction: Vec3,
         health: i16,
         ammo: Vec<(i32, u16)>,
-        performance: Option<VehiclePerformance>,
+        mut performance: Option<VehiclePerformance>,
     ) -> Self {
+        if let Some(vehicle) = &mut performance {
+            let rotation = f64::from(parameters.hull_rotation_speed_multiplier);
+            let scale_rotation =
+                |rate: f32| (f64::from(rate) * rotation).min(f64::from(f32::MAX)) as f32;
+            vehicle.mobility.traverse_limit = vehicle.mobility.traverse_limit.map(scale_rotation);
+            vehicle.hull_traverse = scale_rotation(vehicle.hull_traverse);
+
+            let reload = f64::from(parameters.reload_time_multiplier);
+            let scale_reload =
+                |seconds: f32| (f64::from(seconds) * reload).min(MAX_ARENA_SECONDS as f64) as f32;
+            let loading = &mut vehicle.gun.loading;
+            loading.reload_time = scale_reload(loading.reload_time);
+            loading.intra_clip_time = scale_reload(loading.intra_clip_time);
+            loading.forced_reload_time = scale_reload(loading.forced_reload_time);
+            for seconds in &mut loading.autoreload_times {
+                *seconds = scale_reload(*seconds);
+            }
+        }
         let capacity = performance
             .as_ref()
             .map_or(0, |vehicle| vehicle.gun.loading.capacity);
@@ -970,6 +988,47 @@ mod tests {
             obstacle_damage: None,
             obstacle_penetration_loss: 0.0,
         }
+    }
+
+    #[test]
+    fn battle_multipliers_scale_fitted_chassis_and_gun() {
+        let now = Instant::now();
+        let mut stock = tank(vec![(10, 4)]);
+        let profile = stock.performance.as_mut().unwrap();
+        profile.mobility.traverse_limit = Some(0.5);
+        profile.gun.loading.intra_clip_time = 2.0;
+        profile.gun.loading.forced_reload_time = 4.0;
+        let mut tuned = Tank::new(
+            BattleParameters {
+                hull_rotation_speed_multiplier: 2.0,
+                reload_time_multiplier: 0.5,
+                ..BattleParameters::default()
+            },
+            Vec3::ZERO,
+            Vec3::ZERO,
+            100,
+            vec![(10, 4)],
+            stock.performance.clone(),
+        );
+        stock.drive(LEFT);
+        tuned.drive(LEFT);
+        let yaw_acceleration =
+            |tank: &mut Tank| tank.drive_demand(0.1, HARD, 0.0, 0.0).yaw_acceleration;
+        assert!(yaw_acceleration(&mut stock).abs() > 0.0);
+        assert_eq!(
+            yaw_acceleration(&mut tuned),
+            2.0 * yaw_acceleration(&mut stock)
+        );
+        let tuned_profile = tuned.performance.as_ref().unwrap();
+        assert_eq!(tuned_profile.gun.turret_traverse, 0.5);
+        assert_eq!(tuned_profile.gun.loading.intra_clip_time, 1.0);
+        assert_eq!(tuned_profile.gun.loading.forced_reload_time, 2.0);
+        tuned.fire(now).unwrap();
+        let timer = tuned.reload_timers()[0].unwrap();
+        assert_eq!(timer.seconds, 1.5);
+        assert!(!tuned.advance_ammunition(now + Duration::from_secs(1)));
+        assert!(tuned.advance_ammunition(timer.deadline));
+        assert!(tuned.fire(timer.deadline).is_ok());
     }
 
     #[test]

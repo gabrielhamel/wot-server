@@ -264,7 +264,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(parameters[0]["key"], "spotting_system");
         assert_eq!(parameters[0]["control"], "select");
         assert_eq!(parameters[0]["options"][2]["disabled"], true);
-        assert_eq!(parameters[2]["control"], "switch");
         let duration = parameters.iter().find(|p| p["key"] == "spotting_retention_ticks").unwrap();
         assert_eq!(duration["group"], "Spotting");
         assert_eq!(duration["default"], 100.0);
@@ -272,10 +271,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let countdown = parameters.iter().find(|p| p["key"] == "countdown_seconds").unwrap();
         assert_eq!(countdown["default"], 10.0);
         assert_eq!(countdown["integer"], true);
-        for key in ["max_hp", "regeneration"] {
+        for key in ["max_hp", "regeneration", "disable_module_damage"] {
             let health_switch = parameters.iter().find(|p| p["key"] == key).unwrap();
             assert_eq!(health_switch["control"], "switch");
             assert_eq!(health_switch["default"], 0.0);
+        }
+        for key in ["hull_rotation_speed_multiplier", "reload_time_multiplier"] {
+            let multiplier = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(multiplier["control"], "number");
+            assert_eq!(multiplier["default"], 1.0);
+            assert_eq!(multiplier["min"], 0.0);
         }
         let regeneration_delay = parameters.iter().find(|p| p["key"] == "regeneration_delay_seconds").unwrap();
         assert_eq!(regeneration_delay["integer"], true);
@@ -409,6 +414,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"combat_rng": 0.5}),
             json!({"weight_multiplier": 0}),
             json!({"horsepower_multiplier": -1}),
+            json!({"hull_rotation_speed_multiplier": -1}),
+            json!({"reload_time_multiplier": 1e40}),
+            json!({"disable_module_damage": 0.5}),
         ] {
             let mut invalid = battle.clone();
             invalid["parameters"] = parameters;
@@ -420,6 +428,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "countdown_seconds": 2,
             "spotting_system": 1,
             "horsepower_multiplier": 1.5,
+            "hull_rotation_speed_multiplier": 1.25,
+            "reload_time_multiplier": 0.5,
+            "disable_module_damage": 1,
             "speed_limit_enabled": 0,
             "unlimited_ammo": 1,
             "regeneration": 1,
@@ -1482,7 +1493,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("17")
+            Some("20")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -1628,6 +1639,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for (key, value) in [
         ("spotting_system", "everyone_visible"),
         ("horsepower_multiplier", "1.5"),
+        ("hull_rotation_speed_multiplier", "1.25"),
+        ("reload_time_multiplier", "0.5"),
+        ("disable_module_damage", "true"),
         ("speed_limit_enabled", "false"),
         ("unlimited_ammo", "true"),
         ("max_hp", "false"),

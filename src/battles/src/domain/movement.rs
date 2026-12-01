@@ -175,7 +175,7 @@ impl Drive {
 
         let ground_traverse = performance.hull_traverse * mobility.terrain_resistance[0]
             / (resistance * mobility.turning_resistance);
-        let traverse = ground_traverse.min(mobility.traverse_limit.unwrap_or(f32::INFINITY));
+        let traverse = ground_traverse.min(mobility.traverse_limit.unwrap_or(f32::MAX));
         let turn_target = if power_per_kg == 0.0
             || braking && old_speed.abs() <= parameters.moving_turn_min_speed_mps
         {
@@ -213,7 +213,8 @@ impl Drive {
                 steering * max_curvature,
                 max_curvature * seconds / parameters.turn_response_seconds,
             );
-            (speed * self.curvature).clamp(-traverse, traverse)
+            let limit = traverse.min(MAX_ANGULAR_SPEED);
+            (speed * self.curvature).clamp(-limit, limit)
         };
         let response_seconds = if track_lock {
             parameters.track_lock_response_seconds
