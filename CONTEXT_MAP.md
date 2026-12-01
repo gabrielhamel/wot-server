@@ -60,8 +60,7 @@ opens the same geometry locally for its steering and shot checks.
 vehicle simulation and native battle replication. Player Sessions submits a
 confirmed Training Room roster using the Battles launch contract and handles
 the garage handoff and return. Player Sessions maps participant IDs to live
-connections. The local Mercury adapter translates client messages into typed
-battle commands. Separate bounded in-process queues link Player Sessions to
+connections. Battles registers its Avatar and Vehicle cell controls with BaseApp against the loaded bundle. Its Mercury adapter translates the registered calls into typed battle commands. Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
 The simulation owns live arena state and advances the tick. The round decides
@@ -81,7 +80,7 @@ PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
 messenger RPC versions, presence and committed participant delivery. Social returns each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
-legacy private chat. Player Sessions checks live delivery eligibility and maps
+legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
 the Social decision to each protocol. See [social protocol](docs/social.md).
 
 [Player Administration](src/player-administration/README.md) authenticates operators and adapts Accounts' player

@@ -27,7 +27,7 @@ ContextMap Server {
     implementationTechnology = "Common Mercury transport and client-format codecs, with blocking-work span propagation"
   }
   Platform [U] -> [D] Battles {
-    implementationTechnology = "Script dispatch and client-format codecs; the local arena delivery adapter uses the shared BaseApp"
+    implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers the Avatar and Vehicle cell methods it supports against the loaded bundle, including spectator camera controls."
   }
   Platform [U] -> [D] PlayerAdministration {
     implementationTechnology = "Bounded HTTP serving for the admin API, with shared TypeScript HTTP tracing and theme for the dashboard"
@@ -81,7 +81,7 @@ ContextMap Server {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
   }
   Accounts [U,OHS,PL] -> [D,ACL] Store {
-    implementationTechnology = "Server composition supplies Store's bond vehicle selection and prices to the Accounts catalog factory. Garage resolves those terms against resource definitions and publishes opaque offers, stock and typed restrictions. Store validates the quote. Garage uses the same eligibility rule for listings and checkout and commits against the submitted revision."
+    implementationTechnology = "Server composition supplies Store's bond vehicle selection and prices to the Accounts catalog factory. Garage resolves those terms against resource definitions and publishes opaque offers, stock and typed restrictions. Store validates the quote. Garage uses the same eligibility rule for listings and checkout and commits against the submitted revision. A Premium purchase writes the gold balance and entitlement together."
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] Store {
     implementationTechnology = "GarageStoreAccess verifies live Store tokens and coordinates fulfillment with pending garage writes and account-cache delivery."
@@ -90,13 +90,13 @@ ContextMap Server {
     implementationTechnology = "Dashboard-authenticated Store routes and embedded Store browser entry point accepting the dashboard transport."
   }
   TrainingRooms [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "The room authorizes host-only roster, invitation and settings commands. The registry manages membership. Host confirmation yields combat and observer seats. The room invalidates stale confirmations and commits member participation after preparation. Player Sessions translates native requests, verifies live sessions and garage revisions, and hands each admission to the arena through the same transition used by a dashboard launch."
+    implementationTechnology = "The room authorizes host-only roster, invitation and settings commands and validates settings changes before clearing team confirmations. The registry manages membership. Host confirmation yields combat and observer seats. The room invalidates stale confirmations and commits member participation after preparation. Player Sessions translates native requests, verifies live sessions and garage revisions, and hands each admission to the arena through the same transition used by a dashboard launch."
   }
   Accounts [U,OHS,PL] -> [D,ACL] Social {
     implementationTechnology = "Accounts Rust library PlayerDirectory operations resolve account IDs and display names in the Accounts schema. Social persists scalar IDs in its own schema."
   }
   Social [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Social publishes contacts, search, committed friendship states for each participant, typed friendship rejections, durable private conversation operations and bilateral ignore eligibility. XMPP open and send check eligibility inside the Social transaction. Legacy private chat consults Social before Player Sessions verifies live delivery and returns the native RPC response."
+    implementationTechnology = "Social publishes contacts, search, committed friendship states for each participant, typed friendship rejections, durable private conversation operations and bilateral ignore eligibility. Social checks eligibility under the participant locks. Recipient-directed XMPP sends commit the message and both recent windows in one transaction. Legacy private chat consults Social before Player Sessions verifies live delivery and returns the native RPC response."
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and bots with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. A currency grant changes its balance and revision. Crew-book use settles training XP and depot stock together. Accounts plans progression and grants from catalog facts. Player Sessions reserves one pending write per account and delivers committed results."
