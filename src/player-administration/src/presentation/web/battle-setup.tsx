@@ -14,9 +14,9 @@ import type { ReactNode } from "react";
 import { Title } from "react-admin";
 import type {
   AdminBattleSetup,
+  BattleChoice,
   BattleOptions,
   BotConnectorChoice,
-  CatalogVehicle,
   CustomBattleLoadout,
 } from "../../application/admin-contracts";
 import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/admin-api";
@@ -41,6 +41,11 @@ const TEAM_OPTIONS = [
 
 type Bot = AdminBattleSetup["bots"][number] & { key: number };
 type ConfigureTarget = { kind: "owned" | "custom" | "bot"; id: number };
+const vehicleNameOrder = new Intl.Collator("en", {
+  numeric: true,
+  sensitivity: "base",
+  ignorePunctuation: true,
+});
 
 function RosterCard({
   title,
@@ -68,7 +73,7 @@ function RosterCard({
   );
 }
 
-function CatalogVehiclePicker({
+function BattleVehiclePicker({
   label,
   vehicles,
   vehicle,
@@ -76,20 +81,23 @@ function CatalogVehiclePicker({
   onChange,
 }: {
   label: string;
-  vehicles: CatalogVehicle[];
+  vehicles: BattleChoice[];
   vehicle: number | undefined;
   disabled?: boolean;
   onChange: (id: number | undefined) => void;
 }) {
   return (
-    <Autocomplete<CatalogVehicle>
+    <Autocomplete<BattleChoice>
       fullWidth
       disabled={disabled}
       value={vehicles.find(({ id }) => id === vehicle) ?? null}
-      options={vehicles}
-      getOptionLabel={({ name }) => name}
+      options={[...vehicles].sort((left, right) => vehicleNameOrder.compare(left.name, right.name))}
+      getOptionLabel={({ name, unavailable_reason }) =>
+        unavailable_reason ? `${name} · ${unavailable_reason}` : name
+      }
       getOptionKey={({ id }) => id}
       isOptionEqualToValue={(option, value) => option.id === value.id}
+      getOptionDisabled={({ unavailable_reason }) => Boolean(unavailable_reason)}
       onChange={(_, value) => onChange(value?.id)}
       renderInput={(params) => <TextField {...params} margin="none" label={label} />}
     />
@@ -489,7 +497,7 @@ export function BattleSetup() {
                         }}
                       />
                       {selectingCustom ? (
-                        <CatalogVehiclePicker
+                        <BattleVehiclePicker
                           label={`Custom vehicle for ${name}`}
                           vehicle={customVehicle}
                           vehicles={options.custom_vehicles}
@@ -504,14 +512,11 @@ export function BattleSetup() {
                           }
                         />
                       ) : (
-                        <ChoiceSelect
+                        <BattleVehiclePicker
                           label={`Vehicle for ${name}`}
-                          value={
-                            choices.some(({ id }) => id === selectedGarage) ? selectedGarage : ""
-                          }
-                          choices={choices}
+                          vehicle={selectedGarage}
+                          vehicles={choices}
                           disabled={Boolean(playerUnavailable)}
-                          placeholder="Select a vehicle"
                           onChange={(vehicle) =>
                             updatePlayer(player.account_id, {
                               garageSeat: garageSeatFromChoice(vehicle),
@@ -629,7 +634,7 @@ export function BattleSetup() {
                           </option>
                         ))}
                       </TextField>
-                      <CatalogVehiclePicker
+                      <BattleVehiclePicker
                         label={`Vehicle for Bot ${index + 1}`}
                         vehicle={loadout.vehicle}
                         vehicles={options.custom_vehicles}

@@ -160,6 +160,9 @@ impl Condition {
         let mut result = Criticals::default();
         for strike in strikes.iter().flatten() {
             let crew = matches!(strike.device, Device::Crew(_));
+            if parameters.disable_module_damage && !crew {
+                continue;
+            }
             let profile = if crew {
                 DeviceHealth {
                     maximum: 1,
@@ -344,6 +347,51 @@ impl Condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_module_damage_preserves_crew_injury_without_damaging_modules() {
+        let parameters = BattleParameters {
+            disable_module_damage: true,
+            ..BattleParameters::default()
+        };
+        let strike = |device| {
+            Some(DeviceStrike {
+                device,
+                can_ignite_engine: true,
+                health: Some(DeviceHealth {
+                    maximum: 100,
+                    repaired: 50,
+                    repair_seconds: 10.0,
+                    fire_chance: 1.0,
+                }),
+                damage: 100,
+                impact: ImpactSegment {
+                    part: 1,
+                    start: [0; 3],
+                    end: [255; 3],
+                },
+            })
+        };
+        let mut condition = Condition::default();
+        let result = condition.apply(
+            &[
+                strike(Device::TrackLeft),
+                strike(Device::Engine),
+                strike(Device::Fuel),
+                strike(Device::AmmoRack),
+                strike(Device::Crew(1)),
+            ],
+            &BTreeMap::new(),
+            true,
+            Instant::now(),
+            &parameters,
+        );
+        assert_eq!(result.damaged, 1);
+        assert_eq!(result.injured_crew, [1]);
+        assert_eq!(result.track_hits, 0);
+        assert_eq!(result.fire_started, None);
+        assert!(!result.detonated);
+    }
 
     #[test]
     fn engine_ignites_above_threshold_without_resetting_an_active_fire() {

@@ -19,14 +19,14 @@ export type PlayerDraft = {
 
 export const observerChoice = 0;
 
-export function garageSeatFromChoice(id: number | "" | undefined): GarageSeat {
-  if (id === undefined || id === "") return { kind: "unselected" };
+export function garageSeatFromChoice(id: number | undefined): GarageSeat {
+  if (id === undefined) return { kind: "unselected" };
   return id === observerChoice ? { kind: "observer" } : { kind: "owned", inventoryId: id };
 }
 
-export function garageChoice(seat: GarageSeat): number | "" {
+export function garageChoice(seat: GarageSeat): number | undefined {
   if (seat.kind === "owned") return seat.inventoryId;
-  return seat.kind === "observer" ? observerChoice : "";
+  return seat.kind === "observer" ? observerChoice : undefined;
 }
 
 export function rosterForLaunch(

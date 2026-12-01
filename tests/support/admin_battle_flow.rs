@@ -224,7 +224,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, bot_shell_speed) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -264,7 +264,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(parameters[0]["key"], "spotting_system");
         assert_eq!(parameters[0]["control"], "select");
         assert_eq!(parameters[0]["options"][2]["disabled"], true);
-        assert_eq!(parameters[2]["control"], "switch");
         let duration = parameters.iter().find(|p| p["key"] == "spotting_retention_ticks").unwrap();
         assert_eq!(duration["group"], "Spotting");
         assert_eq!(duration["default"], 100.0);
@@ -272,10 +271,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let countdown = parameters.iter().find(|p| p["key"] == "countdown_seconds").unwrap();
         assert_eq!(countdown["default"], 10.0);
         assert_eq!(countdown["integer"], true);
-        for key in ["max_hp", "regeneration"] {
+        for key in ["max_hp", "regeneration", "disable_module_damage"] {
             let health_switch = parameters.iter().find(|p| p["key"] == key).unwrap();
             assert_eq!(health_switch["control"], "switch");
             assert_eq!(health_switch["default"], 0.0);
+        }
+        for key in ["hull_rotation_speed_multiplier", "reload_time_multiplier", "shell_velocity_multiplier"] {
+            let multiplier = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(multiplier["control"], "number");
+            assert_eq!(multiplier["default"], 1.0);
+            assert_eq!(multiplier["min"], 0.0);
         }
         let regeneration_delay = parameters.iter().find(|p| p["key"] == "regeneration_delay_seconds").unwrap();
         assert_eq!(regeneration_delay["integer"], true);
@@ -409,6 +414,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"combat_rng": 0.5}),
             json!({"weight_multiplier": 0}),
             json!({"horsepower_multiplier": -1}),
+            json!({"hull_rotation_speed_multiplier": -1}),
+            json!({"reload_time_multiplier": 1e40}),
+            json!({"shell_velocity_multiplier": -0.5}),
+            json!({"disable_module_damage": 0.5}),
         ] {
             let mut invalid = battle.clone();
             invalid["parameters"] = parameters;
@@ -420,6 +429,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "countdown_seconds": 2,
             "spotting_system": 1,
             "horsepower_multiplier": 1.5,
+            "hull_rotation_speed_multiplier": 1.25,
+            "reload_time_multiplier": 0.5,
+            "shell_velocity_multiplier": 2.0,
+            "disable_module_damage": 1,
             "speed_limit_enabled": 0,
             "unlimited_ammo": 1,
             "regeneration": 1,
@@ -580,6 +593,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
         assert!(resources.has_terrain(&snapshot.map_resource));
+        let bot_shell_speed = snapshot.loadout.shell_ranges.iter()
+            .find(|(shell, ..)| *shell == snapshot.state.own.selected_shell).unwrap().2;
         let start = glam::Vec3::from_array(snapshot.poses.own.position);
         let issue = |controller: &mut BotSession, request_id, action| {
             controller.try_command(BotCommand { request_id, action }).unwrap();
@@ -1041,7 +1056,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, bot_shell_speed)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1248,6 +1263,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             span.name == "battles.shot" && span.parent_span_id == bot_control.span_context.span_id()
         })
         .unwrap();
+    assert_eq!(
+        get(shot, "input.shell.velocity_mps")
+            .unwrap()
+            .parse::<f32>()
+            .unwrap(),
+        bot_shell_speed
+    );
     assert!(spans.iter().any(|span| {
         span.name == "battles.bot.delivery"
             && span.parent_span_id == shot.span_context.span_id()
@@ -1482,7 +1504,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("17")
+            Some("21")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -1628,6 +1650,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for (key, value) in [
         ("spotting_system", "everyone_visible"),
         ("horsepower_multiplier", "1.5"),
+        ("hull_rotation_speed_multiplier", "1.25"),
+        ("reload_time_multiplier", "0.5"),
+        ("shell_velocity_multiplier", "2"),
+        ("disable_module_damage", "true"),
         ("speed_limit_enabled", "false"),
         ("unlimited_ammo", "true"),
         ("max_hp", "false"),
