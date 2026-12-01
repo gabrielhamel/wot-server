@@ -1,10 +1,3 @@
-use std::collections::BTreeMap;
-use wot_resources::ResourceBundle;
-
-pub(super) fn localized_names(fs: &ResourceBundle, path: &str) -> Option<BTreeMap<String, String>> {
-    wot_platform::client_formats::gettext::localized_names(fs.read(path).ok()?)
-}
-
 pub(super) fn humanize_item_name(name: &str) -> String {
     let mut result = String::new();
     let mut previous_lowercase = false;

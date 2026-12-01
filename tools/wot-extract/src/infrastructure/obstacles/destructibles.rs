@@ -1,7 +1,7 @@
 use super::{ClientResources, foliage::BUSHES_PATH};
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use wot_platform::client_formats::pxml;
+use wot_resources::pxml;
 
 const FIRST_MODULE_KIND: u32 = 73;
 const MAX_MODULES: usize = 13;

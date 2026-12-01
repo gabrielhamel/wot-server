@@ -558,8 +558,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(snapshot.bot_id, controlled);
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
-        assert!(resources.read_dir(&format!("{}/terrain", snapshot.map_resource))
-            .is_ok_and(|mut tiles| tiles.next().is_some()));
+        assert!(resources.has_terrain(&snapshot.map_resource));
         let start = glam::Vec3::from_array(snapshot.poses.own.position);
         let issue = |controller: &mut BotSession, request_id, action| {
             controller.try_command(BotCommand { request_id, action }).unwrap();
@@ -910,7 +909,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let connector_id = loop {
             let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
-            if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "Traced QuickyBaby") {
+            if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "QuickyBaby") {
                 break choice["id"].clone();
             }
             assert!(std::time::Instant::now() < deadline && connector.running(), "QuickyBaby failed to register");
@@ -923,7 +922,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let (status, traced) = request("POST", "/battles", &cookie, json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": traced_player, "team": 1, "inventory_id": 1}],
-            "bots": [{"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}],
+            "bots": [
+                {"team": 1, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}},
+                {"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}
+            ],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
         }));
         assert_eq!(status, 200, "{traced}");
@@ -931,8 +933,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.enable_entities();
         traced_peer.until(&script, |p| p.arena_roster.is_some());
         traced_peer.command(&script, "setClientReady", vec![]);
-        traced_peer.until_with_diagnostics(&script, |_| connector.exported_commands(),
-            |_| " (waiting for QuickyBaby's command traces and metrics)".into());
+        traced_peer.until_with_diagnostics(&script, |_| connector.pending_export().is_none(),
+            |_| format!(" (waiting for {})", connector.pending_export().unwrap_or_default()));
         let connector_spans = connector.spans();
         traced_peer.command(&script, "leaveArena", vec![]);
         traced_peer.until(&script, |p| p.resets == 2);

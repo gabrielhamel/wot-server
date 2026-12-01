@@ -1,11 +1,10 @@
-use super::{
-    CatalogVehicle, account::Vehicle, equipment::words, item_defs::read_xml, items::IntCompactDescr,
-};
+use super::{CatalogVehicle, account::Vehicle, equipment::words, items::IntCompactDescr};
 use crate::{CrewMember, CrewRoster, MAX_EFFICIENCY_XP, ModuleLoadout, perk_role};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
-use wot_platform::client_formats::pxml::Element;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::ArtefactFamily;
+use wot_resources::pxml::Element;
 use wot_shared_kernel::{Device, VehiclePerformance};
 
 const DRIVER: u8 = 3;
@@ -31,37 +30,8 @@ struct ControlledImpact {
 
 impl ControlledImpact {
     fn load(fs: &ResourceBundle) -> Result<Self> {
-        let path = "scripts/item_defs/tankmen/tankmen.xml";
-        if !fs.has_file(path) {
-            return Ok(Self {
-                dealt: 1.2,
-                received: 0.75,
-            });
-        }
-        let definitions = read_xml(fs, path)?;
-        let stats = ["skills", "driver_rammingMaster", "UISettings", "kpi"]
-            .iter()
-            .try_fold(definitions.as_ref(), |node, name| {
-                node.get_child_element(name)
-            })
-            .context("Missing Controlled Impact coefficients")?;
-        let multiplier = |name| {
-            stats
-                .iter_child_elements()
-                .find_map(|(operation, stat)| {
-                    if operation == "mul" && stat.get_child_string("name") == Some(name) {
-                        stat.get_child_float("value")
-                            .filter(|value| value.is_finite() && *value >= 0.0)
-                    } else {
-                        None
-                    }
-                })
-                .with_context(|| format!("Missing Controlled Impact multiplier {name}"))
-        };
-        Ok(Self {
-            dealt: multiplier("damageEnemiesByRamming")?,
-            received: multiplier("vehicleRamDamageResistance")?,
-        })
+        let [dealt, received] = fs.controlled_impact_multipliers()?.unwrap_or([1.2, 0.75]);
+        Ok(Self { dealt, received })
     }
 }
 
@@ -127,8 +97,8 @@ impl Modifiers {
 
 impl BattleMobility {
     pub(super) fn load(fs: &ResourceBundle) -> Result<Self> {
-        let devices = read_xml(fs, "scripts/item_defs/vehicles/common/optional_devices.xml")?;
-        let supplies = read_xml(fs, "scripts/item_defs/vehicles/common/equipments.xml")?;
+        let devices = fs.artefacts(ArtefactFamily::OptionalDevices)?;
+        let supplies = fs.artefacts(ArtefactFamily::Equipment)?;
         let devices = read_items(&devices);
         let mobility_categories = devices
             .values()

@@ -8,4 +8,4 @@ license = "MIT"
 anyhow.workspace = true
 clap.workspace = true
 tempfile = "3.27.0"
-wot-platform.workspace = true
+wot-resources.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "wot-telemetry"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true

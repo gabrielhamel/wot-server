@@ -27,9 +27,7 @@ impl FireWire {
                 && component.client_methods.is_empty(),
             "Unexpected Fire component layout"
         );
-        let definition = wot_platform::client_formats::pxml::from_reader(BufReader::new(
-            resources.read("scripts/item_defs/vehicles/common/vehicle.xml")?,
-        ))?;
+        let definition = resources.vehicle_defaults()?;
         let extras = definition
             .get_child_element("extras")
             .context("Missing vehicle extras")?;

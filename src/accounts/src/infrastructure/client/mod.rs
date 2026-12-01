@@ -309,19 +309,10 @@ impl GarageCatalog {
         let battle_mobility = battle_mobility::BattleMobility::load(&fs)?;
         let supply_slots = supply_slots::SupplySlots::load(&fs)?;
         // The client reserves tree IDs starting at 10000 for vehicle skill trees.
-        let progression_trees = item_defs::read_xml(
-            &fs,
-            "scripts/item_defs/vehicles/common/post_progression/trees.xml",
-        )?;
-        let elite_progression_trees = progression_trees
-            .iter_children_all()
-            .filter(|(_, value)| {
-                value
-                    .as_element()
-                    .and_then(|tree| tree.get_child_integer("id"))
-                    .is_some_and(|id| id >= 10_000)
-            })
-            .map(|(name, _)| name.clone())
+        let elite_progression_trees = fs
+            .post_progression_trees()?
+            .into_iter()
+            .filter_map(|(name, id)| (id >= 10_000).then_some(name))
             .collect();
         let shop = Arc::new(shop::Shop::new(&prices, &equipment)?.data);
         let shell_prices: BTreeMap<_, _> = prices

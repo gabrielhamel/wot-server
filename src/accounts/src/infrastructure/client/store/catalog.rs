@@ -2,10 +2,10 @@
 mod vehicle_offers;
 
 use crate::infrastructure::client::{
-    item_defs::{NATIONS, read_xml},
+    item_defs::NATIONS,
     item_prices::{ItemPrices, NO_NATION, Price},
     items::{IntCompactDescr, item_type},
-    localization::{humanize_item_name, localized_names},
+    localization::humanize_item_name,
     vehicle_defs::{MAX_PLACEHOLDER_VEHICLE_PRICE, VehicleOffer},
 };
 use crate::{
@@ -16,6 +16,8 @@ use crate::{StoreCategory as Category, StoreOffer, StorePrice};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::ArtefactFamily;
+use wot_resources::catalog::TranslationCatalog;
 
 pub(in crate::infrastructure::client) fn load(
     fs: &ResourceBundle,
@@ -42,12 +44,14 @@ pub(in crate::infrastructure::client) fn load(
             )
         })
         .collect::<Vec<_>>();
-    let artefacts = localized_names(fs, "text/lc_messages/artefacts.mo").unwrap_or_default();
-    for (path, kind) in [
-        ("optional_devices.xml", item_type::OPTIONAL_DEVICE),
-        ("equipments.xml", item_type::EQUIPMENT),
+    let artefacts = fs
+        .translations(TranslationCatalog::Artefacts)
+        .unwrap_or_default();
+    for (family, kind) in [
+        (ArtefactFamily::OptionalDevices, item_type::OPTIONAL_DEVICE),
+        (ArtefactFamily::Equipment, item_type::EQUIPMENT),
     ] {
-        let definitions = read_xml(fs, &format!("scripts/item_defs/vehicles/common/{path}"))?;
+        let definitions = fs.artefacts(family)?;
         for (key, def) in definitions.iter_child_elements() {
             let Some(id) = def.get_child_integer("id") else {
                 continue;

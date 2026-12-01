@@ -28,7 +28,7 @@ tracing.workspace = true
 wot-accounts.workspace = true
 wot-battles.workspace = true
 wot-platform.workspace = true
-wot-resources = { workspace = true, features = ["mercury-script"] }
+wot-resources = { workspace = true, features = ["script"] }
 wot-shared-kernel.workspace = true
 wot-social.workspace = true
 wot-training-rooms.workspace = true

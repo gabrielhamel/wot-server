@@ -15,9 +15,11 @@ pub fn server_targets(level: LevelFilter) -> Targets {
             "wot_platform",
             "wot_player_administration",
             "wot_player_sessions",
+            "wot_resources",
             "wot_shared_kernel",
             "wot_social",
             "wot_store",
+            "wot_telemetry",
             "wot_training_rooms",
         ]
         .map(|target| (target, level)),
@@ -60,4 +62,20 @@ pub(crate) fn initialize(
         tracing::warn!(%error, "OpenTelemetry export disabled");
     }
     Ok(telemetry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_shared_map_and_telemetry_diagnostics() {
+        let targets = server_targets(LevelFilter::INFO);
+        for target in [
+            "wot_resources::maps::collision::foliage",
+            "wot_telemetry::otlp",
+        ] {
+            assert!(targets.would_enable(target, &tracing::Level::WARN));
+        }
+    }
 }

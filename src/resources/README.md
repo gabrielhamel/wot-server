@@ -1,14 +1,46 @@
-# Resource bundle contract
+# Game resources
 
-Shared filesystem contract for the offline extractor and the server's Accounts
-and Player Sessions adapters. It reads a versioned manifest and resolves relative
-resource keys beneath the bundle's `res/` directory. Runtime consumers
-interpret the selected data in their own adapters. The optional
-`game_version` records the source client's `version.xml` version for
-telemetry provenance. Legacy manifests can omit it.
+`wot-resources` reads the full extracted World of Tanks bundle used by the server
+and QuickyBaby. `ResourceBundle::open` validates the manifest. Callers then use
+the reader for the resource family they need. The crate resolves paths and
+extensions, decodes files, and exposes immutable game data.
 
-The optional `mercury-script` feature adapts the bundle to Platform's script
-source contract. It supplies packed definitions, directory entries and the
-manifest's component-class presence. Player Sessions enables it for startup.
+| Reader | What it provides |
+| --- | --- |
+| Manifest | Source game version, format validation and the manifest writer used by the offline extractor. |
+| `maps` | Arena variants, bounds and spawns, terrain, water and static collision geometry including referenced meshes, trees and foliage. QuickyBaby uses height, path and shot queries. Battles uses the same geometry to build its simulation. |
+| `catalog` | Vehicle and module definitions, collision bounds and armor faces, items, crew, customization, prices and translations. Accounts maps client definitions to its garage, eligibility and purchase rules. |
+| `script` | Ordered alias, interface, entity and component definitions, manifest component-class presence and extension-aware entity-parent lookup. Mercury uses these to build wire IDs and dispatch tables. |
 
-See the [bundle guide](../../docs/resources.md) for the data and workflow.
+The three reader families are Cargo features. Opening a bundle reads the manifest.
+Callers load map geometry and vehicle templates on demand. QuickyBaby's map
+view loads elevation and solid scenery for the assigned gameplay variant. Its
+line-of-fire probe samples terrain at metre intervals up to 65,536 metres.
+Battles also loads surface materials, water and vegetation for the simulation. Packed XML and gettext
+codecs are also available to offline tools that work on the original game data.
+
+## Catalog lookup
+
+Vehicle lookup checks the base nation catalog first, then enabled extensions in
+alphabetical order. An extension participates when its nation catalog exists
+and its packed definition sets `IsEnabled` to true. Stock loadouts resolve
+shared components in the catalog that supplied the vehicle. Item prices follow
+the base definitions. The exterior shop also indexes customization IDs in
+disabled extensions so that extension-only items can stay hidden.
+
+A vehicle catalog's module index resolves national IDs, local and shared module
+definitions, compatible turret guns, shells and research targets. Accounts
+encodes those IDs as compact descriptors and applies its research and pricing
+rules.
+
+Resources resolves crew price groups, vehicle components, shell effect indices,
+armor face data and translation catalogs. Accounts uses these facts to choose
+available offers, grant limits, garage defaults and equipped battle profiles.
+
+## Glossary
+
+- **Bundle** is the extractor's manifest and `res/` tree, distributed together.
+- **Map variant** is an arena geometry paired with a gameplay mode. Its collision visibility and spawn definitions can differ from other variants on the same terrain.
+- **Extension** is a named group of client definitions. Each reader follows its resource family's lookup and declaration order.
+
+See the [bundle guide](../../docs/resources.md) for extraction and contents.

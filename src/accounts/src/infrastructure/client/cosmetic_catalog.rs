@@ -4,7 +4,6 @@ use super::{
     GarageCatalog, item_defs,
     item_prices::{ItemPrices, Price},
     items::{IntCompactDescr, item_type},
-    localization::localized_names,
     vehicle_defs::VehicleOffer,
 };
 use crate::{
@@ -14,26 +13,13 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet};
-use wot_platform::client_formats::pxml::Element;
-use wot_resources::ResourceBundle;
+use wot_resources::catalog::TranslationCatalog;
+use wot_resources::pxml::Element;
+use wot_resources::{ResourceBundle, catalog::CustomizationTable};
 
-const STAT_TRACKERS: &str = "scripts/item_defs/customization/stat_trackers/list.xml";
 const STAT_TRACKER_TYPE: u8 = 13;
-const ATTACHMENTS: &str = "scripts/item_defs/customization/attachments/list.xml";
 const ATTACHMENT_TYPE: u8 = 12;
-const PAINTS: &str = "scripts/item_defs/customization/paints/list.xml";
-const CAMOUFLAGES: &str = "scripts/item_defs/customization/camouflages/list.xml";
-const DECALS: &str = "scripts/item_defs/customization/decals/list.xml";
-const NUMBERS: &str = "scripts/item_defs/customization/personal_numbers/list.xml";
-const PROHIBITED_NUMBERS: &str =
-    "scripts/item_defs/customization/personal_numbers/prohibitedNumbers.xml";
-const PROJECTION_DECALS: &str = "scripts/item_defs/customization/projection_decals/list.xml";
-const PROJECTION_DECAL_PROGRESSION: &str =
-    "scripts/item_defs/customization/projection_decals/progression.xml";
-const EFFECTS: &str = "scripts/item_defs/customization/modifications/list.xml";
-const STYLES: &str = "scripts/item_defs/customization/styles/list.xml";
 const STYLE_TYPE: u8 = 4;
-const PRICE_GROUPS: &str = "scripts/item_defs/customization/priceGroups/list.xml";
 pub(super) const CAMOUFLAGE_TYPE: u8 = 2;
 
 #[derive(Default)]
@@ -153,9 +139,9 @@ pub(super) fn index_exterior_shop(fs: &ResourceBundle, prices: &mut ItemPrices) 
         .collect();
     let mut hidden = BTreeSet::new();
     let mut gate_styles = BTreeSet::new();
-    if fs.has_file(STYLES) {
-        let styles = item_defs::read_xml(fs, STYLES)?;
-        for (id, style, group) in cosmetic_definitions(&styles, "style") {
+    if fs.customization().contains(CustomizationTable::Styles) {
+        let styles = fs.customization().items(CustomizationTable::Styles)?;
+        for (id, style, group) in styles.entries() {
             let id = id?;
             let tags = style
                 .get_child_string("tags")
@@ -170,25 +156,26 @@ pub(super) fn index_exterior_shop(fs: &ResourceBundle, prices: &mut ItemPrices) 
             }
         }
     }
-    for extension in item_defs::resource_extensions(fs) {
-        for (path, item, subtype) in [
-            (STYLES, "style", STYLE_TYPE),
-            (CAMOUFLAGES, "camouflage", CAMOUFLAGE_TYPE),
-            (PAINTS, "paint", 1),
-            (ATTACHMENTS, "attachment", ATTACHMENT_TYPE),
-            (STAT_TRACKERS, "stat_tracker", STAT_TRACKER_TYPE),
-            (DECALS, "decal", 3),
-            (NUMBERS, "personal_number", 9),
-            (EFFECTS, "modification", 5),
-            (PROJECTION_DECALS, "projection_decal", 7),
+    for extension in fs.customization_extensions() {
+        for (table, subtype) in [
+            (CustomizationTable::Styles, STYLE_TYPE),
+            (CustomizationTable::Camouflages, CAMOUFLAGE_TYPE),
+            (CustomizationTable::Paints, 1),
+            (CustomizationTable::Attachments, ATTACHMENT_TYPE),
+            (CustomizationTable::StatTrackers, STAT_TRACKER_TYPE),
+            (CustomizationTable::Decals, 3),
+            (CustomizationTable::PersonalNumbers, 9),
+            (CustomizationTable::Modifications, 5),
+            (CustomizationTable::ProjectionDecals, 7),
         ] {
-            let path = format!("{extension}/{path}");
-            if !fs.has_file(&path) {
+            if !extension.contains(table) {
                 continue;
             }
-            let definitions = item_defs::read_xml(fs, &path)?;
-            for (id, _, _) in cosmetic_definitions(&definitions, item) {
-                let id = id.with_context(|| path.clone())?;
+            let definitions = extension.items(table)?;
+            for (id, _, _) in definitions.entries() {
+                let id = id.with_context(|| {
+                    format!("{table:?} in extension {:?}", extension.extension())
+                })?;
                 if !base_items.contains(&(subtype, id)) {
                     hidden.insert((subtype, id));
                 }
@@ -229,70 +216,48 @@ fn style_display_name(style: &Element, names: &BTreeMap<String, String>) -> Stri
         .unwrap_or_else(|| "Unnamed style".to_owned())
 }
 
-fn cosmetic_definitions<'a>(
-    list: &'a Element,
-    item_name: &'a str,
-) -> impl Iterator<Item = (Result<u16>, &'a Element, &'a Element)> + 'a {
-    list.iter_child_elements()
-        .filter(|(name, _)| *name == "itemGroup")
-        .flat_map(move |(_, group)| {
-            group
-                .iter_child_elements()
-                .filter(move |(name, _)| *name == item_name)
-                .map(move |(_, item)| {
-                    let id = item
-                        .get_child_integer("id")
-                        .context("Missing cosmetic id")
-                        .and_then(|id| u16::try_from(id).context("Invalid cosmetic id"));
-                    (id, item, group)
-                })
-        })
-}
-
 impl CosmeticCatalog {
     pub(super) fn load(fs: &ResourceBundle, prices: &mut ItemPrices) -> Result<Self> {
-        if !fs.has_file(CAMOUFLAGES) && !fs.has_file(PRICE_GROUPS) {
+        if !fs.customization().contains(CustomizationTable::Camouflages)
+            && !fs.customization().contains(CustomizationTable::PriceGroups)
+        {
             tracing::warn!("Resource bundle predates camouflage extraction");
             return Ok(Self::default());
         }
-        let groups = item_defs::read_xml(fs, PRICE_GROUPS)?;
-        let groups: BTreeMap<_, _> = groups
-            .iter_child_elements()
-            .filter(|(key, _)| *key == "priceGroup")
-            .filter_map(|(_, group)| Some((group.get_child_string("name")?, group)))
-            .collect();
+        let groups = fs.customization().price_groups()?;
         let mut catalog = Self::default();
-        let names =
-            localized_names(fs, "text/lc_messages/vehicle_customization.mo").unwrap_or_default();
-        let mut progressive_decals = BTreeSet::new();
-        if fs.has_file(PROJECTION_DECALS) {
-            let progression = item_defs::read_xml(fs, PROJECTION_DECAL_PROGRESSION)?;
-            progressive_decals.extend(
-                progression
-                    .iter_child_elements()
-                    .filter(|(name, _)| *name == "progress")
-                    .filter_map(|(_, item)| u16::try_from(item.get_child_integer("id")?).ok()),
-            );
-        }
-        for (path, item_name, kind) in [
-            (CAMOUFLAGES, "camouflage", CosmeticKind::Camouflage),
-            (PAINTS, "paint", CosmeticKind::Paint),
-            (ATTACHMENTS, "attachment", CosmeticKind::Attachment),
-            (STAT_TRACKERS, "stat_tracker", CosmeticKind::StatTracker),
-            (DECALS, "decal", CosmeticKind::Inscription),
-            (NUMBERS, "personal_number", CosmeticKind::PersonalNumber),
-            (EFFECTS, "modification", CosmeticKind::Effect),
+        let names = fs
+            .translations(TranslationCatalog::Customization)
+            .unwrap_or_default();
+        let progressive_decals = if fs
+            .customization()
+            .contains(CustomizationTable::ProjectionDecals)
+        {
+            fs.customization().progressive_decals()?
+        } else {
+            BTreeSet::new()
+        };
+        for (table, kind) in [
+            (CustomizationTable::Camouflages, CosmeticKind::Camouflage),
+            (CustomizationTable::Paints, CosmeticKind::Paint),
+            (CustomizationTable::Attachments, CosmeticKind::Attachment),
+            (CustomizationTable::StatTrackers, CosmeticKind::StatTracker),
+            (CustomizationTable::Decals, CosmeticKind::Inscription),
             (
-                PROJECTION_DECALS,
-                "projection_decal",
+                CustomizationTable::PersonalNumbers,
+                CosmeticKind::PersonalNumber,
+            ),
+            (CustomizationTable::Modifications, CosmeticKind::Effect),
+            (
+                CustomizationTable::ProjectionDecals,
                 CosmeticKind::ProjectionDecal,
             ),
         ] {
-            if path != CAMOUFLAGES && !fs.has_file(path) {
+            if table != CustomizationTable::Camouflages && !fs.customization().contains(table) {
                 continue;
             }
-            let list = item_defs::read_xml(fs, path)?;
-            for (id, item, group) in cosmetic_definitions(&list, item_name) {
+            let list = fs.customization().items(table)?;
+            for (id, item, group) in list.entries() {
                 let id = id?;
                 let descriptor = cosmetic_descriptor(cosmetic_subtype(kind), id);
                 let is_static_inscription = item
@@ -338,17 +303,14 @@ impl CosmeticCatalog {
                 );
             }
         }
-        if fs.has_file(NUMBERS) {
-            let prohibited = item_defs::read_xml(fs, PROHIBITED_NUMBERS)?;
-            catalog.prohibited_numbers = prohibited
-                .get_child_string("ProhibitedNumbers")
-                .unwrap_or_default()
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect();
+        if fs
+            .customization()
+            .contains(CustomizationTable::PersonalNumbers)
+        {
+            catalog.prohibited_numbers = fs.customization().prohibited_numbers()?;
         }
-        if fs.has_file(STYLES) {
-            let styles = item_defs::read_xml(fs, STYLES)?;
+        if fs.customization().contains(CustomizationTable::Styles) {
+            let styles = fs.customization().items(CustomizationTable::Styles)?;
             catalog.read_locked_styles(&styles)?;
             styles::load(&mut catalog, &styles, prices, &names)?;
         }
@@ -388,7 +350,9 @@ impl CosmeticCatalog {
         vehicles: &BTreeMap<i32, VehicleOffer>,
         fs: &ResourceBundle,
     ) {
-        let nations = localized_names(fs, "text/lc_messages/nations.mo").unwrap_or_default();
+        let nations = fs
+            .translations(TranslationCatalog::Nations)
+            .unwrap_or_default();
         for (&id, &dimension) in &self.style_dimensions {
             let item = (CosmeticKind::Style, id);
             let Some(definition) = self.definitions.get(&item) else {
@@ -476,8 +440,11 @@ impl CosmeticCatalog {
         })
     }
 
-    fn read_locked_styles(&mut self, styles: &Element) -> Result<()> {
-        for (id, style, group) in cosmetic_definitions(styles, "style") {
+    fn read_locked_styles(
+        &mut self,
+        styles: &wot_resources::catalog::CustomizationItems,
+    ) -> Result<()> {
+        for (id, style, group) in styles.entries() {
             let tags = style
                 .get_child_string("tags")
                 .or_else(|| group.get_child_string("tags"))
@@ -597,7 +564,7 @@ pub(super) fn has_camouflage_area(part: &Element, area: &str) -> bool {
 fn read_definition(
     item: &Element,
     group: &Element,
-    groups: &BTreeMap<&str, &Element>,
+    groups: &BTreeMap<String, wot_resources::catalog::PriceDefinition>,
     kind: CosmeticKind,
 ) -> Result<(CosmeticDefinition, Price)> {
     let text = |key| {
@@ -610,7 +577,7 @@ fn read_definition(
     };
 
     let price_definition = if item.get_child("price").is_some() {
-        item
+        wot_resources::catalog::PriceDefinition::from_definition(item)
     } else {
         let group_name = text("priceGroup").context("Missing price group")?;
         groups
@@ -618,7 +585,7 @@ fn read_definition(
             .copied()
             .with_context(|| format!("Unknown price group {group_name}"))?
     };
-    let display_price = ItemPrices::definition_price(price_definition);
+    let display_price = price_definition.price;
     let excluded = |node: &Element| item_defs::xml_flag(node, "notInShop");
     let vehicle_bound =
         text("tags").is_some_and(|tags| tags.split_whitespace().any(|tag| tag == "vehicleBound"));
@@ -634,7 +601,7 @@ fn read_definition(
                 && kind != CosmeticKind::StatTracker
                 && !restricted
                 && !excluded(item)
-                && !excluded(price_definition)
+                && !price_definition.not_in_shop
         })
         .and_then(|price| match price.currency {
             "gold" => Some(VehicleCost {

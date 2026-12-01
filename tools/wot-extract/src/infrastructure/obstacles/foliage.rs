@@ -8,7 +8,7 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
 };
-use wot_platform::client_formats::pxml;
+use wot_resources::pxml;
 
 pub(super) const BUSHES_PATH: &str = "vegetation/bushes.xml";
 

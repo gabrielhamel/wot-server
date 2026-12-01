@@ -12,7 +12,7 @@ use std::{
     io,
     time::{SystemTime, UNIX_EPOCH},
 };
-use wot_platform::client_formats::{pickle::Value, pxml::Element};
+use wot_platform::client_formats::pickle::Value;
 use wot_resources::ResourceBundle;
 
 pub(super) fn now() -> u64 {
@@ -476,30 +476,13 @@ impl Passports {
         let nation_name = NATIONS
             .get(usize::from(nation))
             .ok_or_else(|| item_defs::invalid(format!("no nation {nation}")))?;
-        let config =
-            item_defs::read_xml(fs, &format!("scripts/item_defs/tankmen/{nation_name}.xml"))?;
-        let groups = config
-            .get_child_element("normalGroups")
+        let passports = fs.crew_passports(nation_name)?;
+        let groups: Vec<_> = passports
+            .groups
             .into_iter()
-            .flat_map(Element::iter_child_elements)
-            .map(|(_, group)| group)
-            .filter(|group| {
-                group.get_child_string("sex").map(str::trim) == Some("male")
-                    && group.get_child_boolean("notInShop") != Some(true)
-            })
-            .filter_map(|group| {
-                let id = u16::try_from(group.get_child_integer("groupID")?).ok()?;
-                let ids = ["firstNames", "lastNames", "icons"].map(|name| {
-                    group
-                        .get_child_element(name)
-                        .into_iter()
-                        .flat_map(Element::iter_children_all)
-                        .filter_map(|(key, _)| key.strip_prefix('_')?.parse().ok())
-                        .collect::<Vec<u16>>()
-                });
-                Some((id, ids))
-            })
-            .collect::<Vec<_>>();
+            .filter(|group| group.male && !group.not_in_shop)
+            .map(|group| (group.id, group.parts))
+            .collect();
         if groups
             .first()
             .is_none_or(|(_, ids)| ids.iter().any(Vec::is_empty))
@@ -508,14 +491,9 @@ impl Passports {
                 "missing normal crew passports for {nation_name}"
             )));
         }
-        let standard_group = config
-            .get_child_element("normalGroups")
-            .and_then(|groups| groups.get_child_element("men1"))
-            .and_then(|group| group.get_child_integer("groupID"))
-            .and_then(|id| u16::try_from(id).ok());
         Ok(Self {
             groups,
-            standard_group,
+            standard_group: passports.standard_group,
         })
     }
 

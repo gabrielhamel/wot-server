@@ -11,15 +11,7 @@ use tokio::process::Command;
 const POSTGRES_IMAGE: &str = "docker.io/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42";
 
 pub async fn run(workspace: &Path, resources: &Path) -> Result<()> {
-    let manifest = resources.join("manifest.json");
-    ensure!(
-        std::fs::metadata(&manifest)
-            .with_context(|| format!("Read {}", manifest.display()))?
-            .len()
-            > 0,
-        "Empty resource manifest at {}",
-        manifest.display()
-    );
+    wot_resources::ResourceBundle::open(resources).context("Open E2E resource bundle")?;
 
     let database = Database::new()?;
     tokio::select! {

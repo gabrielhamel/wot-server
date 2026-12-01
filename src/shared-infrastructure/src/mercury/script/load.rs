@@ -1,290 +1,67 @@
-//! Loads a full script [`Script`] from the game's resources.
+//! Build the Mercury script ABI from the definitions in an extracted resource bundle.
 
-use std::collections::{HashMap, HashSet};
-use std::io::{self, BufReader, Read, Seek};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 use tracing::debug;
+use wot_resources::{ResourceBundle, script::ScriptDefinition};
 
-use crate::client_formats::pxml::{self, Value};
+use super::{
+    def::{Component, Entity, Interface, Script},
+    parse,
+    ty::TySystem,
+};
 
-use super::def::{Component, Entity, Interface, Script};
-use super::parse;
-use super::ty::TySystem;
-
-/// Read-only script definitions and component metadata consumed by the parser.
-pub trait ScriptSource {
-    fn open(&self, path: &str) -> io::Result<impl Read + Seek>;
-    /// List direct children by name, with any per-entry errors preserved.
-    fn entries(&self, path: &str) -> io::Result<impl Iterator<Item = io::Result<ScriptEntry>>>;
-    fn has_component_client_class(&self, name: &str) -> bool;
-}
-
-pub enum ScriptEntry {
-    File(String),
-    Directory(String),
-}
-
-/// Load the full model of script resources (aliases, interfaces, entities and
-/// extensions) from the given resource filesystem.
-pub fn load(fs: &impl ScriptSource) -> io::Result<Script> {
+pub fn load(resources: &ResourceBundle) -> io::Result<Script> {
     let mut model = Script::default();
-
-    let alias_elt = read_xml(fs, "scripts/entity_defs/alias.xml")?;
-    parse::parse_aliases(&alias_elt, &mut model.tys);
-    debug!("read aliases");
-
-    load_interfaces(fs, &mut model, "scripts/entity_defs/interfaces")?;
-    match load_interfaces(fs, &mut model, "scripts/component_defs/interfaces") {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        result => result?,
-    }
-
-    let entities_elt = read_xml(fs, "scripts/entities.xml")?;
-    let entities_elt = entities_elt
-        .get_child_element("ClientServerEntities")
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Missing ClientServerEntities in scripts/entities.xml",
-            )
-        })?;
-    for (index, (entity_name, _)) in entities_elt.iter_children_all().enumerate() {
-        let entity_elt = read_xml(fs, &format!("scripts/entity_defs/{entity_name}.def"))?;
-        let entity = parse::parse_entity(
-            &entity_elt,
-            &mut model.tys,
-            index + 1,
-            entity_name.to_string(),
-            None,
-        );
-        debug!("read entity {entity_name}");
-        model.entities.push(entity);
-    }
-
-    // The base game declares its own static and dynamic components, shaped like an
-    // extension's (`<ofEntity>`-folded def files) but rooted at plain
-    // `scripts/component_defs/` and listed by `scripts/components.xml` instead of an
-    // `extension.xml`'s `Components` block (e.g. `AvatarInBattleVehicleSwitch`, folded
-    // into `Avatar`). Their properties and methods take slots in each entity's exposed-id
-    // tables, so leaving them out shifts every id after them.
-    //
-    // Whether they fold in before or after the extensions' own components is not
-    // established. They are placed first here, matching how `scripts/entities.xml`'s own
-    // entities come before extension ones.
-    //
-    // `seen_components` dedupes by name across this whole function (base game and every
-    // extension, `StaticComponents` and `DynamicComponents` alike). A name can appear more
-    // than once in the raw data: `SecondaryGunComponent` is listed under both lists in
-    // `scripts/components.xml`, and names like `NetworkReplicationPointComponent` repeat
-    // within one list. The client's `EntityDescriptionMap` gives each name one slot, at
-    // its first occurrence, so later occurrences are skipped; keeping one would shift
-    // every dynamic-component id after it by one.
-    let mut seen_components = HashSet::new();
-
-    {
-        let components_elt = read_xml(fs, "scripts/components.xml")?;
-
-        for (list_name, components) in [
-            ("StaticComponents", &mut model.static_components),
-            ("DynamicComponents", &mut model.dynamic_components),
-        ] {
-            let Some(Value::Element(list_elt)) = components_elt.get_child(list_name) else {
-                continue;
+    resources.visit_script_definitions(|definition| match definition {
+        ScriptDefinition::Aliases(data) => parse::parse_aliases(&data, &mut model.tys),
+        ScriptDefinition::Interface { name, data } => {
+            model
+                .interfaces
+                .push(parse::parse_interface(&data, &mut model.tys, name));
+        }
+        ScriptDefinition::Entity {
+            name,
+            extension,
+            data,
+        } => {
+            let id = model.entities.len() + 1;
+            model.entities.push(parse::parse_entity(
+                &data,
+                &mut model.tys,
+                id,
+                name,
+                extension,
+            ));
+        }
+        ScriptDefinition::Component {
+            name,
+            dynamic,
+            has_client_class,
+            data,
+        } => {
+            let component = Component {
+                of_entities: parse::parse_of_entity(&data),
+                interface: parse::parse_interface(&data, &mut model.tys, name.clone()),
+                name: name.into(),
+                has_client_class,
             };
-
-            for (component_name, _) in list_elt.iter_children_all() {
-                if !seen_components.insert(component_name.clone()) {
-                    debug!("skipped duplicate component {component_name} ({list_name})");
-                    continue;
-                }
-
-                let component_path = format!("scripts/component_defs/{component_name}.def");
-                let component_elt = read_xml(fs, &component_path)?;
-
-                let of_entities = parse::parse_of_entity(&component_elt);
-                let interface =
-                    parse::parse_interface(&component_elt, &mut model.tys, component_name.clone());
-
-                components.push(Component {
-                    name: component_name.clone().into(),
-                    of_entities,
-                    interface,
-                    has_client_class: false,
-                });
-                debug!("read component {component_name} ({list_name})");
+            if dynamic {
+                model.dynamic_components.push(component);
+            } else {
+                model.static_components.push(component);
             }
         }
-    }
-
-    // WoT extensions (feature packages such as "la_pinger" or "battle_royale") each sit
-    // at the root of the resource filesystem and, if active, carry an "extension.xml"
-    // declaring a set of "static" components. Each static component is a def file (same
-    // shape as an interface) under "<ext>/scripts/component_defs/" that also declares
-    // which entity/entities it folds its methods/properties into via "<ofEntity>". This
-    // is a WG-specific build step (no trace of it in vanilla BigWorld's entity_description
-    // parsing), so its exact folding rule isn't authoritatively documented -- the order
-    // used here (extensions in alphabetical directory order, static components in
-    // declaration order within each extension) was empirically confirmed against a live
-    // capture: la_pinger's "LaPingerComponent.pingMeAndThenJustTouchMe" lands exactly on
-    // Account's exposed client method id 0x2B, right after battle_royale's
-    // "AccountBattleRoyaleTournamentComponent" 2 client methods (0x29, 0x2A) and Account's
-    // own last interface-derived method (0x28) -- see re-work/HANGAR_LOADING.md.
-    //
-    // An extension can also carry its own "Entities" section. `ClientServerEntities` have
-    // def files in the same layout as `scripts/entity_defs/`. `ServerOnlyEntities` have no
-    // def file and no client-visible surface, so they are only logged. Client-server
-    // entities continue the main list's numbering, in the same order as component
-    // folding: extensions alphabetically, then declaration order within each. See
-    // `Entity::from_extension` and doc/ENTITY.md.
-    //
-    // The client's `EntityDescriptionMap` continues the same id sequence past the last
-    // entity (`SPGZone`, 0x32) into slots named after components (`DogTagComponent`,
-    // `HealthComponent`, `VehicleBuff`, ...), beyond 0x100. Components therefore also
-    // have ids in this space, separate from their methods and properties being folded
-    // into their owner's exposed-id tables. Nothing here assigns those ids, and what reads
-    // them off the wire, if anything, is not known.
-    let mut ext_names: Vec<String> = fs
-        .entries("")?
-        .filter_map(|entry| match entry {
-            Ok(ScriptEntry::Directory(name)) => Some(name),
-            _ => None,
-        })
-        .collect();
-    ext_names.sort();
-
-    for ext_name in &ext_names {
-        let ext_elt = match read_xml(fs, &format!("{ext_name}/extension.xml")) {
-            Ok(definition) => definition,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-
-        if let Some(Value::Element(components_elt)) = ext_elt.get_child("Components") {
-            for (list_name, components) in [
-                ("StaticComponents", &mut model.static_components),
-                ("DynamicComponents", &mut model.dynamic_components),
-            ] {
-                let Some(Value::Element(list_elt)) = components_elt.get_child(list_name) else {
-                    continue;
-                };
-
-                for (component_name, _) in list_elt.iter_children_all() {
-                    if !seen_components.insert(component_name.clone()) {
-                        debug!(
-                            "skipped duplicate component {ext_name}/{component_name} ({list_name})"
-                        );
-                        continue;
-                    }
-
-                    let component_path =
-                        format!("{ext_name}/scripts/component_defs/{component_name}.def");
-                    let component_elt = read_xml(fs, &component_path)?;
-
-                    let of_entities = parse::parse_of_entity(&component_elt);
-                    let interface = parse::parse_interface(
-                        &component_elt,
-                        &mut model.tys,
-                        component_name.clone(),
-                    );
-
-                    components.push(Component {
-                        name: component_name.clone().into(),
-                        of_entities,
-                        interface,
-                        has_client_class: false,
-                    });
-                    debug!("read component {ext_name}/{component_name} ({list_name})");
-                }
-            }
-        }
-
-        if let Some(Value::Element(ext_entities_elt)) = ext_elt.get_child("Entities") {
-            for server_only_name in parse::parse_names(ext_entities_elt, "ServerOnlyEntities") {
-                debug!(
-                    "found server-only entity {ext_name}/{server_only_name}, no def, not modeled"
-                );
-            }
-
-            for entity_name in parse::parse_names(ext_entities_elt, "ClientServerEntities") {
-                let entity_path = format!("{ext_name}/scripts/entity_defs/{entity_name}.def");
-                let entity_elt = read_xml(fs, &entity_path)?;
-                let id = model.entities.len() + 1;
-                let entity = parse::parse_entity(
-                    &entity_elt,
-                    &mut model.tys,
-                    id,
-                    entity_name.clone(),
-                    Some(ext_name.clone()),
-                );
-                debug!("read entity {ext_name}/{entity_name}");
-                model.entities.push(entity);
-            }
-        }
-    }
-
-    for component in model
-        .static_components
-        .iter_mut()
-        .chain(&mut model.dynamic_components)
-    {
-        component.has_client_class = fs.has_component_client_class(&component.name);
-    }
-
-    // Only now that *every* entity exists can parents be folded in: a `<Parent>` may name
-    // an entity declared later in the list, or one contributed by another extension.
+    })?;
     let Script { tys, entities, .. } = &mut model;
     flatten_parents(entities, |name, ext_name| {
-        read_external_parent(fs, tys, ext_name, name, &mut HashSet::new())
+        read_external_parent(resources, tys, ext_name, name, &mut HashSet::new())
     })?;
-
     debug!("loaded {} types", model.tys.count());
-
     Ok(model)
-}
-
-/// Read an entity def file by name, honouring the extension search path: an extension's
-/// own `entity_defs/` shadows the base game's, exactly like BigWorld's `BW_RES_PATH`
-/// lookup in `EntityDescription::parse` (`this->getDefsDir() + "/" + name + ".def"`).
-/// `Ok(None)` when no def exists under either root.
-fn read_entity_def(
-    fs: &impl ScriptSource,
-    ext_name: Option<&str>,
-    name: &str,
-) -> io::Result<Option<Box<pxml::Element>>> {
-    if let Some(ext_name) = ext_name {
-        match read_xml(fs, &format!("{ext_name}/scripts/entity_defs/{name}.def")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            result => return result.map(Some),
-        }
-    }
-    match read_xml(fs, &format!("scripts/entity_defs/{name}.def")) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        result => result.map(Some),
-    }
-}
-
-fn read_xml(fs: &impl ScriptSource, path: &str) -> io::Result<Box<pxml::Element>> {
-    pxml::from_reader(BufReader::new(fs.open(path)?))
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {error}")))
-}
-
-fn load_interfaces(fs: &impl ScriptSource, model: &mut Script, dir: &str) -> io::Result<()> {
-    let mut names = Vec::new();
-    for entry in fs.entries(dir)? {
-        if let ScriptEntry::File(file) = entry?
-            && let Some((name, "")) = file.split_once(".def")
-        {
-            names.push(name.to_owned());
-        }
-    }
-    names.sort_unstable();
-    for name in names {
-        let interface = read_xml(fs, &format!("{dir}/{name}.def"))?;
-        model
-            .interfaces
-            .push(parse::parse_interface(&interface, &mut model.tys, name));
-    }
-    Ok(())
 }
 
 /// Splice `parent`'s members in *front* of `child`'s, leaving `child`'s own name alone.
@@ -418,7 +195,7 @@ fn flatten_parents(
 /// `seen` guards against a `<Parent>` cycle among such defs, which would otherwise recurse
 /// forever; [`flatten_parents`] handles cycles among real entities separately.
 fn read_external_parent(
-    fs: &impl ScriptSource,
+    resources: &ResourceBundle,
     tys: &mut TySystem,
     ext_name: Option<&str>,
     name: &str,
@@ -429,7 +206,7 @@ fn read_external_parent(
         return Ok(None);
     }
 
-    let Some(elt) = read_entity_def(fs, ext_name, name)? else {
+    let Some(elt) = resources.script_parent_definition(ext_name, name)? else {
         return Ok(None);
     };
 
@@ -438,8 +215,11 @@ fn read_external_parent(
     // An external parent's own parent is resolved the same way, from disk: it is outside
     // the entity list too, or -- not seen in any shipped def so far -- an entity type that
     // the fixpoint may not have flattened yet, which reading the def sidesteps.
-    if let Some(grandparent) = elt.get_child("Parent").and_then(Value::as_string)
-        && let Some(grandparent) = read_external_parent(fs, tys, ext_name, grandparent, seen)?
+    if let Some(grandparent) = elt
+        .get_child("Parent")
+        .and_then(wot_resources::pxml::Value::as_string)
+        && let Some(grandparent) =
+            read_external_parent(resources, tys, ext_name, grandparent, seen)?
     {
         prepend_interface(&mut interface, grandparent);
     }
@@ -453,32 +233,15 @@ mod tests {
     use super::*;
     use crate::mercury::script::def::{Method, Property, PropertyFlags, VariableHeaderSize};
     use crate::mercury::script::ty::TyKind;
-    use std::io::Cursor;
-
-    struct MemoryScriptSource(HashMap<&'static str, Vec<u8>>);
-
-    impl ScriptSource for MemoryScriptSource {
-        fn open(&self, path: &str) -> io::Result<impl Read + Seek> {
-            self.0
-                .get(path)
-                .map(|bytes| Cursor::new(bytes.as_slice()))
-                .ok_or_else(|| io::ErrorKind::NotFound.into())
-        }
-
-        fn entries(
-            &self,
-            _path: &str,
-        ) -> io::Result<impl Iterator<Item = io::Result<ScriptEntry>>> {
-            Ok(std::iter::empty())
-        }
-
-        fn has_component_client_class(&self, name: &str) -> bool {
-            name == "ExampleComponent"
-        }
-    }
+    use wot_resources::pxml::{self, Value};
 
     #[test]
-    fn loads_definitions_and_component_metadata_from_a_script_source() {
+    fn loads_definitions_and_component_metadata_from_a_bundle() {
+        let directory = tempfile::tempdir().unwrap();
+        ResourceBundle::write_manifest(directory.path(), ["ExampleComponent".to_string()].into())
+            .unwrap();
+        let root = directory.path().join("res");
+        std::fs::create_dir_all(root.join("scripts/entity_defs/interfaces")).unwrap();
         let empty = pxml::Element::new;
         let mut entities = empty();
         entities.push_child(
@@ -492,20 +255,17 @@ mod tests {
             "StaticComponents".into(),
             Value::Element(Box::new(component_names)),
         );
-        let files = [
+        for (path, definition) in [
             ("scripts/entity_defs/alias.xml", empty()),
             ("scripts/entities.xml", entities),
             ("scripts/components.xml", components),
             ("scripts/component_defs/ExampleComponent.def", empty()),
-        ]
-        .into_iter()
-        .map(|(path, definition)| {
-            let mut writer = Cursor::new(Vec::new());
-            pxml::to_writer(&mut writer, &definition).unwrap();
-            (path, writer.into_inner())
-        })
-        .collect();
-        let model = load(&MemoryScriptSource(files)).unwrap();
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            pxml::to_writer(std::fs::File::create(path).unwrap(), &definition).unwrap();
+        }
+        let model = load(&ResourceBundle::open(directory.path()).unwrap()).unwrap();
         assert!(model.entities.is_empty());
         let [component] = model.static_components.as_slice() else {
             panic!("expected one loaded component");

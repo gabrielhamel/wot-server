@@ -56,6 +56,7 @@ use wot_platform::mercury::app::{
 };
 use wot_platform::mercury::script::Value;
 use wot_player_sessions::{Gateway, GatewayConfig};
+use wot_resources::catalog::CustomizationTable;
 
 fn dict(value: &Pickle, name: &str) -> Pickle {
     let Pickle::Dict(dict) = value else {
@@ -110,29 +111,42 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         format!("{prefix}_a@example.test")
     };
     let second = format!("{prefix}_b@example.test");
-    let has_exterior_styles = resources.has_file("scripts/item_defs/customization/styles/list.xml");
-    let training_room_available =
-        training_room_visible && resources.has_file("scripts/arena_defs/_list_.xml");
-    let training_battle_available = training_room_available
-        && resources
-            .read_dir(training_room_flow::BATTLE_TERRAIN)
-            .is_ok_and(|mut tiles| tiles.next().is_some());
+    let has_exterior_styles = resources
+        .customization()
+        .contains(CustomizationTable::Styles);
+    let training_room_available = training_room_visible && resources.has_arena_definitions();
+    let training_battle_available =
+        training_room_available && resources.has_terrain(training_room_flow::BATTLE_GEOMETRY);
     let training_fixture =
         training_battle_available.then(|| training_room_flow::battle_fixture(&resources));
-    let has_extension_styles =
-        resources.has_file("last_stand/scripts/item_defs/customization/styles/list.xml");
+    let has_extension_styles = resources.customization_extensions().any(|extension| {
+        extension.extension() == Some("last_stand")
+            && extension.contains(CustomizationTable::Styles)
+    });
     let has_inscriptions = has_extension_styles
-        && resources.has_file("scripts/item_defs/customization/personal_numbers/list.xml");
+        && resources
+            .customization()
+            .contains(CustomizationTable::PersonalNumbers);
     let has_effects = has_inscriptions
-        && resources.has_file("scripts/item_defs/customization/modifications/list.xml");
+        && resources
+            .customization()
+            .contains(CustomizationTable::Modifications);
     let has_decals = has_effects
-        && resources.has_file("scripts/item_defs/customization/projection_decals/list.xml");
-    let has_paints =
-        has_decals && resources.has_file("scripts/item_defs/customization/paints/list.xml");
+        && resources
+            .customization()
+            .contains(CustomizationTable::ProjectionDecals);
+    let has_paints = has_decals
+        && resources
+            .customization()
+            .contains(CustomizationTable::Paints);
     let has_attachments = has_extension_styles
-        && resources.has_file("scripts/item_defs/customization/attachments/list.xml");
+        && resources
+            .customization()
+            .contains(CustomizationTable::Attachments);
     let has_stat_trackers = has_attachments
-        && resources.has_file("scripts/item_defs/customization/stat_trackers/list.xml");
+        && resources
+            .customization()
+            .contains(CustomizationTable::StatTrackers);
     let cosmetic_fixtures = camouflage_flow::CosmeticFixtures {
         has_exterior_styles,
         has_extension_styles,
@@ -297,7 +311,9 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         stored.settings
     );
     let catalog = Arc::new(GarageCatalog::load(resources.clone(), &[tank_a, tank_b]).unwrap());
-    let has_camouflage = resources.has_file("scripts/item_defs/customization/camouflages/list.xml");
+    let has_camouflage = resources
+        .customization()
+        .contains(CustomizationTable::Camouflages);
     let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
     let account_version_property = account_version(&script).0.to_owned();
     let account_components_count = script

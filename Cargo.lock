@@ -296,11 +296,10 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "wot-battles",
  "wot-bot-protocol",
- "wot-platform",
  "wot-resources",
  "wot-shared-kernel",
+ "wot-telemetry",
 ]
 
 [[package]]
@@ -4105,7 +4104,6 @@ dependencies = [
  "glam 0.29.3",
  "opentelemetry",
  "opentelemetry_sdk",
- "png",
  "rapier3d",
  "serde",
  "thiserror 1.0.69",
@@ -4167,11 +4165,11 @@ dependencies = [
  "clap",
  "hex",
  "roxmltree",
- "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "wot-resources",
 ]
 
 [[package]]
@@ -4184,7 +4182,6 @@ dependencies = [
  "glam 0.29.3",
  "roxmltree",
  "thiserror 1.0.69",
- "wot-platform",
  "wot-resources",
 ]
 
@@ -4226,18 +4223,20 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "opentelemetry",
- "opentelemetry-otlp",
  "opentelemetry_sdk",
  "paste",
  "rsa 0.8.2",
  "sha1",
  "smallvec",
  "sqlx",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "wot-resources",
+ "wot-telemetry",
 ]
 
 [[package]]
@@ -4315,9 +4314,18 @@ dependencies = [
 name = "wot-resources"
 version = "0.42.0"
 dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "byteorder",
+ "flate2",
+ "glam 0.29.3",
+ "png",
  "serde",
  "serde_json",
- "wot-platform",
+ "smallvec",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
@@ -4343,6 +4351,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sqlx",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -4369,7 +4378,7 @@ dependencies = [
  "anyhow",
  "clap",
  "tempfile",
- "wot-platform",
+ "wot-resources",
 ]
 
 [[package]]
@@ -4436,6 +4445,18 @@ dependencies = [
  "wot-accounts",
  "wot-platform",
  "wot-player-sessions",
+]
+
+[[package]]
+name = "wot-telemetry"
+version = "0.42.0"
+dependencies = [
+ "anyhow",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "tracing",
+ "tracing-opentelemetry",
 ]
 
 [[package]]

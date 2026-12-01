@@ -3,15 +3,13 @@ use crate::domain::{
     consumables::{Consumable, ConsumableDefinition, ConsumableKind},
     devices::{DeviceEvent, ENGINE_AND_FUEL, TRACKS},
 };
-use std::io::BufReader;
-use wot_platform::client_formats::pxml;
+use wot_resources::catalog::ArtefactFamily;
 use wot_shared_kernel::Device;
 
 const EQUIPMENT_DESCRIPTOR_TYPE: i32 = 11;
 
 pub(super) fn load(resources: &ResourceBundle) -> Result<HashMap<u16, ConsumableDefinition>> {
-    let path = "scripts/item_defs/vehicles/common/equipments.xml";
-    let xml = pxml::from_reader(BufReader::new(resources.read(path)?))?;
+    let xml = resources.artefacts(ArtefactFamily::Equipment)?;
     let mut definitions = HashMap::new();
     for (_, value) in xml.iter_children_all() {
         let Some(entry) = value.as_element() else {
@@ -60,12 +58,10 @@ pub(super) fn load(resources: &ResourceBundle) -> Result<HashMap<u16, Consumable
 }
 
 pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, u8>> {
-    let material = pxml::from_reader(BufReader::new(
-        resources.read("system/data/material_kinds.xml")?,
-    ))?;
-    let vehicle = pxml::from_reader(BufReader::new(
-        resources.read("scripts/item_defs/vehicles/common/vehicle.xml")?,
-    ))?;
+    let material = resources
+        .material_kinds()?
+        .context("Missing material kinds")?;
+    let vehicle = resources.vehicle_defaults()?;
     let extras = vehicle
         .get_child_element("extras")
         .context("Missing vehicle extras")?;

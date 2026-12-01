@@ -1,14 +1,14 @@
 use super::{
     GarageCatalog,
-    item_defs::{NATIONS, read_xml},
     item_prices::ItemPrices,
     items::{IntCompactDescr, item_type},
 };
 use crate::{AccountSnapshot, CrewRoster, CrewSkinPurchaseLimit, ProgressionError};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::BTreeMap;
 use wot_platform::client_formats::pickle::Value;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::TranslationCatalog;
 
 pub(super) struct CrewSkin {
     pub(super) name: String,
@@ -30,71 +30,30 @@ pub(super) fn load(
     fs: &ResourceBundle,
     prices: &mut ItemPrices,
 ) -> Result<BTreeMap<u16, CrewSkin>> {
-    let groups = read_xml(fs, "scripts/item_defs/crewSkins/priceGroups.xml")?;
-    let skins = read_xml(fs, "scripts/item_defs/crewSkins/crewSkins.xml")?;
-    let groups: BTreeMap<_, _> = groups
-        .iter_child_elements()
-        .filter_map(|(_, group)| Some((group.get_child_string("name")?.trim(), group)))
-        .collect();
-    let names = super::localization::localized_names(fs, "text/lc_messages/crew_skins.mo")
+    let names = fs
+        .translations(TranslationCatalog::CrewSkins)
         .unwrap_or_default();
     let mut result = BTreeMap::new();
-    for (_, skin) in skins.iter_child_elements() {
-        let id = u16::try_from(
-            skin.get_child_integer("id")
-                .context("Missing crew skin id")?,
-        )?;
+    for skin in fs.crew_skins()? {
+        let id = skin.id;
         let cd = descriptor(id);
-        let group = skin
-            .get_child_string("priceGroup")
-            .context("Missing crew skin price group")?;
-        prices.add(
-            cd,
-            groups
-                .get(group.trim())
-                .context("Unknown crew skin price group")?,
-        );
-        let eu = skin.get_child_string("realms").is_none_or(|realms| {
-            realms.trim().is_empty()
-                || realms
-                    .split_whitespace()
-                    .any(|realm| realm.eq_ignore_ascii_case("eu"))
-        });
-        if super::item_defs::xml_flag(skin, "notInShop") || !eu {
+        prices.add(cd, skin.price);
+        let eu = skin.realms.is_empty()
+            || skin
+                .realms
+                .iter()
+                .any(|realm| realm.eq_ignore_ascii_case("eu"));
+        if skin.not_in_shop || !eu {
             prices.not_in_shop.push(cd);
         }
-        let filters = skin.get_child_element("filters");
-        let nation = filters
-            .and_then(|filters| filters.get_child_string("nation"))
-            .map(str::trim)
-            .filter(|nation| !nation.is_empty())
-            .map(|nation| {
-                NATIONS
-                    .iter()
-                    .position(|&name| name == nation)
-                    .map(|id| id as u8)
-                    .context("Unknown crew skin nation")
-            })
-            .transpose()?;
-        let female = match filters
-            .and_then(|filters| filters.get_child_string("sex"))
-            .map(str::trim)
-        {
-            Some("female") => Some(true),
-            Some("male") => Some(false),
-            _ => None,
-        };
         result.insert(
             id,
             CrewSkin {
-                name: display_name(skin, id, &names),
+                name: display_name(&skin, &names),
                 eu,
-                nation,
-                female,
-                max_owned: skin
-                    .get_child_integer("maxCount")
-                    .map(u32::try_from)
-                    .transpose()?,
+                nation: skin.nation,
+                female: skin.female,
+                max_owned: skin.max_owned,
             },
         );
     }
@@ -213,13 +172,13 @@ const STORE_SKINS: &[(u16, &str)] = &[
 ];
 
 fn display_name(
-    skin: &wot_platform::client_formats::pxml::Element,
-    id: u16,
+    skin: &wot_resources::catalog::CrewSkinDefinition,
     names: &BTreeMap<String, String>,
 ) -> String {
-    let localized = ["firstName", "lastName"]
-        .into_iter()
-        .filter_map(|field| skin.get_child_string(field)?.strip_prefix("#crew_skins:"))
+    let localized = skin
+        .name_keys
+        .iter()
+        .flatten()
         .filter_map(|key| names.get(key).map(String::as_str))
         .map(str::trim)
         .filter(|name| !name.is_empty() && *name != "?empty?")
@@ -228,10 +187,11 @@ fn display_name(
     if !localized.is_empty() {
         return localized;
     }
-    if let Some((_, name)) = STORE_SKINS.iter().find(|(key, _)| *key == id) {
+    if let Some((_, name)) = STORE_SKINS.iter().find(|(key, _)| *key == skin.id) {
         return (*name).to_owned();
     }
-    skin.get_child_string("icon")
+    skin.icon
+        .as_deref()
         .map(super::localization::humanize_item_name)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Unnamed crew skin".to_owned())

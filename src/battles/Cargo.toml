@@ -10,7 +10,6 @@ byteorder.workspace = true
 fastrand = "2"
 flate2.workspace = true
 glam.workspace = true
-png.workspace = true
 rapier3d = "0.36.1"
 serde.workspace = true
 thiserror.workspace = true
@@ -20,11 +19,11 @@ tonic.workspace = true
 wot-bot-protocol.workspace = true
 tracing.workspace = true
 wot-platform.workspace = true
-wot-resources.workspace = true
+wot-resources = { workspace = true, features = ["maps","catalog"] }
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
-wot-resources = { workspace = true, features = ["mercury-script"] }
+wot-resources = { workspace = true, features = ["script","map-test-support"] }
 opentelemetry.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-opentelemetry.workspace = true

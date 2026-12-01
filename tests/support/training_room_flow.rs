@@ -1317,19 +1317,13 @@ pub struct BattleFixture {
 }
 
 pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixture {
-    use wot_platform::client_formats::pxml;
-
-    let shells = resources
-        .read("scripts/item_defs/vehicles/usa/components/shells.xml")
-        .unwrap();
-    let shells = pxml::from_reader(shells).unwrap();
+    use wot_resources::catalog::VehicleSection;
+    let catalog = resources.base_vehicle_catalog("usa").unwrap();
+    let shells = catalog.section(VehicleSection::Shells).unwrap();
     let damage = shells
         .get_child_value_at(&["_37mm_AP_1916_1937_T1", "damage", "armor"])
         .unwrap();
-    let guns = resources
-        .read("scripts/item_defs/vehicles/usa/components/guns.xml")
-        .unwrap();
-    let guns = pxml::from_reader(guns).unwrap();
+    let guns = catalog.section(VehicleSection::Guns).unwrap();
     let shot = [
         "shared",
         "_37mm_Gun_M1916",
@@ -1341,12 +1335,7 @@ pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixtur
         element.get_child_element(name)
     })
     .unwrap();
-    let common = pxml::from_reader(
-        resources
-            .read("scripts/item_defs/vehicles/common/vehicle_common.xml")
-            .unwrap(),
-    )
-    .unwrap();
+    let common = resources.vehicle_armor_defaults().unwrap().unwrap();
     let speed_factor = common
         .get_child_value_at(&["miscParams", "projectileSpeedFactor"])
         .and_then(|value| value.as_float())
@@ -1359,17 +1348,20 @@ pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixtur
             .round() as u16,
         shell_range: shot.get_child_float("maxDistance").unwrap(),
         shell_speed: shot.get_child_float("speed").unwrap() * speed_factor,
-        has_obstacles: resources.has_file("spaces/07_lakeville/collision.bin"),
+        has_obstacles: resources.has_scenery_collisions(BATTLE_GEOMETRY),
         has_vehicle_bounds: resources
-            .has_file("vehicles/american/A01_T1_Cunningham/collision_client/Chassis.bounds"),
-        has_damage_stickers: resources
-            .has_file("scripts/item_defs/vehicles/common/damage_stickers.xml"),
+            .vehicle_collision_bounds(
+                "vehicles/american/A01_T1_Cunningham/collision_client/Chassis",
+            )
+            .unwrap()
+            .is_some(),
+        has_damage_stickers: resources.has_damage_stickers(),
     }
 }
 
 // Lakeville Encounter has a clear firing line along the lakeside road.
-const BATTLE_ARENA_TYPE: i32 = (1 << 16) | 5;
-pub const BATTLE_TERRAIN: &str = "spaces/07_lakeville/terrain";
+pub const BATTLE_ARENA_TYPE: i32 = (1 << 16) | 5;
+pub const BATTLE_GEOMETRY: &str = "spaces/07_lakeville";
 const EARLY_RETURN_SYNC: i16 = 5120;
 
 fn room_roster(peer: &mut Peer, script: &ScriptDispatch, start: usize) -> Vec<Pickle> {

@@ -6,7 +6,7 @@ mod infrastructure;
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use opentelemetry::metrics::Meter;
 use wot_resources::ResourceBundle;
@@ -25,8 +25,9 @@ pub struct Options {
     #[arg(long, default_value = "QuickyBaby")]
     name: String,
 
-    #[arg(long, default_value = "resources")]
-    resource_dir: PathBuf,
+    /// Extracted resource bundle (defaults to resources/ beside the executable).
+    #[arg(long)]
+    resource_dir: Option<PathBuf>,
 
     #[command(flatten)]
     settings: infrastructure::configuration::SettingsArgs,
@@ -46,7 +47,13 @@ impl Options {
 
     pub async fn run(self) -> Result<()> {
         let shutdown = shutdown_signal()?;
-        let resources = ResourceBundle::open(&self.resource_dir)?;
+        let directory = match &self.resource_dir {
+            Some(directory) => directory.clone(),
+            None => std::env::current_exe()
+                .context("Locate the QuickyBaby executable")?
+                .with_file_name("resources"),
+        };
+        let resources = ResourceBundle::open(&directory)?;
         let telemetry = telemetry::initialize(&resources)?;
         let meter = telemetry.as_ref().map_or_else(
             || opentelemetry::global::meter(SERVICE_NAME),

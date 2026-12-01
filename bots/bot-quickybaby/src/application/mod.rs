@@ -1,7 +1,7 @@
 use std::time::Instant;
 
+use crate::domain::DriveInput;
 use glam::Vec3;
-use wot_battles::contract::bots::DriveInput;
 
 use crate::domain::{Controller, Environment, Geometry, Layout, Loadout, Poses, Settings, State};
 

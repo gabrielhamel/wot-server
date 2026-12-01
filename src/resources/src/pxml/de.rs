@@ -6,7 +6,7 @@ use base64::Engine;
 use smallvec::SmallVec;
 use thiserror::Error;
 
-use crate::client_formats::util::io::WgReadExt;
+use byteorder::{LE, ReadBytesExt};
 
 use super::{DataType, Element, MAGIC, Value, Vector};
 
@@ -17,12 +17,14 @@ const MAX_ELEMENT_DEPTH: usize = 128;
 /// *The content will be read starting from the initial position of the reader.*
 pub fn from_reader<R: Read + Seek>(mut reader: R) -> Result<Box<Element>, DeError> {
     // Validate file's magic
-    if !reader.check_exact(MAGIC)? {
+    let mut signature = [0; 4];
+    reader.read_exact(&mut signature)?;
+    if &signature != MAGIC {
         return Err(DeError::InvalidMagic);
     }
 
     // Unknown byte
-    reader.skip::<1>()?;
+    reader.read_u8()?;
 
     // Parsing
     let dict = read_dictionary(&mut reader)?;
@@ -42,7 +44,16 @@ pub fn from_bytes<B: AsRef<[u8]>>(data: B) -> Result<Box<Element>, DeError> {
 fn read_dictionary<R: Read + Seek>(reader: &mut R) -> Result<Vec<String>, DeError> {
     let mut dict = Vec::new();
     loop {
-        let string = reader.read_cstring_variable()?;
+        let mut bytes = Vec::new();
+        loop {
+            let byte = reader.read_u8()?;
+            if byte == 0 {
+                break;
+            }
+            bytes.push(byte);
+        }
+        let string =
+            String::from_utf8(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         if string.is_empty() {
             return Ok(dict);
         }
@@ -52,7 +63,7 @@ fn read_dictionary<R: Read + Seek>(reader: &mut R) -> Result<Vec<String>, DeErro
 
 /// Internal function to read a data descriptor.
 fn read_data_descriptor<R: Read>(reader: &mut R) -> Result<DataDescriptor, DeError> {
-    let data_descriptor = reader.read_u32()?;
+    let data_descriptor = reader.read_u32::<LE>()?;
     let raw_data_type = data_descriptor >> 28;
     Ok(DataDescriptor {
         ty: DataType::from_raw(raw_data_type).ok_or(DeError::InvalidDataType(raw_data_type))?,
@@ -63,7 +74,7 @@ fn read_data_descriptor<R: Read>(reader: &mut R) -> Result<DataDescriptor, DeErr
 /// Internal function to read a child descriptor (data + name).
 fn read_child_descriptor<R: Read>(reader: &mut R) -> Result<ChildDescriptor, DeError> {
     Ok(ChildDescriptor {
-        name_index: reader.read_u16()? as usize,
+        name_index: reader.read_u16::<LE>()? as usize,
         data: read_data_descriptor(&mut *reader)?,
     })
 }
@@ -79,7 +90,7 @@ fn read_element<R: Read>(
     if depth >= MAX_ELEMENT_DEPTH {
         return Err(DeError::ElementDepth);
     }
-    let children_count = reader.read_u16()? as usize;
+    let children_count = reader.read_u16::<LE>()? as usize;
     let self_descriptor = read_data_descriptor(&mut *reader)?;
     let mut children_descriptors = SmallVec::<[ChildDescriptor; 16]>::new();
 
@@ -143,13 +154,26 @@ fn read_string<R: Read>(reader: &mut R, len: usize) -> Result<String, DeError> {
     if len == 0 {
         Ok("".to_string())
     } else {
-        reader.read_string(len).map_err(Into::into)
+        String::from_utf8(read_blob(reader, len)?)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData).into())
     }
+}
+
+fn read_blob(reader: &mut impl Read, len: usize) -> io::Result<Vec<u8>> {
+    if len > 1024 * 1024 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "blob exceeds decode budget",
+        ));
+    }
+    let mut bytes = vec![0; len];
+    reader.read_exact(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Internal function that reads a compressed string.
 fn read_compressed_string<R: Read>(reader: &mut R, len: usize) -> Result<String, DeError> {
-    let data = reader.read_blob(len)?;
+    let data = read_blob(reader, len)?;
     Ok(base64::prelude::BASE64_STANDARD.encode(&data[..]))
 }
 
@@ -158,9 +182,9 @@ fn read_integer<R: Read>(reader: &mut R, len: usize) -> Result<i64, DeError> {
     match len {
         0 => Ok(0),
         1 => Ok(reader.read_i8()? as i64),
-        2 => Ok(reader.read_i16()? as i64),
-        4 => Ok(reader.read_i32()? as i64),
-        8 => Ok(reader.read_i64()?),
+        2 => Ok(reader.read_i16::<LE>()? as i64),
+        4 => Ok(reader.read_i32::<LE>()? as i64),
+        8 => Ok(reader.read_i64::<LE>()?),
         _ => Err(DeError::InvalidIntegerLen(len)),
     }
 }
@@ -183,7 +207,7 @@ fn read_vector<R: Read>(reader: &mut R, len: usize) -> Result<SmallVec<[f32; 3]>
     let n = len / 4;
     let mut res = SmallVec::new();
     for _ in 0..n {
-        res.push(reader.read_f32()?);
+        res.push(reader.read_f32::<LE>()?);
     }
 
     Ok(res)

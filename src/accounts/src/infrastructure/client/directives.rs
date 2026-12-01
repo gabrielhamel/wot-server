@@ -1,14 +1,14 @@
 use super::{
-    item_defs::read_xml,
     item_prices::{ItemPrices, NO_NATION},
     items::{IntCompactDescr, item_type},
 };
 use crate::{DirectivePrice, DirectiveRules};
 use anyhow::{Context, Result};
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::ArtefactFamily;
 
 pub(super) fn load(fs: &ResourceBundle, prices: &ItemPrices) -> Result<DirectiveRules> {
-    let definitions = read_xml(fs, "scripts/item_defs/vehicles/common/equipments.xml")?;
+    let definitions = fs.artefacts(ArtefactFamily::Equipment)?;
     let mut rules = DirectiveRules::default();
     for (name, directive) in definitions.iter_child_elements() {
         if directive.get_child_string("type") != Some("battleBoosters") {

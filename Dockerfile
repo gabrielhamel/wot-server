@@ -24,7 +24,7 @@ RUN --mount=type=cache,id=wot-cargo-registry,target=/usr/local/cargo/registry,sh
     cargo clean --release -p wot-server -p wot-server-runtime -p wot-web-build -p wot-resources \
         -p wot-accounts -p wot-battles -p wot-platform -p wot-player-administration \
         -p wot-player-sessions -p wot-shared-kernel -p wot-social \
-        -p wot-store -p wot-training-rooms && \
+        -p wot-store -p wot-telemetry -p wot-training-rooms && \
     cargo build --locked --release --bin wot-server && \
     cp target/release/wot-server /build/wot-server
 

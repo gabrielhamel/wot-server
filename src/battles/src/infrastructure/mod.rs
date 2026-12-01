@@ -39,7 +39,6 @@ use projectiles::PendingImpact;
 use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
 mod avatar;
-mod bot_map;
 mod bots;
 mod connectors;
 mod consumables;
@@ -67,12 +66,12 @@ mod vehicle_damage;
 mod wire;
 mod worker;
 
-pub use bot_map::BotMap;
 pub use bots::{BotControl, BotControlError, BotSession};
 pub use connectors::{BotAssignment, BotConnectorChoice, BotConnectors};
 pub use delivery::BattleDelivery;
 pub use preparation::BattlePrepared;
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
+pub use wot_resources::maps::MapGeometry as BotMap;
 
 pub use crate::domain::parameters::TICK;
 

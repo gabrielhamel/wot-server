@@ -1,7 +1,8 @@
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
-use wot_battles::contract::bots::{DriveInput, DriveSpeed, Steering, Throttle};
+mod drive;
+pub(crate) use drive::{DriveInput, DriveSpeed, Steering, Throttle};
 
 mod observations;
 mod settings;

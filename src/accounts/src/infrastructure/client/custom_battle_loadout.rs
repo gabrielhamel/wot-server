@@ -1,4 +1,4 @@
-use super::{CatalogVehicle, GarageCatalog, localization};
+use super::{CatalogVehicle, GarageCatalog};
 use crate::{
     AccountSnapshot, AmmunitionRules, CrewRoster, CrewSeat, MAX_CONSUMABLE_SLOTS,
     MAX_EFFICIENCY_XP, MAX_EQUIPMENT_SLOTS, MAX_MAJOR_PERKS, ModuleKind, ModuleLoadout,
@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::TranslationCatalog;
 
 const VEHICLE: i64 = 1;
 const ROLES: [&str; 6] = [
@@ -220,11 +221,10 @@ impl GarageCatalog {
         let template = self.vehicle(key)?;
         let stock = &template.modules.rules.stock;
         let (nation, _) = key.split_once(':').context("Missing vehicle nation")?;
-        let names = localization::localized_names(
-            &self.filesystem,
-            &format!("text/lc_messages/{nation}_vehicles.mo"),
-        )
-        .unwrap_or_default();
+        let names = self
+            .filesystem
+            .translations(TranslationCatalog::Vehicles(nation))
+            .unwrap_or_default();
         let localized_name = |key: Option<&String>| {
             let (_, key) = key?.split_once(':')?;
             names.get(key).filter(|name| !name.is_empty()).cloned()
@@ -733,7 +733,8 @@ impl GarageCatalog {
 }
 
 pub(super) fn perk_names(resources: &ResourceBundle) -> BTreeMap<u8, String> {
-    let translations = localization::localized_names(resources, "text/lc_messages/crew_perks.mo")
+    let translations = resources
+        .translations(TranslationCatalog::CrewPerks)
         .unwrap_or_default();
     PERK_NAMES
         .iter()

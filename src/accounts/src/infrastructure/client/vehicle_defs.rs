@@ -2,15 +2,12 @@ use super::{
     GarageCatalog, item_defs,
     item_prices::{ItemPrices, Price},
     items::IntCompactDescr,
-    localization::localized_names,
 };
 use crate::{AccountSnapshot, ProgressionError, ShellCurrency, VehicleCost, VehiclePurchaseRules};
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use wot_resources::ResourceBundle;
 
-const FORBIDDEN_FOR_BATTLE: &str =
-    "scripts/item_defs/vehicles/common/forbidden_vehicles_to_battle_config.xml";
 pub(super) const MAX_PLACEHOLDER_VEHICLE_PRICE: i64 = 100;
 const NON_GARAGE_TAGS: &[&str] = &[
     "event_battles",
@@ -116,41 +113,17 @@ pub(super) fn offers(
     fs: &ResourceBundle,
     prices: &ItemPrices,
 ) -> Result<BTreeMap<i32, VehicleOffer>> {
-    let forbidden = match item_defs::read_xml(fs, FORBIDDEN_FOR_BATTLE) {
-        Ok(config) => config
-            .get_child_element("forbiddenVehicles")
-            .into_iter()
-            .flat_map(|section| section.iter_children_all())
-            .filter_map(|(_, value)| {
-                value
-                    .as_string()
-                    .or_else(|| value.as_element()?.value.as_string())
-            })
-            .map(str::trim)
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-        Err(error) => return Err(error.into()),
-    };
+    let forbidden = fs.forbidden_vehicles()?;
     let mut offers = BTreeMap::new();
     for (nation, nation_name) in item_defs::NATIONS.iter().enumerate() {
-        let locale = if *nation_name == "uk" && fs.has_file("text/lc_messages/gb_vehicles.mo") {
-            "gb"
-        } else {
-            nation_name
-        };
-        let path = format!("text/lc_messages/{locale}_vehicles.mo");
-        let names = localized_names(fs, &path).unwrap_or_default();
-        for dir in item_defs::vehicle_dirs(fs, nation_name) {
-            let list = item_defs::read_xml(fs, &format!("{dir}/list.xml"))?;
-            for (name, vehicle) in list.iter_child_elements() {
-                let Some(id) = vehicle.get_child_integer("id") else {
-                    continue;
-                };
+        let names = fs.vehicle_names(nation_name).unwrap_or_default();
+        for source in fs.vehicle_catalogs(nation_name) {
+            for vehicle in source.listed_vehicles()? {
+                let name = vehicle.key.as_str();
                 let cd = IntCompactDescr {
                     item_type: 1,
                     nation: u8::try_from(nation)?,
-                    id: u16::try_from(id)?,
+                    id: vehicle.id,
                 };
                 let price = prices
                     .prices
@@ -168,18 +141,16 @@ pub(super) fn offers(
                         }),
                         _ => None,
                     });
-                let premium = vehicle
-                    .get_child_string("tags")
-                    .is_some_and(|tags| tags.split_whitespace().any(|tag| tag == "premium"));
+                let premium = vehicle.tags.contains("premium");
                 let key = format!("{nation_name}:{name}");
                 offers.entry(cd.to_int() as i32).or_insert(VehicleOffer {
                     forbidden_for_battle: forbidden.contains(&key),
                     acquisition_unavailable: false,
                     key,
                     name: vehicle
-                        .get_child_string("userString")
-                        .and_then(|label| label.split_once(':'))
-                        .and_then(|(_, label)| names.get(label))
+                        .display_name_key
+                        .as_deref()
+                        .and_then(|label| names.get(label))
                         .cloned()
                         .unwrap_or_else(|| {
                             name.split_once('_')
@@ -187,14 +158,9 @@ pub(super) fn offers(
                                 .replace('_', " ")
                         }),
                     price,
-                    definition_price: ItemPrices::definition_price(vehicle),
-                    level: vehicle.get_child_integer("level"),
-                    tags: vehicle
-                        .get_child_string("tags")
-                        .unwrap_or_default()
-                        .split_whitespace()
-                        .map(str::to_owned)
-                        .collect(),
+                    definition_price: vehicle.price,
+                    level: vehicle.level,
+                    tags: vehicle.tags,
                     requires_research: !premium && price.is_none_or(|p| p.gold == 0),
                 });
             }
@@ -283,7 +249,7 @@ impl GarageCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wot_platform::client_formats::pxml::Element;
+    use wot_resources::pxml::Element;
 
     #[test]
     fn store_requires_private_and_test_variants_to_have_a_price_above_100() {
@@ -291,7 +257,7 @@ mod tests {
             key: String::new(),
             name: String::new(),
             price: None,
-            definition_price: ItemPrices::definition_price(&Element::new()),
+            definition_price: Price::from_definition(&Element::new()),
             requires_research: false,
             level: Some(8),
             tags: BTreeSet::new(),

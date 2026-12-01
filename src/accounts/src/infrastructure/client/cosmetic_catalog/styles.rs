@@ -1,7 +1,7 @@
 use super::{
     BTreeMap, BTreeSet, CosmeticCatalog, CosmeticDefinition, CosmeticKind, CosmeticPlacement,
-    CosmeticRule, Element, OutfitSeason, Result, STYLE_TYPE, StyleDimension, VehicleFilter,
-    cosmetic_definitions, cosmetic_descriptor, style_display_name,
+    CosmeticRule, OutfitSeason, Result, STYLE_TYPE, StyleDimension, VehicleFilter,
+    cosmetic_descriptor, style_display_name,
 };
 use crate::infrastructure::client::item_prices::ItemPrices;
 use crate::{StoreCategory, StoreOffer, StorePrice, infrastructure::client::store::listing};
@@ -60,7 +60,7 @@ const OFFERS: &[(u16, &str, i64)] = &[
 
 pub(super) fn load(
     catalog: &mut CosmeticCatalog,
-    styles: &Element,
+    styles: &wot_resources::catalog::CustomizationItems,
     prices: &mut ItemPrices,
     names: &BTreeMap<String, String>,
 ) -> Result<()> {
@@ -68,7 +68,7 @@ pub(super) fn load(
         .iter()
         .map(|&(id, name, price)| (id, (name, price)))
         .collect();
-    for (id, style, group) in cosmetic_definitions(styles, "style") {
+    for (id, style, group) in styles.entries() {
         let id = id?;
         let tags: BTreeSet<_> = style
             .get_child_string("tags")

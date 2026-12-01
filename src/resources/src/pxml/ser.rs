@@ -7,7 +7,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use base64::Engine;
 use smallvec::SmallVec;
 
-use crate::client_formats::util::io::WgWriteExt;
+use byteorder::{LE, WriteBytesExt};
 
 use super::{DataType, Element, MAGIC, Value};
 
@@ -25,7 +25,7 @@ pub fn to_writer<W: Write + Seek>(mut writer: W, element: &Element) -> io::Resul
     // each new index is also written to the writer as a cstring.
     write_and_fill_dict(&mut writer, element, &mut dict)?;
     // Write a last empty cstring to mark the end.
-    writer.write_cstring("")?;
+    writer.write_u8(0)?;
 
     // Finally write the root element.
     write_element(&mut writer, element, &dict).map(|_| ())
@@ -43,7 +43,8 @@ fn write_and_fill_dict<'a, W: Write + Seek>(
             let index = u16::try_from(next_index).map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidData, "too many element names")
             })?;
-            writer.write_cstring(k)?;
+            writer.write_all(k.as_bytes())?;
+            writer.write_u8(0)?;
             v.insert(index);
         }
 
@@ -64,14 +65,14 @@ fn write_element<W: Write + Seek>(
 
     let children = u16::try_from(element.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "too many element children"))?;
-    writer.write_u16(children)?;
+    writer.write_u16::<LE>(children)?;
 
     // Here we write placeholder descriptors, that will be later written.
     // Save the start offset of the element.
-    writer.write_u32(0)?;
+    writer.write_u32::<LE>(0)?;
     for _ in 0..children {
-        writer.write_u16(0)?;
-        writer.write_u32(0)?;
+        writer.write_u16::<LE>(0)?;
+        writer.write_u32::<LE>(0)?;
     }
 
     // Write element's value.
@@ -96,10 +97,10 @@ fn write_element<W: Write + Seek>(
 
     // Finally write descriptors 2 octets (children count) after start.
     writer.seek(SeekFrom::Start(self_start_offset + 2))?;
-    writer.write_u32(self_descriptor)?;
+    writer.write_u32::<LE>(self_descriptor)?;
     for (name_index, data) in children_descriptors {
-        writer.write_u16(name_index)?;
-        writer.write_u32(data)?;
+        writer.write_u16::<LE>(name_index)?;
+        writer.write_u32::<LE>(data)?;
     }
 
     // Jump back to the end of the element.
@@ -131,7 +132,7 @@ fn write_value<W: Write + Seek>(
                 writer.write_all(&compressed[..])?;
                 return Ok((DataType::CompressedString, compressed.len()));
             }
-            writer.write_string(s)?;
+            writer.write_all(s.as_bytes())?;
             Ok((DataType::String, s.len()))
         }
         &Value::Integer(n) => {
@@ -141,13 +142,13 @@ fn write_value<W: Write + Seek>(
                 writer.write_i8(n)?;
                 1
             } else if let Ok(n) = i16::try_from(n) {
-                writer.write_i16(n)?;
+                writer.write_i16::<LE>(n)?;
                 2
             } else if let Ok(n) = i32::try_from(n) {
-                writer.write_i32(n)?;
+                writer.write_i32::<LE>(n)?;
                 4
             } else {
-                writer.write_i64(n)?;
+                writer.write_i64::<LE>(n)?;
                 8
             };
             Ok((DataType::Integer, len))
@@ -161,7 +162,7 @@ fn write_value<W: Write + Seek>(
         }
         Value::Vector(v) => {
             for &comp in v.iter() {
-                writer.write_f32(comp)?;
+                writer.write_f32::<LE>(comp)?;
             }
             Ok((DataType::Vector, 4 * v.len()))
         }

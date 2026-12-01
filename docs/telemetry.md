@@ -203,6 +203,11 @@ submission to delivery. Registration uses its own trace across
 `bot.register` and `battles.bot.register`. See [Bot control](bot-control.md#trace-propagation)
 for the wire contract.
 
+The connector and server initialize OTLP and propagate W3C parents through the
+shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry
+load shared by seats on the same active map variant. Resource-reader warnings
+and exporter diagnostics follow the owning process's log filter.
+
 | QuickyBaby metric | Unit | Meaning |
 | --- | --- | --- |
 | `wot.bot.registrations` | attempts | Registration attempts by `outcome` (`registered` or `failed`). |

@@ -1,6 +1,6 @@
+use crate::domain::{DriveInput, DriveSpeed, Steering, Throttle};
 use anyhow::{Context, Result};
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use wot_battles::contract::bots::{DriveInput, DriveSpeed, Steering, Throttle};
 use wot_bot_protocol as api;
 
 use crate::{application::Assignment, domain};
@@ -174,7 +174,6 @@ fn drive_command(drive: DriveInput) -> api::Drive {
     let speed = match drive.speed {
         DriveSpeed::Full => api::DriveSpeed::Full,
         DriveSpeed::Half => api::DriveSpeed::Half,
-        DriveSpeed::Quarter => api::DriveSpeed::Quarter,
     };
     api::Drive {
         throttle: throttle.into(),

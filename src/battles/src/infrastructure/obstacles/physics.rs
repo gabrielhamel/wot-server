@@ -107,13 +107,16 @@ impl SceneryColliders {
         }
         // A single native fragment may span several placements and several collision layers.
         for (&index, active) in &self.placements {
-            let instance = &scene.geometry.instances[index];
+            let instance = &scene.geometry.instances()[index];
             for (&handle, part) in active
                 .handles
                 .iter()
                 .zip(&self.geometry.models[instance.mesh])
             {
-                if scene.damage.destroyed(self.fragment(handle)) {
+                if self
+                    .fragment(handle)
+                    .is_some_and(|fragment| scene.damage.destroyed(fragment))
+                {
                     if part.retain {
                         self.fragments.insert(handle, None);
                     } else {
@@ -134,7 +137,7 @@ impl SceneryColliders {
         scene: &Scenery,
         regions: impl IntoIterator<Item = (Vec3, Vec3)>,
     ) {
-        let Some(index) = &scene.geometry.index else {
+        let Some(bounds) = scene.geometry.bounds() else {
             return;
         };
         self.next_pages.clear();
@@ -153,16 +156,16 @@ impl SceneryColliders {
             let area = Bounds {
                 min: Vec3::new(
                     x0 as f32 * PAGE_WIDTH_METRES,
-                    index.bounds.min.y,
+                    bounds.min.y,
                     z0 as f32 * PAGE_WIDTH_METRES,
                 ),
                 max: Vec3::new(
                     (x1 as f32 + 1.0) * PAGE_WIDTH_METRES,
-                    index.bounds.max.y,
+                    bounds.max.y,
                     (z1 as f32 + 1.0) * PAGE_WIDTH_METRES,
                 ),
             };
-            index.visit_indexed(&scene.geometry.instances, area, 0, &mut |slot, _| {
+            scene.geometry.visit_indexed(area, |slot, _| {
                 needed.insert(slot);
             });
         }
@@ -183,14 +186,14 @@ impl SceneryColliders {
             else {
                 continue;
             };
-            let instance = &scene.geometry.instances[slot];
+            let instance = &scene.geometry.instances()[slot];
             let placement = &self.geometry.placements[slot];
             let parts = &self.geometry.models[instance.mesh];
             let shapes = self.geometry.variants[placement.variant].shapes(parts);
             let mut handles = Vec::with_capacity(parts.len());
             for (part, shape) in parts.iter().zip(shapes.iter()) {
                 let fragment = part.fragment.map(|part| instance.fragment(part));
-                let destroyed = scene.damage.destroyed(fragment);
+                let destroyed = fragment.is_some_and(|fragment| scene.damage.destroyed(fragment));
                 let enabled = !destroyed || part.retain;
                 let collider = ColliderBuilder::new(shape.clone())
                     .position(placement.pose)
@@ -253,15 +256,15 @@ impl Scenery {
 impl Obstacles {
     fn prepare_physics(&self) -> Result<PhysicsGeometry> {
         let models: Vec<_> = self
-            .meshes
+            .meshes()
             .iter()
-            .map(Mesh::physics_colliders)
+            .map(physics_colliders)
             .collect::<Result<_>>()?;
         let mut keys = HashMap::new();
         let mut variants = Vec::new();
-        let mut placements = Vec::with_capacity(self.instances.len());
+        let mut placements = Vec::with_capacity(self.instances().len());
         let mut colliders = 0;
-        for instance in &self.instances {
+        for instance in self.instances() {
             let (pose, linear) = physics_transform(instance.world_to_model.inverse())?;
             let key = (instance.mesh, linear.to_cols_array().map(f32::to_bits));
             let variant = match keys.entry(key) {
@@ -317,46 +320,44 @@ fn physics_transform(transform: Affine3A) -> Result<(Pose, Mat3A)> {
     Ok((pose, Mat3A::from_cols_array(&scale)))
 }
 
-impl Mesh {
-    fn physics_colliders(&self) -> Result<Vec<ModelCollider>> {
-        let mut groups = BTreeMap::<_, Vec<[Vector; 3]>>::new();
-        for triangle in &self.triangles {
-            if triangle.pass_flags & VEHICLES_PASS != 0 {
-                continue;
-            }
-            let vertices = triangle.vertices.map(|v| Vector::from_array(v.to_array()));
-            let [a, b, c] = vertices;
-            let normal = (b - a).cross(c - a);
-            anyhow::ensure!(normal.is_finite(), "Invalid scenery collision surface");
-            if normal.length_squared() > 0.0 {
-                let retain = triangle.pass_flags & RETAIN_VEHICLE_WALL != 0;
-                groups
-                    .entry((triangle.fragment, retain))
-                    .or_default()
-                    .push(vertices);
-            }
+fn physics_colliders(mesh: &Mesh) -> Result<Vec<ModelCollider>> {
+    let mut groups = BTreeMap::<_, Vec<[Vector; 3]>>::new();
+    for triangle in &mesh.triangles {
+        if triangle.pass_flags & VEHICLES_PASS != 0 {
+            continue;
         }
-        groups
-            .into_iter()
-            .map(|((fragment, retain), triangles)| {
-                let indices = (0..u32::try_from(triangles.len())?)
-                    .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
-                    .collect();
-                let vertices = triangles.into_iter().flatten().collect();
-                let mesh = TriMesh::with_flags(
-                    vertices,
-                    indices,
-                    TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED
-                        | TriMeshFlags::DELETE_DUPLICATE_TRIANGLES,
-                )?;
-                Ok(ModelCollider {
-                    mesh: Arc::new(mesh),
-                    fragment,
-                    retain,
-                })
-            })
-            .collect()
+        let vertices = triangle.vertices.map(|v| Vector::from_array(v.to_array()));
+        let [a, b, c] = vertices;
+        let normal = (b - a).cross(c - a);
+        anyhow::ensure!(normal.is_finite(), "Invalid scenery collision surface");
+        if normal.length_squared() > 0.0 {
+            let retain = triangle.pass_flags & RETAIN_VEHICLE_WALL != 0;
+            groups
+                .entry((triangle.fragment, retain))
+                .or_default()
+                .push(vertices);
+        }
     }
+    groups
+        .into_iter()
+        .map(|((fragment, retain), triangles)| {
+            let indices = (0..u32::try_from(triangles.len())?)
+                .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+                .collect();
+            let vertices = triangles.into_iter().flatten().collect();
+            let mesh = TriMesh::with_flags(
+                vertices,
+                indices,
+                TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED
+                    | TriMeshFlags::DELETE_DUPLICATE_TRIANGLES,
+            )?;
+            Ok(ModelCollider {
+                mesh: Arc::new(mesh),
+                fragment,
+                retain,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -397,7 +398,7 @@ mod tests {
             (face(5.), None),
         ]);
         let geometry = Arc::get_mut(&mut scene.geometry).unwrap();
-        let triangles = &mut geometry.meshes[0].triangles;
+        let triangles = &mut geometry.geometry.meshes_mut()[0].triangles;
         triangles[0].pass_flags = VEHICLES_PASS;
         triangles[1].fragment = Some((FIRST_MODULE, 10, 2));
         triangles[2].fragment = Some((FIRST_MODULE, 10, 2));
@@ -493,7 +494,7 @@ mod tests {
         let scene = Scenery::new(Arc::new(
             Obstacles::load(&resources, "spaces/47_canada_a", 47).unwrap(),
         ));
-        let index = scene.geometry.index.as_ref().unwrap();
+        assert!(!scene.geometry.instances().is_empty());
         let radius = Vec3::splat(10.0);
         // Pick the busiest separated neighborhoods within the playable area by placed triangle count.
         let mut centers = Vec::new();
@@ -502,14 +503,13 @@ mod tests {
                 let center = Vec3::new((x * 64) as f32, 0.0, (z * 64) as f32);
                 let reach = Vec3::new(32.0, 1000.0, 32.0);
                 let mut triangles = 0;
-                index.visit(
-                    &scene.geometry.instances,
+                scene.geometry.visit(
                     Bounds {
                         min: center - reach,
                         max: center + reach,
                     },
-                    &mut |instance| {
-                        triangles += scene.geometry.meshes[instance.mesh].triangles.len();
+                    |instance| {
+                        triangles += scene.geometry.meshes()[instance.mesh].triangles.len();
                     },
                 );
                 centers.push((triangles, center));

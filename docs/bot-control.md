@@ -23,7 +23,9 @@ battle, the server clears its held movement and the tanks settle under normal
 physics. They stay in the battle with idle controls.
 
 Run the standalone reference controller using the same extracted resource
-bundle as the server.
+bundle as the server. The published image includes this bundle. A native
+installation looks for `resources/` beside the executable and accepts
+`--resource-dir` to select another local copy.
 
 ```sh
 cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources

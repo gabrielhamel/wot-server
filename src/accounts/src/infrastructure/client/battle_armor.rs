@@ -1,14 +1,8 @@
-use super::{battle_performance::collision_bounds, item_defs::read_xml};
-use anyhow::{Context, Result, ensure};
-use byteorder::{LE, ReadBytesExt};
-use glam::{Affine3A, Vec3};
-use std::{
-    collections::BTreeMap,
-    io::{BufReader, Read},
-    sync::Arc,
-};
-use wot_platform::client_formats::pxml::{Element, Value};
+use super::battle_performance::collision_bounds;
+use anyhow::{Context, Result};
+use std::{collections::BTreeMap, sync::Arc};
 use wot_resources::ResourceBundle;
+use wot_resources::pxml::{Element, Value};
 use wot_shared_kernel::{
     ArmorDevice, ArmorMesh, ArmorPlate, ArmorTriangle, Device, DeviceHealth, EngineCompartment,
     ExplosiveShell, ShellBallistics, ShellKind, ShellStun, shell_zero_distance,
@@ -23,78 +17,19 @@ pub(super) struct ArmorMaterials {
 
 impl ArmorMaterials {
     pub(super) fn load(fs: &ResourceBundle) -> Result<Self> {
-        let path = "scripts/item_defs/vehicles/common/vehicle_common.xml";
-        if !fs.has_file(path) {
+        let Some(definitions) = fs.armor_definitions()? else {
             return Ok(Self {
                 materials: BTreeMap::new(),
                 projectile_speed_factor: 1.0,
                 explosion_factors: [0.5, 1.1, 0.05, 1.1],
                 stun_defaults: [30.0, 0.45, 0.55, 5.0, 0.6],
             });
-        }
-        let common = read_xml(fs, path)?;
-        let defaults = common
-            .get_child_element("materials")
-            .context("Missing vehicle materials")?;
-        let kinds = read_xml(fs, "system/data/material_kinds.xml")?;
-        let materials: BTreeMap<_, _> = kinds
-            .iter_children_all()
-            .filter_map(|(_, value)| {
-                let kind = value.as_element()?;
-                let name = kind.get_child_string("desc")?.trim();
-                let id = u32::try_from(kind.get_child_integer("id")?).ok()?;
-                Some((
-                    name.to_owned(),
-                    (id, defaults.get_child_element(name)?.clone()),
-                ))
-            })
-            .collect();
-        ensure!(!materials.is_empty(), "Missing vehicle armor material IDs");
-        let projectile_speed_factor = common
-            .get_child_value_at(&["miscParams", "projectileSpeedFactor"])
-            .and_then(Value::as_float)
-            .filter(|value| (0.01..=10.0).contains(value))
-            .context("Invalid projectile speed factor")?;
-        let explosion_factors = [
-            "explosionDamageFactor",
-            "explosionDamageAbsorptionFactor",
-            "explosionEdgeDamageFactor",
-            "shellFragmentsDamageAbsorptionFactor",
-        ]
-        .map(|key| {
-            common
-                .get_child_value_at(&["miscParams", key])
-                .and_then(Value::as_float)
-                .filter(|value| (0.0..=100.0).contains(value))
-                .with_context(|| format!("Invalid {key}"))
-        })
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Missing explosion factors"))?;
-        let stun_path = "scripts/item_defs/vehicles/common/stun.xml";
-        let stun = fs
-            .has_file(stun_path)
-            .then(|| read_xml(fs, stun_path))
-            .transpose()?;
-        let stun_defaults = [
-            ("baseStunDuration", 30.0),
-            ("guaranteedStunDuration", 0.45),
-            ("damageDurationCoeff", 0.55),
-            ("minStunDuration", 5.0),
-            ("stunFactorTurretTraverse", 0.6),
-        ]
-        .map(|(key, fallback)| {
-            stun.as_ref()
-                .and_then(|xml| xml.get_child_float(key))
-                .filter(|value| (0.0..=120.0).contains(value))
-                .unwrap_or(fallback)
-        });
+        };
         Ok(Self {
-            materials,
-            projectile_speed_factor,
-            explosion_factors,
-            stun_defaults,
+            materials: definitions.materials,
+            projectile_speed_factor: definitions.projectile_speed_factor,
+            explosion_factors: definitions.explosion_factors,
+            stun_defaults: definitions.stun_defaults,
         })
     }
 
@@ -107,10 +42,12 @@ impl ArmorMaterials {
         let Some(path) = super::battle_performance::collision_model(local, base) else {
             return Ok(None);
         };
-        let path = format!("{path}.armor");
-        if self.materials.is_empty() || !fs.has_file(&path) {
+        if self.materials.is_empty() {
             return Ok(None);
         }
+        let Some(faces) = fs.vehicle_armor_faces(path)? else {
+            return Ok(None);
+        };
         let bounds = collision_bounds(fs, local, base)?.context("Missing armor bounds")?;
         let mut plates = BTreeMap::new();
         for part in [Some(base), local].into_iter().flatten() {
@@ -186,37 +123,17 @@ impl ArmorMaterials {
                 );
             }
         }
-        let mut file = BufReader::new(fs.read(&path)?);
-        let mut header = [0; 4];
-        file.read_exact(&mut header)?;
-        let count = file.read_u32::<LE>()?;
-        ensure!(
-            &header == b"WVA1" && count <= 50_000,
-            "Invalid armor mesh {path}"
-        );
-        let mut triangles = Vec::new();
-        for _ in 0..count {
-            let material = file.read_u32::<LE>()?;
-            let mut vertices = [Vec3::ZERO; 3];
-            for vertex in &mut vertices {
-                *vertex = Vec3::new(
-                    file.read_f32::<LE>()?,
-                    file.read_f32::<LE>()?,
-                    file.read_f32::<LE>()?,
-                );
-                ensure!(
-                    vertex.is_finite() && vertex.abs().max_element() <= 32.0,
-                    "Invalid armor vertex in {path}"
-                );
-            }
-            if let Some(&plate) = plates.get(&material) {
-                triangles.push(ArmorTriangle {
-                    vertices,
-                    material,
+        let triangles: Vec<_> = faces
+            .into_iter()
+            .filter_map(|face| {
+                let plate = *plates.get(&face.material)?;
+                Some(ArmorTriangle {
+                    vertices: face.vertices,
+                    material: face.material,
                     plate,
-                });
-            }
-        }
+                })
+            })
+            .collect();
         let engine_compartment = if triangles.iter().any(|triangle| {
             triangle
                 .plate
@@ -249,16 +166,8 @@ impl ArmorMaterials {
                 .and_then(Value::as_string)
         };
         let exhaust = value(&["exhaust", "nodes"])?;
-        let model = value(&["models", "undamaged"])?
-            .trim()
-            .strip_suffix(".model")?;
-        let visual = read_xml(fs, &format!("{model}.visual_processed")).ok()?;
-        let mut positions = Vec::new();
-        exhaust_positions(&visual, Affine3A::IDENTITY, exhaust, &mut positions, 0);
-        if positions.is_empty() {
-            return None;
-        }
-        let exhaust_z = positions.iter().sum::<f32>() / positions.len() as f32;
+        let model = value(&["models", "undamaged"])?;
+        let exhaust_z = fs.vehicle_exhaust_position(model, exhaust)?;
         let (material, defaults) = self.materials.get("engine")?;
         let chance = |key| {
             defaults
@@ -460,43 +369,6 @@ impl ArmorMaterials {
                 .to_radians()
                 .cos(),
         })
-    }
-}
-
-fn exhaust_positions(
-    root: &Element,
-    parent: Affine3A,
-    exhaust: &str,
-    positions: &mut Vec<f32>,
-    depth: u8,
-) {
-    if depth >= 16 {
-        return;
-    }
-    for (name, value) in root.iter_children_all() {
-        if name != "node" {
-            continue;
-        }
-        let Some(node) = value.as_element() else {
-            continue;
-        };
-        let Some(transform) = node
-            .get_child_value("transform")
-            .and_then(Value::as_vector)
-            .and_then(|value| value.as_affine3())
-        else {
-            continue;
-        };
-        let absolute = parent * transform;
-        if let Some(identifier) = node.get_child_string("identifier")
-            && exhaust
-                .split_whitespace()
-                .any(|name| name == identifier.trim())
-            && absolute.translation.z.is_finite()
-        {
-            positions.push(absolute.translation.z);
-        }
-        exhaust_positions(node, absolute, exhaust, positions, depth + 1);
     }
 }
 

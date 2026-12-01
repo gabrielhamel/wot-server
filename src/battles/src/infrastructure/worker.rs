@@ -130,11 +130,7 @@ impl BattleRuntime {
                     .wire
                     .as_ref()
                     .and(map.as_ref())
-                    .filter(|map| {
-                        self.resources
-                            .read_dir(&format!("{}/terrain", map.geometry))
-                            .is_ok_and(|mut tiles| tiles.next().is_some())
-                    })
+                    .filter(|map| self.resources.has_terrain(&map.geometry))
                     .map(|map| map.name.clone());
                 (id, name)
             })

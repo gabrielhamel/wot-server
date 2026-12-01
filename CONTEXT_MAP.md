@@ -45,14 +45,13 @@ Dashboard catalog reads use Accounts directly.
 invitations, roster assignment and team confirmations. Player Sessions adapts
 the game protocol to that contract and delivers updates to native clients.
 
-[Resource Extraction](tools/wot-extract/README.md) runs offline and publishes
-the [bundle contract](src/resources/README.md) to Accounts, Player Sessions and Battles. The
-extractor reads installed client packages and loose files. Accounts loads the
-garage catalog, vehicle contact bounds and armor meshes from the bundle. Player
-Sessions supplies ABI definitions and component class metadata through
-Platform's script source contract. Battles loads the
-arena catalog, terrain and scenery collision meshes with destructible fragments,
-and receives the equipped armor meshes and shell ballistics through the launch contract.
+[Resource Extraction](tools/wot-extract/README.md) runs offline and publishes one
+bundle for the server and QuickyBaby. [Game Resources](src/resources/README.md)
+owns discovery, extension lookup, file decoding and read-only geometry queries.
+Accounts uses its catalog readers to build garage projections. Platform builds the
+Mercury ABI from ordered script definitions for Player Sessions. Battles uses the
+arena catalog and immutable map geometry to build each simulation. QuickyBaby
+opens the same geometry locally for its steering and shot checks.
 
 [Battles](src/battles/README.md) owns live arenas, round phases, participants,
 vehicle simulation and native battle replication. Player Sessions submits a
@@ -69,7 +68,7 @@ assigns scenery controller IDs and delivers arena updates via BaseApp. Battles r
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
 such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
-policy and uses Platform's OTLP and W3C adapters to continue command traces
+policy and uses the shared [telemetry library](src/shared-infrastructure/telemetry/) to continue command traces
 across the gRPC stream. Player Administration lists live connectors and sends selected assignments through Player Sessions.
 
 [Social](src/social/README.md) owns directed contacts and private conversation

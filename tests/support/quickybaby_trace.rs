@@ -1,6 +1,8 @@
 use std::{
     collections::BTreeSet,
+    fs,
     net::SocketAddr,
+    path::{Path, PathBuf},
     process::{Child, Command},
     sync::{Arc, Mutex},
 };
@@ -12,7 +14,10 @@ use axum::{
     http::{StatusCode, Uri},
 };
 use opentelemetry_proto::tonic::{
-    collector::{metrics::v1::ExportMetricsServiceRequest, trace::v1::ExportTraceServiceRequest},
+    collector::{
+        logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
+        trace::v1::ExportTraceServiceRequest,
+    },
     common::v1::{KeyValue, any_value::Value},
     resource::v1::Resource,
     trace::v1::{Span, SpanFlags, status},
@@ -21,6 +26,9 @@ use opentelemetry_sdk::trace::SpanData;
 use prost::Message;
 use tokio_stream::{StreamExt, wrappers::TcpListenerStream};
 use wot_bot_protocol::{self as bot_api, bot_connector_client::BotConnectorClient, client_message};
+
+#[path = "quickybaby_firing.rs"]
+mod quickybaby_firing;
 
 #[derive(Clone)]
 struct RejectFirstCommand(SocketAddr);
@@ -57,6 +65,7 @@ impl bot_api::bot_connector_server::BotConnector for RejectFirstCommand {
 struct Exported {
     spans: Vec<Span>,
     metrics: BTreeSet<String>,
+    registered_log: bool,
 }
 
 async fn collect(
@@ -91,7 +100,24 @@ async fn collect(
                 );
             }
         }
-        "/v1/logs" => {}
+        "/v1/logs" => {
+            for group in ExportLogsServiceRequest::decode(bytes)
+                .unwrap()
+                .resource_logs
+            {
+                assert_service(group.resource);
+                exported.registered_log |= group
+                    .scope_logs
+                    .iter()
+                    .flat_map(|scope| &scope.log_records)
+                    .any(|record| {
+                        matches!(
+                            record.body.as_ref().and_then(|body| body.value.as_ref()),
+                            Some(Value::StringValue(body)) if body == "Registered QuickyBaby"
+                        )
+                    });
+            }
+        }
         _ => return StatusCode::NOT_FOUND,
     }
     StatusCode::OK
@@ -106,10 +132,75 @@ fn assert_service(resource: Option<Resource>) {
 }
 
 pub(super) struct TracedConnector {
-    child: Child,
+    bot: PackagedBot,
     exported: Arc<Mutex<Exported>>,
     proxy: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     collector: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+fn stage_package_file(source: &Path, destination: &Path) {
+    if source.is_dir() {
+        fs::create_dir(destination).unwrap();
+        for entry in source.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            stage_package_file(&entry.path(), &destination.join(entry.file_name()));
+        }
+    } else if fs::hard_link(source, destination).is_err() {
+        fs::copy(source, destination).unwrap();
+    }
+}
+
+struct PackagedBot {
+    child: Child,
+    _installation: tempfile::TempDir,
+}
+
+impl PackagedBot {
+    fn start(endpoint: SocketAddr, collector: Option<SocketAddr>) -> Self {
+        let binary = PathBuf::from(std::env::var_os("WOT_QUICKYBABY_BIN").expect(
+            "Run cargo e2e to build QuickyBaby and run the cross-process trace regression",
+        ));
+        let installation = tempfile::tempdir().unwrap();
+        let package = installation.path().join("quickybaby");
+        fs::create_dir(&package).unwrap();
+        let executable = package.join(binary.file_name().unwrap());
+        stage_package_file(&binary, &executable);
+        stage_package_file(
+            Path::new(&std::env::var_os("WOT_RESOURCE_DIR").unwrap()),
+            &package.join("resources"),
+        );
+        let working_directory = installation.path().join("empty");
+        fs::create_dir(&working_directory).unwrap();
+        let mut command = Command::new(executable);
+        for (key, _) in
+            std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("OTEL_"))
+        {
+            command.env_remove(key);
+        }
+        if let Some(collector) = collector {
+            command
+                .env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://{collector}"))
+                .env("OTEL_BSP_SCHEDULE_DELAY", "100")
+                .env("OTEL_BLRP_SCHEDULE_DELAY", "100")
+                .env("OTEL_METRIC_EXPORT_INTERVAL", "100");
+        }
+        let child = command
+            .current_dir(working_directory)
+            .args(["--endpoint", &format!("http://{endpoint}")])
+            .spawn()
+            .unwrap();
+        Self {
+            child,
+            _installation: installation,
+        }
+    }
+}
+
+impl Drop for PackagedBot {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl TracedConnector {
@@ -137,33 +228,8 @@ impl TracedConnector {
             });
             (proxy_address, proxy, collector_address, collector)
         });
-        let mut command = Command::new(std::env::var_os("WOT_QUICKYBABY_BIN").expect(
-            "Run cargo e2e to build QuickyBaby and run the cross-process trace regression",
-        ));
-        for (key, _) in
-            std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("OTEL_"))
-        {
-            command.env_remove(key);
-        }
-        let child = command
-            .args([
-                "--name",
-                "Traced QuickyBaby",
-                "--endpoint",
-                &format!("http://{proxy_address}"),
-            ])
-            .arg("--resource-dir")
-            .arg(std::env::var_os("WOT_RESOURCE_DIR").unwrap())
-            .env(
-                "OTEL_EXPORTER_OTLP_ENDPOINT",
-                format!("http://{collector_address}"),
-            )
-            .env("OTEL_BSP_SCHEDULE_DELAY", "100")
-            .env("OTEL_METRIC_EXPORT_INTERVAL", "100")
-            .spawn()
-            .unwrap();
         Self {
-            child,
+            bot: PackagedBot::start(proxy_address, Some(collector_address)),
             exported,
             proxy,
             collector,
@@ -171,17 +237,43 @@ impl TracedConnector {
     }
 
     pub(super) fn running(&mut self) -> bool {
-        self.child.try_wait().unwrap().is_none()
+        self.bot.child.try_wait().unwrap().is_none()
     }
 
-    pub(super) fn exported_commands(&self) -> bool {
+    pub(super) fn pending_export(&self) -> Option<String> {
         let exported = self.exported.lock().unwrap();
-        ["accepted", "rejected"].iter().all(|outcome| {
-            exported.spans.iter().any(|span| {
+        if !exported.registered_log {
+            return Some("QuickyBaby registration log".into());
+        }
+        let commanded_seats: BTreeSet<_> = exported
+            .spans
+            .iter()
+            .filter(|span| {
+                span.name == "bot.command.send"
+                    && string_attribute(span, "input.command.kind") == Some("drive")
+            })
+            .filter_map(
+                |span| match attribute(&span.attributes, "input.entity_id")? {
+                    Value::IntValue(id) => u32::try_from(*id).ok(),
+                    Value::StringValue(id) => id.parse::<u32>().ok(),
+                    _ => None,
+                },
+            )
+            .collect();
+        if commanded_seats.len() != 2 {
+            return Some(format!(
+                "drive commands for two seats, received {commanded_seats:?}"
+            ));
+        }
+        for outcome in ["accepted", "rejected"] {
+            if !exported.spans.iter().any(|span| {
                 span.name == "bot.command.receive"
                     && string_attribute(span, "output.outcome") == Some(outcome)
-            })
-        }) && [
+            }) {
+                return Some(format!("QuickyBaby {outcome} command trace"));
+            }
+        }
+        [
             "wot.bot.registrations",
             "wot.bot.active_seats",
             "wot.bot.decision.duration",
@@ -190,8 +282,9 @@ impl TracedConnector {
             "wot.bot.connections",
             "wot.bot.connection.events",
         ]
-        .iter()
-        .all(|metric| exported.metrics.contains(*metric))
+        .into_iter()
+        .find(|metric| !exported.metrics.contains(*metric))
+        .map(str::to_owned)
     }
 
     pub(super) fn spans(&self) -> Vec<Span> {
@@ -201,14 +294,25 @@ impl TracedConnector {
 
 impl Drop for TracedConnector {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
         self.proxy.abort();
         self.collector.abort();
     }
 }
 
 pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
+    let map_loads: Vec<_> = connector
+        .iter()
+        .filter(|span| span.name == "bot.load_map")
+        .collect();
+    assert_eq!(
+        map_loads.len(),
+        1,
+        "both assigned seats share the loaded map"
+    );
+    assert_eq!(
+        string_attribute(map_loads[0], "output.outcome"),
+        Some("loaded")
+    );
     let server: Vec<_> = server
         .iter()
         .filter(|span| span.name.starts_with("battles.bot."))

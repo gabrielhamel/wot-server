@@ -394,10 +394,10 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.projectile.ricochet_range_metres`](../src/battles/src/infrastructure/projectiles.rs) | Maximum remaining flight in metres from the reflected tracer's origin, recorded when a ricochet continues. |
 | [`output.damage`](../src/battles/src/infrastructure/projectiles.rs) | Hit points actually removed by the shot, or uncapped damage on the armor resolution span. Omitted on miss. |
 | [`output.outcome`](../src/battles/src/infrastructure/controls.rs) | Cell controls and [shot resolution](../src/battles/src/infrastructure/projectiles.rs) record `accepted`, `shell_selected`, `shell_queued`, `shell_change_started`, `reload_started`, `magazine_full`, `manual_reload_unavailable`, `launched`, `projectile_queue_full`, `target_unavailable`, `penetrated`, `armor_blocked`, `ricochet`, `screen_penetrated`, `screen_blocked`, `spall`, `ground_impact`, `obstacle_impact`, `obstacle_penetrated`, `miss`, `reloading`, `empty`, `invalid_flags`, `invalid_aim`, `shell_unavailable`, `shell_damage_unavailable`, `shell_range_unavailable`, `shell_ballistics_unavailable`, `round_inactive`, `vehicle_unavailable`, `vehicle_overturned`, `gun_disabled`, `unimplemented` or `delivery_failed`. Missing or invalid loaded-shell damage, range or ballistics sets error status. Mercury records `entity_unavailable` for a target outside the session's control and `wire_decode_failed` for invalid framing or argument data. |
-| [`output.obstacles.instances`](../src/battles/src/infrastructure/obstacles.rs) | Number of collision instances loaded for the selected gameplay mode, including numbered tree trunks. Zero when the bundle has no obstacle collision for the map. |
-| [`output.obstacles.trees`](../src/battles/src/infrastructure/obstacles/trees.rs) | Number of numbered tree trunks loaded from the map tree file. Omitted when the map has no tree file. |
-| [`output.obstacles.trees.skipped_unverified`](../src/battles/src/infrastructure/obstacles/trees.rs) | True when arena preparation skips an older tree catalog that may contain bush IDs. Recorded after reading a tree file header. |
-| [`output.terrain.tiles`](../src/battles/src/infrastructure/terrain.rs), `output.terrain.surface_tiles` | Number of decoded outdoor height tiles and driving surface tiles for the selected arena. |
+| [`output.obstacles.instances`](../src/resources/src/maps/collision.rs) | Number of collision instances loaded for the selected gameplay mode, including numbered tree trunks. Zero when the bundle has no obstacle collision for the map. |
+| [`output.obstacles.trees`](../src/resources/src/maps/collision/trees.rs) | Number of numbered tree trunks loaded from the map tree file. Omitted when the map has no tree file. |
+| [`output.obstacles.trees.skipped_unverified`](../src/resources/src/maps/collision/trees.rs) | True when arena preparation skips an older tree catalog that may contain bush IDs. Recorded after reading a tree file header. |
+| [`output.terrain.tiles`](../src/resources/src/maps/terrain.rs), `output.terrain.surface_tiles` | Number of decoded outdoor height tiles and driving surface tiles for the selected arena. |
 | [`output.drive.speed_mps`](../src/battles/src/infrastructure/motion.rs) | Signed speed in metres per second at the end of the arena tick. Negative means reverse. |
 | [`output.drive.yaw_rate_rad_per_second`](../src/battles/src/infrastructure/motion.rs) | Signed yaw rate in radians per second at the end of the arena tick. Positive turns right. |
 | [`output.battle.winner_team`](../src/battles/src/infrastructure/mod.rs) | Team 1 or 2, or 0 for a draw, when publishing the finished phase. |
@@ -708,8 +708,8 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | [`output.vehicles.left`](../src/battles/src/infrastructure/spotting.rs) | Number of viewer-specific Vehicle removals enqueued during the tick. |
 | [`output.alerts.count`](../src/battles/src/infrastructure/spotting.rs) | Number of owner Sixth Sense alerts enqueued during the tick. |
 | [`output.outcome`](../src/battles/src/infrastructure/spotting.rs) | Sixth Sense delivery enqueue result, `enqueued` or `delivery_failed`. |
-| [`output.obstacles.foliage`](../src/battles/src/infrastructure/obstacles/foliage.rs) | Number of foliage placements loaded during arena preparation. Zero when the file is missing or has no placements. |
-| [`output.obstacles.foliage.available`](../src/battles/src/infrastructure/obstacles/foliage.rs) | Whether the extracted map has a foliage file. |
+| [`output.obstacles.foliage`](../src/resources/src/maps/collision/foliage.rs) | Number of foliage placements loaded during arena preparation. Zero when the file is missing or has no placements. |
+| [`output.obstacles.foliage.available`](../src/resources/src/maps/collision/foliage.rs) | Whether the extracted map has a foliage file. |
 
 
 ## Bot control
