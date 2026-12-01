@@ -14,8 +14,13 @@ pub struct TrainingRoomSettings {
 }
 
 impl TrainingRoomSettings {
+    pub const MIN_DURATION_SECONDS: i32 = 300;
+    pub const MAX_DURATION_SECONDS: i32 = 1800;
+    pub const DURATION_STEP_SECONDS: i32 = 60;
+
     pub fn accepts_duration(seconds: i32) -> bool {
-        (300..=1800).contains(&seconds) && seconds % 60 == 0
+        (Self::MIN_DURATION_SECONDS..=Self::MAX_DURATION_SECONDS).contains(&seconds)
+            && (seconds - Self::MIN_DURATION_SECONDS) % Self::DURATION_STEP_SECONDS == 0
     }
 
     pub fn accepts_comment(comment: &str) -> bool {

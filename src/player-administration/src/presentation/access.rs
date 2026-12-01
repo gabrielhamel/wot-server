@@ -2,7 +2,7 @@ use super::{
     AdminState, RequestSpan,
     players::{ApiError, PlayerRecord},
 };
-use crate::application::{self, SESSION_SECONDS, SessionSecret};
+use crate::application::{DashboardSessionStatus, SESSION_SECONDS, SessionSecret};
 use axum::{
     Extension, Json,
     extract::{Path, Request, State, rejection::JsonRejection},
@@ -99,34 +99,15 @@ pub(super) async fn authenticate_store_player(
     }
 }
 
-#[tracing::instrument(name = "admin.authenticate", skip_all, fields(ddd.bounded_context.name = "player_administration", input.session.present = tracing::field::Empty, output.outcome = tracing::field::Empty, user.id = tracing::field::Empty), err)]
 pub(super) async fn lookup_session(
     state: &AdminState,
     headers: &HeaderMap,
 ) -> Result<Option<PlayerAccount>, ApiError> {
-    let secret = cookie_secret(headers);
-    let span = tracing::Span::current();
-    span.record("input.session.present", secret.is_some());
-    let player = match secret {
-        Some(secret) => state
-            .accounts
-            .find_web_session(&secret.digest())
-            .await
-            .map_err(ApiError::internal)?,
-        None => None,
-    };
-    if let Some(player) = &player {
-        span.record("user.id", player.id);
-    }
-    span.record(
-        "output.outcome",
-        if player.is_some() {
-            "authorized"
-        } else {
-            "rejected"
-        },
-    );
-    Ok(player)
+    state
+        .sessions
+        .find(cookie_secret(headers).as_ref())
+        .await
+        .map_err(ApiError::internal)
 }
 
 #[tracing::instrument(name = "admin.session.status", skip_all, fields(ddd.bounded_context.name = "player_administration", input.operation = "status", output.registration_open = tracing::field::Empty, output.outcome = tracing::field::Empty), err)]
@@ -134,26 +115,21 @@ pub(super) async fn session(
     State(state): State<AdminState>,
     headers: HeaderMap,
 ) -> Result<Json<Session>, ApiError> {
-    let session = if let Some(player) = lookup_session(&state, &headers).await? {
-        Session::Authenticated {
+    let status = state
+        .sessions
+        .status(cookie_secret(&headers).as_ref())
+        .await
+        .map_err(ApiError::internal)?;
+    let session = match status {
+        DashboardSessionStatus::Authenticated(player) => Session::Authenticated {
             player: player.into(),
             store_enabled: state.store_enabled,
+        },
+        DashboardSessionStatus::SetupRequired => Session::SetupRequired,
+        DashboardSessionStatus::SignedOut { registration_open } => {
+            tracing::Span::current().record("output.registration_open", registration_open);
+            Session::SignedOut { registration_open }
         }
-    } else if state
-        .accounts
-        .setup_available()
-        .await
-        .map_err(ApiError::internal)?
-    {
-        Session::SetupRequired
-    } else {
-        let registration_open = state
-            .accounts
-            .registration_enabled()
-            .await
-            .map_err(ApiError::internal)?;
-        tracing::Span::current().record("output.registration_open", registration_open);
-        Session::SignedOut { registration_open }
     };
     tracing::Span::current().record(
         "output.outcome",
@@ -185,7 +161,7 @@ pub(super) async fn sign_in(
     let secret = tokio::spawn(
         async move {
             let _permit = permit;
-            application::sign_in(&state.accounts, &body.email, body.password).await
+            state.sessions.sign_in(&body.email, body.password).await
         }
         .in_current_span(),
     )
@@ -209,20 +185,15 @@ pub(super) async fn sign_in(
     ))
 }
 
-#[tracing::instrument(name = "admin.sign_out", skip_all, fields(ddd.bounded_context.name = "player_administration", input.session.present = tracing::field::Empty), err)]
 pub(super) async fn sign_out(
     State(state): State<AdminState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let secret = cookie_secret(&headers);
-    tracing::Span::current().record("input.session.present", secret.is_some());
-    if let Some(secret) = secret {
-        state
-            .accounts
-            .close_web_session(&secret.digest())
-            .await
-            .map_err(ApiError::internal)?;
-    }
+    state
+        .sessions
+        .sign_out(cookie_secret(&headers).as_ref())
+        .await
+        .map_err(ApiError::internal)?;
     Ok((
         StatusCode::NO_CONTENT,
         [(

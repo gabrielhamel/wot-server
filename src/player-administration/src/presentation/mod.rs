@@ -26,6 +26,7 @@ use wot_store::contract::{Store, dashboard_router as dashboard_store_router};
 
 #[derive(Clone)]
 struct AdminState {
+    sessions: crate::application::DashboardSessions,
     accounts: PlayerAccess,
     secure_cookies: bool,
     store_enabled: bool,
@@ -61,6 +62,7 @@ pub fn router(
     }: DashboardConfig,
 ) -> Router {
     let state = AdminState {
+        sessions: crate::application::DashboardSessions::new(players.clone()),
         accounts: players,
         secure_cookies,
         store_enabled: store.is_some(),

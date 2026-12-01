@@ -586,12 +586,11 @@ impl Battle {
         };
         let winner = match (alive(1), alive(2)) {
             (true, true) => return,
-            (true, false) => 1,
-            (false, true) => 2,
-            (false, false) => 0,
+            (true, false) => RoundWinner::TeamOne,
+            (false, true) => RoundWinner::TeamTwo,
+            (false, false) => RoundWinner::Draw,
         };
-        self.result = Some((winner, ELIMINATION));
-        self.round.finish(now);
+        self.round.finish(now, RoundOutcome::Elimination(winner));
         self.publish_period(delivery, battle, now);
     }
 }

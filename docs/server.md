@@ -152,8 +152,9 @@ used for earlier observations.
 and graceful shutdown. [Server infrastructure](../src/server-runtime/src/infrastructure)
 contains command-line configuration, PostgreSQL connection and migration orchestration,
 login key storage, console and OTLP export, browser telemetry ingestion, and
-static UI serving. Browser routing lives in
-[server presentation](../src/server-runtime/src/presentation/web/main.tsx), and the
+static UI serving. Server-side [browser routes and page middleware](../src/server-runtime/src/presentation/web.rs)
+and [client-side route composition](../src/server-runtime/src/presentation/web/main.tsx)
+live in presentation. The
 [web workspace](../src/server-runtime/src/infrastructure/web/package.json) bundles the browser application.
 
 ## Protocol implementation
@@ -166,8 +167,9 @@ entities and controls through its arena delivery port. The Mercury adapter
 maps participant IDs to live BaseApp connections and translates incoming
 methods into typed battle commands. Dedicated in-process tasks load arena
 geometry and prepare launches independently of the battle tick. Each task
-has its own bounded Rust request and output queues. The gateway revalidates
-the roster before the arena handoff and owns UDP delivery.
+has its own bounded Rust request and output queues. Battles returns an opaque
+preparation ID that the gateway uses to find the pending launch. The gateway
+revalidates the roster before the arena handoff and owns UDP delivery.
 Both adapters validate their method tables and creation layout
 against the configured bundle. The [shared codecs](../src/shared-infrastructure/src/infrastructure/client_formats/README.md)
 read packed resources and serialize Python values for Player Sessions and Accounts.

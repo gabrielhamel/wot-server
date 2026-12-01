@@ -144,7 +144,7 @@ impl BotConnector for ConnectorService {
             let (registration, assignments) = self.registry.register(name.into());
             Span::current().record("output.bot.connector_id", registration.id.as_str());
             let (outbound, output) = mpsc::channel(RESPONSE_CAPACITY);
-            let message = Message::Registered(Registered { session_id: registration.id.clone() });
+            let message = Message::Registered(Registered { session_id: registration.id.as_str().to_owned() });
             outbound.try_send(Ok(QueuedResponse {
                 message: ServerMessage { seat: None, message: Some(message) },
                 delivery: Span::none(),
@@ -225,7 +225,7 @@ async fn run(
                 let Some(client_message::Message::Command(command)) = request.message else {
                     break Err(Status::invalid_argument("Expected a Command"));
                 };
-                if let Err(error) = submit(&registration.id, command, &seats, &outbound) {
+                if let Err(error) = submit(registration.id.as_str(), command, &seats, &outbound) {
                     break Err(error);
                 }
             }

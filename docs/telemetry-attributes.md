@@ -19,7 +19,7 @@ and [server configuration](server.md#logging-and-telemetry) for export setup.
 
 Supporting sources: [Admin HTTP middleware](../src/player-administration/src/presentation/mod.rs),
 [Store API middleware](../src/store/src/presentation/store/mod.rs),
-[Web UI middleware](../src/server-runtime/src/infrastructure/web.rs),
+[Web UI middleware](../src/server-runtime/src/presentation/web.rs),
 [HTTP address validation](../src/shared-infrastructure/src/infrastructure/http.rs),
 [Mercury gateway](../src/player-sessions/src/infrastructure/gateway/mod.rs), and
 [XMPP listener](../src/player-sessions/src/infrastructure/xmpp/mod.rs).
@@ -79,7 +79,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.content_length`](../src/player-administration/src/presentation/mod.rs) | Declared body length in bytes when a valid nonnegative `Content-Length` fits in a signed 64-bit integer. This is request metadata and does not count bytes read. |
 | [`http.response.status_code`](../src/player-administration/src/presentation/mod.rs) | HTTP response status after the admin API, Store API or web UI handler returns. |
 | [`input.channel`](../src/store/src/presentation/store/mod.rs) | Store request credential channel, `garage` or `dashboard`, on the catalog and purchase handler spans. |
-| [`input.session.present`](../src/player-administration/src/presentation/access.rs) | Whether a well-formed session cookie was supplied on an admin session check or sign-out. |
+| [`input.session.present`](../src/player-administration/src/application/mod.rs) | Whether the HTTP adapter supplied a well-formed session secret to dashboard authentication or sign-out. |
 | [`input.session.lifetime_seconds`](../src/accounts/src/infrastructure/player_access.rs) | Configured admin session lifetime in seconds when a session is opened. |
 | [`input.role`](../src/player-administration/src/presentation/access.rs) | Requested account role (`player` or `admin`) on a role change. Bootstrap records `admin`. |
 | [`input.id.bytes`](../src/player-administration/src/presentation/garage.rs) | Byte length of the admin account-ID path parameter before parsing. |
@@ -450,6 +450,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.response`](../src/player-sessions/src/infrastructure/gateway/social.rs) | Legacy chat `actionResponse` code sent by `player_sessions.social.send_chat`. |
 | [`output.stanza_count`](../src/player-sessions/src/infrastructure/xmpp/mod.rs) | Number of immediate replies returned by the XMPP handler, recorded before writing them. Does not count separate queued pushes or prove all writes succeeded. |
 | [`output.success`](../src/player-sessions/src/infrastructure/gateway/grants.rs) | Whether a Social job or admin-grant completion contains an `Ok` result; does not by itself prove recipient delivery. |
+| [`output.outcome`](../src/player-sessions/src/infrastructure/gateway/grants.rs) | On `player_sessions.gateway.grant`, `queued` when the account write and worker slot are reserved or `busy` when either is unavailable. |
 
 ## Startup, database and OpenTelemetry controls
 
@@ -610,6 +611,7 @@ checks representative exported fields and parent links through real entry points
 | [`output.modules.count`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `output.weapon_configurations.count` | Number of compatible module options and supported turret/gun combinations on a successful loadout lookup. |
 | [`input.loadout.edited`](../src/accounts/src/infrastructure/client/battle_readiness.rs) | True when a supplied owned-vehicle loadout will be overlaid after readiness checks. |
 | [`output.maps.count`](../src/player-sessions/src/infrastructure/gateway/admin_battles.rs), `output.players.count`, `output.vehicles.count` | Counts of available map variants, connected players and catalog vehicles for custom loadouts on successful options requests. The vehicle count is recorded by the HTTP handler. |
+| [`output.max_entrants`](../src/player-sessions/src/infrastructure/gateway/admin_battles.rs), `output.round_length.min.seconds`, `output.round_length.max.seconds`, `output.round_length.step.seconds`, `output.round_length.default.seconds` | Dashboard roster cap, including players and bots, and the published duration bounds, increment and initial value in seconds on `player_sessions.admin_battle_options`. |
 | [`input.equipment.count`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `input.consumables.count`, `input.crew.count` | Counts of submitted equipment slots, consumable slots and crew seats on a custom battle vehicle projection. Includes explicit empty slots. The vehicle type descriptor is recorded as `input.vehicle_type`. |
 | [`output.equipment.count`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `output.consumables.count`, `output.crew.count` | Compatible item counts and number of crew seats on a successful catalog or owned loadout options lookup. |
 | [`input.crew.perk_efficiency_min`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs) | Lowest explicitly supplied perk efficiency in whole percent on a custom battle vehicle projection, omitted when the request supplies no seat overrides. |
@@ -626,8 +628,12 @@ checks representative exported fields and parent links through real entry points
 
 | Span | Attributes and emission |
 | --- | --- |
-| [`store.resolve_quote`](../src/store/src/domain/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
+| [`store.resolve_quote`](../src/store/src/application/mod.rs) | `input.item`, account revision in `input.revision`, submitted `input.price.currency`, and `input.price.amount` in whole currency units. `output.outcome` is `quoted`, `stale` or `offer_unavailable`. |
 | [`store.dashboard_account`](../src/store/src/application/mod.rs) | `user.id` is the authenticated account ID supplied for a dashboard catalog read. |
+| [`accounts.store.plan_purchase`](../src/accounts/src/application/store.rs) | Account ID in `user.id`, current revision in `input.revision`, submitted revision in `input.previous_revision`, offer ID in `input.item`, and the selected server offer's `input.price.currency` and `input.price.amount` in whole currency units. |
+| [`accounts.progression.plan_progression`](../src/accounts/src/application/progression.rs) | Account ID in `user.id`, current revision in `input.revision`, and progression command kind in `input.operation`. |
+| [`accounts.grants.plan_grant`](../src/accounts/src/application/grants.rs) | Account ID in `user.id`, current revision in `input.revision`, grant type and its item or amount fields in `input.grant`, and proposed revision in `output.revision` on success. |
+| [`accounts.crew_skins.check_purchase_limit`](../src/accounts/src/application/crew.rs) | Account ID in `user.id`, crew skin descriptor in `input.item`, and the number of copies requested in `input.count`. |
 | [`training_rooms.join`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, requesting account in `user.id`, and boolean `input.invitation`. `output.outcome` describes admission or rejection. `output.players.count` counts room members on admission. |
 | [`training_rooms.assign_roster`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id` and optional `input.team` (1 or 2 for an assigned slot). `output.outcome` describes the assignment decision. |
 | [`training_rooms.set_team_ready`](../src/training-rooms/src/domain/mod.rs) | Local `input.room.id`, `input.team`, boolean `input.ready`, and `output.outcome` for confirmation, rejection or unlock. |

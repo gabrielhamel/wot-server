@@ -124,6 +124,13 @@ export type BattleOptions = {
   observer_available: boolean;
   custom_vehicles: CatalogVehicle[];
   parameters: BattleParameterDefinition[];
+  limits: {
+    max_entrants: number;
+    min_duration_seconds: number;
+    max_duration_seconds: number;
+    duration_step_seconds: number;
+    default_duration_seconds: number;
+  };
 };
 
 export type BattleModuleKind = "Chassis" | "Turret" | "Gun" | "Engine" | "FuelTank" | "Radio";

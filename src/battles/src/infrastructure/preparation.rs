@@ -25,6 +25,7 @@ pub(super) struct PreparationWorker {
     requests: mpsc::Sender<Request>,
     results: mpsc::Receiver<BattlePrepared>,
     task: JoinHandle<()>,
+    last_id: u64,
 }
 
 impl PreparationWorker {
@@ -59,21 +60,28 @@ impl PreparationWorker {
             requests,
             results,
             task,
+            last_id: 0,
         }
     }
 
     pub(super) fn submit(
-        &self,
-        id: BattlePreparationId,
+        &mut self,
         launch: BattleLaunch,
         entity_ids: Vec<BattleEntityIds>,
-    ) -> Result<(), BattleQueueError> {
-        Ok(self.requests.try_send(Request {
+    ) -> Result<BattlePreparationId, BattleQueueError> {
+        let next = self
+            .last_id
+            .checked_add(1)
+            .ok_or(BattleQueueError::Closed)?;
+        let id = BattlePreparationId(next);
+        self.requests.try_send(Request {
             id,
             launch,
             entity_ids,
             parent: Span::current(),
-        })?)
+        })?;
+        self.last_id = next;
+        Ok(id)
     }
 
     pub(super) fn try_prepared(&mut self) -> Option<BattlePrepared> {

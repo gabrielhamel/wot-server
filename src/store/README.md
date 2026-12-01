@@ -14,9 +14,9 @@ Store owns no persistent state.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Match the submitted item and price to a server offer and reject unavailable or stale quotes. |
-| `application/` | Read the authenticated player's catalog, dispatch checkout and project the updated Store view from the committed account. |
-| `presentation/store/` | Catalog and checkout endpoints for both channels and the shared storefront components. |
+| `domain/` | Match a quote by item, currency and amount. Distinguish an unavailable item from a stale quote. |
+| `application/` | Own checkout inputs and outcomes, adapt Accounts offers and Player Sessions access to the Store workflow, and project the updated catalog from the committed account. |
+| `presentation/store/` | Extract HTTP inputs, map checkout outcomes to HTTP status and messages, and render the shared storefront components. |
 | `infrastructure/` | Browser HTTP transport and native purchase notifications. |
 
 [The Rust contract](src/lib.rs) publishes the Store service and routers. The

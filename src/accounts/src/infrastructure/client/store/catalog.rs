@@ -1,7 +1,6 @@
 #[path = "vehicle_offers.rs"]
 mod vehicle_offers;
 
-use super::{StoreCategory as Category, StoreOffer, StorePrice};
 use crate::infrastructure::client::{
     item_defs::{NATIONS, read_xml},
     item_prices::{ItemPrices, NO_NATION, Price},
@@ -13,6 +12,7 @@ use crate::{
     ConsumableRules, DirectivePrice, DirectiveRules, EquipmentPrice, EquipmentRules,
     PREMIUM_PACKAGES, VehicleCost,
 };
+use crate::{StoreCategory as Category, StoreOffer, StorePrice};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use wot_resources::ResourceBundle;

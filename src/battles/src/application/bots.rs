@@ -7,6 +7,26 @@ pub enum BotBehavior {
 }
 
 /// Stable vehicle entity ID within a battle.
+/// Identifies a live bot connector through its published string representation.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+#[serde(transparent)]
+pub struct BotConnectorId(String);
+
+impl BotConnectorId {
+    pub fn parse(value: &str) -> Option<Self> {
+        (value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| Self(value.into()))
+    }
+
+    pub(crate) fn from_generated(value: u128) -> Self {
+        Self(format!("{value:032x}"))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BotId(pub u32);
 

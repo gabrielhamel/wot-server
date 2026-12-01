@@ -239,6 +239,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let (status, options) = request("GET", "/battles", &cookie, Json::Null);
         assert_eq!(status, 200, "{options}");
         assert_eq!(options["players"][0]["id"], account);
+        assert_eq!(options["limits"], json!({
+            "max_entrants": 30,
+            "min_duration_seconds": 300,
+            "max_duration_seconds": 1800,
+            "duration_step_seconds": 60,
+            "default_duration_seconds": 900,
+        }));
         let parameters = options["parameters"].as_array().unwrap();
         assert!(parameters.iter().all(|p| p["group"] != "Bot AI"));
         assert_eq!(parameters[0]["group"], "Gameplay");
@@ -336,6 +343,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         battle["bots"][0]["loadout"]["equipment"] = json!([hardening]);
         battle["bots"][0]["loadout"]["consumables"] = json!([consumable]);
         battle["bots"][0]["loadout"]["crew_perks"] = json!([[9]]);
+        let mut off_step = battle.clone();
+        off_step["duration_seconds"] = json!(301);
+        assert_eq!(request("POST", "/battles", &cookie, off_step).0, 400);
+        let mut over_limit = battle.clone();
+        over_limit["bots"].as_array_mut().unwrap().resize(30, battle["bots"][1].clone());
+        assert_eq!(request("POST", "/battles", &cookie, over_limit).0, 400);
         for (field, value) in [
             ("crew_perk_efficiency", json!([101])),
             ("hit_points", json!(0)),
@@ -638,6 +651,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(request("GET", "/battles/bot-connectors", "", Json::Null).0, 401);
         assert_eq!(request("GET", "/battles/bot-connectors", &cookie, Json::Null).1, json!([]));
         battle["bots"][1]["behavior"] = json!("connector");
+        battle["bots"][1]["connector_id"] = json!("invalid connector");
+        assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 400);
         battle["bots"][1]["connector_id"] = json!("0123456789abcdef0123456789abcdef");
         let (status, stale_connector) = request("POST", "/battles", &cookie, battle.clone());
         assert_eq!(status, 409, "{stale_connector}");
@@ -954,6 +969,37 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let options = spans
+        .iter()
+        .find(|span| span.name == "player_sessions.admin_battle_options")
+        .expect("battle options trace");
+    for (field, value) in [
+        ("output.max_entrants", "30"),
+        ("output.round_length.min.seconds", "300"),
+        ("output.round_length.max.seconds", "1800"),
+        ("output.round_length.step.seconds", "60"),
+        ("output.round_length.default.seconds", "900"),
+    ] {
+        assert_eq!(get(options, field).as_deref(), Some(value), "{field}");
+    }
+    let options_parent = spans
+        .iter()
+        .find(|span| span.span_context.span_id() == options.parent_span_id)
+        .expect("battle options HTTP handler");
+    assert_eq!(options_parent.name, "admin.battle_options");
+    let options_http = spans
+        .iter()
+        .find(|span| span.span_context.span_id() == options_parent.parent_span_id)
+        .expect("battle options HTTP root");
+    assert_eq!(options_http.name, "admin.http.request");
+    assert_eq!(
+        options_http.parent_span_id,
+        SpanId::from_hex("2a70f170c9056666").unwrap()
+    );
+    assert_eq!(
+        get(options_http, "http.response.status_code").as_deref(),
+        Some("200")
+    );
     verify_connector_traces(&connector_spans, &spans);
     let bot_command = spans
         .iter()

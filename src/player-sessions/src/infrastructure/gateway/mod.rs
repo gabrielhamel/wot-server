@@ -2,7 +2,7 @@ use super::{
     bootstrap,
     schema::{Account, AccountBase, AccountBootstrap, ServerStats},
 };
-use crate::domain::Admissions;
+use crate::domain::{AccountWrites, Admissions};
 use anyhow::{Context, Result};
 use blowfish::{Blowfish, cipher::KeyInit};
 use rsa::RsaPrivateKey;
@@ -11,7 +11,7 @@ use wot_accounts::contract::{
     garage::{GarageCommands, GarageQueries},
 };
 use wot_battles::{
-    contract::{BattleRuntime, BattleWorker, ParticipantId},
+    contract::{BattlePreparationId, BattleRuntime, BattleWorker, ParticipantId},
     mercury::MercuryArena,
 };
 mod account_updates;
@@ -110,7 +110,6 @@ struct Session {
     garage_return: Option<tracing::Span>,
     reported_premium_expiry: Option<u32>,
     store_token: Option<StoreToken>,
-    saving: bool,
     crew_running: bool,
     crew_queue: VecDeque<crew::QueuedCrewCommand>,
     social_pending: bool,
@@ -174,12 +173,11 @@ pub struct Gateway {
     tickets: HashMap<u32, Ticket>,
     sessions: HashMap<ClientKey, Session>,
     battle_worker: BattleWorker,
-    last_admin_battle_request: u32,
-    pending_admin_battles: HashMap<u32, admin_battles::PendingAdminBattle>,
+    pending_admin_battles: HashMap<BattlePreparationId, admin_battles::PendingAdminBattle>,
     admin_battle_requests:
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
     admin_battles: crate::contract::TrainingBattleLaunches,
-    pending_battle_launches: HashMap<u32, training::PendingTrainingBattle>,
+    pending_battle_launches: HashMap<BattlePreparationId, training::PendingTrainingBattle>,
     battle_participants: HashSet<ParticipantId>,
     battle_departures: VecDeque<(ParticipantId, tracing::Span)>,
     battle_clients: HashMap<ParticipantId, ClientKey>,
@@ -187,8 +185,7 @@ pub struct Gateway {
     account_bootstrap: AccountBootstrap,
     garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
-    pending_writes: HashSet<i64>,
-    account_change_epoch: u64,
+    account_writes: AccountWrites,
     grants: tokio::sync::mpsc::Receiver<crate::application::grants::GrantRequest>,
     grant_handle: crate::PlayerGrants,
     store: Option<store::StoreAccess>,
@@ -276,7 +273,6 @@ impl Gateway {
             battle_worker,
             pending_battle_launches: HashMap::new(),
             pending_admin_battles: HashMap::new(),
-            last_admin_battle_request: 0,
             admin_battles,
             admin_battle_requests,
             battle_participants: HashSet::new(),
@@ -286,8 +282,7 @@ impl Gateway {
             account_bootstrap,
             garage_bootstraps,
             training_rooms: training::Rooms::default(),
-            pending_writes: HashSet::new(),
-            account_change_epoch: 0,
+            account_writes: AccountWrites::default(),
             grants,
             grant_handle,
             store: None,
@@ -472,7 +467,7 @@ impl Gateway {
         let accounts = self.accounts.clone();
         let catalog = self.catalog.clone();
         let sender = self.sender.clone();
-        let account_change_epoch = self.account_change_epoch;
+        let account_change_epoch = self.account_writes.epoch();
         self.runtime.spawn(
             async move {
                 let result = async {
@@ -570,7 +565,6 @@ impl Gateway {
             return;
         };
         if let Some(client) = self.base.answer_login_success(event.addr, ticket.blowfish) {
-            let saving = self.pending_writes.contains(&ticket.account.snapshot.id());
             self.battle_clients
                 .insert(ParticipantId(ticket.generation), client);
             self.sessions.insert(
@@ -586,7 +580,6 @@ impl Gateway {
                     garage_return: None,
                     reported_premium_expiry: None,
                     store_token: None,
-                    saving,
                     crew_running: false,
                     crew_queue: VecDeque::new(),
                     social_pending: false,

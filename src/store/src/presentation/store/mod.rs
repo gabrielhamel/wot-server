@@ -1,4 +1,4 @@
-use crate::{application::Store, domain::StoreOrder};
+use crate::application::{CheckoutError, CheckoutPrice, Store, StoreCustomer, StoreOrder};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, MatchedPath, Request, State, rejection::JsonRejection},
@@ -9,8 +9,6 @@ use axum::{
 };
 use std::net::SocketAddr;
 use tracing::Instrument;
-use wot_accounts::contract::{ProgressionError, StoreOrderError, StorePrice};
-use wot_player_sessions::contract::{StoreCustomer, StoreError, StoreToken};
 
 #[derive(Clone, Copy)]
 pub struct DashboardStorePlayer(pub i64);
@@ -88,16 +86,16 @@ async fn catalog(
 struct OrderPayload {
     item: i32,
     revision: String,
-    price: StorePrice,
+    price: CheckoutPrice,
 }
 
 impl OrderPayload {
     fn into_order(self) -> Option<StoreOrder> {
-        Some(StoreOrder {
-            item: self.item,
-            revision: self.revision.parse().ok()?,
-            price: self.price,
-        })
+        Some(StoreOrder::new(
+            self.item,
+            self.revision.parse().ok()?,
+            self.price,
+        ))
     }
 }
 
@@ -113,7 +111,7 @@ async fn purchase(
         tracing::Span::current().record("output.outcome", "invalid_order");
         return (StatusCode::BAD_REQUEST, "Invalid order.").into_response();
     };
-    tracing::Span::current().record("input.item", order.item);
+    tracing::Span::current().record("input.item", order.item());
     respond(&store, player, &headers, Some(order)).await
 }
 
@@ -138,12 +136,11 @@ async fn respond(
             .get(header::AUTHORIZATION)
             .and_then(|header| header.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "))
-            .and_then(StoreToken::parse)
             .map(StoreCustomer::Garage)
     };
     let result = match customer {
         Some(customer) => store.request(customer, order).await,
-        None => Err(StoreError::Unauthorized),
+        None => Err(CheckoutError::Unauthorized),
     };
 
     let span = tracing::Span::current();
@@ -154,47 +151,42 @@ async fn respond(
         }
         Err(error) => {
             let (status, outcome, message) = match &error {
-                StoreError::Unauthorized => (
+                CheckoutError::Unauthorized => (
                     StatusCode::UNAUTHORIZED,
                     "unauthorized",
                     "Open the Store from a connected garage.",
                 ),
-                StoreError::Busy => (
+                CheckoutError::Busy => (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "busy",
                     "The account is busy. Try again shortly.",
                 ),
-                StoreError::Unavailable => (
+                CheckoutError::Unavailable => (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "unavailable",
                     "The Store is temporarily unavailable.",
                 ),
-                StoreError::Rejected(StoreOrderError::Stale) => (
+                CheckoutError::Stale => (
                     StatusCode::CONFLICT,
                     "stale",
                     "The offer or account changed. Review the current price and try again.",
                 ),
-                StoreError::Rejected(StoreOrderError::Unavailable) => (
+                CheckoutError::OfferUnavailable => (
                     StatusCode::NOT_FOUND,
                     "offer_unavailable",
                     "This offer is unavailable.",
                 ),
-                StoreError::Rejected(StoreOrderError::Purchase(
-                    ProgressionError::NotEnoughMoney,
-                )) => (
+                CheckoutError::InsufficientFunds => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "insufficient_funds",
                     "You need more funds for this offer.",
                 ),
-                StoreError::Rejected(StoreOrderError::ResearchRequired) => (
+                CheckoutError::ResearchRequired => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "research_required",
                     "Research a Tech Tree vehicle of this tier or higher in the same nation.",
                 ),
-                StoreError::Rejected(StoreOrderError::Purchase(
-                    ProgressionError::CatalogUnavailable,
-                ))
-                | StoreError::Internal(_) => {
+                CheckoutError::Failed(error) => {
                     span.record("otel.status_code", "ERROR");
                     tracing::error!(%error, "Store request failed");
                     (
@@ -203,7 +195,7 @@ async fn respond(
                         "The Store is temporarily unavailable.",
                     )
                 }
-                StoreError::Rejected(_) => (
+                CheckoutError::Rejected => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "rejected",
                     "This offer could not be purchased.",

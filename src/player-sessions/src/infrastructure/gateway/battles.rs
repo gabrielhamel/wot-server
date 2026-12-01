@@ -3,8 +3,7 @@
 use super::*;
 use wot_accounts::contract::BattleVehicle;
 use wot_battles::contract::{
-    BattleEntityIds, BattleOutput, BattlePreparationId, BattleQueueError, ParticipantDeparture,
-    VehicleLoadout,
+    BattleEntityIds, BattleOutput, BattleQueueError, ParticipantDeparture, VehicleLoadout,
 };
 
 const DELIVERY_BUDGET: usize = 256;
@@ -105,11 +104,10 @@ impl Gateway {
             let Some(prepared) = self.battle_worker.try_prepared() else {
                 break;
             };
-            match prepared.request {
-                BattlePreparationId::TrainingRoom(id) => {
-                    self.complete_training_preparation(id, prepared.result)
-                }
-                BattlePreparationId::Admin(id) => self.complete_admin_battle(id, prepared.result),
+            if self.pending_admin_battles.contains_key(&prepared.request) {
+                self.complete_admin_battle(prepared.request, prepared.result);
+            } else {
+                self.complete_training_preparation(prepared.request, prepared.result);
             }
         }
         let failed_task = if self.battle_worker.is_stopped() {
@@ -123,8 +121,8 @@ impl Gateway {
             while let Some(&id) = self.pending_admin_battles.keys().next() {
                 self.complete_admin_battle(id, Err(anyhow::anyhow!("{reason}")));
             }
-            while let Some(&room_id) = self.pending_battle_launches.keys().next() {
-                self.complete_training_preparation(room_id, Err(anyhow::anyhow!("{reason}")));
+            while let Some(&id) = self.pending_battle_launches.keys().next() {
+                self.complete_training_preparation(id, Err(anyhow::anyhow!("{reason}")));
             }
         }
         if self.battle_worker.is_stopped() && !self.battle_participants.is_empty() {

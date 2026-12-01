@@ -4238,7 +4238,6 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "wot-resources",
 ]
 
 [[package]]
@@ -4318,6 +4317,7 @@ version = "0.42.0"
 dependencies = [
  "serde",
  "serde_json",
+ "wot-platform",
 ]
 
 [[package]]

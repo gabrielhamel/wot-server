@@ -219,6 +219,13 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert!(catalog.get("credits").is_none());
         let revision: i64 = catalog["revision"].as_str().unwrap().parse().unwrap();
         let order = json!({"item": item, "price": offer["price"], "revision": catalog["revision"]});
+        let mut unknown_currency = order.clone();
+        unknown_currency["price"]["currency"] = json!("free_xp");
+        assert_eq!(
+            request(Some(&token), Some(&unknown_currency)).0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_invalid_store_order_trace();
         let mut wrong_price = order.clone();
         wrong_price["price"]["amount"] = json!(cost - 1);
         assert_eq!(
@@ -228,6 +235,10 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert_store_quote_rejection(account_id, item as i32, ("credits", cost - 1), 409, "stale");
         let mut unknown = order.clone();
         unknown["item"] = json!(-42);
+        assert_eq!(
+            request(Some(&"A".repeat(43)), Some(&unknown)).0,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(
             request(Some(&token), Some(&unknown)).0,
             StatusCode::NOT_FOUND
@@ -970,6 +981,35 @@ fn assert_store_traces(account_id: i64, item: i64, currency: &str, amount: i64) 
         |span| span.parent_span_id != rejected.span_context.span_id()
             || span.name != "accounts.garage.commit_progression"
     ));
+}
+
+fn assert_invalid_store_order_trace() {
+    let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
+    let order = spans
+        .iter()
+        .find(|span| {
+            span.name == "store.purchase_request"
+                && span.attributes.iter().any(|attr| {
+                    attr.key.as_str() == "output.outcome" && attr.value.as_str() == "invalid_order"
+                })
+        })
+        .expect("Missing invalid Store order span");
+    let http = spans
+        .iter()
+        .find(|span| span.span_context.span_id() == order.parent_span_id)
+        .expect("Missing Store HTTP request parent");
+    assert_eq!(http.name, "store.http.request");
+    assert_eq!(http.span_context.trace_id(), order.span_context.trace_id());
+    assert_eq!(
+        http.parent_span_id,
+        SpanId::from_hex("0123456789abcdef").unwrap()
+    );
+    assert!(http.attributes.iter().any(|attr| {
+        attr.key.as_str() == "http.response.status_code" && attr.value.to_string() == "400"
+    }));
+    assert!(!spans.iter().any(|span| {
+        span.parent_span_id == order.span_context.span_id() && span.name == "store.resolve_quote"
+    }));
 }
 
 fn assert_store_quote_rejection(

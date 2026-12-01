@@ -1,7 +1,5 @@
 use super::{GarageCatalog, cosmetic_catalog::StyleDimension};
-use crate::{
-    AccountSnapshot, CosmeticKind, GrantError, PlayerGrant, ProgressionChange, ProgressionError,
-};
+use crate::{AccountSnapshot, CosmeticKind, DepotGrantKind, PlayerGrant, ProgressionChange};
 use std::collections::BTreeMap;
 use wot_platform::client_formats::pickle::Value;
 
@@ -155,150 +153,62 @@ impl GarageCatalog {
         Some((vehicle_type, rules.into_keys().map(|(_, id)| id).collect()))
     }
 
-    #[tracing::instrument(name = "accounts.grants.plan_grant", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.revision = snapshot.revision, input.grant = ?grant, output.revision = tracing::field::Empty), err)]
-    pub fn plan_grant(
+    pub(crate) fn grantable_depot_item(&self, kind: DepotGrantKind, item: i32) -> bool {
+        match kind {
+            DepotGrantKind::CrewBook => self.crew_books.contains_key(&item),
+            DepotGrantKind::ImprovedEquipment => self.equipment_grants.improved.contains_key(&item),
+            DepotGrantKind::BountyEquipment => self.equipment_grants.bounty.contains_key(&item),
+            DepotGrantKind::ExperimentalEquipment => {
+                self.equipment_grants.experimental.contains_key(&item)
+            }
+        }
+    }
+
+    pub(crate) fn style_grant_limit(
         &self,
-        mut snapshot: AccountSnapshot,
-        grant: PlayerGrant,
-    ) -> Result<ProgressionChange, GrantError> {
-        let previous_revision = snapshot.revision;
-        let mut hired_crew_member = None;
-        let acquired_vehicle = match grant {
-            PlayerGrant::Currency { currency, amount } => {
-                currency.grant(&mut snapshot.balances, amount)?;
-                None
-            }
-            PlayerGrant::CrewBook { id, count } => {
-                if !self.crew_books.contains_key(&id) {
-                    return Err(GrantError::UnknownCrewBook);
-                }
-                snapshot.progression.grant_depot_stock(id, count)?;
-                None
-            }
-            PlayerGrant::ImprovedEquipment { id, count } => {
-                if !self.equipment_grants.improved.contains_key(&id) {
-                    return Err(GrantError::UnknownImprovedEquipment);
-                }
-                snapshot.progression.grant_depot_stock(id, count)?;
-                None
-            }
-            PlayerGrant::BountyEquipment { id, count } => {
-                if !self.equipment_grants.bounty.contains_key(&id) {
-                    return Err(GrantError::UnknownBountyEquipment);
-                }
-                snapshot.progression.grant_depot_stock(id, count)?;
-                None
-            }
-            PlayerGrant::ExperimentalEquipment { id, count } => {
-                if !self.equipment_grants.experimental.contains_key(&id) {
-                    return Err(GrantError::UnknownExperimentalEquipment);
-                }
-                snapshot.progression.grant_depot_stock(id, count)?;
-                None
-            }
-            PlayerGrant::Style2d { id, count } | PlayerGrant::Style3d { id, count } => {
-                let dimension = if matches!(grant, PlayerGrant::Style2d { .. }) {
-                    StyleDimension::Two
-                } else {
-                    StyleDimension::Three
-                };
-                if !(1..=100).contains(&count) {
-                    return Err(GrantError::InvalidDepotCount);
-                }
-                let limit = self
-                    .cosmetics
-                    .style_grant_limit(id, dimension)
-                    .ok_or(GrantError::UnknownStyle)?;
-                snapshot
-                    .progression
-                    .cosmetics
-                    .add_style(id, count, limit)
-                    .map_err(|_| GrantError::StyleLimit)?;
-                None
-            }
-            PlayerGrant::CrewSkin { id, count } => {
-                if !(1..=100).contains(&count) {
-                    return Err(GrantError::InvalidDepotCount);
-                }
-                if !self.crew_skins.get(&id).is_some_and(|skin| skin.eu) {
-                    return Err(GrantError::UnknownCrewSkin);
-                }
-                let item = super::crew_skins::descriptor(id).to_int() as i32;
-                self.check_crew_skin_limit(&snapshot, item, count).map_err(
-                    |error| match error {
-                        ProgressionError::InvalidRequest => GrantError::CrewSkinLimit,
-                        other => GrantError::Vehicle(other),
-                    },
-                )?;
-                snapshot.progression.grant_depot_stock(item, count)?;
-                None
-            }
-            PlayerGrant::SpecialRecruit { id } => {
-                hired_crew_member = Some(self.add_special_recruit(&mut snapshot, id)?);
-                None
-            }
-            PlayerGrant::Attachment { id, count } => {
-                let rule = self
-                    .cosmetics
-                    .grantable_rule((CosmeticKind::Attachment, id))
-                    .ok_or(GrantError::UnknownAttachment)?;
-                snapshot
-                    .progression
-                    .cosmetics
-                    .grant_attachment(id, count, rule.max_owned)?;
-                None
-            }
-            PlayerGrant::StatTracker { vehicle, id, count } => {
-                let (vehicle_type, _, rules) = self
-                    .vehicle_cosmetic_rules(&snapshot, vehicle, Some(CosmeticKind::StatTracker))
-                    .map_err(|_| GrantError::IncompatibleStatTracker)?;
-                let rule = rules
-                    .get(&(CosmeticKind::StatTracker, id))
-                    .ok_or(GrantError::IncompatibleStatTracker)?;
-                snapshot.progression.cosmetics.grant_stat_tracker(
-                    vehicle_type,
-                    id,
-                    count,
-                    rule.max_owned,
-                )?;
-                None
-            }
-            PlayerGrant::Vehicle { vehicle } => {
-                let offer = self
-                    .offers
-                    .get(&vehicle)
-                    .filter(|offer| offer.grantable())
-                    .ok_or(ProgressionError::VehicleNotFound)?;
-                snapshot.check_vehicle_capacity(&offer.key)?;
-                let template = self.vehicle(&offer.key).map_err(Self::catalog_failure)?;
-                let ammunition = template
-                    .ammunition_rules(&template.modules.rules.stock)
-                    .ok_or(ProgressionError::CatalogUnavailable)?
-                    .defaults
-                    .clone();
-                let mut roster = self.crew_roster(&snapshot).map_err(Self::catalog_failure)?;
-                let inventory_id = snapshot.next_vehicle_id()?;
-                snapshot.add_vehicle(inventory_id, &offer.key, ammunition, true);
-                let spec = self.owned_crew_vehicle(&snapshot, inventory_id)?;
-                self.add_vehicle_crew(&mut roster, &spec)?;
-                snapshot.crew = Some(roster);
-                snapshot.progression.unlocks.insert(vehicle);
-                Some(inventory_id)
-            }
+        id: u16,
+        three_dimensional: bool,
+    ) -> Option<Option<u32>> {
+        let dimension = if three_dimensional {
+            StyleDimension::Three
+        } else {
+            StyleDimension::Two
         };
-        snapshot.revision = previous_revision
-            .checked_add(1)
-            .ok_or(ProgressionError::InvalidRequest)?;
-        tracing::Span::current().record("output.revision", snapshot.revision);
-        Ok(ProgressionChange {
-            acquired_vehicle,
-            sold_vehicle: None,
-            consumable_purchases: Vec::new(),
-            shell_purchases: Vec::new(),
-            hired_crew_member,
-            snapshot,
-            previous_revision,
-        })
+        self.cosmetics.style_grant_limit(id, dimension)
+    }
+
+    pub(crate) fn grantable_crew_skin_item(&self, id: u16) -> Option<i32> {
+        self.crew_skins.get(&id).filter(|skin| skin.eu)?;
+        i32::try_from(super::crew_skins::descriptor(id).to_int()).ok()
+    }
+
+    pub(crate) fn attachment_grant_limit(&self, id: u16) -> Option<Option<u32>> {
+        Some(
+            self.cosmetics
+                .grantable_rule((CosmeticKind::Attachment, id))?
+                .max_owned,
+        )
+    }
+
+    pub(crate) fn stat_tracker_grant_limit(
+        &self,
+        snapshot: &AccountSnapshot,
+        vehicle: i64,
+        id: u16,
+    ) -> Option<(i32, Option<u32>)> {
+        let (vehicle_type, _, rules) = self
+            .vehicle_cosmetic_rules(snapshot, vehicle, Some(CosmeticKind::StatTracker))
+            .ok()?;
+        let limit = rules.get(&(CosmeticKind::StatTracker, id))?.max_owned;
+        Some((vehicle_type, limit))
+    }
+
+    pub(crate) fn grantable_vehicle_key(&self, vehicle: i32) -> Option<&str> {
+        let offer = self
+            .offers
+            .get(&vehicle)
+            .filter(|offer| offer.grantable())?;
+        Some(&offer.key)
     }
 
     pub fn grant_diff(

@@ -196,7 +196,7 @@ impl GarageCatalog {
     }
 
     #[tracing::instrument(name = "accounts.grants.add_special_recruit", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.item = id, output.member = tracing::field::Empty), err)]
-    pub(super) fn add_special_recruit(
+    pub(crate) fn add_special_recruit(
         &self,
         snapshot: &mut AccountSnapshot,
         id: i32,

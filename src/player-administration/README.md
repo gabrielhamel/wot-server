@@ -11,7 +11,8 @@ Player Administration uses the published account and catalog data and submits
 grants through [Player Sessions](../player-sessions/README.md) to coordinate
 with live game sessions. It authenticates dashboard Store requests and delegates
 checkout to [Store](../store/README.md). The Battles page collects the
-operator's map, duration, teams, vehicles and overrides. The HTTP adapter
+operator's map, duration, teams, vehicles and overrides using the entrant and
+duration limits supplied by Player Sessions. The HTTP adapter
 translates those selections into the Player Sessions Training battle launch
 contract. Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form
@@ -19,7 +20,7 @@ uses Accounts options for owned tanks, custom player tanks and bots. Each bot se
 
 | Layer | Responsibilities |
 | --- | --- |
-| `application/mod.rs` | Sign-in orchestration and session secret generation. |
+| `application/mod.rs` | Dashboard session status, sign-in, lookup and revocation, with session secret generation and hashing. |
 | `application/admin-contracts.ts` | Browser contracts for player accounts, dashboard sessions, garages, catalogs and grants. |
 | `infrastructure/admin-api.ts` | React Admin authentication and data providers, HTTP serialization and browser operation spans. |
 | `presentation/` | HTTP routes, session cookies, JSON contracts and status mapping. |

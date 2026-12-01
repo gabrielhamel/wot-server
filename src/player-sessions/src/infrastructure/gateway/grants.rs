@@ -26,25 +26,16 @@ impl Gateway {
             "player_sessions.gateway.grant",
             "ddd.bounded_context.name" = "player_sessions",
             "user.id" = account_id,
-            input.grant = ?grant
+            input.grant = ?grant,
+            output.outcome = tracing::field::Empty,
         );
         let _grant = span.enter();
-        if self.pending_writes.contains(&account_id) {
-            let _ = reply.send(Err(GrantRequestError::Busy));
-            return;
-        }
-        let Ok(permit) = self.workers.clone().try_acquire_owned() else {
+        let Some(permit) = self.reserve_worker_write(account_id) else {
+            span.record("output.outcome", "busy");
             let _ = reply.send(Err(GrantRequestError::Busy));
             return;
         };
-        self.pending_writes.insert(account_id);
-        if let Some(session) = self
-            .sessions
-            .values_mut()
-            .find(|s| s.account.snapshot.id() == account_id)
-        {
-            session.saving = true;
-        }
+        span.record("output.outcome", "queued");
         let garage = self.garage.clone();
         let sender = self.sender.clone();
         self.runtime
@@ -84,7 +75,7 @@ impl Gateway {
             reply,
             result,
         } = completion;
-        self.release_account_write(account_id);
+        self.account_writes.release(account_id);
         let result = result.map(|committed| {
             let snapshot = committed.prepared.snapshot.clone();
             let delivery = self.publish_account_change(committed);

@@ -454,7 +454,7 @@ impl Tank {
             .map_or_else(
                 || from_gun.y.atan2(horizontal),
                 |shell| {
-                    wot_shared_kernel::projectile_elevation(
+                    wot_shared_kernel::ballistics::projectile_elevation(
                         horizontal,
                         from_gun.y,
                         shell.speed,

@@ -28,12 +28,18 @@ their current sessions and queues `showGUI` on each client's channel. The dashbo
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
 Pending launches recheck the current session, entity and account
-revision before transferring players.
+revision before transferring players. Player Sessions associates the preparation
+IDs issued by Battles with pending Training Room and dashboard launches and
+routes each result to the corresponding workflow.
+Dashboard launch options publish the entrant cap and duration settings. The
+duration bounds and increment come from Training Rooms. Battles owns parsing
+for connector IDs and checks availability when Player Sessions reserves a seat.
 
 | Layer | Responsibilities |
 | --- | --- |
 | `domain/` | Bounded admission generations, expiry and stale completion rejection. |
 | `application/` | Credential input policy, preferences, and garage command translation and dispatch to Accounts' published application contract. |
+| `domain/account_writes.rs` | Account-keyed garage write reservations and the admission epoch used to refresh snapshots when a write completes. |
 | `infrastructure/gateway/` | UDP event loop, bounded async workers, ticket/session lifecycle and garage command translation. |
 | `infrastructure/gateway/battles.rs` | Submit typed battle work, deliver queued outputs through the live BaseApp, and reset sessions for garage entry. |
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
@@ -94,8 +100,11 @@ previous transport and revokes its Store and XMPP access.
 
 Disconnect and two minutes without incoming client traffic reclaim the session and
 transport state. Idle heartbeats count as activity. Admission capacity is bounded
-independently of the SQL connection pool; preferences and garage inventory commands share one pending write per
-session. Native crew actions can queue while another crew action is writing, with
+independently of the SQL connection pool. Preferences, inventory commands,
+Store purchases and admin grants share one pending write per account.
+The reservation survives a session disconnect. Admission waits for the write,
+then reloads the account before handing off a replacement connection. Native
+crew actions can queue while another crew action is writing, with
 32 pending requests allowed per session. Inventory mutations also use global
 worker permits and hold account admission until pending completion is processed.
 The Admin grant queue is bounded. A grant reserves the account's write slot until

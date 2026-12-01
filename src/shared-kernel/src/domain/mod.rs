@@ -1,3 +1,4 @@
+pub mod ballistics;
 pub(super) mod battle_fittings;
 pub(super) mod battle_outfits;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -83,7 +83,7 @@ impl Gateway {
         request_id: i16,
         args: &[i32],
     ) -> anyhow::Result<()> {
-        let Some(session) = self.sessions.get_mut(&client) else {
+        let Some(session) = self.sessions.get(&client) else {
             return Ok(());
         };
         let span = tracing::Span::current();
@@ -110,21 +110,16 @@ impl Gateway {
             )?;
             return Ok(());
         }
-        let permit = (!session.saving)
-            .then(|| self.workers.clone().try_acquire_owned().ok())
-            .flatten();
-        let Some(permit) = permit else {
+        let revision = session.account.snapshot.revision();
+        let account_id = session.account.snapshot.id();
+        let Some(permit) = self.reserve_worker_write(account_id) else {
             span.record("output.outcome", "busy");
             self.base
                 .entity(entity)?
                 .onCmdResponse(request_id, BUSY, "accountBusy".into())?;
             return Ok(());
         };
-        let revision = session.account.snapshot.revision();
-        let account_id = session.account.snapshot.id();
         span.record("output.outcome", "queued");
-        session.saving = true;
-        self.pending_writes.insert(account_id);
         let garage = self.garage.clone();
         let sender = self.sender.clone();
         self.runtime
@@ -184,12 +179,11 @@ impl Gateway {
         if let Err(error) = &result {
             tracing::error!(%error, account_id, "Apply ammunition layout failed");
         }
-        self.finish_account_write(account_id);
+        self.account_writes.release(account_id);
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.delivery", "unavailable");
             return;
         };
-        session.saving = false;
         let Some(entity) = session.entity else {
             span.record("output.delivery", "unavailable");
             return;

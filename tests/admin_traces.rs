@@ -1463,6 +1463,42 @@ async fn exports_admin_http_access_lifecycle() {
             .find(|span| span.parent_span_id == parent.span_context.span_id() && span.name == name)
             .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
     };
+    let sign_out = spans
+        .iter()
+        .find(|span| span.name == "admin.sign_out")
+        .unwrap();
+    assert_eq!(
+        attribute(sign_out, "input.session.present").as_deref(),
+        Some("true")
+    );
+    let sign_out_root = spans
+        .iter()
+        .find(|span| span.span_context.span_id() == sign_out.parent_span_id)
+        .unwrap();
+    assert_eq!(sign_out_root.name, "admin.http.request");
+    assert_eq!(
+        sign_out_root.parent_span_id,
+        SpanId::from_hex("1234567890abcdef").unwrap()
+    );
+    assert_eq!(
+        attribute(sign_out_root, "http.response.status_code").as_deref(),
+        Some("204")
+    );
+    assert_eq!(
+        sign_out_root.span_context.trace_id(),
+        sign_out.span_context.trace_id()
+    );
+    let revoke = child(sign_out, "accounts.web.close_session");
+    assert_eq!(
+        attribute(revoke, "output.session_count").as_deref(),
+        Some("1")
+    );
+    let query = child(revoke, "postgresql.query");
+    assert!(
+        attribute(query, "db.query.text")
+            .unwrap()
+            .contains("secret_hash = $1")
+    );
     for (outcome, status, email_bytes, display_name_bytes) in [
         (
             "invalid_email",

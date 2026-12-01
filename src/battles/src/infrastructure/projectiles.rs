@@ -954,8 +954,8 @@ impl Battle {
                 .all(|player| player.team == team || player.observer || player.tank.health == 0);
         }
         if defeated {
-            self.result = Some((team as i8, ELIMINATION));
-            self.round.finish(now);
+            self.round
+                .finish(now, RoundOutcome::Elimination(RoundWinner::from_team(team)));
             self.publish_period(delivery, battle_id, now);
         }
     }

@@ -59,7 +59,7 @@ type StoredBot = Omit<LastBattle["bots"][number], "behavior"> & {
 
 type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
 
-function read(): StoredBattle | undefined {
+function read(maxEntrants: number): StoredBattle | undefined {
   try {
     const raw = localStorage.getItem(lastBattleKey);
     if (!raw) return;
@@ -73,7 +73,7 @@ function read(): StoredBattle | undefined {
       !record(data.parameters) ||
       !Object.values(data.parameters).every(Number.isFinite) ||
       !Array.isArray(data.bots) ||
-      data.bots.length >= 30 ||
+      data.bots.length >= maxEntrants ||
       !data.bots.every(
         (bot) =>
           record(bot) &&
@@ -81,9 +81,7 @@ function read(): StoredBattle | undefined {
           (bot.behavior === undefined ||
             bot.behavior === "stationary" ||
             bot.behavior === "quickybaby" ||
-            (bot.behavior === "connector" &&
-              typeof bot.connector_id === "string" &&
-              /^[a-f0-9]{32}$/.test(bot.connector_id))) &&
+            (bot.behavior === "connector" && typeof bot.connector_id === "string")) &&
           loadout(bot.loadout),
       )
     )
@@ -104,7 +102,7 @@ export function saveLastBattle(setup: LastBattle) {
 }
 
 export async function restoreLastBattle(options: BattleOptions, signal: AbortSignal) {
-  const saved = read();
+  const saved = read(options.limits.max_entrants);
   if (!saved) return;
   const warnings: string[] = [];
   const map = options.maps.some((choice) => choice.id === saved.arena_type)

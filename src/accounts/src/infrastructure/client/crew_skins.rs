@@ -4,7 +4,7 @@ use super::{
     item_prices::ItemPrices,
     items::{IntCompactDescr, item_type},
 };
-use crate::{AccountSnapshot, CrewRoster, ProgressionError};
+use crate::{AccountSnapshot, CrewRoster, CrewSkinPurchaseLimit, ProgressionError};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use wot_platform::client_formats::pickle::Value;
@@ -241,7 +241,8 @@ pub(super) fn store_offers(
     skins: &BTreeMap<u16, CrewSkin>,
     prices: &ItemPrices,
 ) -> Vec<super::StoreOffer> {
-    use super::store::{StoreCategory, StorePrice, listing};
+    use super::store::listing;
+    use crate::{StoreCategory, StorePrice};
     prices
         .prices
         .iter()
@@ -296,13 +297,11 @@ impl GarageCatalog {
         counts
     }
 
-    #[tracing::instrument(name = "accounts.crew_skins.check_purchase_limit", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.item = item, input.count = count), err)]
-    pub(super) fn check_crew_skin_limit(
+    pub(crate) fn crew_skin_purchase_limit(
         &self,
         snapshot: &AccountSnapshot,
         item: i32,
-        count: u32,
-    ) -> Result<(), ProgressionError> {
+    ) -> Result<Option<CrewSkinPurchaseLimit>, ProgressionError> {
         let id = IntCompactDescr::from_int(i64::from(item)).id;
         let skin = self
             .crew_skins
@@ -321,11 +320,12 @@ impl GarageCatalog {
                 .values()
                 .filter(|member| member.skin == Some(id))
                 .count();
-            let owned = u64::from(depot) + u64::from(count) + equipped as u64;
-            if owned > u64::from(limit) {
-                return Err(ProgressionError::InvalidRequest);
-            }
+            return Ok(Some(CrewSkinPurchaseLimit {
+                depot,
+                equipped,
+                limit,
+            }));
         }
-        Ok(())
+        Ok(None)
     }
 }

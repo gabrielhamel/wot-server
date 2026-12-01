@@ -9,11 +9,12 @@ impl Gateway {
         request_id: i16,
         args: &[i32],
     ) -> Result<()> {
-        let Some(session) = self.sessions.get_mut(&client) else {
+        let Some(session) = self.sessions.get(&client) else {
             return Ok(());
         };
         let (pairs, remainder) = args.as_chunks::<2>();
-        if !remainder.is_empty() || session.saving {
+        let id = session.account.snapshot.id();
+        if !remainder.is_empty() || !self.account_writes.reserve(id) {
             let outcome = if !remainder.is_empty() {
                 "invalid_request"
             } else {
@@ -28,10 +29,7 @@ impl Gateway {
             return Ok(());
         }
         tracing::Span::current().record("output.outcome", "queued");
-        session.saving = true;
         let changes: BTreeMap<_, _> = pairs.iter().map(|&[key, value]| (key, value)).collect();
-        let id = session.account.snapshot.id();
-        self.pending_writes.insert(id);
         let accounts = self.accounts.clone();
         let sender = self.sender.clone();
         let catalog = self.catalog.clone();
@@ -80,12 +78,11 @@ impl Gateway {
         if let Err(error) = &result {
             error!(%error, "Persist settings failed");
         }
-        self.finish_account_write(account_id);
+        self.account_writes.release(account_id);
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.delivery", "unavailable");
             return;
         };
-        session.saving = false;
         let Some(entity) = session.entity else {
             span.record("output.delivery", "unavailable");
             return;

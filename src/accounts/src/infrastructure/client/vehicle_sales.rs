@@ -10,7 +10,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl GarageCatalog {
-    pub(super) fn sell_vehicle(
+    pub(crate) fn sell_vehicle(
         &self,
         snapshot: &mut AccountSnapshot,
         sale: VehicleSaleRequest,

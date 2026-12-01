@@ -130,7 +130,7 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
             (35..75).contains(&health),
             "unexpected HP after landing: {health}"
         );
-        assert_eq!(battle.result, None);
+        assert_eq!(battle.round.outcome(), None);
         let module_updates =
             owner_device_updates(&delivery, &wire, SHOOTER, "vehicleDamageInfoList");
         assert_eq!(module_updates.len(), 1);
@@ -202,7 +202,10 @@ fn small_and_disabled_landings_are_harmless_and_lethal_landings_end_the_round() 
         let (battle, delivery, _) = drop_vehicle(60.0, true, roof_down, None);
         assert_eq!(battle.players[&SHOOTER].tank.health, 0);
         assert_eq!(battle.players[&SHOOTER].visible_health(), -2);
-        assert_eq!(battle.result, Some((2, ELIMINATION)));
+        assert_eq!(
+            battle.round.outcome(),
+            Some(RoundOutcome::Elimination(RoundWinner::TeamTwo))
+        );
         assert_eq!(delivery.fall_health.len(), 2);
         assert!(
             delivery

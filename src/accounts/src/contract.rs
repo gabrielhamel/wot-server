@@ -14,12 +14,12 @@ pub use super::domain::{
     EquipmentUpgradeSource, GrantCurrency, GrantError, MAX_CONSUMABLE_SLOTS, MAX_EQUIPMENT_SLOTS,
     MAX_MAJOR_PERKS, NewPlayer, NewPlayerError, PassportChoice, PlayerAccount, PlayerGrant,
     PlayerPage, PlayerPagination, PlayerRole, ProgressionError, RegistrationError, RoleChange,
-    ShellSelection, VehiclePurchaseOptions, is_admin_email, is_player_login,
-    is_registration_username,
+    ShellSelection, StoreCategory, StoreOffer, StoreOrderError, StorePrice, VehiclePurchaseOptions,
+    is_admin_email, is_player_login, is_registration_username,
 };
 pub use super::infrastructure::client::{
     CosmeticGrantEntry, SpecialRecruitCountry, SpecialRecruitGrantEntry, StoreAvailability,
-    StoreCategory, StoreListing, StoreOffer, StoreOrderError, StorePrice, VehicleCatalogEntry,
+    StoreListing, VehicleCatalogEntry,
 };
 pub use super::infrastructure::client::{CustomBattleLoadout, CustomBattleLoadoutOptions};
 

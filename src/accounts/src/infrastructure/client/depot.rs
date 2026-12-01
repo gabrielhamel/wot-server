@@ -9,7 +9,7 @@ use crate::{
 };
 
 impl GarageCatalog {
-    pub(super) fn sell_depot_items(
+    pub(crate) fn sell_depot_items(
         &self,
         snapshot: &mut AccountSnapshot,
         requests: Vec<DepotSaleRequest>,

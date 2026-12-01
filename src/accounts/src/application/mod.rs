@@ -1,6 +1,10 @@
+pub(super) mod crew;
 pub(super) mod garage;
+pub(super) mod grants;
 pub(super) mod players;
+pub(super) mod progression;
 pub(super) mod queries;
+pub(super) mod store;
 pub use players::{
     CreatePlayerError, PlayerAccess, PlayerAccessRepository, PlayerProvision, PlayerRepository,
 };

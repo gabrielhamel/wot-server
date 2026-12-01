@@ -24,7 +24,7 @@ game's rules to the current Training implementation and identifies open work.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Round timing and phase transitions, vehicle movement and world contact, aim, ammunition, hit resolution, fire progression, direct detection and radio sharing. |
+| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, fire progression, direct detection and radio sharing. |
 | `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 
@@ -43,7 +43,8 @@ disconnects a participant whose command cannot be queued and retries cleanup
 as capacity becomes available.
 
 Player Sessions submits the roster and reserved entity IDs to the dedicated
-[preparation task](src/infrastructure/preparation.rs). Its bounded request
+[preparation task](src/infrastructure/preparation.rs). Battles returns an opaque
+preparation ID on acceptance and echoes it with the result. Its bounded request
 and result queues are independent of simulation delivery. It validates the
 launch, loads terrain and collision geometry, and builds the client payloads
 while the gateway handles requests and the simulation runs existing arenas.
@@ -54,6 +55,9 @@ from the same sequence as other arena entities before activation. Each queued
 operation retains its originating span.
 The gRPC adapter uses per-seat bounded delivery and a dedicated input queue.
 Connector sessions and transport encoding run outside the simulation worker.
+The Battles bot contract supplies the connector ID type used to validate
+dashboard choices and reserve connector seats. HTTP and gRPC carry its
+string representation.
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
 The Battles contract publishes defaults and bounds so Player Sessions can
@@ -64,7 +68,9 @@ time. The simulation completes each entry as its encoding finishes and adds
 current vehicle, roster and round state. The Battle ID is allocated
 independently of the Training Room ID. When a participant leaves early, Battles
 updates the remaining players. At the end of a round, Battles publishes the
-outcome and continues pose and chassis replication while vehicles coast to a
+outcome through the [round wire adapter](src/infrastructure/wire/round.rs),
+which converts it into the native result and period messages. Battles
+continues pose and chassis replication while vehicles coast to a
 stop. When the results timer expires, the simulation closes the arena and
 queues one return for the remaining roster. Each Avatar receives
 its player’s customization display preference at entry. Battles selects each

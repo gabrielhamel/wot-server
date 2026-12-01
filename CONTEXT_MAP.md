@@ -17,6 +17,7 @@ The [web workspace](src/server-runtime/src/infrastructure/web/package.json) bund
 [Shared Kernel](src/shared-kernel/README.md) supplies the account ID model to
 Player Administration, Player Sessions, and Social. Accounts and Battles
 share the equipped vehicle fittings, performance and seasonal outfit types.
+Battles and QuickyBaby use the Shared Kernel's trajectory solver for aiming.
 [Platform](src/shared-infrastructure/README.md) supplies shared codecs to Accounts and
 Player Sessions, shared Mercury transport to Player Sessions and Battles, bounded HTTP serving to the shared web listener, and
 tracing adapters to runtime infrastructure and server composition. The admin and Store browser views use Platform's TypeScript HTTP transport, telemetry and theme. Both support boundaries are independent of their consumers.
@@ -25,16 +26,19 @@ tracing adapters to runtime infrastructure and server composition. The admin and
 opaque account view upstream of [Player Sessions](src/player-sessions/README.md), which adapts them into login
 and garage sessions. Both translate external client data through anti-corruption
 layers. Accounts' PostgreSQL adapter persists user state, including revision-checked
-ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Its resource adapter builds the garage projection. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
+ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. Its resource adapter builds the garage projection. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
 
 [Store](src/store/README.md) owns catalog requests, quote resolution and
-checkout for the native and dashboard storefronts. Accounts supplies
-resource-backed offers and atomically fulfills checkout. Player Sessions
-authenticates native Store entry and orders purchases alongside garage writes.
+checkout for the native and dashboard storefronts. Store's application layer
+adapts Accounts' resource-backed offers to its quote model and publishes checkout
+outcomes to both Store HTTP adapters. Accounts plans the purchase from catalog
+facts and fulfills checkout atomically. Player Sessions
+authenticates native Store entry and reserves one pending write per account
+across purchases, grants, preferences and inventory commands.
 Dashboard catalog reads use Accounts directly.
 
 [Training Rooms](src/training-rooms/README.md) owns hosted room state,
@@ -45,7 +49,8 @@ the game protocol to that contract and delivers updates to native clients.
 the [bundle contract](src/resources/README.md) to Accounts, Player Sessions and Battles. The
 extractor reads installed client packages and loose files. Accounts loads the
 garage catalog, vehicle contact bounds and armor meshes from the bundle. Player
-Sessions loads ABI definitions and component class metadata. Battles loads the
+Sessions supplies ABI definitions and component class metadata through
+Platform's script source contract. Battles loads the
 arena catalog, terrain and scenery collision meshes with destructible fragments,
 and receives the equipped armor meshes and shell ballistics through the launch contract.
 
@@ -55,8 +60,10 @@ confirmed Training Room roster using the Battles launch contract and handles
 the garage handoff and return. Player Sessions maps participant IDs to live
 connections. The local Mercury adapter translates client messages into typed
 battle commands. Separate bounded in-process queues link Player Sessions to
-the Battles preparation and simulation tasks. The simulation owns live arena
-state and advances the tick.
+the Battles preparation and simulation tasks. Battles issues opaque preparation
+IDs and Player Sessions associates them with the workflows awaiting results.
+The simulation owns live arena state and advances the tick. The battle domain
+records a typed round outcome and the wire adapter encodes it for delivery.
 Player Sessions checks preparation results against the current roster,
 assigns scenery controller IDs and delivers arena updates via BaseApp. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the

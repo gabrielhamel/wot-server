@@ -1182,6 +1182,13 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       optionsTrace = request.headers.get("traceparent");
       return HttpResponse.json({
         maps: [{ id: 5, name: "Prokhorovka · Standard Battle" }],
+        limits: {
+          max_entrants: 3,
+          min_duration_seconds: 480,
+          max_duration_seconds: 1200,
+          duration_step_seconds: 120,
+          default_duration_seconds: 960,
+        },
         players: [
           {
             id: 123,
@@ -1300,12 +1307,13 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "Prokhorovka · Standard Battle",
     );
     const duration = screen.getByRole("spinbutton", { name: "Battle duration (minutes)" });
-    expect(duration).toHaveValue(15);
+    expect(duration).toHaveValue(16);
     const parameters = screen.getByRole("button", { name: "Battle parameters" });
     expect(parameters).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("spinbutton", { name: "Countdown (seconds)" })).toBeNull();
-    expect(duration).toHaveAttribute("min", "5");
-    expect(duration).toHaveAttribute("max", "30");
+    expect(duration).toHaveAttribute("min", "8");
+    expect(duration).toHaveAttribute("max", "20");
+    expect(duration).toHaveAttribute("step", "2");
     const playerPicker = screen.getByRole("combobox", { name: "Add connected player" });
     await user.type(playerPicker, "Scout");
     expect(await screen.findByRole("option", { name: "Scout · In battle" })).toHaveAttribute(
@@ -1418,6 +1426,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     );
     await user.click(ownedDialog.getByRole("button", { name: "Apply loadout" }));
     await user.click(screen.getByRole("button", { name: "Add bot" }));
+    expect(screen.getByRole("button", { name: "Add bot" })).toBeDisabled();
+    expect(screen.getByText(/Up to 3 entrants/)).toBeVisible();
     const behavior = screen.getByRole("combobox", { name: "Behavior for Bot 1" });
     expect(behavior).toHaveDisplayValue("Stationary");
     expect(
@@ -1479,7 +1489,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     expect(saved.getByRole("spinbutton", { name: "UBR-354A rounds" })).toHaveValue(25);
     await user.click(saved.getByRole("button", { name: "Cancel" }));
     const start = screen.getByRole("button", { name: "Start battle" });
-    for (const value of ["4", "31", "15.5"]) {
+    for (const value of ["6", "22", "11", "15.5"]) {
       await user.clear(duration);
       await user.type(duration, value);
       expect(start).toBeDisabled();
@@ -1681,6 +1691,13 @@ it("restores the last battle, resets the whole form and replaces the save only a
     http.get(`${origin}/battles`, () =>
       HttpResponse.json({
         maps: [{ id: 5, name: "Prokhorovka" }],
+        limits: {
+          max_entrants: 30,
+          min_duration_seconds: 300,
+          max_duration_seconds: 1800,
+          duration_step_seconds: 60,
+          default_duration_seconds: 900,
+        },
         parameters: [
           {
             ...gameplay("spotting_system", "Spotting system", 0, "select"),

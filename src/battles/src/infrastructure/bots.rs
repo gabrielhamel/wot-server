@@ -725,6 +725,7 @@ mod connector_tests {
             let Message::Registered(registered) = events.message().await.unwrap().unwrap().message.unwrap() else {
                 panic!("expected registration");
             };
+            let connector = crate::contract::bots::BotConnectorId::parse(&registered.session_id).unwrap();
             let [(battle_a, bot_a), (battle_b, bot_b), (battle_c, bot_c)] = [(109, BotId(2)), (109, BotId(3)), (110, BotId(2))];
             let (worker, _) = mpsc::channel(1);
             let (commands, mut inputs) = mpsc::channel(16);
@@ -734,7 +735,7 @@ mod connector_tests {
             for (battle, bot) in seats {
                 let (mut peer, connection) = BotPeer::new(battle, bot, Instant::now());
                 peer.send(BotEvent::CommandResult { request_id: 0, tick: 1, outcome: "fixture_ready" });
-                registry.reserve(&registered.session_id, bot).unwrap().deliver(battle, control.session(battle, bot, connection));
+                registry.reserve(&connector, bot).unwrap().deliver(battle, control.session(battle, bot, connection));
                 peers.push(peer);
             }
             let mut reported = Vec::new();

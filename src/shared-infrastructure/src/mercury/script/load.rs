@@ -1,20 +1,32 @@
 //! Loads a full script [`Script`] from the game's resources.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Seek};
 
 use tracing::debug;
 
 use crate::client_formats::pxml::{self, Value};
-use wot_resources::ResourceBundle;
 
 use super::def::{Component, Entity, Interface, Script};
 use super::parse;
 use super::ty::TySystem;
 
+/// Read-only script definitions and component metadata consumed by the parser.
+pub trait ScriptSource {
+    fn open(&self, path: &str) -> io::Result<impl Read + Seek>;
+    /// List direct children by name, with any per-entry errors preserved.
+    fn entries(&self, path: &str) -> io::Result<impl Iterator<Item = io::Result<ScriptEntry>>>;
+    fn has_component_client_class(&self, name: &str) -> bool;
+}
+
+pub enum ScriptEntry {
+    File(String),
+    Directory(String),
+}
+
 /// Load the full model of script resources (aliases, interfaces, entities and
 /// extensions) from the given resource filesystem.
-pub fn load(fs: &ResourceBundle) -> io::Result<Script> {
+pub fn load(fs: &impl ScriptSource) -> io::Result<Script> {
     let mut model = Script::default();
 
     let alias_elt = read_xml(fs, "scripts/entity_defs/alias.xml")?;
@@ -132,10 +144,11 @@ pub fn load(fs: &ResourceBundle) -> io::Result<Script> {
     // into their owner's exposed-id tables. Nothing here assigns those ids, and what reads
     // them off the wire, if anything, is not known.
     let mut ext_names: Vec<String> = fs
-        .read_dir("")?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
+        .entries("")?
+        .filter_map(|entry| match entry {
+            Ok(ScriptEntry::Directory(name)) => Some(name),
+            _ => None,
+        })
         .collect();
     ext_names.sort();
 
@@ -234,7 +247,7 @@ pub fn load(fs: &ResourceBundle) -> io::Result<Script> {
 /// lookup in `EntityDescription::parse` (`this->getDefsDir() + "/" + name + ".def"`).
 /// `Ok(None)` when no def exists under either root.
 fn read_entity_def(
-    fs: &ResourceBundle,
+    fs: &impl ScriptSource,
     ext_name: Option<&str>,
     name: &str,
 ) -> io::Result<Option<Box<pxml::Element>>> {
@@ -250,17 +263,15 @@ fn read_entity_def(
     }
 }
 
-fn read_xml(fs: &ResourceBundle, path: &str) -> io::Result<Box<pxml::Element>> {
-    pxml::from_reader(BufReader::new(fs.read(path)?))
+fn read_xml(fs: &impl ScriptSource, path: &str) -> io::Result<Box<pxml::Element>> {
+    pxml::from_reader(BufReader::new(fs.open(path)?))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {error}")))
 }
 
-fn load_interfaces(fs: &ResourceBundle, model: &mut Script, dir: &str) -> io::Result<()> {
+fn load_interfaces(fs: &impl ScriptSource, model: &mut Script, dir: &str) -> io::Result<()> {
     let mut names = Vec::new();
-    for entry in fs.read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file()
-            && let Ok(file) = entry.file_name().into_string()
+    for entry in fs.entries(dir)? {
+        if let ScriptEntry::File(file) = entry?
             && let Some((name, "")) = file.split_once(".def")
         {
             names.push(name.to_owned());
@@ -407,7 +418,7 @@ fn flatten_parents(
 /// `seen` guards against a `<Parent>` cycle among such defs, which would otherwise recurse
 /// forever; [`flatten_parents`] handles cycles among real entities separately.
 fn read_external_parent(
-    fs: &ResourceBundle,
+    fs: &impl ScriptSource,
     tys: &mut TySystem,
     ext_name: Option<&str>,
     name: &str,
@@ -442,6 +453,66 @@ mod tests {
     use super::*;
     use crate::mercury::script::def::{Method, Property, PropertyFlags, VariableHeaderSize};
     use crate::mercury::script::ty::TyKind;
+    use std::io::Cursor;
+
+    struct MemoryScriptSource(HashMap<&'static str, Vec<u8>>);
+
+    impl ScriptSource for MemoryScriptSource {
+        fn open(&self, path: &str) -> io::Result<impl Read + Seek> {
+            self.0
+                .get(path)
+                .map(|bytes| Cursor::new(bytes.as_slice()))
+                .ok_or_else(|| io::ErrorKind::NotFound.into())
+        }
+
+        fn entries(
+            &self,
+            _path: &str,
+        ) -> io::Result<impl Iterator<Item = io::Result<ScriptEntry>>> {
+            Ok(std::iter::empty())
+        }
+
+        fn has_component_client_class(&self, name: &str) -> bool {
+            name == "ExampleComponent"
+        }
+    }
+
+    #[test]
+    fn loads_definitions_and_component_metadata_from_a_script_source() {
+        let empty = pxml::Element::new;
+        let mut entities = empty();
+        entities.push_child(
+            "ClientServerEntities".into(),
+            Value::Element(Box::new(empty())),
+        );
+        let mut component_names = empty();
+        component_names.push_child("ExampleComponent".into(), Value::default());
+        let mut components = empty();
+        components.push_child(
+            "StaticComponents".into(),
+            Value::Element(Box::new(component_names)),
+        );
+        let files = [
+            ("scripts/entity_defs/alias.xml", empty()),
+            ("scripts/entities.xml", entities),
+            ("scripts/components.xml", components),
+            ("scripts/component_defs/ExampleComponent.def", empty()),
+        ]
+        .into_iter()
+        .map(|(path, definition)| {
+            let mut writer = Cursor::new(Vec::new());
+            pxml::to_writer(&mut writer, &definition).unwrap();
+            (path, writer.into_inner())
+        })
+        .collect();
+        let model = load(&MemoryScriptSource(files)).unwrap();
+        assert!(model.entities.is_empty());
+        let [component] = model.static_components.as_slice() else {
+            panic!("expected one loaded component");
+        };
+        assert_eq!(component.name.as_ref(), "ExampleComponent");
+        assert!(component.has_client_class);
+    }
 
     fn iface(name: &str, implements: &[&str], property: &str, method: &str) -> Interface {
         let mut tys = TySystem::default();

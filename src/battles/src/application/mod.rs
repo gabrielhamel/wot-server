@@ -21,10 +21,7 @@ pub enum BattleMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum BattlePreparationId {
-    TrainingRoom(u32),
-    Admin(u32),
-}
+pub struct BattlePreparationId(pub(crate) u64);
 
 /// Native entity IDs reserved by the gateway for one entrant, in roster order.
 pub struct BattleEntityIds {

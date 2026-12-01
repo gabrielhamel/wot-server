@@ -49,7 +49,10 @@ fn two_opponents_hitting_one_tank_on_the_same_substep_can_eliminate_both_teams()
         }
     });
     let battle = &simulation.active[&id];
-    assert_eq!(battle.result, Some((0, ELIMINATION)));
+    assert_eq!(
+        battle.round.outcome(),
+        Some(RoundOutcome::Elimination(RoundWinner::Draw))
+    );
     assert!(
         battle
             .players

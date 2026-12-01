@@ -1,12 +1,74 @@
-use super::{GarageCatalog, items, shop};
+use super::{GarageCatalog, items};
 use crate::{
-    AccountSnapshot, EquipmentUpgradeSource, ModuleKind, ProgressionChange, ProgressionCommand,
-    ProgressionError, VehicleAmmunition, VehicleCost,
+    AccountSnapshot, ProgressionChange, ProgressionCommand, ProgressionError,
+    application::progression::{NativeDepotKind, NativeDepotOffer, NativeVehicleOffer},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use wot_platform::client_formats::pickle::Value;
 
 impl GarageCatalog {
+    pub(crate) fn native_depot_offer(&self, item: i32) -> Option<NativeDepotOffer> {
+        let descriptor = items::IntCompactDescr::from_int(i64::from(item));
+        if descriptor.to_int() != i64::from(item) {
+            return None;
+        }
+        let kind = match descriptor.item_type {
+            items::item_type::CREW_BOOK => NativeDepotKind::CrewBook,
+            items::item_type::CREW_SKIN => NativeDepotKind::CrewSkin,
+            items::item_type::CHASSIS..=items::item_type::RADIO => NativeDepotKind::Module,
+            _ => return None,
+        };
+        let credits_each = self
+            .prices
+            .prices
+            .iter()
+            .find(|(id, _)| *id == descriptor)
+            .filter(|(id, price)| {
+                price.currency == "credits"
+                    && price.amount >= 0
+                    && !self.prices.not_in_shop.contains(id)
+            })
+            .map(|(_, price)| price.amount);
+        Some(NativeDepotOffer { kind, credits_each })
+    }
+
+    pub(crate) fn native_equipment_item(&self, item: i32) -> bool {
+        items::IntCompactDescr::from_int(i64::from(item)).item_type
+            == items::item_type::OPTIONAL_DEVICE
+    }
+
+    pub(crate) fn native_vehicle_offer(&self, vehicle: i32) -> Option<NativeVehicleOffer<'_>> {
+        let offer = self.offers.get(&vehicle)?;
+        Some(NativeVehicleOffer {
+            key: &offer.key,
+            collector: offer.tags.contains("collectorVehicle"),
+            tier: offer.level,
+            requires_research: offer.requires_research,
+            for_sale: offer.price.is_some(),
+        })
+    }
+
+    pub(crate) fn equipment_rules(&self) -> &crate::EquipmentRules {
+        &self.equipment
+    }
+
+    pub(crate) fn directive_rules(&self) -> &crate::DirectiveRules {
+        &self.directives
+    }
+
+    pub(crate) fn consumable_rules(&self) -> &crate::ConsumableRules {
+        &self.consumables
+    }
+
+    pub(crate) fn attachment_fits(
+        &self,
+        slots: &crate::VehicleCosmeticSlots,
+        slot: u16,
+        attachment: &crate::Attachment,
+    ) -> bool {
+        self.cosmetics.attachment_fits(slots, slot, attachment)
+    }
+
     pub(super) fn elite_vehicles(
         &self,
         snapshot: &AccountSnapshot,
@@ -22,7 +84,7 @@ impl GarageCatalog {
         Ok(elite)
     }
 
-    pub(super) fn default_unlocks(
+    pub(crate) fn default_unlocks(
         &self,
         snapshot: &AccountSnapshot,
     ) -> anyhow::Result<BTreeSet<i32>> {
@@ -45,379 +107,7 @@ impl GarageCatalog {
         Ok(unlocks)
     }
 
-    #[tracing::instrument(name = "accounts.progression.plan_progression", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.revision = snapshot.revision, input.operation = command.operation()), err)]
-    pub fn plan_progression(
-        &self,
-        mut snapshot: AccountSnapshot,
-        command: ProgressionCommand,
-    ) -> Result<ProgressionChange, ProgressionError> {
-        let previous_revision = snapshot.revision;
-        let defaults = self
-            .default_unlocks(&snapshot)
-            .map_err(Self::catalog_failure)?;
-        let mut acquired_vehicle = None;
-        let mut sold_vehicle = None;
-        let mut hired_crew_member = None;
-        let mut changed = true;
-        let mut consumable_purchases = Vec::new();
-        let mut shell_purchases = Vec::new();
-        match command {
-            ProgressionCommand::Crew(command) => {
-                let mut roster = self.crew_roster(&snapshot).map_err(Self::catalog_failure)?;
-                let before = roster.clone();
-                let balances = snapshot.balances.clone();
-                hired_crew_member =
-                    self.apply_crew(&mut snapshot, &mut roster, command, &defaults)?;
-                changed = roster != before || snapshot.balances != balances;
-                snapshot.crew = Some(roster);
-            }
-            ProgressionCommand::Cosmetics {
-                inventory_id,
-                change,
-            } => {
-                changed = self.change_cosmetics(&mut snapshot, inventory_id, change)?;
-            }
-            ProgressionCommand::Sell(items) => self.sell_depot_items(&mut snapshot, items)?,
-            ProgressionCommand::SellVehicle(sale) => {
-                let id = sale.inventory_id;
-                self.sell_vehicle(&mut snapshot, sale)?;
-                sold_vehicle = Some(id);
-            }
-            ProgressionCommand::Buy { item, count }
-                if items::IntCompactDescr::from_int(i64::from(item)).item_type
-                    == items::item_type::OPTIONAL_DEVICE =>
-            {
-                self.equipment.buy(&mut snapshot, item, count)?;
-            }
-            ProgressionCommand::Equipment {
-                inventory_id,
-                change,
-            } => {
-                let owned = snapshot
-                    .vehicles
-                    .iter()
-                    .find(|vehicle| vehicle.inventory_id == inventory_id)
-                    .ok_or(ProgressionError::VehicleNotFound)?;
-                let template = self
-                    .vehicle(&owned.catalog_key)
-                    .map_err(Self::catalog_failure)?;
-                changed = self.equipment.apply(
-                    &mut snapshot,
-                    inventory_id,
-                    &template.equipment,
-                    change,
-                )?;
-            }
-            ProgressionCommand::UpgradeEquipment(source) => match source {
-                EquipmentUpgradeSource::Depot { item } => {
-                    self.equipment.upgrade_depot(&mut snapshot, item)?
-                }
-                EquipmentUpgradeSource::Mounted { inventory_id, slot } => {
-                    let template = self.owned_vehicle_template(&snapshot, inventory_id)?;
-                    self.equipment.upgrade_mounted(
-                        &mut snapshot,
-                        inventory_id,
-                        &template.equipment,
-                        slot,
-                    )?;
-                }
-            },
-            ProgressionCommand::FillConsumables {
-                inventory_id,
-                slots,
-                shells,
-            } => {
-                let vehicle = self.owned_vehicle_template(&snapshot, inventory_id)?;
-                let slot_count = vehicle.supply_slots.consumables;
-                let (regular, trailing) = slots
-                    .split_at_checked(slot_count)
-                    .ok_or(ProgressionError::InvalidConsumables)?;
-                let installed = snapshot.progression.directive_slot(inventory_id).installed;
-                match trailing {
-                    // AutoFillVehicleLayoutProcessor sends shells and regular slots only.
-                    [] if !shells.is_empty() || vehicle.supply_slots.directives == 0 => {}
-                    [directive]
-                        if shells.is_empty()
-                            && vehicle.supply_slots.directives == 1
-                            && !directive.alternate_price
-                            && (directive.item != 0).then_some(directive.item) == installed => {}
-                    _ => return Err(ProgressionError::InvalidConsumables),
-                }
-                let previous = snapshot.progression.vehicle_consumables(inventory_id);
-                consumable_purchases = self.consumables.fill(
-                    &mut snapshot,
-                    inventory_id,
-                    &vehicle.equipment,
-                    slot_count,
-                    regular,
-                )?;
-                changed = previous != snapshot.progression.vehicle_consumables(inventory_id);
-                if !shells.is_empty() {
-                    let ammunition = self
-                        .plan_ammunition(snapshot, inventory_id, &shells)
-                        .map_err(ProgressionError::Ammunition)?;
-                    changed |= ammunition.changed();
-                    shell_purchases = ammunition.purchases;
-                    snapshot = ammunition.snapshot;
-                }
-            }
-            ProgressionCommand::ConsumableAutoResupply {
-                inventory_id,
-                enabled,
-            } => {
-                let vehicle = self.owned_vehicle_template(&snapshot, inventory_id)?;
-                if vehicle.supply_slots.consumables == 0 {
-                    return Err(ProgressionError::InvalidConsumables);
-                }
-                let mut state = snapshot.progression.vehicle_consumables(inventory_id);
-                changed = state.auto_resupply != enabled;
-                state.auto_resupply = enabled;
-                snapshot
-                    .progression
-                    .set_vehicle_consumables(inventory_id, state);
-            }
-            ProgressionCommand::InstallDirective {
-                inventory_id,
-                installed_consumables,
-                item,
-            } => {
-                let vehicle = self.directive_vehicle(&snapshot, inventory_id)?;
-                let state = snapshot.progression.vehicle_consumables(inventory_id);
-                if state.layout.get(..vehicle.supply_slots.consumables)
-                    != Some(installed_consumables.as_slice())
-                {
-                    return Err(ProgressionError::InvalidDirective);
-                }
-                changed = self.directives.install(&mut snapshot, inventory_id, item)?;
-            }
-            ProgressionCommand::DirectiveAutoResupply {
-                inventory_id,
-                enabled,
-            } => {
-                self.directive_vehicle(&snapshot, inventory_id)?;
-                let mut slot = snapshot.progression.directive_slot(inventory_id);
-                changed = slot.auto_resupply != enabled;
-                slot.auto_resupply = enabled;
-                snapshot.progression.set_directive_slot(inventory_id, slot);
-            }
-            ProgressionCommand::Buy { item, count }
-                if self.directives.items.contains_key(&item) =>
-            {
-                self.directives.buy(&mut snapshot, item, count)?;
-            }
-            ProgressionCommand::Buy { item, count }
-                if self.consumables.items.contains_key(&item) =>
-            {
-                self.consumables.buy(&mut snapshot, item, count)?;
-            }
-            ProgressionCommand::Buy { item, count } => {
-                let cd = items::IntCompactDescr::from_int(i64::from(item));
-                let can_buy = match cd.item_type {
-                    items::item_type::CREW_BOOK | items::item_type::CREW_SKIN => true,
-                    items::item_type::CHASSIS..=items::item_type::RADIO => {
-                        defaults.contains(&item) || snapshot.progression.unlocks.contains(&item)
-                    }
-                    _ => false,
-                };
-                if !can_buy || !(1..=100).contains(&count) || cd.to_int() != i64::from(item) {
-                    return Err(ProgressionError::InvalidRequest);
-                }
-                if cd.item_type == items::item_type::CREW_SKIN {
-                    self.check_crew_skin_limit(&snapshot, item, count)?;
-                }
-                let cost = self
-                    .prices
-                    .prices
-                    .iter()
-                    .find(|(id, _)| *id == cd)
-                    .filter(|(id, p)| {
-                        p.currency == "credits"
-                            && p.amount >= 0
-                            && !self.prices.not_in_shop.contains(id)
-                    })
-                    .and_then(|(_, p)| p.amount.checked_mul(i64::from(count)))
-                    .ok_or(ProgressionError::NotForSale)?;
-                if snapshot.balances.credits < cost {
-                    return Err(ProgressionError::NotEnoughMoney);
-                }
-                let stock = snapshot
-                    .progression
-                    .depot
-                    .get(&item)
-                    .copied()
-                    .unwrap_or(0)
-                    .checked_add(count)
-                    .ok_or(ProgressionError::InvalidRequest)?;
-                snapshot.progression.depot.insert(item, stock);
-                snapshot.balances.credits -= cost;
-            }
-
-            ProgressionCommand::Research { vehicle, index } => {
-                if !defaults.contains(&vehicle) && !snapshot.progression.unlocks.contains(&vehicle)
-                {
-                    return Err(ProgressionError::VehicleNotFound);
-                }
-                let template = self.vehicle_by_id(vehicle).map_err(Self::catalog_failure)?;
-                template
-                    .modules
-                    .rules
-                    .research(&mut snapshot, index, &defaults)?;
-            }
-            ProgressionCommand::BuyPremium { days } => {
-                snapshot.extend_premium(days, crate::unix_now())?;
-            }
-            ProgressionCommand::BuyVehicleSlot => {
-                let credits = if snapshot.balances.slots < shop::FREE_VEHICLE_SLOTS {
-                    0
-                } else {
-                    shop::VEHICLE_SLOT_CREDITS
-                };
-                snapshot.buy_vehicle_slot(VehicleCost { credits, gold: 0 })?;
-            }
-            ProgressionCommand::BuyVehicle {
-                vehicle,
-                options,
-                consumables,
-            } => {
-                let offer = self
-                    .offers
-                    .get(&vehicle)
-                    .ok_or(ProgressionError::VehicleNotFound)?;
-                let researched = if offer.tags.contains("collectorVehicle") {
-                    Self::collector_unlocked(
-                        &self.max_researched_tiers(&snapshot),
-                        vehicle,
-                        offer.level,
-                    )
-                } else {
-                    defaults.contains(&vehicle) || snapshot.progression.unlocks.contains(&vehicle)
-                };
-                if offer.requires_research && !researched {
-                    return Err(ProgressionError::InvalidRequest);
-                }
-                if offer.price.is_none() {
-                    return Err(ProgressionError::NotForSale);
-                }
-                let rules = self
-                    .purchase_rules(vehicle)
-                    .map_err(Self::catalog_failure)?;
-                let mut roster = self.crew_roster(&snapshot).map_err(Self::catalog_failure)?;
-                let inventory_id = rules.buy(&mut snapshot, options, researched)?;
-                acquired_vehicle = Some(inventory_id);
-                if !consumables.is_empty() {
-                    let template = self.vehicle(&offer.key).map_err(Self::catalog_failure)?;
-                    self.consumables.buy_for_vehicle(
-                        &mut snapshot,
-                        inventory_id,
-                        &template.equipment,
-                        template.supply_slots.consumables,
-                        &consumables,
-                    )?;
-                }
-                if options.crew.is_some() {
-                    let spec = self.owned_crew_vehicle(&snapshot, inventory_id)?;
-                    self.add_vehicle_crew(&mut roster, &spec)?;
-                }
-                snapshot.crew = Some(roster);
-                snapshot.progression.unlocks.insert(vehicle);
-            }
-
-            ProgressionCommand::Equip {
-                inventory_id,
-                item,
-                gun,
-                buy,
-            } => {
-                let owned = snapshot
-                    .vehicles
-                    .iter()
-                    .find(|v| v.inventory_id == inventory_id)
-                    .ok_or(ProgressionError::VehicleNotFound)?;
-                let template = self
-                    .vehicle(&owned.catalog_key)
-                    .map_err(Self::catalog_failure)?;
-                let current = template.modules.rules.loadout(&snapshot, inventory_id);
-                template.modules.rules.equip(
-                    &mut snapshot,
-                    inventory_id,
-                    item,
-                    gun,
-                    buy,
-                    &defaults,
-                )?;
-                let next = template.modules.rules.loadout(&snapshot, inventory_id);
-                if current.get(&ModuleKind::Turret) != next.get(&ModuleKind::Turret)
-                    || current.get(&ModuleKind::Gun) != next.get(&ModuleKind::Gun)
-                {
-                    let old_rules = template
-                        .ammunition_rules(&current)
-                        .ok_or(ProgressionError::InvalidRequest)?;
-                    let new_rules = template
-                        .ammunition_rules(&next)
-                        .ok_or(ProgressionError::InvalidRequest)?;
-                    let owned = snapshot
-                        .vehicles
-                        .iter_mut()
-                        .find(|v| v.inventory_id == inventory_id)
-                        .ok_or(ProgressionError::VehicleNotFound)?;
-                    let shells = owned
-                        .ammunition
-                        .as_ref()
-                        .map_or(&old_rules.defaults, |ammo| &ammo.loaded);
-                    for &(id, count) in shells {
-                        let stock = snapshot
-                            .depot_shells
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(0)
-                            .checked_add(count)
-                            .ok_or(ProgressionError::InvalidRequest)?;
-                        if stock > 0 {
-                            snapshot.depot_shells.insert(id, stock);
-                        }
-                    }
-                    owned.ammunition = Some(VehicleAmmunition {
-                        loaded: new_rules.defaults.iter().map(|&(id, _)| (id, 0)).collect(),
-                    });
-                }
-                if let Some(slots) = template.modules.exterior_slots(&next) {
-                    snapshot.progression.cosmetics.retain_supported_slots(
-                        inventory_id,
-                        &slots,
-                        |id, attachment| self.cosmetics.attachment_fits(&slots, id, attachment),
-                    );
-                }
-            }
-        }
-        if changed {
-            snapshot.revision = previous_revision
-                .checked_add(1)
-                .ok_or(ProgressionError::InvalidRequest)?;
-        }
-        Ok(ProgressionChange {
-            acquired_vehicle,
-            sold_vehicle,
-            consumable_purchases,
-            shell_purchases,
-            hired_crew_member,
-            snapshot,
-            previous_revision,
-        })
-    }
-
-    fn directive_vehicle(
-        &self,
-        snapshot: &AccountSnapshot,
-        inventory_id: i64,
-    ) -> Result<std::sync::Arc<super::CatalogVehicle>, ProgressionError> {
-        let vehicle = self.owned_vehicle_template(snapshot, inventory_id)?;
-        if vehicle.supply_slots.directives != 1 {
-            return Err(ProgressionError::InvalidDirective);
-        }
-        Ok(vehicle)
-    }
-
-    pub(super) fn owned_vehicle_template(
+    pub(crate) fn owned_vehicle_template(
         &self,
         snapshot: &AccountSnapshot,
         inventory_id: i64,

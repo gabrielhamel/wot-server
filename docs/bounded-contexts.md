@@ -81,11 +81,13 @@ For example, Social resolves numeric player IDs through Accounts'
 revision-checked commands through [Accounts' garage API](../src/accounts/src/application/garage.rs)
 and delivers the committed result to the connected client. Player Sessions
 also submits a confirmed roster to the [Battles contract](../src/battles/src/contract.rs).
-Battles owns the resulting arena and its lifecycle. Training Rooms decides
+Battles owns the preparation ID and arena lifecycle. Player Sessions associates
+that ID with the originating room or dashboard launch. Training Rooms decides
 which members are ready to launch and Player Sessions translates the roster
-into live participants. Store resolves quotes against Accounts' published
-offers and coordinates fulfillment through Player Sessions' garage write
-contract. Accounts publishes Garage reads and writes separately from identity
+into live participants. Store's application layer projects Accounts' published
+offers into its quote model and sends the selected offer or quote rejection
+through Player Sessions' authenticated garage write contract. Accounts
+publishes Garage reads and writes separately from identity
 and access operations. Both models share one schema and preserve atomic
 account and starter garage provisioning.
 

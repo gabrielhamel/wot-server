@@ -186,8 +186,7 @@ impl Battle {
         movement: &[(u32, Span)],
     ) {
         let tick = self.ticks(now);
-        if self.round.phase == RoundPhase::Finished {
-            let result = self.result.unwrap_or((0, TIME_LIMIT));
+        if let Some(result) = self.round.outcome() {
             let parent = self.finish_span.clone().unwrap_or_else(Span::current);
             parent.in_scope(|| self.finish_bots(delivery, now, result));
             return;
@@ -225,8 +224,9 @@ impl Battle {
         &mut self,
         delivery: &mut impl ArenaDelivery,
         now: Instant,
-        (winner_team, reason): (i8, u8),
+        outcome: RoundOutcome,
     ) {
+        let (winner_team, reason) = wire::round_outcome_fields(outcome);
         let tick = self.ticks(now);
         for (&id, player) in self
             .players

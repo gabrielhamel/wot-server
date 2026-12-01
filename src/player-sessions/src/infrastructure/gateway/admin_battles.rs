@@ -1,16 +1,16 @@
 use super::{battles::vehicle_loadout, *};
 use crate::application::admin_battles::{
     AvailablePlayer, BattleChoice, BattleLaunchReceipt, BattleOptions, BattleRequest,
-    TrainingBattleError, TrainingBattlePlayer, TrainingBattleSetup,
+    TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattlePlayer, TrainingBattleSetup,
 };
 use tokio::sync::oneshot;
 use wot_battles::contract::{
     BattleLaunch, BattleMode, BattleParameters, BattleParticipant, BattlePreparationId,
-    PreparedBattle, bots::BotId,
+    PreparedBattle,
+    bots::{BotConnectorId, BotId},
 };
 use wot_training_rooms::contract::TrainingRoomSettings;
 
-const MAX_ENTRANTS: usize = 30;
 const MAX_PENDING: usize = 4;
 
 pub(super) struct PendingAdminBattle {
@@ -21,7 +21,7 @@ pub(super) struct PendingAdminBattle {
 
 struct PendingRoster {
     players: Vec<SelectedPlayer>,
-    connectors: Vec<(usize, String, BotId)>,
+    connectors: Vec<(usize, BotConnectorId, BotId)>,
 }
 
 struct SelectedPlayer {
@@ -140,9 +140,10 @@ impl Gateway {
         if session.entity.is_none() || !session.garage_synced {
             return Some("Garage is loading");
         }
-        if session.saving
-            || session.crew_running
-            || self.pending_writes.contains(&session.account.snapshot.id())
+        if session.crew_running
+            || self
+                .account_writes
+                .is_pending(session.account.snapshot.id())
         {
             return Some("Garage update in progress");
         }
@@ -152,6 +153,11 @@ impl Gateway {
     #[tracing::instrument(name = "player_sessions.admin_battle_options", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.sessions.count = self.sessions.len(),
         output.maps.count = tracing::field::Empty, output.players.count = tracing::field::Empty,
+        output.max_entrants = TRAINING_BATTLE_LIMITS.max_entrants,
+        output.round_length.min.seconds = TRAINING_BATTLE_LIMITS.min_duration_seconds,
+        output.round_length.max.seconds = TRAINING_BATTLE_LIMITS.max_duration_seconds,
+        output.round_length.step.seconds = TRAINING_BATTLE_LIMITS.duration_step_seconds,
+        output.round_length.default.seconds = TRAINING_BATTLE_LIMITS.default_duration_seconds,
     ))]
     fn admin_battle_options(&self) -> BattleOptions {
         let mut maps: Vec<_> = self
@@ -187,13 +193,14 @@ impl Gateway {
             players,
             observer_available: self.catalog.training_observer_descriptor().is_some(),
             parameters: BattleParameters::definitions(),
+            limits: TRAINING_BATTLE_LIMITS,
         }
     }
 
     fn queue_admin_battle(
         &mut self,
         setup: TrainingBattleSetup,
-    ) -> Result<(u32, PendingRoster), TrainingBattleError> {
+    ) -> Result<(BattlePreparationId, PendingRoster), TrainingBattleError> {
         use TrainingBattleError::*;
         if setup.players.iter().any(|player| {
             (player.inventory_id.is_some() && player.loadout.is_some())
@@ -239,10 +246,8 @@ impl Gateway {
                 .ok_or(InvalidBot)?;
             let entities = self.reserve_battle_entity_ids();
             match (bot.behavior, bot.connector_id) {
-                (crate::contract::BotBehavior::Connector, Some(connector_id))
-                    if connector_id.len() == 32
-                        && connector_id.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
-                {
+                (crate::contract::BotBehavior::Connector, Some(connector_id)) => {
+                    let connector_id = BotConnectorId::parse(&connector_id).ok_or(InvalidBot)?;
                     connectors.push((index + 1, connector_id, BotId(entities.vehicle)));
                 }
                 (crate::contract::BotBehavior::Stationary, None) => {}
@@ -262,12 +267,8 @@ impl Gateway {
             ids.push(entities);
         }
         let id = self
-            .last_admin_battle_request
-            .checked_add(1)
-            .ok_or(Unavailable)?;
-        self.battle_worker
+            .battle_worker
             .prepare(
-                BattlePreparationId::Admin(id),
                 BattleLaunch {
                     arena_type: setup.arena_type,
                     duration: Duration::from_secs(
@@ -280,7 +281,6 @@ impl Gateway {
                 ids,
             )
             .map_err(|_| Unavailable)?;
-        self.last_admin_battle_request = id;
         Ok((
             id,
             PendingRoster {
@@ -355,7 +355,7 @@ impl Gateway {
 
     pub(super) fn complete_admin_battle(
         &mut self,
-        id: u32,
+        id: BattlePreparationId,
         result: Result<Option<Box<PreparedBattle>>>,
     ) {
         let Some(pending) = self.pending_admin_battles.remove(&id) else {
@@ -456,7 +456,7 @@ fn valid_roster(setup: &TrainingBattleSetup) -> bool {
     let mut accounts = HashSet::new();
     let valid_team = |team| matches!(team, 1 | 2);
     !setup.players.is_empty()
-        && setup.players.len() + setup.bots.len() <= MAX_ENTRANTS
+        && setup.players.len() + setup.bots.len() <= TRAINING_BATTLE_LIMITS.max_entrants
         && setup
             .players
             .iter()

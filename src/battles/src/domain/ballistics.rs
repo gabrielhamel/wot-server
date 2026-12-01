@@ -66,18 +66,3 @@ impl Shot {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use wot_shared_kernel::projectile_elevation as elevation;
-
-    #[test]
-    fn angle_intersects_target_after_gravity_drop() {
-        let (distance, height, speed, gravity) = (300.0, 15.0, 200.0, 9.81);
-        let pitch = elevation(distance, height, speed, gravity);
-        let seconds = distance / (speed * pitch.cos());
-        let impact = speed * pitch.sin() * seconds - 0.5 * gravity * seconds * seconds;
-        assert!((impact - height).abs() < 0.001);
-        assert!(pitch > elevation(distance, height, speed, 0.0));
-    }
-}

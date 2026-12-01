@@ -3,20 +3,15 @@ use crate::GrantDelivery;
 use wot_accounts::contract::garage::CommittedGarageChange;
 
 impl Gateway {
-    pub(super) fn finish_account_write(&mut self, account_id: i64) {
-        self.account_change_epoch = self.account_change_epoch.wrapping_add(1);
-        self.pending_writes.remove(&account_id);
-    }
-
-    pub(super) fn release_account_write(&mut self, account_id: i64) {
-        self.finish_account_write(account_id);
-        if let Some(session) = self
-            .sessions
-            .values_mut()
-            .find(|s| s.account.snapshot.id() == account_id)
-        {
-            session.saving = false;
+    pub(super) fn reserve_worker_write(
+        &mut self,
+        account_id: i64,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        if self.account_writes.is_pending(account_id) {
+            return None;
         }
+        let permit = self.workers.clone().try_acquire_owned().ok()?;
+        self.account_writes.reserve(account_id).then_some(permit)
     }
 
     #[tracing::instrument(name = "player_sessions.publish_account_change", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = change.prepared.snapshot.id(), input.previous_revision = change.previous_revision, output.revision = change.prepared.snapshot.revision(), output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
