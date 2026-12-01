@@ -11,7 +11,8 @@ use wot_accounts::contract::{
 };
 use wot_player_sessions::contract::{
     BattleLaunchReceipt, BattleOptions, BotBehavior, BotConnectorChoice, TrainingBattleBot,
-    TrainingBattleError, TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSetup,
+    TrainingBattleError, TrainingBattleLaunches, TrainingBattlePlayer, TrainingBattleSeat,
+    TrainingBattleSetup,
 };
 
 #[derive(Serialize)]
@@ -53,22 +54,39 @@ struct BotSetup {
     loadout: CustomBattleLoadout,
 }
 
-impl From<AdminBattleSetup> for TrainingBattleSetup {
-    fn from(setup: AdminBattleSetup) -> Self {
-        Self {
+impl TryFrom<PlayerSetup> for TrainingBattlePlayer {
+    type Error = TrainingBattleError;
+
+    fn try_from(player: PlayerSetup) -> Result<Self, Self::Error> {
+        let seat = match (player.inventory_id, player.loadout, player.owned_overrides) {
+            (None, None, None) => TrainingBattleSeat::Observer,
+            (Some(inventory_id), None, overrides) => TrainingBattleSeat::Owned {
+                inventory_id,
+                overrides,
+            },
+            (None, Some(loadout), None) => TrainingBattleSeat::Custom(loadout),
+            _ => return Err(TrainingBattleError::InvalidPlayerLoadout),
+        };
+        Ok(Self {
+            account_id: player.account_id,
+            team: player.team,
+            seat,
+        })
+    }
+}
+
+impl TryFrom<AdminBattleSetup> for TrainingBattleSetup {
+    type Error = TrainingBattleError;
+
+    fn try_from(setup: AdminBattleSetup) -> Result<Self, Self::Error> {
+        Ok(Self {
             arena_type: setup.arena_type,
             duration_seconds: setup.duration_seconds,
             players: setup
                 .players
                 .into_iter()
-                .map(|player| TrainingBattlePlayer {
-                    account_id: player.account_id,
-                    team: player.team,
-                    inventory_id: player.inventory_id,
-                    loadout: player.loadout,
-                    owned_overrides: player.owned_overrides,
-                })
-                .collect(),
+                .map(TrainingBattlePlayer::try_from)
+                .collect::<Result<_, _>>()?,
             bots: setup
                 .bots
                 .into_iter()
@@ -80,7 +98,7 @@ impl From<AdminBattleSetup> for TrainingBattleSetup {
                 })
                 .collect(),
             parameters: setup.parameters,
-        }
+        })
     }
 }
 
@@ -258,7 +276,7 @@ pub(super) async fn start(
     span.record("input.battle.parameters.count", setup.parameters.len());
     let requested = setup.players.len();
     let receipt = service(&state)?
-        .start(setup.into())
+        .start(setup.try_into().map_err(battle_error)?)
         .await
         .map_err(battle_error)?;
     span.record("output.battle.id", receipt.battle_id);

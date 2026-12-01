@@ -1,7 +1,9 @@
 use super::*;
 use crate::infrastructure::schema::{ChatActionData, MessengerArgs};
 use wot_platform::mercury::app::entity::{Bytes, EntityId};
-use wot_social::contract::{ContactChange, Conversation, PrivateChatEligibility};
+use wot_social::contract::{
+    ContactChange, Conversation, FriendshipRejection, PrivateChatEligibility,
+};
 
 pub(super) struct PendingOperation {
     entity: EntityKey<Account>,
@@ -550,9 +552,14 @@ impl Gateway {
         result: Result<Reply>,
     ) -> Result<()> {
         if let Err(error) = &result {
-            tracing::Span::current().record("otel.status_code", "ERROR");
-            tracing::Span::current().record("output.outcome", "unavailable");
-            tracing::error!(%error, "Social operation failed");
+            let span = tracing::Span::current();
+            if let Some(reason) = error.downcast_ref::<FriendshipRejection>() {
+                span.record("output.outcome", reason.outcome());
+            } else {
+                span.record("otel.status_code", "ERROR")
+                    .record("output.outcome", "unavailable");
+                tracing::error!(%error, "Social operation failed");
+            }
         }
         let Some(session) = self.sessions.get_mut(&client).filter(|session| {
             session

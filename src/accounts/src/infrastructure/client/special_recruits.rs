@@ -1,5 +1,5 @@
 use super::{GarageCatalog, item_defs::NATIONS, localization::humanize_item_name};
-use crate::{AccountSnapshot, CrewMember, CrewPassport, GrantError};
+use crate::{AccountSnapshot, CrewMember, CrewPassport, CrewVehicle, SpecialRecruitProfile};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -150,58 +150,38 @@ impl GarageCatalog {
             .is_some_and(|recruit| recruit.passport_locked)
     }
 
-    #[tracing::instrument(name = "accounts.grants.add_special_recruit", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.item = id, output.member = tracing::field::Empty), err)]
-    pub(crate) fn add_special_recruit(
-        &self,
-        snapshot: &mut AccountSnapshot,
-        id: i32,
-    ) -> Result<i64, GrantError> {
-        let recruit = self
-            .special_recruits
-            .get(&id)
-            .ok_or(GrantError::UnknownSpecialRecruit)?;
-        let nation = NATIONS
-            .get(usize::from(recruit.nation))
-            .ok_or(GrantError::UnknownSpecialRecruit)?;
-        let mut crew = self.crew_roster(snapshot).map_err(Self::catalog_failure)?;
-        if crew.members.values().any(|member| {
-            member.nation == recruit.nation && member.special_recruit == Some(recruit.group)
-        }) {
-            return Err(GrantError::SpecialRecruitOwned);
-        }
-        let preferred_role = recruit.roles.first().copied().unwrap_or(1);
-        let vehicles = snapshot
+    pub(crate) fn special_recruit_profile(&self, id: i32) -> Option<SpecialRecruitProfile> {
+        let recruit = self.special_recruits.get(&id)?;
+        Some(SpecialRecruitProfile {
+            nation: recruit.nation,
+            group: recruit.group,
+            preferred_role: recruit.roles.first().copied().unwrap_or(1),
+            passport: recruit.passport,
+            female: recruit.female,
+        })
+    }
+
+    pub(crate) fn special_recruit_vehicles<'a>(
+        &'a self,
+        snapshot: &'a AccountSnapshot,
+        nation: u8,
+    ) -> impl Iterator<Item = CrewVehicle> + 'a {
+        let country = NATIONS.get(usize::from(nation)).copied();
+        snapshot
             .vehicles
             .iter()
             .filter_map(|vehicle| self.keys.get(&vehicle.catalog_key))
             .chain(self.tech_tree.iter())
-            .chain(self.offers.keys());
-        let vehicle = vehicles
-            .filter_map(|id| self.offers.get(id).map(|offer| (id, offer)))
-            .filter(|(_, offer)| {
-                offer
-                    .key
-                    .split_once(':')
-                    .is_some_and(|(country, _)| country == *nation)
-                    && offer.grantable()
-                    && !offer.tags.contains("lockCrew")
+            .chain(self.offers.keys())
+            .filter(move |id| {
+                self.offers.get(id).is_some_and(|offer| {
+                    offer.grantable()
+                        && offer
+                            .key
+                            .split_once(':')
+                            .is_some_and(|(key, _)| Some(key) == country)
+                })
             })
-            .filter_map(|(id, _)| self.crew_vehicle(*id).ok())
-            .find(|vehicle| {
-                vehicle
-                    .roles
-                    .iter()
-                    .any(|roles| roles.first() == Some(&preferred_role))
-            })
-            .ok_or(GrantError::SpecialRecruitVehicle)?;
-        let mut member = self.new_crew_member(&vehicle, preferred_role, 0)?;
-        member.passport = recruit.passport;
-        member.special_recruit = Some(recruit.group);
-        member.female = recruit.female;
-        let member = crew.insert(member)?;
-        crew.validate_berths(snapshot.balances.berths)?;
-        snapshot.crew = Some(crew);
-        tracing::Span::current().record("output.member", member);
-        Ok(member)
+            .filter_map(|id| self.crew_vehicle(*id).ok())
     }
 }

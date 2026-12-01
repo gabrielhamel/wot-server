@@ -265,10 +265,8 @@ impl Gateway {
             return Err(error.into());
         }
         let handed_off = self.launch_training_battle(room_id, &pending.roster, *battle, start)?;
-        span.record("output.players.handoff_count", handed_off);
         if handed_off < pending.roster.entrants.len() {
             span.record("output.outcome", "launched_partial");
-            span.record("otel.status_code", "ERROR");
         } else {
             span.record("output.outcome", "launched");
         }
@@ -389,7 +387,7 @@ impl Gateway {
         &mut self,
         room_id: u32,
         roster: &TrainingLaunchRoster,
-        mut battle: PreparedBattle,
+        battle: PreparedBattle,
         start: BattleStart,
     ) -> Result<usize> {
         let room = self
@@ -406,12 +404,10 @@ impl Gateway {
             room.commit_round(),
             "Confirmed Training Room roster disappeared"
         );
-        let mut failed = Vec::new();
-        for entrant in &roster.entrants {
-            if !self.handoff_to_arena(entrant.player, Some(room_id)) {
-                failed.push(entrant.player.participant);
-            }
-        }
+        let handoff = self.handoff_roster(
+            roster.entrants.iter().map(|entrant| entrant.player),
+            Some(room_id),
+        );
         let room = self
             .training_rooms
             .get(&room_id)
@@ -423,15 +419,6 @@ impl Gateway {
             None,
         );
         room.broadcast(&mut self.base, ROSTER, room.roster_snapshot(), None);
-        battle.assign_scenery_entities(|| self.base.reserve_entity_id());
-        start.start(battle);
-        let handed_off = roster.entrants.len() - failed.len();
-        let parent = tracing::Span::current();
-        self.battle_departures.extend(
-            failed
-                .into_iter()
-                .map(|participant| (participant, parent.clone())),
-        );
-        Ok(handed_off)
+        Ok(self.activate_battle(battle, start, Vec::new(), handoff))
     }
 }

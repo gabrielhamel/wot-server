@@ -192,7 +192,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         tokio::runtime::Handle::current(),
     )
     .unwrap();
-    gateway.disconnect_during_next_handoff(interrupted_account);
+    let handoff_disconnects = gateway.handoff_disconnects();
     let metrics = telemetry_capture::GatewayMetrics::attach(&mut gateway);
     let bot_control = gateway.bot_control();
     let registry = gateway.bot_connectors();
@@ -454,6 +454,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let mut ambiguous = battle.clone();
         ambiguous["players"][0]["loadout"] = custom_loadout.clone();
         assert_eq!(request("POST", "/battles", &cookie, ambiguous).0, 400);
+        for loadout in [Json::Null, custom_loadout.clone()] {
+            let mut invalid = battle.clone();
+            invalid["players"][0]["inventory_id"] = Json::Null;
+            invalid["players"][0]["loadout"] = loadout;
+            invalid["players"][0]["owned_overrides"] = custom_loadout.clone();
+            let (status, error) = request("POST", "/battles", &cookie, invalid);
+            assert_eq!(status, 400);
+            assert!(error["message"].as_str().unwrap().contains("Observer"));
+        }
         battle["players"][0]["inventory_id"] = Json::Null;
         battle["players"][0]["loadout"] = custom_loadout.clone();
         let mut invalid = battle.clone();
@@ -985,6 +994,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(replacement.resets, 0);
             interrupted = replacement;
         });
+        handoff_disconnects.disconnect_next(interrupted_account);
         let (status, partial) = launch_pair();
         assert_eq!(status, 200, "{partial}");
         assert_eq!(partial["players_handed_off"], 1);
@@ -1019,6 +1029,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         exercise_spectator_viewpoints(&mut recovered, &script, target);
         recovered.command(&script, "leaveArena", vec![]);
         recovered.until(&script, |p| p.resets == 2);
+        recovered.enable_entities();
+        recovered.until(&script, |p| p.created && p.shown);
+        equipment_flow::full_cache(&mut recovered, &script);
+        handoff_disconnects.disconnect_next(interrupted_account);
+        let (status, failure) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": 1}],
+            "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
+        }));
+        assert_eq!(status, 500);
+        assert_eq!(failure["message"], "The arena could not be prepared.");
 
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
@@ -1080,6 +1101,43 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 && get(span, "output.outcome").as_deref() == Some("launched_partial")
         })
         .unwrap();
+    let zero = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_admin_battle"
+                && get(span, "output.outcome").as_deref() == Some("preparation_failed")
+                && get(span, "output.players.handoff_count").as_deref() == Some("0")
+        })
+        .unwrap();
+    assert!(matches!(
+        zero.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(spans.iter().any(|span| span.name == "admin.start_battle"
+        && span.span_context.span_id() == zero.parent_span_id
+        && get(span, "output.outcome").as_deref() == Some("preparation_failed")));
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.name == "player_sessions.handoff_to_arena"
+                && span.parent_span_id == zero.span_context.span_id()
+                && get(span, "user.id") == Some(interrupted_account.to_string())
+                && get(span, "output.outcome").as_deref() == Some("delivery_failed"))
+    );
+    assert!(!spans.iter().any(|span| span.name == "battles.activate"
+        && span.parent_span_id == zero.span_context.span_id()));
+    let rejected_seats = spans
+        .iter()
+        .filter(|span| {
+            span.name == "admin.start_battle"
+                && get(span, "output.outcome").as_deref() == Some("invalid_player_loadout")
+                && !spans.iter().any(|child| {
+                    child.name == "player_sessions.start_admin_battle"
+                        && child.parent_span_id == span.span_context.span_id()
+                })
+        })
+        .count();
+    assert!(rejected_seats >= 3);
     assert_eq!(
         get(partial, "output.players.handoff_count").as_deref(),
         Some("1")

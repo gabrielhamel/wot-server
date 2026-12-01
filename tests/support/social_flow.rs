@@ -296,6 +296,57 @@ pub fn exercise(a: &mut Peer, b: &mut Peer, script: &ScriptDispatch, a_id: i64, 
     );
 }
 
+pub fn assert_roster_capacity(
+    client: &mut Peer,
+    script: &ScriptDispatch,
+    pool: &sqlx::PgPool,
+    owner: i64,
+    peer: i64,
+    other: i64,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let first_fixture_id = i64::MAX - 298;
+    let insert = "INSERT INTO social.social_contacts(owner_id, peer_id) SELECT $1, id FROM generate_series($2::bigint, $3::bigint) AS id";
+    runtime
+        .block_on(
+            sqlx::query(insert)
+                .bind(owner)
+                .bind(first_fixture_id)
+                .bind(i64::MAX)
+                .execute(pool),
+        )
+        .unwrap();
+    pause();
+    chat(client, script, 1150, 3, 0, peer, "");
+    wait_event(client, script, 1150, 15);
+    pause();
+    chat(client, script, 1151, 4, 0, other, "");
+    client.until(script, |client| event(client, 1151, 14).is_some());
+    assert_eq!(
+        event(client, 1151, 14).unwrap()["actionResponse"].as_i64(),
+        Some(9)
+    );
+    let count: i64 = runtime
+        .block_on(
+            sqlx::query_scalar("SELECT count(*) FROM social.social_contacts WHERE owner_id=$1")
+                .bind(owner)
+                .fetch_one(pool),
+        )
+        .unwrap();
+    assert_eq!(count, 300);
+    pause();
+    chat(client, script, 1152, 5, 0, peer, "");
+    wait_event(client, script, 1152, 17);
+    runtime
+        .block_on(
+            sqlx::query("DELETE FROM social.social_contacts WHERE owner_id=$1 AND peer_id >= $2")
+                .bind(owner)
+                .bind(first_fixture_id)
+                .execute(pool),
+        )
+        .unwrap();
+}
+
 pub fn open_private(peer: &mut Peer, script: &ScriptDispatch, request: i64, target: i64) -> u32 {
     chat(peer, script, request, 7, 0, target, "");
     wait_event(peer, script, request, 7);

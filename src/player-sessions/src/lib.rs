@@ -16,6 +16,23 @@ pub use infrastructure::{BindBattles, Gateway, GatewayAccounts, GatewayConfig};
 #[doc(hidden)]
 pub mod test_support {
     pub use crate::application::grants::GrantRequest;
+    use std::{
+        collections::HashSet,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Clone, Default)]
+    pub struct HandoffDisconnects(Arc<Mutex<HashSet<i64>>>);
+
+    impl HandoffDisconnects {
+        pub fn disconnect_next(&self, account_id: i64) {
+            self.0.lock().unwrap().insert(account_id);
+        }
+
+        pub(crate) fn take(&self, account_id: i64) -> bool {
+            self.0.lock().unwrap().remove(&account_id)
+        }
+    }
 
     pub fn grant_channel() -> (
         super::PlayerGrants,

@@ -161,7 +161,7 @@ asset source. They preserve a valid sampled W3C trace parent when supplied.
 Admin and Store API requests keep their own request spans.
 
 Dashboard battle launches keep the browser parent through authentication,
-`admin.start_battle`, the gateway request and the arena worker. Accounts records
+`admin.start_battle`, the gateway request and the arena worker. An invalid combination of seat fields ends at `admin.start_battle` with `invalid_player_loadout`. Both launch paths count successful roster transfers. If every transfer fails, the dashboard records `preparation_failed`. A confirmed Training Room starts the arena, records `launched_partial` and queues the departures. Accounts records
 the catalog vehicle for each custom player or bot seat, its loadout
 counts, lowest configured perk efficiency and requested HP. The projection
 records the final HP and loaded rounds. The shared options lookup records
@@ -615,7 +615,7 @@ email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
 A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
 
-A currency-only grant records a revision-checked UPDATE for the selected balance followed by COMMIT, or ROLLBACK for a stale revision. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
+A currency-only grant records a revision-checked UPDATE for the selected balance. A depot grant updates the single stock entry and revision. Both commit on a match and roll back a stale revision. For a special recruit, `accounts.grants.add_special_recruit` parents the roster decision `accounts.crew.grant_special_recruit`, which records ownership, compatibility and capacity outcomes. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
 
 A connected player's garage update has a Mercury response span under the grant
 completion. Grants and Store gold purchases of eligible `private` and
@@ -718,6 +718,8 @@ When the game session ends and revokes the chat credential, the XMPP
 connection closes with `output.outcome=disconnected` and
 `output.disconnect.reason=session_revoked`. The connection span stays open
 through offline presence cleanup. XMPP connection failures set error status.
+
+Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. The decision records the requested change and whether it changed the roster, left it unchanged or reached its contact limit.
 
 A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states or rejection and records delivery under the request.
 
@@ -879,4 +881,4 @@ keeps the active session count. When the last human combatant on a team leaves,
 `battles.activate_consumable` records manual and automatic activation outcomes.
 The cooldown completion uses `battles.consumable_ready` as a child of activation.
 `battles.drowning` uses the movement span when available and remains open until
-the vehicle surfaces, drowns, is otherwise destroyed or the round ends.
+the vehicle surfaces, drowns, is otherwise destroyed or the round ends. The arena uses the domain countdown result to publish the driver warning or the vehicle death under that span.

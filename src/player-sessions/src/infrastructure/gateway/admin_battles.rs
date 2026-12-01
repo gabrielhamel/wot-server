@@ -4,7 +4,8 @@ use super::{
 };
 use crate::application::admin_battles::{
     AvailablePlayer, BattleChoice, BattleLaunchReceipt, BattleOptions, BattleRequest,
-    TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattlePlayer, TrainingBattleSetup,
+    TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattlePlayer, TrainingBattleSeat,
+    TrainingBattleSetup,
 };
 use tokio::sync::oneshot;
 use wot_battles::contract::{
@@ -69,12 +70,21 @@ impl Gateway {
                         .iter()
                         .filter(|bot| bot.behavior == crate::contract::BotBehavior::Connector)
                         .count(),
-                    "input.players.custom_loadout_count" =
-                        setup.players.iter().filter(|p| p.loadout.is_some()).count(),
+                    "input.players.custom_loadout_count" = setup
+                        .players
+                        .iter()
+                        .filter(|p| matches!(p.seat, TrainingBattleSeat::Custom(_)))
+                        .count(),
                     "input.players.owned_override_count" = setup
                         .players
                         .iter()
-                        .filter(|p| p.owned_overrides.is_some())
+                        .filter(|p| matches!(
+                            p.seat,
+                            TrainingBattleSeat::Owned {
+                                overrides: Some(_),
+                                ..
+                            }
+                        ))
                         .count(),
                     "input.battle.parameters.count" = setup.parameters.len(),
                     "output.battle.id" = tracing::field::Empty,
@@ -184,12 +194,6 @@ impl Gateway {
         setup: TrainingBattleSetup,
     ) -> Result<(BattlePreparationId, PendingRoster), TrainingBattleError> {
         use TrainingBattleError::*;
-        if setup.players.iter().any(|player| {
-            (player.inventory_id.is_some() && player.loadout.is_some())
-                || (player.inventory_id.is_none() && player.owned_overrides.is_some())
-        }) {
-            return Err(InvalidPlayerLoadout);
-        }
         let parameters =
             BattleParameters::from_overrides(&setup.parameters).map_err(|_| InvalidParameters)?;
         if !self
@@ -291,25 +295,30 @@ impl Gateway {
         let (client, session) = self.selected_admin_session(player.account_id)?;
         let entity = session.location.garage_entity().ok_or(PlayerUnavailable)?;
         let account = &session.account.snapshot;
-        let (vehicle, observer) = if let Some(loadout) = &player.loadout {
-            let custom = self
-                .catalog
-                .custom_battle_vehicle(loadout, Some(account.id()))
-                .map_err(projection_failed)?
-                .ok_or(TrainingBattleError::InvalidPlayerLoadout)?;
-            (vehicle_loadout(custom), false)
-        } else if let Some(id) = player.inventory_id {
-            let owned = self
-                .catalog
-                .admin_battle_vehicle(account, id, player.owned_overrides.as_ref())
-                .map_err(projection_failed)?
-                .map_err(TrainingBattleError::VehicleUnavailable)?;
-            (vehicle_loadout(owned), false)
-        } else {
-            (
+        let (vehicle, observer) = match player.seat {
+            TrainingBattleSeat::Observer => (
                 self.observer_battle_loadout().ok_or(PlayerUnavailable)?,
                 true,
-            )
+            ),
+            TrainingBattleSeat::Custom(loadout) => {
+                let custom = self
+                    .catalog
+                    .custom_battle_vehicle(&loadout, Some(account.id()))
+                    .map_err(projection_failed)?
+                    .ok_or(TrainingBattleError::InvalidPlayerLoadout)?;
+                (vehicle_loadout(custom), false)
+            }
+            TrainingBattleSeat::Owned {
+                inventory_id,
+                overrides,
+            } => {
+                let owned = self
+                    .catalog
+                    .admin_battle_vehicle(account, inventory_id, overrides.as_ref())
+                    .map_err(projection_failed)?
+                    .map_err(TrainingBattleError::VehicleUnavailable)?;
+                (vehicle_loadout(owned), false)
+            }
         };
         Ok((
             GarageHandoff {
@@ -366,7 +375,7 @@ impl Gateway {
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         use TrainingBattleError::*;
         let span = tracing::Span::current();
-        let mut battle = match result.map_err(projection_failed)? {
+        let battle = match result.map_err(projection_failed)? {
             BattlePreparation::Ready(battle) => battle,
             BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength) => {
                 return Err(InvalidParameters);
@@ -397,29 +406,13 @@ impl Gateway {
                     .ok_or(BotConnectorUnavailable(*row))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut failed = Vec::new();
-        for &player in players {
-            if !self.handoff_to_arena(player, None) {
-                failed.push(player.participant);
-            }
-        }
-        let handed_off = players.len() - failed.len();
-        if !failed.is_empty() {
-            span.record("otel.status_code", "ERROR");
-        }
-        span.record("output.players.handoff_count", handed_off);
-        if handed_off == 0 {
+        let handoff = self.handoff_roster(players.iter().copied(), None);
+        if handoff.handed_off == 0 {
             return Err(PreparationFailed);
         }
-        battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         let id = battle.id();
         span.record("output.battle.id", id);
-        start.start_with_connectors(*battle, assignments);
-        self.battle_departures.extend(
-            failed
-                .into_iter()
-                .map(|participant| (participant, span.clone())),
-        );
+        let handed_off = self.activate_battle(*battle, start, assignments, handoff);
         Ok(BattleLaunchReceipt {
             battle_id: id,
             players_handed_off: handed_off,
@@ -439,7 +432,7 @@ fn valid_roster(setup: &TrainingBattleSetup) -> bool {
         && setup.bots.iter().all(|bot| valid_team(bot.team))
         && [1, 2].into_iter().all(|team| {
             setup.players.iter().any(|player| {
-                player.team == team && (player.inventory_id.is_some() || player.loadout.is_some())
+                player.team == team && !matches!(player.seat, TrainingBattleSeat::Observer)
             }) || setup.bots.iter().any(|bot| bot.team == team)
         })
 }

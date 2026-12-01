@@ -146,9 +146,18 @@ impl GrantCurrency {
     }
 }
 
+pub(crate) struct GrantedDepotStock {
+    pub item: i32,
+    pub total: u32,
+}
+
 impl ProgressionState {
     #[tracing::instrument(name = "accounts.grants.grant_depot_stock", skip_all, fields(ddd.bounded_context.name = "accounts", input.item = item, input.count = count, output.owned.count = tracing::field::Empty), err)]
-    pub(crate) fn grant_depot_stock(&mut self, item: i32, count: u32) -> Result<(), GrantError> {
+    pub(crate) fn grant_depot_stock(
+        &mut self,
+        item: i32,
+        count: u32,
+    ) -> Result<GrantedDepotStock, GrantError> {
         if !(1..=100).contains(&count) {
             return Err(GrantError::InvalidDepotCount);
         }
@@ -159,6 +168,6 @@ impl ProgressionState {
             .ok_or(GrantError::DepotLimit)?;
         self.depot.insert(item, total);
         tracing::Span::current().record("output.owned.count", total);
-        Ok(())
+        Ok(GrantedDepotStock { item, total })
     }
 }

@@ -158,7 +158,7 @@ tanks are destroyed and the client shows its localized lost-in-battle message.
 
 The server compares the estimated engine-compartment point against the water
 surfaces in the map bundle. Continuous submersion starts the driver's warning
-timer. Surfacing cancels it. When it expires, the arena destroys the vehicle and
+timer. The [drowning rule](../src/battles/src/domain/drowning.rs) uses elapsed arena time to decide when the countdown starts, cancels on surfacing, or expires. At expiry the arena destroys the vehicle and
 publishes the drowning reason. The water data describes horizontal rectangular
 bounds, and the engine point uses the hull proportions already used by the engine
 damage model. A fresh extraction supplies the water records.
@@ -779,7 +779,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees, authoritative debris motion, exact shell damage, shell continuation through broken cover and splash destruction remain open. |
 | Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
-| Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Water volumes, drowning and their battle outcomes remain open. |
+| Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Mapped water surfaces can trigger [drowning](#drowning) and round elimination. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
 | Full modifier fidelity | Situational perks, crew directive effects beyond the implemented equipment directives, progression slot overrides and field modifications, special equipment/vehicle overrides, and exact crew and perk stacking need further work. |
 | Native verification | Total speed and traverse curves, track-lock eligibility, slope grip, pushes, tipping and recovery, drop response and loadout modifiers need controlled latest-EU comparisons. |

@@ -13,8 +13,10 @@ with live game sessions. It authenticates dashboard Store requests and delegates
 checkout to [Store](../store/README.md). The Battles page collects the
 operator's map, duration, teams, vehicles and overrides using the entrant and
 duration limits supplied by Player Sessions. The HTTP adapter
-translates those selections into the Player Sessions Training battle launch
-contract. Player Sessions resolves ready garage players and hands them off to
+translates each player selection into an observer seat, an owned tank with
+optional edits, or a custom tank. It rejects conflicting choices before
+submitting the typed Training battle launch to Player Sessions.
+Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form
 uses Accounts options for owned tanks, custom player tanks and bots. Each bot seat carries the chosen behavior into the launch request.
 

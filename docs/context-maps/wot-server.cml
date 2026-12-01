@@ -75,7 +75,7 @@ ContextMap Server {
     implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors, accepts a behavior per bot seat and hands selected sessions to the prepared arena."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors and accepts an observer, owned vehicle with optional edits, or custom vehicle per player. Player Sessions reports the shared roster handoff result to the launch workflow."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
@@ -96,10 +96,10 @@ ContextMap Server {
     implementationTechnology = "Accounts Rust library PlayerDirectory operations resolve account IDs and display names in the Accounts schema. Social persists scalar IDs in its own schema."
   }
   Social [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Social publishes contacts, search, committed friendship states for each participant, typed friendship rejections, durable private conversation operations and bilateral ignore eligibility. Social checks eligibility under the participant locks. Recipient-directed XMPP sends commit the message and both recent windows in one transaction. Legacy private chat consults Social before Player Sessions verifies live delivery and returns the native RPC response."
+    implementationTechnology = "Social publishes contacts, search, committed friendship states for each participant, typed friendship rejections, durable private conversation operations and bilateral ignore eligibility. Social decides legacy contact edits and XMPP friendship transitions with a shared roster limit under the existing locks. Recipient-directed XMPP sends commit the message and both recent windows in one transaction. Legacy private chat consults Social before Player Sessions verifies live delivery and returns the native RPC response."
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and bots with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. A currency grant changes its balance and revision. Crew-book use settles training XP and depot stock together. Accounts plans progression and grants from catalog facts. Player Sessions reserves one pending write per account and delivers committed results."
+    implementationTechnology = "Accounts Rust library contract for authentication, opaque account view, garage and equipped vehicle projections with catalog-defined locked outfits, loadout-adjusted mobility, gun performance and equipped armor geometry for battle, plus owned vehicle readiness and temporary module and loadout overlays retaining the saved outfits, ephemeral catalog vehicle projections for connected players and bots with configurable crew perk efficiency, hit points and ammunition, and revision-checked commands. A currency grant changes its balance and revision. A depot grant updates the granted item and revision. The crew roster enforces special-recruit ownership and berth limits. Crew-book use settles training XP and depot stock together. Accounts plans progression and grants from catalog facts. Player Sessions reserves one pending write per account and delivers committed results."
   }
 }
 BoundedContext GameClient {
@@ -122,7 +122,7 @@ BoundedContext PlayerSessions {
 }
 
 BoundedContext Battles {
-  domainVisionStatement = "Own live arenas, participants, vehicle simulation, combat resolution, native replication and bot sessions. The round decides its result from the clock, surviving teams and the event that triggered the check. The worker preserves simulation order and publishes the result."
+  domainVisionStatement = "Own live arenas, participants, vehicle simulation, combat resolution, native replication and bot sessions. The round decides its result from the clock, surviving teams and the event that triggered the check. The drowning rule uses the arena clock to determine when continuous immersion is lethal. The worker preserves simulation order and publishes the result."
 }
 
 BoundedContext Social {

@@ -315,7 +315,17 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("drowning")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    battle.players.get_mut(&VICTIM).unwrap().pending_drive =
+        Some(tracing::info_span!("test.drive_into_water"));
+    let motions = battle.advance_world(0.1, 0.0);
     battle.parameters.drowning_seconds = 1.0;
     battle.ground = Arc::new(
         terrain::Terrain::flat().with_water(Vec3::new(1.0, 10.0, 1.0), Vec3::new(6.0, 10.0, 8.0)),
@@ -324,7 +334,7 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
     let wet = Vec3::new(2.0, 0.0, 4.0);
     battle.players.get_mut(&VICTIM).unwrap().tank.position = wet;
     let mut delivery = ImpactDelivery::default();
-    battle.advance_drowning(&mut delivery, &wire, id, now, &[]);
+    battle.advance_drowning(&mut delivery, &wire, id, now, &motions);
     assert!(battle.players[&VICTIM].drowning.is_some());
     battle.players.get_mut(&VICTIM).unwrap().tank.position = Vec3::X * 50.0;
     battle.advance_drowning(
@@ -336,7 +346,13 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
     );
     assert!(battle.players[&VICTIM].drowning.is_none());
     battle.players.get_mut(&VICTIM).unwrap().tank.position = wet;
-    battle.advance_drowning(&mut delivery, &wire, id, now + Duration::from_secs(1), &[]);
+    battle.advance_drowning(
+        &mut delivery,
+        &wire,
+        id,
+        now + Duration::from_secs(1),
+        &motions,
+    );
     assert_eq!(battle.players[&VICTIM].tank.health, 100);
     battle.advance_drowning(&mut delivery, &wire, id, now + Duration::from_secs(2), &[]);
     let death = battle.players[&VICTIM].death.unwrap();
@@ -354,4 +370,46 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
             .1
             .contains_key(&22)
     );
+    drop(motions);
+    drop(battle);
+    let spans = exporter.get_finished_spans().unwrap();
+    let drive = spans
+        .iter()
+        .find(|span| span.name == "test.drive_into_water")
+        .unwrap();
+    let motion = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.world_motion"
+                && span.parent_span_id == drive.span_context.span_id()
+                && span.attributes.iter().any(|field| {
+                    field.key.as_str() == "input.entity_id" && field.value.to_string() == "22"
+                })
+        })
+        .unwrap();
+    for outcome in ["surfaced", "destroyed"] {
+        let countdown = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.drowning"
+                    && span.parent_span_id == motion.span_context.span_id()
+                    && span.attributes.iter().any(|field| {
+                        field.key.as_str() == "output.outcome" && field.value.to_string() == outcome
+                    })
+            })
+            .unwrap();
+        assert!(
+            countdown
+                .attributes
+                .iter()
+                .any(|field| field.key.as_str() == "input.drowning.seconds"
+                    && field.value.to_string() == "1")
+        );
+        assert!(spans.iter().any(|span| span.name == "test.track_delivery"
+            && span.parent_span_id == countdown.span_context.span_id()));
+        if outcome == "destroyed" {
+            assert!(spans.iter().any(|span| span.name == "battles.vehicle_death"
+                && span.parent_span_id == countdown.span_context.span_id()));
+        }
+    }
 }

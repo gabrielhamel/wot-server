@@ -180,7 +180,7 @@ pub struct Gateway {
     battle_clients: HashMap<ParticipantId, ClientKey>,
     metrics: Option<metrics::GatewayMetrics>,
     #[cfg(feature = "integration-test-support")]
-    disconnect_during_handoff: Option<i64>,
+    handoff_disconnects: crate::test_support::HandoffDisconnects,
     account_bootstrap: AccountBootstrap,
     garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
@@ -278,7 +278,7 @@ impl Gateway {
             battle_clients: HashMap::new(),
             metrics: None,
             #[cfg(feature = "integration-test-support")]
-            disconnect_during_handoff: None,
+            handoff_disconnects: Default::default(),
             account_bootstrap,
             garage_bootstraps,
             training_rooms: training::Rooms::default(),
@@ -295,8 +295,8 @@ impl Gateway {
 
     #[cfg(feature = "integration-test-support")]
     #[doc(hidden)]
-    pub fn disconnect_during_next_handoff(&mut self, account_id: i64) {
-        self.disconnect_during_handoff = Some(account_id);
+    pub fn handoff_disconnects(&self) -> crate::test_support::HandoffDisconnects {
+        self.handoff_disconnects.clone()
     }
 
     pub fn addresses(&self) -> Result<(SocketAddr, SocketAddr)> {

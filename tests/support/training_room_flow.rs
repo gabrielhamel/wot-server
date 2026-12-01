@@ -1471,23 +1471,7 @@ pub fn join_during_battle(peer: &mut Peer, script: &ScriptDispatch, room_id: i64
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn exercise_battle(
-    host: &mut Peer,
-    host_vehicle: i64,
-    guest: &mut Peer,
-    guest_vehicle: i64,
-    script: &ScriptDispatch,
-    fixture: BattleFixture,
-    visitor_account: i64,
-    visit_in_battle: impl FnOnce(i64),
-) -> i64 {
-    let shell_damage = fixture.shell_damage;
-    let command = |peer: &mut Peer, request, command, args: [i64; 3]| {
-        let mut values = vec![Value::Int16(request), Value::Int16(command)];
-        values.extend(args.map(Value::Int64));
-        peer.command(script, "doCmdInt3", values);
-    };
+fn create_battle_room(host: &mut Peer, script: &ScriptDispatch) -> i64 {
     let first_host_message = host.methods.len();
     host.command(
         script,
@@ -1504,21 +1488,93 @@ pub fn exercise_battle(
             .iter()
             .any(|(name, _)| name == "onPrebattleJoined")
     });
-    let room_id = host.methods[first_host_message..]
+    host.methods[first_host_message..]
         .iter()
         .find(|(name, _)| name == "onPrebattleJoined")
         .unwrap()
         .1[0]
         .as_i64()
-        .unwrap();
-    invite::send(host, script, &[visitor_account], invite::MESSAGE);
+        .unwrap()
+}
+
+fn battle_room_command(
+    peer: &mut Peer,
+    script: &ScriptDispatch,
+    request: i16,
+    command: i16,
+    args: [i64; 3],
+) {
+    let mut values = vec![Value::Int16(request), Value::Int16(command)];
+    values.extend(args.map(Value::Int64));
+    peer.command(script, "doCmdInt3", values);
+}
+
+fn join_battle_room(guest: &mut Peer, script: &ScriptDispatch, room_id: i64) {
     let first_guest_message = guest.methods.len();
-    command(guest, 202, 400, [room_id, 0, 0]);
+    battle_room_command(guest, script, 202, 400, [room_id, 0, 0]);
     guest.until(script, |p| {
         p.methods[first_guest_message..]
             .iter()
             .any(|(name, _)| name == "onPrebattleJoined")
     });
+}
+
+pub fn launch_with_disconnected_roster(
+    host: &mut Peer,
+    guest: &mut Peer,
+    script: &ScriptDispatch,
+    host_vehicle: i64,
+    guest_vehicle: i64,
+) {
+    let room = create_battle_room(host, script);
+    join_battle_room(guest, script, room);
+    battle_room_command(
+        host,
+        script,
+        5900,
+        404,
+        [i64::from(host.player_entity_id), 1, 0],
+    );
+    battle_room_command(
+        host,
+        script,
+        5901,
+        404,
+        [i64::from(guest.player_entity_id), 2, 0],
+    );
+    training_command(host, script, 5902, 402, host_vehicle);
+    training_command(guest, script, 5903, 402, guest_vehicle);
+    host.until(script, |p| {
+        [5900, 5901, 5902]
+            .into_iter()
+            .all(|id| p.responses.contains(&(id, 0)))
+    });
+    guest.until(script, |p| p.responses.contains(&(5903, 0)));
+    training_command(host, script, 5904, 411, 1);
+    host.until(script, |p| p.responses.contains(&(5904, 0)));
+    training_command(host, script, 5905, 411, 2);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn exercise_battle(
+    host: &mut Peer,
+    host_vehicle: i64,
+    guest: &mut Peer,
+    guest_vehicle: i64,
+    script: &ScriptDispatch,
+    fixture: BattleFixture,
+    visitor_account: i64,
+    visit_in_battle: impl FnOnce(i64),
+) -> i64 {
+    let shell_damage = fixture.shell_damage;
+    let command = |peer: &mut Peer, request, command, args| {
+        battle_room_command(peer, script, request, command, args)
+    };
+    let first_host_message = host.methods.len();
+    let room_id = create_battle_room(host, script);
+    invite::send(host, script, &[visitor_account], invite::MESSAGE);
+    let first_guest_message = guest.methods.len();
+    join_battle_room(guest, script, room_id);
 
     command(guest, 5100, 411, [1, 0, 0]);
     guest.until(script, |p| p.responses.contains(&(5100, -1)));
@@ -2529,6 +2585,59 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                 && has(span, "output.outcome", "host_required")
         })
         .unwrap();
+    let zero = traces
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_training_battle"
+                && has(span, "input.request_id", "5905")
+        })
+        .unwrap();
+    assert!(has(zero, "output.players.handoff_count", "0"));
+    assert!(has(zero, "output.outcome", "launched_partial"));
+    assert!(matches!(
+        zero.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(traces.iter().any(|span| span.name == "mercury.response"
+        && child_of(span, zero)
+        && has(span, "input.request_id", "5905")
+        && has(span, "output.response_code", "0")));
+    assert!(
+        traces
+            .iter()
+            .any(|span| span.name == "training_rooms.commit_round"
+                && child_of(span, zero)
+                && has(span, "output.outcome", "started"))
+    );
+    let activated = traces
+        .iter()
+        .find(|span| {
+            span.name == "battles.activate"
+                && child_of(span, zero)
+                && has(span, "output.outcome", "activated")
+        })
+        .unwrap();
+    for account_id in [host, guest] {
+        let failed = traces
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.handoff_to_arena"
+                    && child_of(span, zero)
+                    && has(span, "user.id", &account_id.to_string())
+                    && has(span, "output.outcome", "delivery_failed")
+            })
+            .unwrap();
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "battles.remove_participant"
+                    && child_of(span, zero)
+                    && attribute(span, "input.participant.id")
+                        == attribute(failed, "input.participant.id")
+                    && attribute(span, "output.battle.id")
+                        == attribute(activated, "input.battle.id"))
+        );
+    }
     assert!(
         traces
             .iter()

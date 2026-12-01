@@ -1,7 +1,7 @@
 use super::domain::{
-    ChatMessage, Contact, ContactChange, FriendshipAction, FriendshipChange, FriendshipRejection,
-    Player, PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
-    valid_message_body,
+    ChatMessage, Contact, ContactChange, ContactTransition, FriendshipAction, FriendshipChange,
+    FriendshipRejection, Player, PrivateChatEligibility, PrivateConversation,
+    PrivateMessageRejection, valid_message_body,
 };
 use std::sync::Arc;
 
@@ -10,7 +10,12 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
     async fn search(&self, prefix: &str, online_ids: Option<&[i64]>)
     -> anyhow::Result<Vec<Player>>;
     async fn roster(&self, owner: i64) -> anyhow::Result<Vec<Contact>>;
-    async fn change(&self, owner: i64, peer: i64, change: ContactChange) -> anyhow::Result<()>;
+    async fn change(
+        &self,
+        owner: i64,
+        peer: i64,
+        change: ContactChange,
+    ) -> anyhow::Result<ContactTransition>;
     async fn friendship(
         &self,
         owner: i64,
@@ -81,22 +86,40 @@ impl SocialService {
         })
     }
 
-    #[tracing::instrument(name = "social.change", skip_all, fields(ddd.bounded_context.name = "social", output.count = tracing::field::Empty, input.owner = owner, input.peer = peer, input.change = ?change), err)]
+    #[tracing::instrument(name = "social.change", skip_all, fields(
+        ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.change = ?change,
+        output.count = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty
+    ))]
     pub async fn change(
         &self,
         owner: i64,
         peer: i64,
         change: ContactChange,
     ) -> anyhow::Result<Vec<Contact>> {
-        anyhow::ensure!(
-            super::domain::distinct_accounts(owner, peer),
-            "Invalid contact"
-        );
-        self.repository.change(owner, peer, change).await?;
-        self.repository.roster(owner).await.inspect(|values| {
-            tracing::Span::current().record("output.count", values.len());
-        })
+        let span = tracing::Span::current();
+        if !super::domain::distinct_accounts(owner, peer) {
+            span.record("output.outcome", "invalid_participants");
+            return Err(anyhow::Error::new(FriendshipRejection::InvalidParticipants)
+                .context("Invalid contact"));
+        }
+        let decision = self
+            .repository
+            .change(owner, peer, change)
+            .await
+            .inspect_err(contact_error)?;
+        span.record("output.outcome", decision.outcome());
+        if let ContactTransition::Rejected(reason) = decision {
+            return Err(reason.into());
+        }
+        let roster = self
+            .repository
+            .roster(owner)
+            .await
+            .inspect_err(contact_error)?;
+        span.record("output.count", roster.len());
+        Ok(roster)
     }
+
     #[tracing::instrument(name = "social.friendship", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.action = ?action, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub async fn friendship(
         &self,
@@ -231,4 +254,11 @@ impl SocialService {
             tracing::Span::current().record("output.count", values.len());
         })
     }
+}
+
+fn contact_error(error: &anyhow::Error) {
+    tracing::Span::current()
+        .record("otel.status_code", "ERROR")
+        .record("output.outcome", "failed");
+    tracing::error!(%error, "Could not change or read the contact roster");
 }

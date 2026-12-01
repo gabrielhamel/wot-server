@@ -355,6 +355,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         tokio::runtime::Handle::current(),
     )
     .unwrap();
+    let handoff_disconnects = gateway.handoff_disconnects();
     let metrics = telemetry_capture::GatewayMetrics::attach(&mut gateway);
     metrics.assert_snapshot(0, 0, false);
     let store = training_battle_available.then(|| {
@@ -375,6 +376,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
+    let roster_pool = pool.clone();
     let first_peer_name = first.clone();
     let result = tokio::task::spawn_blocking(move || {
         assert!(matches!(
@@ -431,6 +433,14 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             None
         };
         social_flow::exercise(&mut first_peer, &mut second_peer, &script, a.id, b.id);
+        social_flow::assert_roster_capacity(
+            &mut first_peer,
+            &script,
+            &roster_pool,
+            a.id,
+            b.id,
+            equipment_account,
+        );
         xmpp_flow::exercise(
             &mut first_peer,
             &mut second_peer,
@@ -664,11 +674,24 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         module_reconnect.command(&script, "doCmdInt3", sync(415, 100));
         module_reconnect.until(&script, |p| p.has_resource(415));
         assert_eq!(module_reconnect.resource(415), module_cache);
-        module_reconnect.disconnect();
         reconnect.command(&script, "doCmdInt3", sync(221, 100));
         reconnect.until(&script, |p| p.has_resource(221));
         assert_eq!(reconnect.resource(221), last_cache);
-        reconnect.disconnect();
+        if training_battle_available {
+            handoff_disconnects.disconnect_next(a.id);
+            handoff_disconnects.disconnect_next(b.id);
+            training_room_flow::launch_with_disconnected_roster(
+                &mut reconnect,
+                &mut module_reconnect,
+                &script,
+                training_vehicle_id,
+                guest_vehicle_id,
+            );
+            metrics.assert_snapshot(0, 0, true);
+        } else {
+            module_reconnect.disconnect();
+            reconnect.disconnect();
+        }
         std::thread::sleep(std::time::Duration::from_millis(250));
         let mut equipment_peer = Peer::new(public_key.clone());
         equipment_peer.connect(login, &equipment_player, "password-equipment");
@@ -709,6 +732,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         telemetry_capture::assert_unimplemented_command_traces(a.id);
         telemetry_capture::assert_unimplemented_chat_traces(a.id);
         telemetry_capture::assert_friendship_traces(a.id, b.id);
+        telemetry_capture::assert_contact_traces(a.id, b.id, equipment_account);
         telemetry_capture::assert_garage_bootstrap(
             training_room_visible,
             &account_version_property,

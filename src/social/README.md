@@ -11,6 +11,8 @@ users, own socket connections, alter account identities, or implement battles.
 | `domain/` | Player/contact concepts, typed changes, durable private-conversation/message models, legacy room subscriptions and request budgets. |
 | `application/` | Validated search, contact, private-open/send/restore operations through `SocialRepository`. |
 | `infrastructure/mod.rs` | Accounts directory adapter, PostgreSQL contacts and presence-observer queries. |
+| [`domain/contacts.rs`](src/domain/contacts.rs) | Decides directed legacy contact changes and ignore transitions. Defines the roster capacity for both legacy and native friendship commands. |
+| [`infrastructure/contacts.rs`](src/infrastructure/contacts.rs) | Locks rosters, reads contact entries and stores the changes selected by the domain. |
 | [`domain/friendship.rs`](src/domain/friendship.rs) | Decides both directed roster states from the requested action, block status and remaining capacity. |
 | [`infrastructure/friendships.rs`](src/infrastructure/friendships.rs) | Locks both participants, loads the current states and counts, and commits the changed entries together. |
 | `infrastructure/conversations.rs` | Durable pairs, atomic message writes, recent restoration and bounded history. |
@@ -22,9 +24,10 @@ writes. Reads load Social records and resolve names with bounded batches. The
 directory calls run outside Social transactions, which permits a shared pool
 with a single connection. Social stores numeric account IDs and retains its own
 conversation-to-message foreign key. A missing identity is omitted from roster
-and history responses. Native friendship changes lock both participants in ID
-order. Legacy contact changes lock the owner, and private writes lock both
-participants in ID order, keeping ignore checks and writes coherent.
+and history responses. Native friendship changes, ignore commands and private writes lock both
+participants in account ID order. Other legacy contact edits lock the owner's
+roster. Social counts entries for other peers so an existing contact can still
+change type when the roster has 300 entries.
 Social publishes private chat eligibility for live legacy windows. Each lookup
 locks both participants in account ID order and reads the same bilateral block
 rule as durable opens and sends. Durable operations retain the locks through

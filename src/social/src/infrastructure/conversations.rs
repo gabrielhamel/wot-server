@@ -13,17 +13,7 @@ async fn locked_eligibility(
     first: i64,
     second: i64,
 ) -> anyhow::Result<PrivateChatEligibility> {
-    for id in [first, second] {
-        {
-            let statement = "SELECT pg_advisory_xact_lock($1)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement).bind(id).execute(&mut **tx),
-            )
-            .await
-        }?;
-    }
+    super::contacts::lock_pair(tx, first, second).await?;
     let statement = "SELECT EXISTS(SELECT 1 FROM social.social_contacts WHERE ignored AND ((owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)))";
     let ignored: bool = wot_platform::observability::database(
         "social",

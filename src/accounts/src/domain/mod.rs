@@ -18,7 +18,9 @@ mod modules;
 mod premium;
 pub(crate) use premium::{PREMIUM_PACKAGES, unix_now};
 mod players;
+mod special_recruits;
 pub use players::*;
+pub(crate) use special_recruits::SpecialRecruitProfile;
 pub(crate) mod store;
 pub use store::{
     BondVehicleOffer, StoreCategory, StoreOffer, StoreOrderError, StorePrice, StoreRestriction,
