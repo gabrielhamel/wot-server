@@ -9,9 +9,10 @@ and configures the telemetry exporters.
 
 | Layer | Responsibility |
 | --- | --- |
-| `mercury/` | Bounded UDP framing, reliability, encryption, entity dispatch and LoginApp/BaseApp transport shared by Player Sessions and Battles. Script parsing consumes the `ScriptSource` contract for definitions and component metadata. |
+| `mercury/` | Bounded UDP framing, reliability, encryption, entity dispatch and LoginApp/BaseApp transport shared by Player Sessions and Battles. The ABI builder consumes ordered definitions and component metadata from [Game Resources](../resources/). |
 | `infrastructure/http.rs` | Serve HTTP/1 with a bounded connection count and connection lifetime for the shared web listener. |
 | `infrastructure/observability.rs` | Trace PostgreSQL operations for their owning context and propagate spans into blocking work. |
+| [Telemetry](telemetry/) | Share OTLP traces, logs, metrics and W3C trace context between the server and standalone connectors. |
 | `infrastructure/web/` | Typed request transport, browser exception observers, Web OpenTelemetry export and trace propagation. |
 | `presentation/web/` | Shared theme for the admin and Store browser views. |
 | [Client formats](src/infrastructure/client_formats/README.md) | Handle common Packed XML, Python pickle, and binary I/O used by Accounts and Player Sessions. |

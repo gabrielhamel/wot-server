@@ -12,6 +12,6 @@ mod parse;
 pub use def::{
     Arg, Component, Entity, Interface, Method, Property, PropertyFlags, Script, VariableHeaderSize,
 };
-pub use load::{ScriptEntry, ScriptSource, load};
+pub use load::load;
 pub use ty::{Ty, TyDict, TyDictProp, TyKind, TySeq, TySystem};
 pub use value::{PythonValue, StringValue, Value};

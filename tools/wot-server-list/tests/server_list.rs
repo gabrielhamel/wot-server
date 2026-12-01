@@ -1,6 +1,6 @@
 use std::{fs, path::Path, process::Command};
 
-use wot_platform::client_formats::pxml;
+use wot_resources::pxml;
 
 const CONFIG: &[u8] = include_bytes!("../../../docs/public-server/scripts_config.xml");
 

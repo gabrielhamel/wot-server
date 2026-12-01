@@ -1,14 +1,14 @@
 use super::{
     GarageCatalog,
-    item_defs::{NATIONS, read_xml},
+    item_defs::NATIONS,
     item_prices::ItemPrices,
     items::{IntCompactDescr, item_type},
-    localization::localized_names,
 };
 use crate::{AccountSnapshot, CrewRoster, ProgressionError};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::BTreeMap;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::TranslationCatalog;
 
 pub(super) struct CrewBook {
     pub(super) name: String,
@@ -21,65 +21,29 @@ pub(super) fn load(
     fs: &ResourceBundle,
     prices: &mut ItemPrices,
 ) -> Result<BTreeMap<i32, CrewBook>> {
-    let types = read_xml(fs, "scripts/item_defs/crewBooks/crewBookTypes.xml")?;
-    let groups = read_xml(fs, "scripts/item_defs/crewBooks/priceGroups.xml")?;
-    let books = read_xml(fs, "scripts/item_defs/crewBooks/crewBooks.xml")?;
-    let types: BTreeMap<_, _> = types
-        .iter_child_elements()
-        .filter_map(|(_, item)| {
-            Some((
-                item.get_child_string("type")?.trim(),
-                item.get_child_integer("exp")?,
-            ))
-        })
-        .collect();
-    let groups: BTreeMap<_, _> = groups
-        .iter_child_elements()
-        .filter_map(|(_, group)| Some((group.get_child_string("name")?.trim(), group)))
-        .collect();
-    let names = localized_names(fs, "text/lc_messages/crew_books.mo").unwrap_or_default();
-    let nations = localized_names(fs, "text/lc_messages/nations.mo").unwrap_or_default();
+    let names = fs
+        .translations(TranslationCatalog::CrewBooks)
+        .unwrap_or_default();
+    let nations = fs
+        .translations(TranslationCatalog::Nations)
+        .unwrap_or_default();
     let mut result = BTreeMap::new();
-    for (_, book) in books.iter_child_elements() {
+    for book in fs.crew_books()? {
         let cd = IntCompactDescr {
             item_type: item_type::CREW_BOOK,
             nation: 1,
-            id: u16::try_from(
-                book.get_child_integer("id")
-                    .context("Missing crew book id")?,
-            )?,
+            id: book.id,
         };
-        let kind = book
-            .get_child_string("type")
-            .context("Missing crew book type")?
-            .trim();
-        let xp = u32::try_from(*types.get(kind).context("Unknown crew book type")?)?;
-        let group = book
-            .get_child_string("priceGroup")
-            .context("Missing crew book price group")?;
-        prices.add(
-            cd,
-            groups
-                .get(group.trim())
-                .context("Unknown crew book price group")?,
-        );
-        if book.get_child_boolean("notInShop") == Some(true) {
+        let kind = book.kind.as_str();
+        let xp = book.xp;
+        let nation = book.nation;
+        prices.add(cd, book.price);
+        if book.not_in_shop {
             prices.not_in_shop.push(cd);
         }
-        let nation = book
-            .get_child_element("filters")
-            .and_then(|filters| filters.get_child_string("nation"))
-            .map(|nation| {
-                NATIONS
-                    .iter()
-                    .position(|&name| name == nation.trim())
-                    .map(|id| id as u8)
-                    .context("Unknown crew book nation")
-            })
-            .transpose()?;
         let name = book
-            .get_child_string("name")
-            .and_then(|name| name.trim().strip_prefix("#crew_books:"))
+            .name_key
+            .as_deref()
             .and_then(|key| names.get(key))
             .cloned()
             .unwrap_or_else(|| match kind {

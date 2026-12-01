@@ -1,0 +1,62 @@
+//! Readers for vehicle, crew, item and customization definitions in an extracted bundle.
+
+mod crew;
+mod customization;
+mod effects;
+mod items;
+mod localization;
+mod models;
+mod modules;
+mod prices;
+mod stock;
+mod vehicles;
+
+pub use crew::{
+    CrewBookDefinition, CrewPassports, CrewSkinDefinition, PassportGroup, SpecialRecruitDefinition,
+};
+pub use customization::{CustomizationCatalog, CustomizationItems, CustomizationTable};
+pub use effects::{DamageStickerIds, ShotEffectDefinitions};
+pub use items::{ArmorDefinitions, ArtefactFamily, SupplySlotDefinitions};
+pub use localization::TranslationCatalog;
+pub use models::ArmorFace;
+pub use modules::{ResearchUnlock, VehicleModule, VehicleModuleIndex};
+pub use prices::{ItemPrice, PriceDefinition, PricedItem, PricedItemKind};
+pub use stock::{CREW_ROLES, StockVehicle};
+pub use vehicles::{ListedVehicle, VehicleCatalog, VehicleSection};
+
+use crate::ResourceBundle;
+use std::io;
+
+impl ResourceBundle {
+    fn catalog_extensions(&self) -> Vec<String> {
+        let mut extensions: Vec<_> = self
+            .read_dir("")
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|extension| self.has_file(&format!("{extension}/extension.xml")))
+            .collect();
+        extensions.sort();
+        extensions
+    }
+}
+
+fn resource_key(key: &str) -> io::Result<&str> {
+    crate::validate_resource_path(key)?;
+    if key.contains('/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a single resource identifier",
+        ));
+    }
+    Ok(key)
+}
+
+pub fn xml_flag(section: &crate::pxml::Element, key: &str) -> bool {
+    section.get_child_boolean(key) == Some(true)
+        || section
+            .get_child_string(key)
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+}

@@ -1,8 +1,7 @@
 use super::{
-    item_defs::read_xml,
-    item_prices::{ItemPrices, NO_NATION},
+    item_prices::{ItemPrices, NO_NATION, Price},
     items::{IntCompactDescr, item_type},
-    localization::{humanize_item_name, localized_names},
+    localization::humanize_item_name,
     shop::{
         DELUXE_DEMOUNT_BONDS, EQUIPMENT_DEMOUNT_GOLD, MODERNIZED_2_DEMOUNT_COMPONENTS,
         MODERNIZED_3_DEMOUNT_COMPONENTS,
@@ -14,10 +13,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
-use wot_platform::client_formats::pxml::Element;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::ArtefactFamily;
+use wot_resources::catalog::TranslationCatalog;
+use wot_resources::pxml::Element;
 
-const VEHICLE_COMMON: &str = "scripts/item_defs/vehicles/common";
 const EXPERIMENTAL_TAGS: [&str; 3] = ["modernized_1", "modernized_2", "modernized_3"];
 
 #[derive(Default)]
@@ -32,8 +32,10 @@ pub(super) fn load(
     fs: &ResourceBundle,
     prices: &ItemPrices,
 ) -> Result<(EquipmentRules, EquipmentGrantCatalog)> {
-    let definitions = read_xml(fs, &format!("{VEHICLE_COMMON}/optional_devices.xml"))?;
-    let names = localized_names(fs, "text/lc_messages/artefacts.mo").unwrap_or_default();
+    let definitions = fs.artefacts(ArtefactFamily::OptionalDevices)?;
+    let names = fs
+        .translations(TranslationCatalog::Artefacts)
+        .unwrap_or_default();
     let mut grants = EquipmentGrantCatalog::default();
     let mut rules = EquipmentRules::default();
     for (name, device) in definitions.iter_child_elements() {
@@ -122,7 +124,7 @@ pub(super) fn load(
         let disassembly_value = experimental_tier
             .filter(|_| !prices.not_for_sale.contains(&cd))
             .and_then(|_| {
-                let price = ItemPrices::definition_price(device);
+                let price = Price::from_definition(device);
                 (price.currency == "equipCoin" && price.amount > 0).then_some(price.amount)
             });
         let upgrade = if upgrade_target_tag(&tags).is_some() {
@@ -210,7 +212,7 @@ fn read_upgrade(
             .get_child_integer("upgradedCompDescr")
             .context("Missing equipment upgrade target descriptor")?
     };
-    let price = ItemPrices::definition_price(upgrade);
+    let price = Price::from_definition(upgrade);
     let price = match (bounty, price.currency, price.amount) {
         (true, "credits", amount) if amount > 0 => EquipmentPrice::Credits(amount),
         (false, "equipCoin", amount) if amount > 0 => EquipmentPrice::Components(amount),

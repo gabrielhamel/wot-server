@@ -1,14 +1,10 @@
-use super::{
-    GarageCatalog,
-    item_defs::{NATIONS, ROLES, read_xml},
-    localization::{humanize_item_name, localized_names},
-};
+use super::{GarageCatalog, item_defs::NATIONS, localization::humanize_item_name};
 use crate::{AccountSnapshot, CrewMember, CrewPassport, GrantError};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use wot_platform::client_formats::pxml::Element;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::TranslationCatalog;
 
 #[derive(Serialize)]
 pub struct SpecialRecruitGrantEntry {
@@ -42,40 +38,23 @@ pub(super) fn recruit_id(nation: u8, group: u16) -> i32 {
 pub(super) fn load(fs: &ResourceBundle) -> Result<BTreeMap<i32, SpecialRecruit>> {
     let names: BTreeMap<_, _> = NATIONS
         .iter()
-        .filter_map(|&nation| {
-            let prefix = if nation == "uk" { "gb" } else { nation };
-            let key = format!("{prefix}_crew");
-            localized_names(fs, &format!("text/lc_messages/{key}.mo")).map(|names| (key, names))
-        })
+        .filter_map(|nation| fs.crew_names(nation))
         .collect();
-    let countries = localized_names(fs, "text/lc_messages/nations.mo").unwrap_or_default();
+    let countries = fs
+        .translations(TranslationCatalog::Nations)
+        .unwrap_or_default();
     let mut recruits = BTreeMap::new();
     for (nation, &country) in NATIONS.iter().enumerate() {
         let country_name = countries
             .get(country)
             .cloned()
             .unwrap_or_else(|| humanize_item_name(country));
-        let config = read_xml(fs, &format!("scripts/item_defs/tankmen/{country}.xml"))?;
-        let Some(groups) = config.get_child_element("premiumGroups") else {
-            continue;
-        };
-        for (key, group) in groups.iter_child_elements() {
-            let Some(id) = group
-                .get_child_integer("groupID")
-                .and_then(|id| u16::try_from(id).ok())
-            else {
-                continue;
-            };
-            let Some((first_name, first_label)) = passport_part(group, "firstNames") else {
-                continue;
-            };
-            let Some((last_name, last_label)) = passport_part(group, "lastNames") else {
-                continue;
-            };
-            let Some((portrait, _)) = passport_part(group, "icons") else {
-                continue;
-            };
-            let localized = [first_label, last_label]
+        for recruit in fs.special_recruits(country)? {
+            let id = recruit.group;
+            let key = recruit.key.as_str();
+            let [first_name, last_name, portrait] = recruit.passport;
+            let localized = recruit
+                .name_labels
                 .into_iter()
                 .filter_map(|label| {
                     let (domain, key) = label.strip_prefix('#')?.split_once(':')?;
@@ -91,21 +70,6 @@ pub(super) fn load(fs: &ResourceBundle) -> Result<BTreeMap<i32, SpecialRecruit>>
                 _ if localized.is_empty() => humanize_item_name(key),
                 _ => localized,
             };
-            let roles = group
-                .get_child_string("roles")
-                .unwrap_or_default()
-                .split_whitespace()
-                .filter_map(|role| {
-                    ROLES
-                        .iter()
-                        .find_map(|(key, id)| (*key == role).then_some(*id))
-                })
-                .collect::<Vec<_>>();
-            let passport_locked = group
-                .get_child_string("tags")
-                .unwrap_or_default()
-                .split_whitespace()
-                .any(|tag| tag == "passportReplacementForbidden");
             let nation = u8::try_from(nation)?;
             recruits.insert(
                 recruit_id(nation, id),
@@ -120,23 +84,14 @@ pub(super) fn load(fs: &ResourceBundle) -> Result<BTreeMap<i32, SpecialRecruit>>
                         last_name,
                         portrait,
                     },
-                    roles,
-                    passport_locked,
-                    female: group
-                        .get_child_string("sex")
-                        .is_some_and(|sex| sex.trim() == "female"),
+                    roles: recruit.roles,
+                    passport_locked: recruit.passport_locked,
+                    female: recruit.female,
                 },
             );
         }
     }
     Ok(recruits)
-}
-
-fn passport_part<'a>(group: &'a Element, section: &str) -> Option<(u16, &'a str)> {
-    group
-        .get_child_element(section)?
-        .iter_children_all()
-        .find_map(|(key, value)| Some((key.strip_prefix('_')?.parse().ok()?, value.as_string()?)))
 }
 
 impl GarageCatalog {

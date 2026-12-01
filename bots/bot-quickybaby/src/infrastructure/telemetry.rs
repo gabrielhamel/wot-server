@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{filter::Targets, prelude::*};
-use wot_platform::observability::Otlp;
 use wot_resources::ResourceBundle;
+use wot_telemetry::Otlp;
 
 pub(crate) fn initialize(resources: &ResourceBundle) -> Result<Option<Otlp>> {
     let (telemetry, error) = match Otlp::from_environment(
@@ -22,11 +22,11 @@ pub(crate) fn initialize(resources: &ResourceBundle) -> Result<Option<Otlp>> {
     let traces = telemetry.as_ref().map(|telemetry| {
         tracing_opentelemetry::layer()
             .with_tracer(telemetry.tracer())
-            .with_filter(Targets::new().with_target("bot_quickybaby", LevelFilter::DEBUG))
+            .with_filter(export_targets(LevelFilter::DEBUG))
     });
     let logs = telemetry.as_ref().map(|telemetry| {
         opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(telemetry.logger())
-            .with_filter(Targets::new().with_target("bot_quickybaby", LevelFilter::INFO))
+            .with_filter(export_targets(LevelFilter::INFO))
     });
     tracing_subscriber::registry()
         .with(console)
@@ -38,4 +38,27 @@ pub(crate) fn initialize(resources: &ResourceBundle) -> Result<Option<Otlp>> {
         tracing::warn!(%error, "OpenTelemetry export disabled");
     }
     Ok(telemetry)
+}
+
+fn export_targets(bot_level: LevelFilter) -> Targets {
+    Targets::new()
+        .with_target("bot_quickybaby", bot_level)
+        .with_target("wot_resources", LevelFilter::INFO)
+        .with_target("wot_telemetry", LevelFilter::INFO)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_shared_map_and_telemetry_diagnostics() {
+        let targets = export_targets(LevelFilter::INFO);
+        for target in [
+            "wot_resources::maps::collision::foliage",
+            "wot_telemetry::otlp",
+        ] {
+            assert!(targets.would_enable(target, &tracing::Level::WARN));
+        }
+    }
 }

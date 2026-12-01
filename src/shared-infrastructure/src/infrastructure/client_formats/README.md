@@ -1,13 +1,13 @@
 # Client formats
 
-Shared infrastructure for Player Sessions and Accounts. It decodes Packed XML and
+Shared infrastructure for Player Sessions and Accounts. It re-exports the Resources Packed XML and gettext codecs and
 handles the Python pickle values carried in Account messages and compressed
 garage caches. The [bundle reader](../../../../resources/README.md) supplies
-the extracted files.
+decoded definitions.
 
 | Module | Responsibility |
 | --- | --- |
-| `pxml/` | Decode typed values and nested elements from Packed XML resources. |
+| [Packed XML](../../../../resources/src/pxml/) | Decode typed values and nested elements from resource definitions. |
 | `pickle/` | Encode server payloads and decode bounded pickle data without executing it. |
 | `util/` | Binary read/write primitives and wire diagnostics. |
 

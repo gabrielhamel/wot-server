@@ -9,12 +9,7 @@ pub(super) fn tech_tree(
 ) -> Result<std::collections::BTreeSet<i32>> {
     let mut result = std::collections::BTreeSet::new();
     for nation in super::item_defs::NATIONS {
-        let path = format!("gui/flash/techtree/{nation}-tree.xml");
-        let tree = super::item_defs::read_xml(fs, &path)?;
-        let nodes = tree
-            .get_child_element("nodes")
-            .with_context(|| format!("Missing nodes in {path}"))?;
-        for (name, _) in nodes.iter_child_elements() {
+        for name in fs.tech_tree_vehicles(nation)? {
             if let Some(&id) = ids.get(&format!("{nation}:{name}"))
                 && vehicles.get(&id).is_some_and(|offer| {
                     offer.requires_research

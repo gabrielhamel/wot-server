@@ -11,13 +11,13 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::Request;
 use tracing::{Instrument, Span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use wot_battles::contract::bots::BotMap;
 use wot_bot_protocol::{
     ClientMessage, CommandResult, MAX_SEATS_PER_CONNECTOR, Register, Seat,
     bot_connector_client::BotConnectorClient, client_message, server_message::Message,
 };
-use wot_platform::observability::{set_remote_trace_parent, traceparent};
 use wot_resources::ResourceBundle;
+use wot_resources::maps::MapGeometry;
+use wot_telemetry::{set_remote_trace_parent, traceparent};
 
 use crate::{
     application::{Bot, Command, Metrics},
@@ -49,7 +49,7 @@ pub(crate) async fn run(
         bots: HashMap::<SeatKey, Bot>::new(),
         metrics: &metrics,
     };
-    let mut maps = HashMap::<MapKey, MapGeometry>::new();
+    let mut maps = HashMap::<MapKey, LoadedMap>::new();
     let mut loaders = JoinSet::new();
     loop {
         tokio::select! {
@@ -90,7 +90,7 @@ pub(crate) async fn run(
                             let resources = resources.clone();
                             let span = tracing::info_span!("bot.load_map", ddd.bounded_context.name = "bot_controller", input.arena_type_id = id, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                             loaders.spawn_blocking(move || span.in_scope(|| {
-                                let result = BotMap::load(&resources, &geometry, id);
+                                let result = MapGeometry::load(&resources, &geometry, id);
                                 span.record("output.outcome", if result.is_ok() { "loaded" } else { "failed" });
                                 if result.is_err() {
                                     span.record("otel.status_code", "ERROR");
@@ -98,7 +98,7 @@ pub(crate) async fn run(
                                 }
                                 ((id, geometry), result)
                             }));
-                            maps.insert(assignment.map.clone(), MapGeometry::Loading);
+                            maps.insert(assignment.map.clone(), LoadedMap::Loading);
                         }
                         if seats.bots.insert(key, Bot::new(assignment)).is_none() {
                             metrics.seat_changed(1);
@@ -112,7 +112,7 @@ pub(crate) async fn run(
                     }
                     Message::Poses(poses) => {
                         if let Some(bot) = seats.bots.get_mut(&key)
-                            && let Some(MapGeometry::Ready(map)) = maps.get(&bot.assignment.map)
+                            && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map)
                         {
                             bot.update(key, map.as_ref(), poses.into(), &settings, &metrics, |command| {
                                 queue_command(command, &outbound, &metrics, &mut pending)
@@ -124,7 +124,7 @@ pub(crate) async fn run(
                         if seats.bots.remove(&key).is_some() {
                             metrics.seat_changed(-1);
                         }
-                        maps.retain(|map, loaded| matches!(loaded, MapGeometry::Loading) || seats.bots.values().any(|bot| &bot.assignment.map == map));
+                        maps.retain(|map, loaded| matches!(loaded, LoadedMap::Loading) || seats.bots.values().any(|bot| &bot.assignment.map == map));
                     }
                     Message::CommandResult(result) => {
                         let duration = pending.response((key.0, key.1, result.request_id), Instant::now());
@@ -138,8 +138,8 @@ pub(crate) async fn run(
                 let (key, geometry) = loaded.inspect_err(|_| connection.reason = "map_task_failed")?;
                 if seats.bots.values().any(|bot| bot.assignment.map == key) {
                     let geometry = match geometry {
-                        Ok(map) => MapGeometry::Ready(Box::new(map)),
-                        Err(_) => MapGeometry::Unavailable,
+                        Ok(map) => LoadedMap::Ready(Box::new(map)),
+                        Err(_) => LoadedMap::Unavailable,
                     };
                     maps.insert(key, geometry);
                 } else {
@@ -151,7 +151,7 @@ pub(crate) async fn run(
     Ok(())
 }
 
-impl Geometry for BotMap {
+impl Geometry for MapGeometry {
     fn path_clear(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> bool {
         self.path_clear(start, end, max_grade, half_width)
     }
@@ -161,9 +161,9 @@ impl Geometry for BotMap {
     }
 }
 
-enum MapGeometry {
+enum LoadedMap {
     Loading,
-    Ready(Box<BotMap>),
+    Ready(Box<MapGeometry>),
     Unavailable,
 }
 

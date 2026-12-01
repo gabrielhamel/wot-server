@@ -2,7 +2,7 @@
 
 use super::*;
 use glam::{Vec2, Vec3, Vec4};
-use std::{io, io::BufReader, sync::atomic::AtomicU32};
+use std::{io, sync::atomic::AtomicU32};
 use wot_platform::client_formats::WgWriteExt;
 use wot_platform::mercury::{
     app::{
@@ -712,13 +712,9 @@ struct ImpactMaterials {
 
 impl ImpactMaterials {
     fn load(resources: &ResourceBundle) -> Result<Self> {
-        const MATERIAL_KINDS: &str = "system/data/material_kinds.xml";
-        if !resources.has_file(MATERIAL_KINDS) {
+        let Some(materials) = resources.material_kinds()? else {
             return Ok(Self::default());
-        }
-        let materials = wot_platform::client_formats::pxml::from_reader(BufReader::new(
-            resources.read(MATERIAL_KINDS)?,
-        ))?;
+        };
         let mut names = Vec::new();
         let mut by_kind = HashMap::new();
         for (_, value) in materials.iter_children_all() {

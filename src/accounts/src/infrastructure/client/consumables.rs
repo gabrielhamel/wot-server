@@ -1,6 +1,5 @@
 use super::{
     equipment::{vehicle_filters, words},
-    item_defs::read_xml,
     item_prices::{ItemPrices, NO_NATION},
     items::{IntCompactDescr, item_type},
     shop::AMMO_EXCHANGE_RATE,
@@ -9,15 +8,18 @@ use crate::{ConsumableDefinition, ConsumableRules, VehicleCost};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use wot_resources::ResourceBundle;
+use wot_resources::catalog::ArtefactFamily;
+use wot_resources::catalog::TranslationCatalog;
 
 pub(super) fn load(
     fs: &ResourceBundle,
     prices: &ItemPrices,
 ) -> Result<(ConsumableRules, BTreeMap<i32, String>)> {
-    let translations = super::localization::localized_names(fs, "text/lc_messages/artefacts.mo")
+    let translations = fs
+        .translations(TranslationCatalog::Artefacts)
         .unwrap_or_default();
     let mut names = BTreeMap::new();
-    let definitions = read_xml(fs, "scripts/item_defs/vehicles/common/equipments.xml")?;
+    let definitions = fs.artefacts(ArtefactFamily::Equipment)?;
     let mut items = BTreeMap::new();
     for (name, item) in definitions.iter_child_elements() {
         if item.get_child_string("type").unwrap_or("regular") != "regular" {

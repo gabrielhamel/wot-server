@@ -40,8 +40,9 @@ async fn exports_admin_http_request_inputs() {
     let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
     let resource_dir = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(Path::new(&resource_dir)).unwrap();
-    let has_attachments =
-        resources.has_file("scripts/item_defs/customization/attachments/list.xml");
+    let has_attachments = resources
+        .customization()
+        .contains(wot_resources::catalog::CustomizationTable::Attachments);
     let catalog = Arc::new(GarageCatalog::load(resources, &[]).unwrap());
     let attachment_count = catalog.grantable_attachments().count();
     let tracker_count = catalog.grantable_stat_trackers().count();

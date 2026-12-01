@@ -13,7 +13,7 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 | `infrastructure/directory.rs` | PostgreSQL adapter for the published player directory. |
 | `infrastructure/players.rs` | PostgreSQL player directory pages and atomic creation with initial balances and starter garage provisioning. |
 | `infrastructure/player_access.rs` | Role-aware account and session access, serialized role changes and session revocation. |
-| `infrastructure/client/` | Anti-corruption layer adapting the versioned [resource bundle](../../docs/resources.md), garage catalog and account/shop cache formats. These wire models are not account domain models. |
+| `infrastructure/client/` | Anti-corruption layer mapping the [Game Resources catalog](../resources/) into garage rules and account/shop cache formats. These wire models are not account domain models. |
 
 Runtime consumers import the context's [published contract](src/contract.rs).
 Game authentication returns an opaque `AccountView` with identity and revision

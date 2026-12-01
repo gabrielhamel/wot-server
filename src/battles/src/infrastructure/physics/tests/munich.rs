@@ -1,6 +1,5 @@
 use super::*;
 use crate::infrastructure::{ResourceBundle, obstacles::Obstacles, projectile_tests::profile};
-use byteorder::{LittleEndian, ReadBytesExt};
 use std::sync::Arc;
 use wot_shared_kernel::{
     ArmorDevice, ArmorMesh, ArmorTriangle, Device, MountedArmor, VehiclePerformance, Wheel,
@@ -48,37 +47,16 @@ fn load_mesh(
     plate: wot_shared_kernel::ArmorPlate,
     offset: Vec3,
 ) -> MountedArmor {
-    let mut bounds_reader = resources
-        .read(format!("vehicles/{name}/collision_client/{part}.bounds"))
-        .unwrap();
-    assert_eq!(
-        bounds_reader
-            .read_u32::<LittleEndian>()
-            .unwrap()
-            .to_le_bytes(),
-        *b"WVB1"
-    );
-    let bounds = std::array::from_fn(|_| {
-        Vec3::from_array(std::array::from_fn(|_| {
-            bounds_reader.read_f32::<LittleEndian>().unwrap()
-        }))
-    });
-    let mut mesh = resources
-        .read(format!("vehicles/{name}/collision_client/{part}.armor"))
-        .unwrap();
-    assert_eq!(
-        mesh.read_u32::<LittleEndian>().unwrap().to_le_bytes(),
-        *b"WVA1"
-    );
-    let count = mesh.read_u32::<LittleEndian>().unwrap();
-    let triangles = (0..count)
-        .map(|_| {
-            let material = mesh.read_u32::<LittleEndian>().unwrap();
-            let vertices = std::array::from_fn(|_| {
-                Vec3::from_array(std::array::from_fn(|_| {
-                    mesh.read_f32::<LittleEndian>().unwrap()
-                }))
-            });
+    let model = format!("vehicles/{name}/collision_client/{part}");
+    let bounds = resources.vehicle_collision_bounds(&model).unwrap().unwrap();
+    let triangles = resources
+        .vehicle_armor_faces(&model)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|face| {
+            let material = face.material;
+            let vertices = face.vertices;
             let device = match material {
                 23 => Device::TrackLeft,
                 24 => Device::TrackRight,

@@ -1,7 +1,7 @@
 ContextMap Server {
   type = SYSTEM_LANDSCAPE
   state = AS_IS
-  contains GameClient, BotController, ResourceExtraction, BinaryMapping, Accounts, Social, PlayerSessions, Battles, PlayerAdministration, Store, TrainingRooms, SharedKernel, Platform
+  contains GameClient, BotController, ResourceExtraction, GameResources, BinaryMapping, Accounts, Social, PlayerSessions, Battles, PlayerAdministration, Store, TrainingRooms, SharedKernel, Platform
   SharedKernel [U] -> [D] PlayerAdministration {
     implementationTechnology = "Shared Rust AccountId validates parsed HTTP path identifiers"
   }
@@ -36,10 +36,7 @@ ContextMap Server {
     implementationTechnology = "Common PostgreSQL span adapter"
   }
   Platform [U] -> [D] BotController {
-    implementationTechnology = "Shared OpenTelemetry providers and W3C trace context adapters"
-  }
-  Platform [U] -> [D] ResourceExtraction {
-    implementationTechnology = "Packed XML codec reads client destruction definitions"
+    implementationTechnology = "The standalone wot-telemetry library supplies OTLP providers and W3C trace context"
   }
   GameClient [U] -> [D,ACL] BinaryMapping {
     implementationTechnology = "Read-only AMD64 PE; evidence-bearing offline investigation models"
@@ -47,16 +44,22 @@ ContextMap Server {
   GameClient [U] -> [D,ACL] ResourceExtraction {
     implementationTechnology = "Offline read-only indexing of installed packages, loose resources and version.xml source provenance"
   }
-  ResourceExtraction [U,PL] -> [D,ACL] Accounts {
-    implementationTechnology = "Versioned resource bundle containing garage and driver perk definitions, camouflage price groups, regular tech trees, vehicle labels, vehicle contact bounds and material-tagged armor meshes"
+  ResourceExtraction [U,PL] -> [D] GameResources {
+    implementationTechnology = "The offline extractor publishes the versioned manifest and extracted resource tree used by the shared wot-resources readers."
   }
-  ResourceExtraction [U,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Versioned resource bundle exposes script definitions and component class presence through the shared Mercury script source contract"
+  GameResources [U] -> [D,ACL] Accounts {
+    implementationTechnology = "Vehicle, module, armor, crew, item, customization and translation catalog readers supply the Accounts garage adapter."
+  }
+  GameResources [U] -> [D] Platform {
+    implementationTechnology = "Ordered script definitions, extension-aware parent resolution and component client class presence supply the Mercury ABI builder."
+  }
+  GameResources [U] -> [D] BotController {
+    implementationTechnology = "The local map reader supplies terrain and static collision queries for QuickyBaby from its packaged copy of the full resource bundle."
   }
   GameClient [U] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Mercury UDP login, handoff, session replacement notices, garage, shared Training Room RPCs, invitations, BW_CHAT2 room messages and garage-to-arena handoff; native Store token and configured host in the browser allowlist"
   }
-  ResourceExtraction [U,PL] -> [D,ACL] Battles {
+  GameResources [U] -> [D,ACL] Battles {
     implementationTechnology = "Resource bundle with arena definitions, terrain and scenery collision geometry, native destructible IDs, fragment dependencies, SpeedTree contacts and battle entity schemas"
   }
   GameClient [U] -> [D,ACL] Battles {
@@ -104,6 +107,9 @@ BoundedContext GameClient {
 }
 BoundedContext ResourceExtraction {
   domainVisionStatement = "Select the installed definitions and component class presence needed by the server and publish a standalone runtime resource bundle."
+}
+BoundedContext GameResources {
+  domainVisionStatement = "Provide shared read-only access to the extracted game resources, including arena and vehicle geometry, catalog definitions, localization and scripts."
 }
 BoundedContext BinaryMapping {
   domainVisionStatement = "Recover supported native type and network framing metadata, retain evidence and unknowns, and emit offline Rust declarations and JSON mappings."

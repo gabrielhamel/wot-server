@@ -31,6 +31,13 @@ jobs:
           cache-bin: false
       - name: Check formatting
         run: cargo +stable fmt --all --check
+      - name: Check standalone bot dependencies
+        run: |
+          dependencies=$(cargo tree --locked -p bot-quickybaby --target aarch64-unknown-linux-gnu -e normal --prefix none)
+          if grep -E '^(wot-battles|wot-platform|rapier3d|sqlx)( |-)' <<< "$dependencies"; then
+            echo "::error::The bot depends on a server-only crate"
+            exit 1
+          fi
       - name: Clippy
         run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - name: Clippy with integration fixtures

@@ -178,9 +178,7 @@ fn encode_impact_segment(contact: ImpactSegment, effect: u8) -> u64 {
 }
 
 pub(super) fn track_extras(resources: &ResourceBundle) -> Result<[u8; 2]> {
-    let definition = wot_platform::client_formats::pxml::from_reader(BufReader::new(
-        resources.read("scripts/item_defs/vehicles/common/vehicle.xml")?,
-    ))?;
+    let definition = resources.vehicle_defaults()?;
     let extras = definition
         .get_child_element("extras")
         .context("Missing vehicle extras")?;

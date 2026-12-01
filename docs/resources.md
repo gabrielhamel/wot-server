@@ -19,6 +19,10 @@ pass its container path to `--resource-dir`. The extractor runs offline with the
 as input. The server reads the bundle on startup and on demand for vehicle
 templates, so keep its files available for the lifetime of the process.
 
+The server and QuickyBaby use the same complete output. Both use the
+[Game Resources crate](../src/resources/README.md) to discover and decode
+its contents. The connector image installs the bundle beside its executable.
+
 ## Bundle contract
 
 The version 1 bundle contains `manifest.json` and a `res/` tree of selected
@@ -130,7 +134,7 @@ declared order. This keeps packages left on disk by previous client builds
 out of the server bundle. When there is no `paths.xml`, the extractor considers
 installed packages in filename order. Mod overlays are outside the extraction scope. Resource
 requirements come from the current [garage catalog](../src/accounts/src/infrastructure/client)
-and [script ABI loader](../src/shared-infrastructure/src/mercury/script/load.rs).
+and [script definition reader](../src/resources/src/script.rs).
 Regenerate the bundle when changing the game build or updating to a server
 that reads different resource paths. For [garage camouflage](camouflage.md),
 regenerate existing bundles with the updated extractor. Each cosmetic category

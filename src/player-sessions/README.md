@@ -61,7 +61,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `infrastructure/gateway/social.rs` | Messenger wire translation, bounded async Social requests, presence and private delivery. |
 | `infrastructure/xmpp/` | Bounded TCP/XML handling, game-issued token admission, native roster, presence, offline/history and WG extension translation. |
 | `infrastructure/credentials.rs` | Translate the basic-login JSON envelope into an account identity; reject official token methods. |
-| `infrastructure/schema.rs` | Bind the Account wire schema and select its version property and default from the resource bundle at startup. |
+| `infrastructure/schema.rs` | Bind the Account wire schema and select its version property and default at startup from the Mercury ABI built with [Game Resources](../resources/) script definitions. |
 | `infrastructure/bootstrap.rs` | Client bootstrap settings, the Store hostname allowlist, account-specific GUI context and placeholder web-service token responses. |
 | `infrastructure/endpoint.rs` | Resolve the BaseApp handoff: loopback for local peers when bound, then the configured destination or route to each client. |
 

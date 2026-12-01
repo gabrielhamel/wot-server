@@ -29,14 +29,6 @@ pub trait WgReadExt: Read {
         ReadBytesExt::read_i8(self)
     }
 
-    /// Skip the given number of u8 integers.
-    #[inline]
-    fn skip<const N: usize>(&mut self) -> io::Result<()> {
-        let mut buf = [0; N];
-        self.read_exact(&mut buf)?;
-        Ok(())
-    }
-
     /// Reads an unsigned 16 bit integer from the underlying reader.
     #[inline]
     fn read_u16(&mut self) -> io::Result<u16> {
@@ -108,32 +100,10 @@ pub trait WgReadExt: Read {
         Ok(self.read_u8()? != 0)
     }
 
-    /// Check that the next `N` bytes are the exact same as the given array.
-    #[inline]
-    fn check_exact<const N: usize>(&mut self, bytes: &[u8; N]) -> io::Result<bool> {
-        let mut buf = [0; N];
-        self.read_exact(&mut buf[..])?;
-        Ok(&buf == bytes)
-    }
-
     #[inline]
     fn read_blob_to_end(&mut self) -> io::Result<Vec<u8>> {
         let mut buf = Vec::new();
         self.read_to_end(&mut buf)?;
-        Ok(buf)
-    }
-
-    /// Read a blob of the given length.
-    fn read_blob(&mut self, len: usize) -> io::Result<Vec<u8>> {
-        // TODO: Maybe use a better uninit approach in the future.
-        if len > MAX_BLOB_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "blob exceeds decode budget",
-            ));
-        }
-        let mut buf = vec![0; len];
-        self.read_exact(&mut buf[..])?;
         Ok(buf)
     }
 
@@ -152,19 +122,6 @@ pub trait WgReadExt: Read {
         Ok(buf)
     }
 
-    /// Read an UTF-8 string of the given length.
-    fn read_string(&mut self, len: usize) -> io::Result<String> {
-        String::from_utf8(self.read_blob(len)?).map_err(|_| io::ErrorKind::InvalidData.into())
-    }
-
-    //     // Here we just run UTF-8 validation, and zero out if it fails.
-    //     std::str::from_utf8(bytes).map(|_| ()).map_err(|_| {
-    //         bytes.fill(0);
-    //         io::ErrorKind::InvalidData.into()
-    //     })
-
-    // }
-
     /// Read an UTF-8 string of a length that is specified with a packed u32
     /// before the actual vector.
     fn read_string_variable(&mut self) -> io::Result<String> {
@@ -176,21 +133,6 @@ pub trait WgReadExt: Read {
                 "invalid utf8 string",
             )),
         }
-    }
-
-    /// Read a null-terminated string of unknown length.
-    fn read_cstring_variable(&mut self) -> io::Result<String> {
-        // The implementation is intentionally naive because it could be
-        // speed up if the underlying read is buffered.
-        let mut buf = Vec::new();
-        loop {
-            let b = self.read_u8()?;
-            if b == 0 {
-                break;
-            }
-            buf.push(b);
-        }
-        String::from_utf8(buf).map_err(|_| io::ErrorKind::InvalidData.into())
     }
 
     #[inline]

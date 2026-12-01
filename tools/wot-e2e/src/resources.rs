@@ -1,5 +1,4 @@
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -8,6 +7,7 @@ use std::{
     path::Path,
     process::Command,
 };
+use wot_resources::ResourceBundle;
 
 // Increment when extraction changes the bundle for an existing client build.
 const RESOURCE_LAYOUT_REVISION: u32 = 2;
@@ -166,21 +166,15 @@ fn game_version(xml: &str) -> Result<String> {
     Ok(version.to_owned())
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    game_version: String,
-}
-
 fn check_manifest(bundle: &Path, version: &str) -> Result<()> {
-    let path = bundle.join("manifest.json");
-    let bytes = fs::read(&path).with_context(|| format!("Read {}", path.display()))?;
-    let manifest: Manifest =
-        serde_json::from_slice(&bytes).with_context(|| format!("Parse {}", path.display()))?;
+    let resources = ResourceBundle::open(bundle)?;
+    let actual = resources
+        .game_version()
+        .context("Resource manifest has no game version")?;
     ensure!(
-        manifest.game_version == version,
-        "Resource manifest at {} has version {}, expected {version}",
-        path.display(),
-        manifest.game_version
+        actual == version,
+        "Resource bundle at {} has version {actual}, expected {version}",
+        bundle.display(),
     );
     Ok(())
 }
@@ -205,9 +199,10 @@ mod tests {
     #[test]
     fn rejects_a_bundle_for_another_build() {
         let bundle = tempfile::tempdir().unwrap();
-        fs::write(
-            bundle.path().join("manifest.json"),
-            r#"{"game_version":"v.1.2.3.4 #100"}"#,
+        ResourceBundle::write_manifest_with_version(
+            bundle.path(),
+            Default::default(),
+            Some("v.1.2.3.4 #100".into()),
         )
         .unwrap();
         check_manifest(bundle.path(), "v.1.2.3.4 #100").unwrap();

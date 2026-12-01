@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use tempfile::NamedTempFile;
-use wot_platform::client_formats::pxml::{self, Element, Value};
+use wot_resources::pxml::{self, Element, Value};
 
 #[derive(Parser)]
 #[command(version, about = "Manage the World of Tanks EU server list")]

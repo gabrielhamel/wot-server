@@ -1,16 +1,26 @@
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "mercury-script")]
-mod mercury;
+#[cfg(feature = "catalog")]
+pub mod catalog;
+
+pub mod gettext;
+#[cfg(feature = "maps")]
+pub mod maps;
+pub mod pxml;
+#[cfg(feature = "script")]
+pub mod script;
 
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::File,
     io::{self, BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
+
+#[cfg(any(feature = "maps", feature = "catalog", feature = "script"))]
+use std::{fs, path::PathBuf};
 
 pub const NATIONS: &[&str] = &[
     "ussr", "germany", "usa", "china", "france", "uk", "japan", "czech", "sweden", "poland",
@@ -23,6 +33,7 @@ const FORMAT_VERSION: u32 = 1;
 /// A read-only view of an extracted resource bundle.
 #[derive(Clone)]
 pub struct ResourceBundle {
+    #[cfg(any(feature = "maps", feature = "catalog", feature = "script"))]
     root: PathBuf,
     manifest: Arc<Manifest>,
 }
@@ -65,6 +76,7 @@ impl ResourceBundle {
             ));
         }
         Ok(Self {
+            #[cfg(any(feature = "maps", feature = "catalog", feature = "script"))]
             root: root.join("res"),
             manifest: Arc::new(manifest),
         })
@@ -105,22 +117,34 @@ impl ResourceBundle {
         file.write_all(b"\n")?;
         file.flush()
     }
+}
 
-    pub fn read(&self, path: impl AsRef<str>) -> io::Result<File> {
+#[cfg(feature = "script")]
+impl ResourceBundle {
+    fn has_component_client_class(&self, name: &str) -> bool {
+        self.manifest.component_client_classes.contains(name)
+    }
+}
+
+#[cfg(any(feature = "maps", feature = "catalog", feature = "script"))]
+impl ResourceBundle {
+    fn read(&self, path: impl AsRef<str>) -> io::Result<File> {
         let path = path.as_ref();
         File::open(self.resolve(path)?)
             .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
     }
 
-    pub fn has_file(&self, path: &str) -> bool {
+    fn read_xml(&self, path: &str) -> io::Result<Box<pxml::Element>> {
+        pxml::from_reader(BufReader::new(self.read(path)?))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {error}")))
+    }
+
+    #[cfg(any(feature = "maps", feature = "catalog"))]
+    fn has_file(&self, path: &str) -> bool {
         self.resolve(path).is_ok_and(|path| path.is_file())
     }
 
-    pub fn has_component_client_class(&self, name: &str) -> bool {
-        self.manifest.component_client_classes.contains(name)
-    }
-
-    pub fn read_dir(&self, path: &str) -> io::Result<fs::ReadDir> {
+    fn read_dir(&self, path: &str) -> io::Result<fs::ReadDir> {
         fs::read_dir(self.resolve(path)?)
     }
 

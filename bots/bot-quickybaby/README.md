@@ -3,7 +3,17 @@
 QuickyBaby is a standalone gRPC bot connector. It registers one display name
 and maintains independent pursuit, navigation and aiming state for every
 assigned tank. It loads terrain and static scenery from the same extracted
-resource bundle used by the server.
+resource bundle used by the server, through the [Game Resources map reader](../../src/resources/README.md).
+
+The published image includes the full bundle. For a native installation, place the
+complete extracted `resources/` directory beside `bot-quickybaby`. It can then
+start from any working directory with just the endpoint.
+
+```sh
+/path/to/bot-quickybaby --endpoint http://wot-server:20018
+```
+
+For a source checkout, select the bundle explicitly.
 
 ```sh
 cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources

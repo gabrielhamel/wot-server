@@ -16,8 +16,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use wot_platform::client_formats::pxml::Element;
-use wot_resources::ResourceBundle;
+use wot_resources::pxml::Element;
+use wot_resources::{
+    ResourceBundle,
+    catalog::{VehicleModuleIndex, VehicleSection},
+};
 use wot_shared_kernel::{
     ArmorMesh, Device, DeviceHealth, GunPerformance, Mobility, MountedArmor, VehiclePerformance,
     VehicleSpotting,
@@ -218,60 +221,12 @@ impl VehicleModules {
         effects: &super::shell_effects::ShellEffectCatalog,
         armor: &ArmorMaterials,
     ) -> Result<Self> {
-        let dir = item_defs::vehicle_dirs(fs, nation)
-            .into_iter()
-            .find(|dir| {
-                item_defs::read_xml(fs, &format!("{dir}/list.xml"))
-                    .is_ok_and(|list| list.get_child(name).is_some())
-            })
+        let source = fs
+            .vehicle_catalog_by_name(nation, name)
             .context("Missing vehicle directory")?;
-        let vehicle = item_defs::read_xml(fs, &format!("{dir}/{name}.xml"))?;
+        let vehicle = source.vehicle(name)?;
         let nation_id = stock.descr.nation;
-        let mut components = BTreeMap::new();
-        let mut ids = BTreeMap::new();
-        for (kind, file) in [
-            (1, "list"),
-            (2, "chassis"),
-            (3, "turrets"),
-            (4, "guns"),
-            (5, "engines"),
-            (6, "fuelTanks"),
-            (7, "radios"),
-        ] {
-            let xml = item_defs::read_xml(
-                fs,
-                &if kind == 1 {
-                    format!("{dir}/list.xml")
-                } else {
-                    format!("{dir}/components/{file}.xml")
-                },
-            )?;
-            let entries = if kind == 1 {
-                Some(xml.as_ref())
-            } else {
-                xml.get_child_element("ids")
-            };
-            for (name, value) in entries.into_iter().flat_map(Element::iter_children_all) {
-                let id = if kind == 1 {
-                    value.as_element().and_then(|e| e.get_child_integer("id"))
-                } else {
-                    value.as_integer()
-                };
-                if let Some(id) = id {
-                    let id = u16::try_from(id).context("Invalid module identifier")?;
-                    ids.insert(
-                        (kind, name.clone()),
-                        IntCompactDescr {
-                            item_type: kind,
-                            nation: nation_id,
-                            id,
-                        }
-                        .to_int() as i32,
-                    );
-                }
-            }
-            components.insert(kind, xml);
-        }
+        let modules = source.module_index()?;
         let mut rules = ModuleRules {
             vehicle: stock.descr.int_descr().to_int() as i32,
             stock: loadout(&stock.descr),
@@ -281,7 +236,7 @@ impl VehicleModules {
                 .context("Missing hull weight")?,
             ..Default::default()
         };
-        read_research(&vehicle, &ids, &[], &mut rules.research)?;
+        read_research(&vehicle, &modules, nation_id, &[], &mut rules.research)?;
         let mut ammunition = BTreeMap::new();
         let mut exterior_slots = BTreeMap::new();
         let mut chassis_exteriors = BTreeMap::new();
@@ -301,11 +256,7 @@ impl VehicleModules {
             .get_child_element("hull")
             .and_then(|hull| hull.get_child_integer("maxHealth"));
         let speed_limits = battle_performance::speed_limits(&vehicle);
-        let tags = components
-            .get(&1)
-            .and_then(|list| list.get_child_element(name))
-            .and_then(|entry| entry.get_child_string("tags"))
-            .unwrap_or_default();
+        let tags = modules.vehicle_tags(name);
         let wheeled = tags.split_whitespace().any(|tag| tag == "wheeledVehicle");
         let track_lock = !wheeled
             && tags
@@ -354,28 +305,15 @@ impl VehicleModules {
             });
         let mut module_name_keys = BTreeMap::new();
         let mut shell_name_keys = BTreeMap::new();
-        let shells = item_defs::read_xml(fs, &format!("{dir}/components/shells.xml"))?;
-        for (kind, section) in [
-            (2, "chassis"),
-            (5, "engines"),
-            (6, "fuelTanks"),
-            (7, "radios"),
-            (3, "turrets0"),
-        ] {
-            for (name, local) in vehicle
-                .get_child_element(section)
-                .into_iter()
-                .flat_map(Element::iter_children_all)
-            {
-                let id = *ids
-                    .get(&(kind, name.clone()))
-                    .context("Missing component ID")?;
-                let shared = components
-                    .get(&kind)
-                    .and_then(|xml| xml.get_child_element("shared"))
-                    .and_then(|xml| xml.get_child_element(name));
-                let local = local.as_element();
-                let base = shared.or(local).context("Missing module definition")?;
+        for section in VehicleSection::MOUNTED {
+            for module in modules.mounted_modules(section, &vehicle) {
+                let module = module?;
+                let name = module.name;
+                let local = module.local;
+                let base = module.base;
+                let descriptor = component_descriptor(module.section, nation_id, module.id);
+                let kind = descriptor.item_type;
+                let id = descriptor.to_int() as i32;
                 if let Some(key) = local
                     .and_then(|l| l.get_child_string("userString"))
                     .or_else(|| base.get_child_string("userString"))
@@ -493,21 +431,15 @@ impl VehicleModules {
                     {
                         training_health.insert(id, health as i16);
                     }
-                    let guns = local
-                        .and_then(|l| l.get_child_element("guns"))
-                        .or_else(|| base.get_child_element("guns"))
-                        .context("Missing turret guns")?;
                     let mut compatible = BTreeSet::new();
-                    for (name, gun_local) in guns.iter_children_all() {
-                        let gun = *ids.get(&(4, name.clone())).context("Missing gun ID")?;
+                    for gun_module in modules.turret_guns(&module)? {
+                        let gun_module = gun_module?;
+                        let gun = component_descriptor(gun_module.section, nation_id, gun_module.id)
+                            .to_int() as i32;
                         compatible.insert(gun);
-                        let gun_local = gun_local.as_element();
-                        let gun_shared = components
-                            .get(&4)
-                            .and_then(|xml| xml.get_child_element("shared"))
-                            .and_then(|xml| xml.get_child_element(name));
-                        let gun_base =
-                            gun_shared.or(gun_local).context("Missing gun definition")?;
+                        let gun_local = gun_module.local;
+                        let gun_shared = gun_module.shared;
+                        let gun_base = gun_module.base;
                         if let Some(key) = gun_local
                             .and_then(|l| l.get_child_string("userString"))
                             .or_else(|| gun_base.get_child_string("userString"))
@@ -639,17 +571,10 @@ impl VehicleModules {
                         let mut shell_effects = BTreeMap::new();
                         let mut ballistics = BTreeMap::new();
                         for (name, shot) in shots.iter_children_all() {
-                            let shell = shells
-                                .get_child_element(name)
-                                .context("Missing shell definition")?;
+                            let (shell_id, shell) = modules.shell(name)?;
                             let shell_id =
-                                shell.get_child_integer("id").context("Missing shell ID")?;
-                            let shell_id = IntCompactDescr {
-                                item_type: 10,
-                                nation: nation_id,
-                                id: u16::try_from(shell_id)?,
-                            }
-                            .to_int() as i32;
+                                component_descriptor(VehicleSection::Shells, nation_id, shell_id)
+                                    .to_int() as i32;
                             if let Some(key) = shell.get_child_string("userString") {
                                 shell_name_keys
                                     .entry(shell_id)
@@ -718,13 +643,19 @@ impl VehicleModules {
                             },
                         );
                         if let Some(local) = gun_local {
-                            read_research(local, &ids, &[gun, id], &mut rules.research)?;
+                            read_research(
+                                local,
+                                &modules,
+                                nation_id,
+                                &[gun, id],
+                                &mut rules.research,
+                            )?;
                         }
                     }
                     rules.turret_guns.insert(id, compatible);
                 }
                 if let Some(local) = local {
-                    read_research(local, &ids, &[id], &mut rules.research)?;
+                    read_research(local, &modules, nation_id, &[id], &mut rules.research)?;
                 }
             }
         }
@@ -908,42 +839,39 @@ fn inscription_slots(part: Option<&Element>) -> usize {
 
 fn read_research(
     xml: &Element,
-    ids: &BTreeMap<(u8, String), i32>,
+    index: &VehicleModuleIndex,
+    nation: u8,
     prerequisites: &[i32],
     steps: &mut Vec<ResearchStep>,
 ) -> Result<()> {
-    for (kind, value) in xml
-        .get_child_element("unlocks")
-        .into_iter()
-        .flat_map(Element::iter_children_all)
-    {
-        let kind = match kind.as_str() {
-            "vehicle" => 1,
-            "chassis" => 2,
-            "turret" => 3,
-            "gun" => 4,
-            "engine" => 5,
-            "fuelTank" => 6,
-            "radio" => 7,
-            _ => anyhow::bail!("Unknown research type"),
-        };
-        let xml = value.as_element().context("Invalid research entry")?;
-        let name = xml
-            .value
-            .as_string()
-            .context("Missing research item")?
-            .trim()
-            .to_owned();
-        let item = *ids.get(&(kind, name)).context("Unknown research item")?;
-        let xp = xml.get_child_integer("cost").unwrap_or(0);
-        anyhow::ensure!(xp >= 0, "Negative research cost");
+    for unlock in index.research_unlocks(xml)? {
+        anyhow::ensure!(unlock.cost >= 0, "Negative research cost");
         steps.push(ResearchStep {
-            item,
-            xp,
+            item: component_descriptor(unlock.section, nation, unlock.id).to_int() as i32,
+            xp: unlock.cost,
             prerequisites: prerequisites.to_vec(),
         });
     }
     Ok(())
+}
+
+fn component_descriptor(section: VehicleSection, nation: u8, id: u16) -> IntCompactDescr {
+    use super::items::item_type;
+    let item_type = match section {
+        VehicleSection::Vehicles => item_type::VEHICLE,
+        VehicleSection::Chassis => item_type::CHASSIS,
+        VehicleSection::Turrets => item_type::TURRET,
+        VehicleSection::Guns => item_type::GUN,
+        VehicleSection::Engines => item_type::ENGINE,
+        VehicleSection::FuelTanks => item_type::FUEL_TANK,
+        VehicleSection::Radios => item_type::RADIO,
+        VehicleSection::Shells => item_type::SHELL,
+    };
+    IntCompactDescr {
+        item_type,
+        nation,
+        id,
+    }
 }
 
 pub(super) fn loadout(descr: &VehicleDescr) -> ModuleLoadout {

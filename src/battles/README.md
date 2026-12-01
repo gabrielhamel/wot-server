@@ -7,6 +7,11 @@ participant. It allocates battle IDs, loads arena geometry, spawns vehicles,
 advances rounds, resolves vehicle controls and hits, and replicates battle state
 to connected players. Active battles and simulation state live in memory.
 
+[Game Resources](../resources/) loads arena variants, terrain, water and static
+collision records. Battles selects launchable variants, builds Rapier colliders
+and owns damage, fallen trees and all other per-arena changes. QuickyBaby uses
+the same static map reader in its own process.
+
 [Training Rooms](../training-rooms/README.md) owns room discovery,
 invitations, membership and team confirmation. Player Sessions delivers room
 updates and handles the handoff between the garage and the arena. When the room
