@@ -14,13 +14,9 @@ pub struct Player {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum ContactChange {
-    Friend,
-    Ignore,
-    RemoveFriend,
-    RemoveIgnored,
-}
+mod contacts;
+pub use contacts::ContactChange;
+pub(crate) use contacts::{ContactEntry, ContactPair, ContactTransition, MAX_ROSTER_CONTACTS};
 
 mod friendship;
 pub(crate) use friendship::FriendshipPair;

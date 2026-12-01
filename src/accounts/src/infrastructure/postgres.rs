@@ -72,6 +72,27 @@ async fn save_granted_balance(
     Ok(updated.rows_affected() == 1)
 }
 
+async fn save_granted_depot_stock(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &ProgressionChange,
+    stock: &crate::GrantedDepotStock,
+) -> Result<bool> {
+    let statement = "UPDATE accounts.accounts SET progression=jsonb_set(progression,ARRAY['depot',$3],to_jsonb($4::bigint)), revision=$5 WHERE id=$1 AND revision=$2";
+    let updated = wot_platform::observability::database(
+        "accounts",
+        statement,
+        sqlx::query(statement)
+            .bind(change.snapshot.id)
+            .bind(change.previous_revision)
+            .bind(stock.item.to_string())
+            .bind(i64::from(stock.total))
+            .bind(change.snapshot.revision)
+            .execute(&mut **tx),
+    )
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
 async fn finish_progression(
     tx: sqlx::Transaction<'_, sqlx::Postgres>,
     result: Result<bool>,
@@ -153,6 +174,10 @@ impl AccountRepository for PostgresAccounts {
         match change.mutation {
             crate::application::GarageMutation::Balance(currency) => {
                 let updated = save_granted_balance(&mut tx, change, currency).await;
+                return finish_progression(tx, updated).await;
+            }
+            crate::application::GarageMutation::DepotStock(ref stock) => {
+                let updated = save_granted_depot_stock(&mut tx, change, stock).await;
                 return finish_progression(tx, updated).await;
             }
             crate::application::GarageMutation::PremiumAccount => {

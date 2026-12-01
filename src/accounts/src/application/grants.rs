@@ -1,3 +1,4 @@
+use super::GarageMutation;
 use crate::{
     AccountSnapshot, DepotGrantKind, GarageCatalog, GrantError, PlayerGrant, ProgressionChange,
     ProgressionError,
@@ -11,38 +12,35 @@ pub(crate) fn plan_grant(
 ) -> Result<ProgressionChange, GrantError> {
     let previous_revision = snapshot.revision;
     let mut hired_crew_member = None;
-    let acquired_vehicle = match grant {
+    let mut acquired_vehicle = None;
+    let mutation = match grant {
         PlayerGrant::Currency { currency, amount } => {
             currency.grant(&mut snapshot.balances, amount)?;
-            None
+            GarageMutation::Balance(currency)
         }
         PlayerGrant::CrewBook { id, count } => {
             if !catalog.grantable_depot_item(DepotGrantKind::CrewBook, id) {
                 return Err(GrantError::UnknownCrewBook);
             }
-            snapshot.progression.grant_depot_stock(id, count)?;
-            None
+            GarageMutation::DepotStock(snapshot.progression.grant_depot_stock(id, count)?)
         }
         PlayerGrant::ImprovedEquipment { id, count } => {
             if !catalog.grantable_depot_item(DepotGrantKind::ImprovedEquipment, id) {
                 return Err(GrantError::UnknownImprovedEquipment);
             }
-            snapshot.progression.grant_depot_stock(id, count)?;
-            None
+            GarageMutation::DepotStock(snapshot.progression.grant_depot_stock(id, count)?)
         }
         PlayerGrant::BountyEquipment { id, count } => {
             if !catalog.grantable_depot_item(DepotGrantKind::BountyEquipment, id) {
                 return Err(GrantError::UnknownBountyEquipment);
             }
-            snapshot.progression.grant_depot_stock(id, count)?;
-            None
+            GarageMutation::DepotStock(snapshot.progression.grant_depot_stock(id, count)?)
         }
         PlayerGrant::ExperimentalEquipment { id, count } => {
             if !catalog.grantable_depot_item(DepotGrantKind::ExperimentalEquipment, id) {
                 return Err(GrantError::UnknownExperimentalEquipment);
             }
-            snapshot.progression.grant_depot_stock(id, count)?;
-            None
+            GarageMutation::DepotStock(snapshot.progression.grant_depot_stock(id, count)?)
         }
         PlayerGrant::Style2d { id, count } | PlayerGrant::Style3d { id, count } => {
             if !(1..=100).contains(&count) {
@@ -56,7 +54,7 @@ pub(crate) fn plan_grant(
                 .cosmetics
                 .add_style(id, count, limit)
                 .map_err(|_| GrantError::StyleLimit)?;
-            None
+            GarageMutation::Progression
         }
         PlayerGrant::CrewSkin { id, count } => {
             if !(1..=100).contains(&count) {
@@ -71,12 +69,11 @@ pub(crate) fn plan_grant(
                     other => GrantError::Vehicle(other),
                 },
             )?;
-            snapshot.progression.grant_depot_stock(item, count)?;
-            None
+            GarageMutation::DepotStock(snapshot.progression.grant_depot_stock(item, count)?)
         }
         PlayerGrant::SpecialRecruit { id } => {
-            hired_crew_member = Some(catalog.add_special_recruit(&mut snapshot, id)?);
-            None
+            hired_crew_member = Some(add_special_recruit(catalog, &mut snapshot, id)?);
+            GarageMutation::Progression
         }
         PlayerGrant::Attachment { id, count } => {
             let limit = catalog
@@ -86,7 +83,7 @@ pub(crate) fn plan_grant(
                 .progression
                 .cosmetics
                 .grant_attachment(id, count, limit)?;
-            None
+            GarageMutation::Progression
         }
         PlayerGrant::StatTracker { vehicle, id, count } => {
             let (vehicle_type, limit) = catalog
@@ -96,7 +93,7 @@ pub(crate) fn plan_grant(
                 .progression
                 .cosmetics
                 .grant_stat_tracker(vehicle_type, id, count, limit)?;
-            None
+            GarageMutation::Progression
         }
         PlayerGrant::Vehicle { vehicle } => {
             let key = catalog
@@ -120,7 +117,8 @@ pub(crate) fn plan_grant(
             catalog.add_vehicle_crew(&mut roster, &spec)?;
             snapshot.crew = Some(roster);
             snapshot.progression.unlocks.insert(vehicle);
-            Some(inventory_id)
+            acquired_vehicle = Some(inventory_id);
+            GarageMutation::Progression
         }
     };
     snapshot.revision = previous_revision
@@ -128,10 +126,7 @@ pub(crate) fn plan_grant(
         .ok_or(ProgressionError::InvalidRequest)?;
     tracing::Span::current().record("output.revision", snapshot.revision);
     Ok(ProgressionChange {
-        mutation: match grant {
-            PlayerGrant::Currency { currency, .. } => super::GarageMutation::Balance(currency),
-            _ => super::GarageMutation::Progression,
-        },
+        mutation,
         acquired_vehicle,
         sold_vehicle: None,
         consumable_purchases: Vec::new(),
@@ -140,4 +135,26 @@ pub(crate) fn plan_grant(
         snapshot,
         previous_revision,
     })
+}
+
+#[tracing::instrument(name = "accounts.grants.add_special_recruit", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.item = id, output.member = tracing::field::Empty), err)]
+fn add_special_recruit(
+    catalog: &GarageCatalog,
+    snapshot: &mut AccountSnapshot,
+    id: i32,
+) -> Result<i64, GrantError> {
+    let recruit = catalog
+        .special_recruit_profile(id)
+        .ok_or(GrantError::UnknownSpecialRecruit)?;
+    let roster = catalog
+        .crew_roster(snapshot)
+        .map_err(GarageCatalog::catalog_failure)?;
+    let (roster, member) = roster.grant_special_recruit(
+        recruit,
+        catalog.special_recruit_vehicles(snapshot, recruit.nation),
+        snapshot.balances.berths,
+    )?;
+    snapshot.crew = Some(roster);
+    tracing::Span::current().record("output.member", member);
+    Ok(member)
 }

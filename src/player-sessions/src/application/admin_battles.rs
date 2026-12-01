@@ -89,9 +89,17 @@ pub struct TrainingBattleSetup {
 pub struct TrainingBattlePlayer {
     pub account_id: i64,
     pub team: u8,
-    pub inventory_id: Option<i64>,
-    pub loadout: Option<CustomBattleLoadout>,
-    pub owned_overrides: Option<CustomBattleLoadout>,
+    pub seat: TrainingBattleSeat,
+}
+
+#[derive(Debug)]
+pub enum TrainingBattleSeat {
+    Observer,
+    Owned {
+        inventory_id: i64,
+        overrides: Option<CustomBattleLoadout>,
+    },
+    Custom(CustomBattleLoadout),
 }
 
 #[derive(Debug)]

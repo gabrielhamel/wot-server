@@ -1,9 +1,11 @@
+mod contacts;
 mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    ChatMessage, Contact, ContactChange, FriendshipAction, FriendshipChange, Player,
-    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
+    ChatMessage, Contact, ContactChange, ContactTransition, FriendshipAction, FriendshipChange,
+    MAX_ROSTER_CONTACTS, Player, PrivateChatEligibility, PrivateConversation,
+    PrivateMessageRejection,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -63,11 +65,14 @@ impl SocialRepository for PostgresSocial {
     #[tracing::instrument(name = "social.roster", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner), err)]
     async fn roster(&self, owner: i64) -> anyhow::Result<Vec<Contact>> {
         let rows: Vec<(i64, bool, i16)> = {
-            let statement = "SELECT peer_id, ignored, friendship FROM social.social_contacts WHERE owner_id=$1 ORDER BY peer_id LIMIT 300";
+            let statement = "SELECT peer_id, ignored, friendship FROM social.social_contacts WHERE owner_id=$1 ORDER BY peer_id LIMIT $2";
             wot_platform::observability::database(
                 "social",
                 statement,
-                sqlx::query_as(statement).bind(owner).fetch_all(&self.pool),
+                sqlx::query_as(statement)
+                    .bind(owner)
+                    .bind(MAX_ROSTER_CONTACTS)
+                    .fetch_all(&self.pool),
             )
             .await
         }?;
@@ -82,101 +87,21 @@ impl SocialRepository for PostgresSocial {
                         name: names.remove(&id)?,
                     },
                     ignored,
-                    friendship: friendships::stored_friendship(friendship),
+                    friendship: contacts::stored_friendship(friendship),
                 })
             })
             .collect())
     }
 
-    #[tracing::instrument(name = "social.change", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.change = ?change), err)]
-    async fn change(&self, owner: i64, peer: i64, change: ContactChange) -> anyhow::Result<()> {
-        if matches!(change, ContactChange::Friend | ContactChange::Ignore) {
-            self.require_players(owner, peer).await?;
-        }
-        let mut tx =
-            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        if matches!(change, ContactChange::Ignore) {
-            for id in [owner.min(peer), owner.max(peer)] {
-                {
-                    let statement = "SELECT pg_advisory_xact_lock($1)";
-                    wot_platform::observability::database(
-                        "social",
-                        statement,
-                        sqlx::query(statement).bind(id).execute(&mut *tx),
-                    )
-                    .await
-                }?;
-            }
-            {
-                let statement = "UPDATE social.social_contacts SET friendship=0 WHERE owner_id=$1 AND peer_id=$2 AND NOT ignored";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query(statement)
-                        .bind(peer)
-                        .bind(owner)
-                        .execute(&mut *tx),
-                )
-                .await
-            }?;
-        } else {
-            {
-                let statement = "SELECT pg_advisory_xact_lock($1)";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query(statement).bind(owner).execute(&mut *tx),
-                )
-                .await
-            }?;
-        }
-        if matches!(change, ContactChange::Friend | ContactChange::Ignore) {
-            let ignored = matches!(change, ContactChange::Ignore);
-            let count: i64 = {
-                let statement =
-                    "SELECT count(*) FROM social.social_contacts WHERE owner_id=$1 AND peer_id<>$2";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query_scalar(statement)
-                        .bind(owner)
-                        .bind(peer)
-                        .fetch_one(&mut *tx),
-                )
-                .await
-            }?;
-            anyhow::ensure!(count < 300, "Contact limit reached");
-            {
-                let statement = "INSERT INTO social.social_contacts(owner_id,peer_id,ignored) VALUES($1,$2,$3) ON CONFLICT(owner_id,peer_id) DO UPDATE SET ignored=EXCLUDED.ignored, friendship=EXCLUDED.friendship";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query(statement)
-                        .bind(owner)
-                        .bind(peer)
-                        .bind(ignored)
-                        .execute(&mut *tx),
-                )
-                .await
-            }?;
-        } else {
-            {
-                let statement = "DELETE FROM social.social_contacts WHERE owner_id=$1 AND peer_id=$2 AND ignored=$3";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query(statement)
-                        .bind(owner)
-                        .bind(peer)
-                        .bind(matches!(change, ContactChange::RemoveIgnored))
-                        .execute(&mut *tx),
-                )
-                .await
-            }?;
-        }
-        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
-        Ok(())
+    async fn change(
+        &self,
+        owner: i64,
+        peer: i64,
+        change: ContactChange,
+    ) -> anyhow::Result<ContactTransition> {
+        self.change_contact(owner, peer, change).await
     }
+
     async fn friendship(
         &self,
         owner: i64,

@@ -130,7 +130,7 @@ pending (`subscription='none' ask='subscribe'`) or approved
 incoming `subscribe` presence with the requester's nickname.
 `subscribed` approves a persisted incoming request; `unsubscribed` declines it.
 The native contact table bounds pending inbound requests at 100 per recipient.
-Social evaluates the two directed roster entries and their limits under the participant locks. A successful command returns both committed states, including an unchanged state on a repeated request. XMPP uses them to build its roster pushes. Blocked requests return a typed rejection. The BW adapter retains its original contact operations.
+Social evaluates the two directed roster entries and their limits under the participant locks. A successful command returns both committed states, including an unchanged state on a repeated request. XMPP uses them to build its roster pushes. Blocked requests return a typed rejection.
 
 The native Blacklist reads the canonical nickname from the nested
 `wgexts/nickname` extension on block-list items and block or unblock pushes
@@ -236,6 +236,14 @@ from `entity_defs/interfaces/{Chat,PlayerMessenger_chat2}.def` and `alias.xml`.
 | Read private members | 36 | 3 |
 | Enter / leave private room | 37 / 38 | 6 then 7 / local 8 |
 | Send private text | 39 | Initialize recipient on first message; event 1 to both |
+
+Adding a BW friend sets the owner's directed entry to accepted. Ignoring a player
+creates an ignored entry and downgrades the peer's existing nonignored entry
+to saved. A removal clears only the requested type of entry. Social makes these
+decisions under the roster locks. A different peer can be added when the owner
+has 299 other contacts. At 300, BW returns its existing error response (code 9)
+and the roster stays intact. The XMPP roster save uses the same capacity and
+initially saves a new contact without accepting a friendship.
 
 These legacy rooms retain independent subscriptions, cap 16 rooms per player and
 are reclaimed on both subscriptions closing or either game session disconnecting.

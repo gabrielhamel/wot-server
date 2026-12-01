@@ -298,6 +298,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let worker_stop = stop.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
     let runtime = tokio::runtime::Handle::current();
+    let grant_catalog = catalog.clone();
     let test = tokio::task::spawn_blocking(move || {
         let currency = |currency, amount| PlayerGrant::Currency { currency, amount };
         let grant = |request| runtime.block_on(grants.grant(id, request));
@@ -521,6 +522,19 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let after = repository.snapshot(id).await.unwrap();
     assert_eq!(after.revision, before.revision);
     assert_eq!(after.balances, before.balances);
+    assert!(after.vehicles.len() > 1);
+    let racing_grant = grant_catalog
+        .plan_grant(after.clone(), PlayerGrant::CrewBook { id: book, count: 1 })
+        .unwrap();
+    let (first, second) = tokio::join!(
+        repository.save_progression(&racing_grant),
+        repository.save_progression(&racing_grant),
+    );
+    assert_ne!(first.unwrap(), second.unwrap());
+    let committed = repository.snapshot(id).await.unwrap();
+    assert_eq!(committed.revision, after.revision + 1);
+    assert_eq!(committed.progression, racing_grant.snapshot.progression);
+    assert_eq!(committed.vehicles, after.vehicles);
     sqlx::query("DELETE FROM accounts.accounts WHERE id = $1")
         .bind(id)
         .execute(&repository.connection_pool())
@@ -528,9 +542,30 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         .unwrap();
     test.unwrap();
     let spans = exporter.get_finished_spans().unwrap();
+    let race: Vec<_> = spans
+        .iter()
+        .filter(|span| {
+            span.name == "accounts.postgres.save_progression"
+                && has_field(span, "user.id", &id.to_string())
+                && has_field(span, "input.previous_revision", &after.revision.to_string())
+        })
+        .collect();
+    assert_eq!(race.len(), 2);
+    for write in race {
+        let finish = if has_field(write, "output.outcome", "committed") {
+            "COMMIT"
+        } else {
+            "ROLLBACK"
+        };
+        assert_eq!(
+            transaction_statements(write, &spans),
+            ["BEGIN", DEPOT_GRANT_UPDATE, finish]
+        );
+    }
     assert_depot_grant_trace(id, book, &spans);
     assert_crew_book_trace(id, universal_guide, &spans);
     assert_currency_grant_writes(id, &spans);
+    assert_recruit_decision(id, recruit, &spans);
     assert_new_grant_traces(veteran, skin_item, &spans);
     let vehicle_plans: Vec<_> = spans
         .iter()
@@ -738,16 +773,7 @@ fn assert_currency_grant_writes(id: i64, spans: &[opentelemetry_sdk::trace::Span
         let statement = format!(
             "UPDATE accounts.accounts SET {column}=$3, revision=$4 WHERE id=$1 AND revision=$2"
         );
-        let sql: Vec<_> = spans
-            .iter()
-            .filter(|span| span.parent_span_id == transaction.span_context.span_id())
-            .filter_map(|span| {
-                span.attributes
-                    .iter()
-                    .find(|field| field.key.as_str() == "db.query.text")
-            })
-            .map(|field| field.value.to_string())
-            .collect();
+        let sql = transaction_statements(transaction, spans);
         assert_eq!(sql, ["BEGIN", statement.as_str(), "COMMIT"]);
     }
     let stale = spans
@@ -764,6 +790,58 @@ fn assert_currency_grant_writes(id: i64, spans: &[opentelemetry_sdk::trace::Span
             .any(|span| span.parent_span_id == stale.span_context.span_id()
                 && has_field(span, "db.query.text", "ROLLBACK"))
     );
+}
+
+const DEPOT_GRANT_UPDATE: &str = "UPDATE accounts.accounts SET progression=jsonb_set(progression,ARRAY['depot',$3],to_jsonb($4::bigint)), revision=$5 WHERE id=$1 AND revision=$2";
+
+fn transaction_statements(
+    transaction: &opentelemetry_sdk::trace::SpanData,
+    spans: &[opentelemetry_sdk::trace::SpanData],
+) -> Vec<String> {
+    spans
+        .iter()
+        .filter(|span| span.parent_span_id == transaction.span_context.span_id())
+        .flat_map(|span| &span.attributes)
+        .filter(|field| field.key.as_str() == "db.query.text")
+        .map(|field| field.value.to_string())
+        .collect()
+}
+
+fn assert_recruit_decision(
+    account: i64,
+    recruit: i32,
+    spans: &[opentelemetry_sdk::trace::SpanData],
+) {
+    for outcome in ["granted", "already_owned"] {
+        let decision = spans
+            .iter()
+            .find(|decision| {
+                decision.name == "accounts.crew.grant_special_recruit"
+                    && has_field(decision, "output.outcome", outcome)
+                    && spans.iter().any(|parent| {
+                        parent.name == "accounts.grants.add_special_recruit"
+                            && decision.parent_span_id == parent.span_context.span_id()
+                            && has_field(parent, "input.item", &recruit.to_string())
+                            && has_field(parent, "user.id", &account.to_string())
+                    })
+            })
+            .unwrap();
+        assert!(has_field(decision, "ddd.bounded_context.name", "accounts"));
+        assert!(has_field(
+            decision,
+            "input.nation",
+            &(recruit >> 16).to_string()
+        ));
+        assert!(has_field(
+            decision,
+            "input.group",
+            &(recruit & 0xffff).to_string()
+        ));
+        assert_eq!(
+            matches!(decision.status, opentelemetry::trace::Status::Error { .. }),
+            outcome == "already_owned"
+        );
+    }
 }
 
 fn depot_count(cache: &Pickle, item_type: i32, id: i32) -> i64 {
@@ -891,11 +969,11 @@ fn assert_depot_grant_trace(account: i64, item: i32, spans: &[opentelemetry_sdk:
                     .iter()
                     .any(|attr| attr.key.as_str() == "output.revision")
             );
-            assert!(in_trace("postgresql.query").any(|span| has(
-                span,
-                "db.operation.name",
-                "UPDATE"
-            )));
+            let write = in_trace("accounts.postgres.save_progression")
+                .next()
+                .unwrap();
+            let sql = transaction_statements(write, spans);
+            assert_eq!(sql, ["BEGIN", DEPOT_GRANT_UPDATE, "COMMIT"]);
             let publish = in_trace("player_sessions.publish_account_change")
                 .next()
                 .unwrap();

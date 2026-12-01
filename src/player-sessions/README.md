@@ -34,8 +34,12 @@ Each admission has one session location. Garage creation moves through awaiting 
 encoding, loading and synchronization. Both launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They
 switch the player to the arena after Mercury queues the handoff. A failed
-delivery disconnects that transport. When a round starts with a missing seat,
-the gateway reports its departure to Battles. A garage return begins a fresh
+delivery disconnects that transport. The roster handoff counts completed transfers
+and retains the failed seats for departure when the arena activates. A dashboard
+launch requires at least one successful transfer. A native room has already
+acknowledged and committed the round, so it activates even if every transfer
+fails. Battles then processes those departures and releases the arena.
+A garage return begins a fresh
 entity bootstrap for the same admission. Player Sessions associates the preparation
 IDs issued by Battles with pending Training Room and dashboard launches and
 routes each result to the corresponding workflow.

@@ -1,7 +1,8 @@
 use super::{avatar::DROWNING_ATTACK_REASON, motion::MotionUpdate, *};
+use crate::domain::drowning::{DrowningTransition, advance as advance_countdown};
 
 pub(super) struct Drowning {
-    deadline: Instant,
+    deadline: Duration,
     pub(super) span: tracing::Span,
 }
 
@@ -18,6 +19,7 @@ impl Battle {
             return;
         }
         let duration = Duration::from_secs_f32(self.parameters.drowning_seconds);
+        let arena_time = now.saturating_duration_since(self.started_at);
         let mut drowned = Vec::new();
         for (&peer, player) in &mut self.players {
             if !player.has_combat_vehicle() || player.tank.health <= 0 {
@@ -25,37 +27,45 @@ impl Battle {
             }
             let entity = player.vehicle.entity_id;
             let immersed = self.ground.submerged(player.tank.engine_immersion_point());
-            if !immersed {
-                if let Some(state) = player.drowning.take() {
-                    state.span.record("output.outcome", "surfaced");
+            let deadline = player.drowning.as_ref().map(|state| state.deadline);
+            match advance_countdown(deadline, immersed, arena_time, duration) {
+                DrowningTransition::Unchanged => (),
+                DrowningTransition::Started { deadline } => {
+                    let span = drowning_span(motions, peer, battle_id, entity, duration);
                     if player.entered {
-                        state
-                            .span
-                            .in_scope(|| publish_warning(delivery, wire, peer, 0, [0.0; 2]));
+                        span.in_scope(|| {
+                            publish_warning(
+                                delivery,
+                                wire,
+                                peer,
+                                2,
+                                [arena_time.as_secs_f64(), deadline.as_secs_f64()],
+                            )
+                        });
+                    }
+                    player.drowning = Some(Drowning { deadline, span });
+                }
+                DrowningTransition::Surfaced => {
+                    if let Some(state) = player.drowning.take() {
+                        state.span.record("output.outcome", "surfaced");
+                        if player.entered {
+                            state
+                                .span
+                                .in_scope(|| publish_warning(delivery, wire, peer, 0, [0.0; 2]));
+                        }
                     }
                 }
-                continue;
-            }
-            let state = player.drowning.get_or_insert_with(|| {
-                let parent = motions.iter().find(|motion| motion.client == peer)
-                    .and_then(|motion| motion.parent.as_ref());
-                let span = tracing::info_span!(parent: parent.unwrap_or(&tracing::Span::none()), "battles.drowning",
-                    ddd.bounded_context.name = "battles", input.battle.id = battle_id, input.entity_id = entity,
-                    input.drowning.seconds = duration.as_secs_f64(), output.outcome = tracing::field::Empty,
-                    otel.status_code = tracing::field::Empty);
-                let deadline = now + duration;
-                if player.entered && !duration.is_zero() {
-                    let clock = |time: Instant| time.saturating_duration_since(self.started_at).as_secs_f64();
-                    span.in_scope(|| publish_warning(delivery, wire, peer, 2, [clock(now), clock(deadline)]));
+                DrowningTransition::Drowned => {
+                    let span = player
+                        .drowning
+                        .take()
+                        .map(|state| state.span)
+                        .unwrap_or_else(|| {
+                            drowning_span(motions, peer, battle_id, entity, duration)
+                        });
+                    let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
+                    drowned.push((peer, entity, previous, span));
                 }
-                Drowning { deadline, span }
-            });
-            if state.deadline <= now
-                && let Some(state) = player.drowning.take()
-            {
-                let span = state.span;
-                let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
-                drowned.push((peer, entity, previous, span));
             }
         }
         drowned.sort_unstable_by_key(|(_, entity, ..)| *entity);
@@ -78,6 +88,23 @@ impl Battle {
             });
         }
     }
+}
+
+fn drowning_span(
+    motions: &[MotionUpdate],
+    peer: ParticipantId,
+    battle_id: u32,
+    entity: u32,
+    duration: Duration,
+) -> tracing::Span {
+    let parent = motions
+        .iter()
+        .find(|motion| motion.client == peer)
+        .and_then(|motion| motion.parent.as_ref());
+    tracing::info_span!(parent: parent.unwrap_or(&tracing::Span::none()), "battles.drowning",
+        ddd.bounded_context.name = "battles", input.battle.id = battle_id, input.entity_id = entity,
+        input.drowning.seconds = duration.as_secs_f64(), output.outcome = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty)
 }
 
 fn publish_warning(

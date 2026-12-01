@@ -1,20 +1,13 @@
 use super::super::domain::{
-    Friendship, FriendshipAction, FriendshipChange, FriendshipPair, FriendshipRejection,
-    FriendshipStates, Player,
+    ContactEntry, Friendship, FriendshipAction, FriendshipChange, FriendshipPair,
+    FriendshipRejection, FriendshipStates, Player,
 };
 use super::PostgresSocial;
+use super::contacts::{lock_pair, save_entry, stored_friendship};
 use sqlx::{Postgres, Transaction};
 use wot_platform::observability::database;
 
 type Tx<'a> = Transaction<'a, Postgres>;
-
-pub(super) fn stored_friendship(value: i16) -> Friendship {
-    match value {
-        1 => Friendship::Pending,
-        2 => Friendship::Accepted,
-        _ => Friendship::Saved,
-    }
-}
 
 #[derive(sqlx::FromRow)]
 struct StoredPair {
@@ -62,37 +55,16 @@ async fn save(
     peer: i64,
     state: Option<Friendship>,
 ) -> anyhow::Result<()> {
-    if let Some(state) = state {
-        let value: i16 = match state {
-            Friendship::Saved => 0,
-            Friendship::Pending => 1,
-            Friendship::Accepted => 2,
-        };
-        let statement = "INSERT INTO social.social_contacts(owner_id,peer_id,friendship) VALUES($1,$2,$3) ON CONFLICT(owner_id,peer_id) DO UPDATE SET friendship=EXCLUDED.friendship";
-        database(
-            "social",
-            statement,
-            sqlx::query(statement)
-                .bind(owner)
-                .bind(peer)
-                .bind(value)
-                .execute(&mut **tx),
-        )
-        .await?;
-    } else {
-        let statement =
-            "DELETE FROM social.social_contacts WHERE owner_id=$1 AND peer_id=$2 AND NOT ignored";
-        database(
-            "social",
-            statement,
-            sqlx::query(statement)
-                .bind(owner)
-                .bind(peer)
-                .execute(&mut **tx),
-        )
-        .await?;
-    }
-    Ok(())
+    save_entry(
+        tx,
+        owner,
+        peer,
+        state.map(|friendship| ContactEntry {
+            friendship,
+            ignored: false,
+        }),
+    )
+    .await
 }
 
 async fn apply_friendship(
@@ -101,15 +73,7 @@ async fn apply_friendship(
     peer: i64,
     action: FriendshipAction,
 ) -> anyhow::Result<FriendshipChange> {
-    for id in [owner.min(peer), owner.max(peer)] {
-        let statement = "SELECT pg_advisory_xact_lock($1)";
-        database(
-            "social",
-            statement,
-            sqlx::query(statement).bind(id).execute(&mut **tx),
-        )
-        .await?;
-    }
+    lock_pair(tx, owner, peer).await?;
     let pair = load_pair(tx, owner, peer).await?;
     let decision = pair.decide(action);
     if let FriendshipChange::Changed(next) = decision {

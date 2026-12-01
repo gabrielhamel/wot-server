@@ -21,7 +21,11 @@ accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and
 `GarageCommands`. Queries publish session projections, resource-backed Store
 offers and dashboard inspections. Commands validate and commit garage changes
 against the current revision. A currency grant updates its selected balance and
-the account revision in one transaction. A Premium Account purchase updates
+the account revision in one transaction. A crew book, equipment or crew skin grant
+writes its individual depot stock and revision in one conditional account-row
+update. The crew roster grants special recruits from a catalog profile and
+ordered vehicle candidates. It enforces unique national recruit groups,
+compatible specialization and barracks capacity. A Premium Account purchase updates
 gold, the entitlement expiration and the revision in a single conditional
 account-row update. A stale grant rolls back and the
 gateway publishes a garage delta only for a committed revision. [Store](../store/README.md) verifies the

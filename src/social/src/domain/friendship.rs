@@ -1,3 +1,5 @@
+use super::contacts::roster_has_room;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FriendshipStates {
     pub owner: Option<Friendship>,
@@ -40,11 +42,7 @@ impl FriendshipChange {
         match self {
             Self::Changed(_) => "changed",
             Self::Unchanged(_) => "unchanged",
-            Self::Rejected(FriendshipRejection::Ignored) => "blocked",
-            Self::Rejected(FriendshipRejection::ContactLimit) => "contact_limit",
-            Self::Rejected(FriendshipRejection::RequestLimit) => "request_limit",
-            Self::Rejected(FriendshipRejection::InvalidParticipants) => "invalid_participants",
-            Self::Rejected(FriendshipRejection::UnknownPlayer) => "unknown_player",
+            Self::Rejected(reason) => reason.outcome(),
         }
     }
 }
@@ -61,6 +59,18 @@ pub enum FriendshipRejection {
     InvalidParticipants,
     #[error("Unknown player")]
     UnknownPlayer,
+}
+
+impl FriendshipRejection {
+    pub fn outcome(self) -> &'static str {
+        match self {
+            Self::Ignored => "blocked",
+            Self::ContactLimit => "contact_limit",
+            Self::RequestLimit => "request_limit",
+            Self::InvalidParticipants => "invalid_participants",
+            Self::UnknownPlayer => "unknown_player",
+        }
+    }
 }
 
 pub(crate) struct FriendshipPair {
@@ -94,7 +104,7 @@ impl FriendshipPair {
                 if matches!(action, Request) && self.other_incoming_requests >= 100 {
                     return FriendshipChange::Rejected(FriendshipRejection::RequestLimit);
                 }
-                if self.other_owner_contacts >= 300 {
+                if !roster_has_room(self.other_owner_contacts) {
                     return FriendshipChange::Rejected(FriendshipRejection::ContactLimit);
                 }
                 if matches!(action, Request) && next.owner != Some(Accepted) {
@@ -104,7 +114,9 @@ impl FriendshipPair {
                 }
             }
             Accept if next.peer == Some(Pending) => {
-                if self.other_owner_contacts >= 300 || self.other_peer_contacts >= 300 {
+                if !roster_has_room(self.other_owner_contacts)
+                    || !roster_has_room(self.other_peer_contacts)
+                {
                     return FriendshipChange::Rejected(FriendshipRejection::ContactLimit);
                 }
                 next.owner = Some(Accepted);
@@ -160,6 +172,24 @@ mod tests {
                 owner: Some(Friendship::Accepted),
                 peer: Some(Friendship::Accepted)
             })
+        );
+    }
+
+    #[test]
+    fn native_save_starts_a_saved_contact_and_uses_the_roster_limit() {
+        let mut contacts = pair(None, None);
+        contacts.other_owner_contacts = 299;
+        assert_eq!(
+            contacts.decide(FriendshipAction::Save),
+            FriendshipChange::Changed(FriendshipStates {
+                owner: Some(Friendship::Saved),
+                peer: None
+            })
+        );
+        contacts.other_owner_contacts = 300;
+        assert_eq!(
+            contacts.decide(FriendshipAction::Save),
+            FriendshipChange::Rejected(FriendshipRejection::ContactLimit)
         );
     }
 

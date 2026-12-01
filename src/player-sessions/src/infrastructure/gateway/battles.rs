@@ -3,7 +3,8 @@
 use super::*;
 use wot_accounts::contract::BattleVehicle;
 use wot_battles::contract::{
-    BattleEntityIds, BattleOutput, BattleQueueError, ParticipantDeparture, VehicleLoadout,
+    BattleEntityIds, BattleOutput, BattleQueueError, BattleStart, ParticipantDeparture,
+    PreparedBattle, VehicleLoadout, bots::BotAssignment,
 };
 
 const DELIVERY_BUDGET: usize = 256;
@@ -28,6 +29,11 @@ pub(super) struct GarageHandoff {
     pub participant: ParticipantId,
     pub entity: EntityKey<Account>,
     pub revision: i64,
+}
+
+pub(super) struct RosterHandoff {
+    pub handed_off: usize,
+    failed: Vec<ParticipantId>,
 }
 
 impl GarageHandoff {
@@ -56,12 +62,53 @@ impl Gateway {
         self.battle_clients.len() + self.battle_departures.len()
     }
 
+    pub(super) fn handoff_roster(
+        &mut self,
+        players: impl Iterator<Item = GarageHandoff>,
+        room_id: Option<u32>,
+    ) -> RosterHandoff {
+        let mut handed_off = 0;
+        let mut failed = Vec::new();
+        for player in players {
+            if self.handoff_to_arena(player, room_id) {
+                handed_off += 1;
+            } else {
+                failed.push(player.participant);
+            }
+        }
+        let span = tracing::Span::current();
+        span.record("output.players.handoff_count", handed_off);
+        if !failed.is_empty() {
+            span.record("otel.status_code", "ERROR");
+        }
+        RosterHandoff { handed_off, failed }
+    }
+
+    pub(super) fn activate_battle(
+        &mut self,
+        mut battle: PreparedBattle,
+        start: BattleStart,
+        assignments: Vec<BotAssignment>,
+        handoff: RosterHandoff,
+    ) -> usize {
+        battle.assign_scenery_entities(|| self.base.reserve_entity_id());
+        start.start_with_connectors(battle, assignments);
+        let parent = tracing::Span::current();
+        self.battle_departures.extend(
+            handoff
+                .failed
+                .into_iter()
+                .map(|participant| (participant, parent.clone())),
+        );
+        handoff.handed_off
+    }
+
     #[tracing::instrument(name = "player_sessions.handoff_to_arena", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.participant.id = player.participant.0,
         input.entity_id = player.entity.id().0, input.room.id = room_id, user.id = tracing::field::Empty,
         user.name = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ))]
-    pub(super) fn handoff_to_arena(&mut self, player: GarageHandoff, room_id: Option<u32>) -> bool {
+    fn handoff_to_arena(&mut self, player: GarageHandoff, room_id: Option<u32>) -> bool {
         let span = tracing::Span::current();
         let Some(session) = self
             .sessions
@@ -74,8 +121,7 @@ impl Gateway {
         span.record("user.id", session.account.snapshot.id());
         span.record("user.name", session.account.snapshot.display_name());
         #[cfg(feature = "integration-test-support")]
-        if self.disconnect_during_handoff == Some(session.account.snapshot.id()) {
-            self.disconnect_during_handoff = None;
+        if self.handoff_disconnects.take(session.account.snapshot.id()) {
             self.base.disconnect_client(player.client);
         }
         if let Err(error) = queue_arena_handoff(&mut self.base, player, room_id) {

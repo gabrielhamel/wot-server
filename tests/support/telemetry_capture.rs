@@ -469,6 +469,103 @@ pub fn assert_friendship_traces(owner: i64, peer: i64) {
     }
 }
 
+pub fn assert_contact_traces(owner: i64, peer: i64, other: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    for (request, actor, target, change, outcome, writes, response) in [
+        ("1020", peer, owner, "Ignore", "changed", 2, "0"),
+        ("1022", peer, owner, "RemoveFriend", "unchanged", 0, "0"),
+        ("1150", owner, peer, "Friend", "changed", 1, "0"),
+        ("1151", owner, other, "Ignore", "contact_limit", 0, "9"),
+    ] {
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has_attribute(span, "user.id", &actor.to_string())
+                    && has_attribute(span, "input.request_id", request)
+            })
+            .unwrap();
+        let trace: Vec<_> = spans
+            .iter()
+            .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
+            .collect();
+        let child = |parent: &SpanData, name: &str| {
+            *trace
+                .iter()
+                .find(|span| {
+                    span.name == name && span.parent_span_id == parent.span_context.span_id()
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing {name} under {} for request {request}", parent.name)
+                })
+        };
+        let job = trace
+            .iter()
+            .find(|span| span.name == "player_sessions.social.social_job")
+            .unwrap();
+        let operation = child(job, "social.change");
+        assert!(has_attribute(operation, "input.owner", &actor.to_string()));
+        assert!(has_attribute(operation, "input.peer", &target.to_string()));
+        assert!(has_attribute(operation, "output.outcome", outcome));
+        let transaction = child(operation, "social.contacts.change");
+        let decision = child(transaction, "social.contacts.decide");
+        assert!(has_attribute(
+            decision,
+            "ddd.bounded_context.name",
+            "social"
+        ));
+        assert!(has_attribute(decision, "input.change", change));
+        assert!(has_attribute(decision, "output.outcome", outcome));
+        if request == "1150" || request == "1151" {
+            let other_contacts = if request == "1150" { "299" } else { "300" };
+            assert!(has_attribute(
+                decision,
+                "input.roster.other_contacts",
+                other_contacts
+            ));
+        }
+        let queries = trace.iter().filter(|span| {
+            span.parent_span_id == transaction.span_context.span_id()
+                && span.name == "postgresql.query"
+        });
+        assert!(
+            queries
+                .clone()
+                .any(|span| has_attribute(span, "db.query.text", "COMMIT"))
+        );
+        let writes_in_transaction = queries
+            .filter(|span| {
+                ["INSERT", "DELETE", "UPDATE"]
+                    .iter()
+                    .any(|name| has_attribute(span, "db.operation.name", name))
+            })
+            .count();
+        assert_eq!(
+            writes_in_transaction, writes,
+            "directed writes for {request}"
+        );
+        let complete = trace
+            .iter()
+            .find(|span| span.name == "player_sessions.social.social_complete")
+            .unwrap();
+        if outcome == "contact_limit" {
+            assert!(has_attribute(complete, "output.outcome", outcome));
+            assert!(!matches!(complete.status, Status::Error { .. }));
+        }
+        let reply = trace
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.social.send_chat"
+                    && has_attribute(span, "input.request_id", request)
+            })
+            .unwrap();
+        assert!(has_attribute(reply, "output.response", response));
+        assert!(trace.iter().any(|span| span.name == "mercury.response"
+            && has_attribute(span, "rpc.method", "onChatAction")
+            && has_attribute(span, "output.delivery", "sent")));
+    }
+}
+
 pub fn assert_private_chat_eligibility(owner: i64, peer: i64) {
     let spans = exporter().get_finished_spans().unwrap();
     let owner = owner.to_string();
