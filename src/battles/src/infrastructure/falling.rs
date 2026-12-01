@@ -164,7 +164,9 @@ impl Battle {
             }
         }
         if let Some(cause) = lethal.pop() {
-            cause.in_scope(|| self.finish_elimination(delivery, battle_id, now));
+            cause.in_scope(|| {
+                self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
+            });
             if let Some(finish) = &self.finish_span {
                 for other in lethal {
                     finish.follows_from(other.id());

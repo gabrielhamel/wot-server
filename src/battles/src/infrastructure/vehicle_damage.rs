@@ -172,9 +172,7 @@ impl Battle {
                 ABANDONED_ATTACK_REASON,
             );
         }
-        if self.finish_if_team_left(now) {
-            self.publish_period(delivery, battle_id, now);
-        }
+        self.check_round_result(delivery, battle_id, now, RoundEvent::ParticipantDeparted);
     }
 
     pub(super) fn publish_unattributed_death(
@@ -564,33 +562,9 @@ impl Battle {
                 span.record("output.recipients", recipients);
                 if health == 0 {
                     self.publish_death(delivery, wire, victim, attacker, FIRE_ATTACK_REASON);
-                    self.finish_elimination(delivery, battle, now);
+                    self.check_round_result(delivery, battle, now, RoundEvent::VehicleDestroyed);
                 }
             });
         }
-    }
-
-    pub(super) fn finish_elimination(
-        &mut self,
-        delivery: &mut impl ArenaDelivery,
-        battle: u32,
-        now: Instant,
-    ) {
-        if self.round.phase != RoundPhase::Battle {
-            return;
-        }
-        let alive = |team| {
-            self.players
-                .values()
-                .any(|p| p.team == team && !p.observer && p.tank.health > 0)
-        };
-        let winner = match (alive(1), alive(2)) {
-            (true, true) => return,
-            (true, false) => RoundWinner::TeamOne,
-            (false, true) => RoundWinner::TeamTwo,
-            (false, false) => RoundWinner::Draw,
-        };
-        self.round.finish(now, RoundOutcome::Elimination(winner));
-        self.publish_period(delivery, battle, now);
     }
 }

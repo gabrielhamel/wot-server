@@ -7,7 +7,7 @@ use super::{
     domain::{
         parameters::BattleParameters,
         recovery::OverturnStatus,
-        round::{Round, RoundOutcome, RoundPhase, RoundWinner},
+        round::{Round, RoundEvent, RoundOutcome, RoundPhase},
         vehicle::Tank,
     },
 };
@@ -290,23 +290,21 @@ impl Battle {
         bots::battle_tick(self.started_at, now)
     }
 
-    fn finish_if_team_left(&mut self, now: Instant) -> bool {
-        if self.round.phase == RoundPhase::Finished {
-            return false;
+    fn check_round_result(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        battle_id: u32,
+        now: Instant,
+        event: RoundEvent,
+    ) {
+        let surviving_teams = self
+            .players
+            .values()
+            .filter(|player| !player.observer && player.tank.health > 0)
+            .map(|player| player.team);
+        if self.round.finish_if_decided(now, event, surviving_teams) {
+            self.publish_period(delivery, battle_id, now);
         }
-        let team_present = |team| {
-            self.players
-                .values()
-                .any(|player| player.team == team && !player.observer && player.tank.health > 0)
-        };
-        let result = match (team_present(1), team_present(2)) {
-            (true, true) => return false,
-            (true, false) => RoundOutcome::Elimination(RoundWinner::TeamOne),
-            (false, true) => RoundOutcome::Elimination(RoundWinner::TeamTwo),
-            (false, false) => RoundOutcome::Technical,
-        };
-        self.round.finish(now, result);
-        true
     }
 
     #[tracing::instrument(name = "battles.period", skip_all, fields(
@@ -1143,7 +1141,7 @@ impl BattleSimulation {
             }
         }
         if connected == 0 {
-            let outcome = battle.round.outcome().unwrap_or(RoundOutcome::Technical);
+            let outcome = battle.round.outcome_on_last_departure();
             battle.finish_bots(delivery, now, outcome);
             self.active.remove(&id);
         } else if battle
@@ -1176,7 +1174,7 @@ impl BattleSimulation {
             .values()
             .all(|player| player.entry.is_none() || player.departed)
         {
-            let outcome = battle.round.outcome().unwrap_or(RoundOutcome::Technical);
+            let outcome = battle.round.outcome_on_last_departure();
             battle.finish_bots(delivery, Instant::now(), outcome);
             self.active.remove(&id);
         } else {
@@ -1207,9 +1205,7 @@ impl BattleSimulation {
                 battle.launch = None;
             }
             let now = Instant::now();
-            if battle.finish_if_team_left(now) {
-                battle.publish_period(delivery, id, now);
-            }
+            battle.check_round_result(delivery, id, now, RoundEvent::ParticipantDeparted);
         }
         Some(if removed.entered {
             ParticipantDeparture::Entered
