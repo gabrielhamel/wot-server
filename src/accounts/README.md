@@ -21,7 +21,9 @@ accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and
 `GarageCommands`. Queries publish session projections, resource-backed Store
 offers and dashboard inspections. Commands validate and commit garage changes
 against the current revision. A currency grant updates its selected balance and
-the account revision in one transaction. A stale grant rolls back and the
+the account revision in one transaction. A Premium Account purchase updates
+gold, the entitlement expiration and the revision in a single conditional
+account-row update. A stale grant rolls back and the
 gateway publishes a garage delta only for a committed revision. [Store](../store/README.md) verifies the
 client's quote and passes the selected server offer for fulfillment. The
 [purchase use case](src/application/store.rs) applies domain rules to catalog

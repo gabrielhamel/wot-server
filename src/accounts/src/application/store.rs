@@ -15,7 +15,11 @@ pub(crate) fn plan_store_purchase(
         return Err(StoreOrderError::Stale);
     }
 
-    let tiers = catalog.max_researched_tiers(&account);
+    let tiers = if offer.category == StoreCategory::CollectorsVehicles {
+        catalog.max_researched_tiers(&account)
+    } else {
+        Default::default()
+    };
     let eligibility =
         offer.check_eligibility(&account, catalog.store_item_facts(&account, &tiers, offer));
     tracing::Span::current().record(

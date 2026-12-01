@@ -30,9 +30,12 @@ pub(crate) fn plan_progression(
     command: ProgressionCommand,
 ) -> Result<ProgressionChange, ProgressionError> {
     let previous_revision = snapshot.revision;
-    let defaults = catalog
-        .default_unlocks(&snapshot)
-        .map_err(GarageCatalog::catalog_failure)?;
+    let default_unlocks = |account: &AccountSnapshot| {
+        catalog
+            .default_unlocks(account)
+            .map_err(GarageCatalog::catalog_failure)
+    };
+    let mut mutation = super::GarageMutation::Progression;
     let mut acquired_vehicle = None;
     let mut sold_vehicle = None;
     let mut hired_crew_member = None;
@@ -41,6 +44,7 @@ pub(crate) fn plan_progression(
     let mut shell_purchases = Vec::new();
     match command {
         ProgressionCommand::Crew(command) => {
+            let defaults = default_unlocks(&snapshot)?;
             let mut roster = catalog
                 .crew_roster(&snapshot)
                 .map_err(GarageCatalog::catalog_failure)?;
@@ -191,7 +195,7 @@ pub(crate) fn plan_progression(
                 .ok_or(ProgressionError::InvalidRequest)?;
             if !(1..=100).contains(&count)
                 || matches!(offer.kind, NativeDepotKind::Module)
-                    && !defaults.contains(&item)
+                    && !default_unlocks(&snapshot)?.contains(&item)
                     && !snapshot.progression.unlocks.contains(&item)
             {
                 return Err(ProgressionError::InvalidRequest);
@@ -219,6 +223,7 @@ pub(crate) fn plan_progression(
         }
 
         ProgressionCommand::Research { vehicle, index } => {
+            let defaults = default_unlocks(&snapshot)?;
             if !defaults.contains(&vehicle) && !snapshot.progression.unlocks.contains(&vehicle) {
                 return Err(ProgressionError::VehicleNotFound);
             }
@@ -231,6 +236,7 @@ pub(crate) fn plan_progression(
         }
         ProgressionCommand::BuyPremium { days } => {
             snapshot.extend_premium(days, crate::unix_now())?;
+            mutation = super::GarageMutation::PremiumAccount;
         }
         ProgressionCommand::BuyVehicleSlot => {
             let credits = if snapshot.balances.slots < FREE_VEHICLE_SLOTS {
@@ -254,7 +260,8 @@ pub(crate) fn plan_progression(
                     offer.tier,
                 )
             } else {
-                defaults.contains(&vehicle) || snapshot.progression.unlocks.contains(&vehicle)
+                default_unlocks(&snapshot)?.contains(&vehicle)
+                    || snapshot.progression.unlocks.contains(&vehicle)
             };
             if offer.requires_research && !researched {
                 return Err(ProgressionError::InvalidRequest);
@@ -298,6 +305,7 @@ pub(crate) fn plan_progression(
         } => {
             let template = catalog.owned_vehicle_template(&snapshot, inventory_id)?;
             let current = template.module_rules().loadout(&snapshot, inventory_id);
+            let defaults = default_unlocks(&snapshot)?;
             template.module_rules().equip(
                 &mut snapshot,
                 inventory_id,
@@ -356,7 +364,7 @@ pub(crate) fn plan_progression(
             .ok_or(ProgressionError::InvalidRequest)?;
     }
     Ok(ProgressionChange {
-        mutation: super::GarageMutation::Progression,
+        mutation,
         acquired_vehicle,
         sold_vehicle,
         consumable_purchases,

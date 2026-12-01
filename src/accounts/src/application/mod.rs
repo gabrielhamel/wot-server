@@ -181,6 +181,7 @@ impl AmmunitionChange {
 
 pub(crate) enum GarageMutation {
     Balance(super::GrantCurrency),
+    PremiumAccount,
     Progression,
 }
 
