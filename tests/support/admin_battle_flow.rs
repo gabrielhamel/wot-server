@@ -999,6 +999,27 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.until(&script, |p| p.created && p.shown);
         equipment_flow::full_cache(&mut recovered, &script);
 
+        let (status, observer_battle) = request("POST", "/battles", &cookie, json!({
+            "arena_type": arena, "duration_seconds": 300,
+            "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": null}],
+            "bots": [
+                {"team": 1, "loadout": {"vehicle": bot}},
+                {"team": 2, "loadout": {"vehicle": bot}}
+            ],
+            "parameters": {"countdown_seconds": 0}
+        }));
+        assert_eq!(status, 200, "{observer_battle}");
+        recovered.until(&script, |p| p.resets == 1);
+        recovered.enable_entities();
+        recovered.until(&script, |p| p.arena_roster.is_some());
+        recovered.command(&script, "setClientReady", vec![]);
+        let arena_id = u32::try_from(observer_battle["battle_id"].as_u64().unwrap()).unwrap();
+        let seats = runtime.block_on(bot_control.list(arena_id)).unwrap();
+        let target = seats.iter().find(|seat| seat.team == 1).unwrap().id.0;
+        exercise_spectator_viewpoints(&mut recovered, &script, target);
+        recovered.command(&script, "leaveArena", vec![]);
+        recovered.until(&script, |p| p.resets == 2);
+
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
@@ -1030,6 +1051,28 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    for method in ["switchViewPointOrBindToVehicle", "bindToVehicle"] {
+        let request = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.cell_command"
+                    && get(span, "rpc.method").as_deref() == Some(method)
+                    && get(span, "output.outcome").as_deref() == Some("spectating")
+            })
+            .unwrap();
+        let control = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.control"
+                    && span.parent_span_id == request.span_context.span_id()
+                    && get(span, "output.outcome").as_deref() == Some("spectating")
+            })
+            .unwrap();
+        assert!(spans.iter().any(|span| span.name == "mercury.response"
+            && span.parent_span_id == control.span_context.span_id()
+            && get(span, "rpc.method").as_deref() == Some("onSwitchViewpoint")
+            && get(span, "output.delivery").as_deref() == Some("sent")));
+    }
     let partial = spans
         .iter()
         .find(|span| {
@@ -1761,4 +1804,32 @@ fn connect_bot(
         unreachable!()
     };
     (outbox, grpc, registered)
+}
+
+fn exercise_spectator_viewpoints(peer: &mut Peer, script: &ScriptDispatch, target: u32) {
+    use wot_platform::mercury::app::entity::{EntityId, ScriptType};
+    let own = peer.cell.as_ref().unwrap().vehicle_id;
+    let avatar = script.entity_from_name("Avatar").unwrap().1;
+    for (name, requested, expected) in [
+        ("switchViewPointOrBindToVehicle", target, target),
+        ("bindToVehicle", 0, own),
+    ] {
+        let method = avatar
+            .cell_methods
+            .iter()
+            .find(|method| &*method.name == name)
+            .unwrap();
+        let id = EntityId(requested).into_value(method.args.last().unwrap());
+        let args = if name == "bindToVehicle" {
+            vec![id]
+        } else {
+            vec![Value::UInt8(0), id]
+        };
+        let start = peer.methods.len();
+        peer.cell_command(script, name, args);
+        peer.until_with_diagnostics(script, |peer| {
+            peer.methods[start..].iter().any(|(method, args)| method == "onSwitchViewpoint"
+                && matches!(args.as_slice(), [vehicle, Value::Vector3(_)] if vehicle.as_i64() == Some(i64::from(expected))))
+        }, |_| format!(" (waiting for {name} to switch camera to vehicle {expected})"));
+    }
 }

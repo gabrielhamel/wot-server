@@ -1,8 +1,10 @@
 //! Adapts the gateway's live Mercury connection to the in-memory Battles contract.
 
+mod cell;
+
 use super::avatar::Avatar;
 use super::{AvatarUpdate, BattleRuntime, ParticipantId, ScriptValue, wire::EntryBootstrap};
-use crate::contract::{AvatarCommand, VehicleCommand, VehicleControl};
+use crate::contract::{AvatarCommand, VehicleControl};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, io};
 use wot_platform::mercury::{
@@ -27,6 +29,7 @@ pub fn bind(
     if runtime.wire.is_some() {
         base.register::<Avatar>()
             .context("Bind battle Avatar schema")?;
+        cell::bind(base)?;
     }
     Ok(runtime)
 }
@@ -93,53 +96,7 @@ impl<'a> MercuryArena<'a> {
         participant: ParticipantId,
         event: &base::CellMethodEvent,
     ) -> VehicleControl {
-        use ScriptValue as Value;
-
-        let command = match (&*event.name, event.args.as_slice()) {
-            ("setServerMarker", [Value::UInt8(enabled @ (0 | 1))]) => {
-                VehicleCommand::SetServerMarker(*enabled != 0)
-            }
-            ("vehicle_moveWith", [Value::UInt8(flags)]) => VehicleCommand::Drive(*flags),
-            (
-                "trackRelativePointWithGun" | "vehicle_trackRelativePointWithGun",
-                [Value::Vector3(offset)],
-            ) => VehicleCommand::AimRelative(*offset),
-            ("vehicle_trackWorldPointWithGun", [Value::Vector3(point)]) => {
-                VehicleCommand::AimWorld(*point)
-            }
-            (
-                "stopTrackingWithGun" | "vehicle_stopTrackingWithGun",
-                [Value::Float32(yaw), Value::Float32(pitch)],
-            ) => VehicleCommand::AimAngles {
-                yaw: *yaw,
-                pitch: *pitch,
-            },
-            ("vehicle_shoot", []) => VehicleCommand::Shoot,
-            ("switchViewPointOrBindToVehicle", [Value::UInt8(viewpoint @ (0 | 1)), vehicle]) => {
-                match vehicle {
-                    Value::UInt32(id) => VehicleCommand::Spectate {
-                        vehicle: *id,
-                        fixed_viewpoint: *viewpoint != 0,
-                    },
-                    Value::Int32(id) if *id >= 0 => VehicleCommand::Spectate {
-                        vehicle: *id as u32,
-                        fixed_viewpoint: *viewpoint != 0,
-                    },
-                    _ => VehicleCommand::Unsupported,
-                }
-            }
-            ("bindToVehicle", [Value::UInt32(0) | Value::Int32(0)]) => VehicleCommand::Spectate {
-                vehicle: 0,
-                fixed_viewpoint: false,
-            },
-            ("vehicle_changeSetting", [Value::UInt8(setting), Value::Int32(value)]) => {
-                VehicleCommand::ChangeSetting {
-                    setting: *setting,
-                    value: *value,
-                }
-            }
-            _ => VehicleCommand::Unsupported,
-        };
+        let command = cell::decode(&event.name, &event.args);
         VehicleControl {
             participant,
             entity_id: event.entity_id,

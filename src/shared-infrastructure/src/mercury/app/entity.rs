@@ -416,43 +416,53 @@ impl fmt::Display for BindError {
 
 impl std::error::Error for BindError {}
 
+pub(super) fn bind_methods(
+    kind: &str,
+    decls: &[MethodDecl],
+    table: &[MethodDef],
+    errors: &mut Vec<String>,
+) -> Vec<u16> {
+    decls
+        .iter()
+        .filter_map(|decl| {
+            let Some(exposed_id) = table.iter().position(|def| &*def.name == decl.name) else {
+                errors.push(format!("no {kind} method {}", decl.name));
+                return None;
+            };
+            let def = &table[exposed_id];
+            if def.args.len() != decl.args.len() {
+                errors.push(format!(
+                    "{kind} method {} takes {} arguments, not {}",
+                    decl.name,
+                    def.args.len(),
+                    decl.args.len()
+                ));
+            }
+            for (i, (ty, arg)) in def.args.iter().zip(decl.args).enumerate() {
+                if !(arg.check)(ty) {
+                    errors.push(format!(
+                        "{kind} method {} argument {i} is a {}, not a {}",
+                        decl.name,
+                        describe(ty),
+                        (arg.name)()
+                    ));
+                }
+            }
+            Some(exposed_id as u16)
+        })
+        .collect()
+}
+
 /// Bind a schema to its type's dispatch tables, checking each declared member.
 pub fn bind<S: Schema>(dispatch: &EntityDispatch) -> Result<Bound, BindError> {
     let mut errors = Vec::new();
 
-    let mut bind_methods = |kind: &str, decls: &[MethodDecl], table: &[MethodDef]| -> Vec<u16> {
-        decls
-            .iter()
-            .filter_map(|decl| {
-                let Some(exposed_id) = table.iter().position(|def| &*def.name == decl.name) else {
-                    errors.push(format!("no {kind} method {}", decl.name));
-                    return None;
-                };
-                let def = &table[exposed_id];
-                if def.args.len() != decl.args.len() {
-                    errors.push(format!(
-                        "{kind} method {} takes {} arguments, not {}",
-                        decl.name,
-                        def.args.len(),
-                        decl.args.len()
-                    ));
-                }
-                for (i, (ty, arg)) in def.args.iter().zip(decl.args).enumerate() {
-                    if !(arg.check)(ty) {
-                        errors.push(format!(
-                            "{kind} method {} argument {i} is a {}, not a {}",
-                            decl.name,
-                            describe(ty),
-                            (arg.name)()
-                        ));
-                    }
-                }
-                Some(exposed_id as u16)
-            })
-            .collect()
-    };
-
-    let client_methods = bind_methods("client", S::CLIENT_METHODS, &dispatch.client_methods);
+    let client_methods = bind_methods(
+        "client",
+        S::CLIENT_METHODS,
+        &dispatch.client_methods,
+        &mut errors,
+    );
     let by_exposed_id = |exposed_ids: Vec<u16>, len: usize| {
         let mut indices = vec![None; len];
         for (index, exposed_id) in exposed_ids.into_iter().enumerate() {
@@ -461,7 +471,7 @@ pub fn bind<S: Schema>(dispatch: &EntityDispatch) -> Result<Bound, BindError> {
         indices
     };
     let base_methods = by_exposed_id(
-        bind_methods("base", S::BASE_METHODS, &dispatch.base_methods),
+        bind_methods("base", S::BASE_METHODS, &dispatch.base_methods, &mut errors),
         dispatch.base_methods.len(),
     );
 

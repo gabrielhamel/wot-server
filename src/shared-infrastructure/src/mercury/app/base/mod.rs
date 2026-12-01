@@ -4,7 +4,7 @@ pub mod element;
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fmt,
     io::{self, Read, Write},
     net::SocketAddr,
@@ -30,8 +30,8 @@ use super::{
     client,
     dispatch::{MethodCall, ScriptDispatch},
     entity::{
-        AnyEntity, BindError, EntityKey, EntitySchema, EntityView, MethodDecodeError, Methods,
-        RawEntity, Registry, ScriptType,
+        AnyEntity, BindError, EntityKey, EntitySchema, EntityView, MethodDecl, MethodDecodeError,
+        Methods, RawEntity, Registry, ScriptType, bind_methods,
     },
     io_invalid_data,
     outbox::{ClientOutbox, Outbox},
@@ -95,6 +95,7 @@ pub struct App {
     dispatch: Arc<ScriptDispatch>,
     /// The registered entity schemas.
     entity_schemas: Registry,
+    registered_cell_methods: HashSet<(u16, u16)>,
     /// Internal socket for this application.
     socket: PacketSocket,
     /// The channel tracker.
@@ -130,6 +131,7 @@ impl App {
         Self {
             dispatch: Arc::new(ScriptDispatch::new(script)),
             entity_schemas: Registry::default(),
+            registered_cell_methods: HashSet::new(),
             socket,
             protocol: Protocol::new(),
             events: VecDeque::new(),
@@ -156,6 +158,32 @@ impl App {
 
     pub fn shared_dispatch(&self) -> Arc<ScriptDispatch> {
         Arc::clone(&self.dispatch)
+    }
+
+    /// Bind the cell methods handled by an adapter to the current bundle.
+    pub fn register_cell_methods(
+        &mut self,
+        entity: &'static str,
+        declarations: &[MethodDecl],
+    ) -> Result<(), BindError> {
+        let (type_id, dispatch) =
+            self.dispatch
+                .entity_from_name(entity)
+                .ok_or_else(|| BindError {
+                    schema: entity,
+                    errors: vec![format!("no type {entity}")],
+                })?;
+        let mut errors = Vec::new();
+        let methods = bind_methods("cell", declarations, &dispatch.cell_methods, &mut errors);
+        if !errors.is_empty() {
+            return Err(BindError {
+                schema: entity,
+                errors,
+            });
+        }
+        self.registered_cell_methods
+            .extend(methods.into_iter().map(|id| (type_id, id)));
+        Ok(())
     }
 
     /// Get the address this app is bound to.
@@ -459,19 +487,20 @@ impl App {
             };
             span.record("input.entity_id", entity_id);
             span.record("input.bytes", call.argument_bytes);
-            let dispatch = if entity_id == player.id().0 {
-                self.entities
-                    .get(player.slot)
-                    .and_then(|entity| self.dispatch.entity_from_id(entity.type_id))
+            let target = if entity_id == player.id().0 {
+                self.entities.get(player.slot).and_then(|entity| {
+                    let id = entity.type_id;
+                    self.dispatch
+                        .entity_from_id(id)
+                        .map(|dispatch| (id, dispatch))
+                })
             } else if entity_id == vehicle_id {
-                self.dispatch
-                    .entity_from_name("Vehicle")
-                    .map(|(_, dispatch)| dispatch)
+                self.dispatch.entity_from_name("Vehicle")
             } else {
                 span.record("output.outcome", "entity_unavailable");
                 return Ok(());
             };
-            let Some(dispatch) = dispatch else {
+            let Some((entity_type, dispatch)) = target else {
                 return Ok(());
             };
             let mut data = call.payload.as_deref().unwrap_or_default();
@@ -496,19 +525,9 @@ impl App {
             if let Some(method) = method {
                 span.record("rpc.method", method.name.as_ref());
             }
-            if let Some(method) = method.filter(|method| {
-                matches!(
-                    method.name.as_ref(),
-                    "vehicle_moveWith"
-                        | "vehicle_shoot"
-                        | "trackRelativePointWithGun"
-                        | "vehicle_trackRelativePointWithGun"
-                        | "vehicle_trackWorldPointWithGun"
-                        | "stopTrackingWithGun"
-                        | "vehicle_stopTrackingWithGun"
-                        | "setServerMarker"
-                        | "vehicle_changeSetting"
-                )
+            if let Some(method) = method.filter(|_| {
+                self.registered_cell_methods
+                    .contains(&(entity_type, exposed_id))
             }) {
                 match method.read_args(&mut data) {
                     Ok(args) if data.is_empty() && call.payload.is_some() => {

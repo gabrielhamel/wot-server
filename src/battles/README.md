@@ -37,6 +37,9 @@ Callers use [the published contract](src/contract.rs). Player Sessions assigns e
 connected participant the identifier of the current session admission and keeps the
 mapping to the live Mercury client. The Mercury adapter translates incoming
 methods into typed commands and applies outputs from the arena delivery port.
+At startup it registers the supported Avatar and Vehicle cell methods and their
+argument types with BaseApp. The bundle supplies their wire IDs. A spectator
+camera request enters the same dispatch path as vehicle controls.
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live
