@@ -115,13 +115,9 @@ impl CatalogVehicle {
     }
 
     fn is_elite(&self, defaults: &BTreeSet<i32>, unlocks: &BTreeSet<i32>) -> bool {
-        !self.elite_by_progression
-            && self
-                .modules
-                .rules
-                .research
-                .iter()
-                .all(|step| defaults.contains(&step.item) || unlocks.contains(&step.item))
+        self.modules
+            .rules
+            .is_elite(self.elite_by_progression, defaults, unlocks)
     }
 
     fn project(

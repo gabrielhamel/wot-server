@@ -93,6 +93,19 @@ pub struct ModuleRules {
 }
 
 impl ModuleRules {
+    pub(crate) fn is_elite(
+        &self,
+        elite_by_progression: bool,
+        defaults: &BTreeSet<i32>,
+        unlocks: &BTreeSet<i32>,
+    ) -> bool {
+        !elite_by_progression
+            && self
+                .research
+                .iter()
+                .all(|step| defaults.contains(&step.item) || unlocks.contains(&step.item))
+    }
+
     pub(crate) fn loadout_weight(&self, loadout: &ModuleLoadout) -> Option<f32> {
         loadout.values().try_fold(self.hull_weight, |weight, id| {
             self.modules.get(id).map(|module| weight + module.weight)
@@ -318,4 +331,28 @@ pub enum ProgressionError {
     InsufficientDepotStock,
     #[error("notForSale")]
     NotForSale,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_based_elite_status_counts_stock_and_researched_items() {
+        let rules = ModuleRules {
+            research: [10, 11]
+                .map(|item| ResearchStep {
+                    item,
+                    xp: 1,
+                    prerequisites: Vec::new(),
+                })
+                .into(),
+            ..Default::default()
+        };
+        let defaults = BTreeSet::from([10]);
+        let unlocked = BTreeSet::from([11]);
+        assert!(!rules.is_elite(false, &defaults, &BTreeSet::new()));
+        assert!(rules.is_elite(false, &defaults, &unlocked));
+        assert!(!rules.is_elite(true, &defaults, &unlocked));
+    }
 }

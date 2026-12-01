@@ -38,6 +38,8 @@ resource prices and loadouts, resolves descriptors and encodes the resulting
 deltas and receipts. [Crew-book training](src/domain/crew_books.rs) checks
 every targeted seat against the book audience, vehicle restrictions,
 specialization and training capacity before applying XP and consuming stock.
+The crew roster checks elite status when enabling accelerated training.
+The module research rules also supply the elite status shown in the garage.
 The resource adapter supplies book definitions and vehicle facts.
 Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through

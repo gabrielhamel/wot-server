@@ -44,14 +44,12 @@ pub(crate) fn plan_progression(
     let mut shell_purchases = Vec::new();
     match command {
         ProgressionCommand::Crew(command) => {
-            let defaults = default_unlocks(&snapshot)?;
             let mut roster = catalog
                 .crew_roster(&snapshot)
                 .map_err(GarageCatalog::catalog_failure)?;
             let before = roster.clone();
             let balances = snapshot.balances.clone();
-            hired_crew_member =
-                catalog.apply_crew(&mut snapshot, &mut roster, command, &defaults)?;
+            hired_crew_member = catalog.apply_crew(&mut snapshot, &mut roster, command)?;
             changed = roster != before || snapshot.balances != balances;
             snapshot.crew = Some(roster);
         }

@@ -300,7 +300,7 @@ pub(super) fn vehicle_settings(
     const AUTO_EQUIP_BOOSTER: i64 = 128;
     const AUTO_RETURN: i64 = 512;
     let mut flags = VEHICLE_SETTINGS;
-    if crew.accelerated_training.contains(&id) {
+    if crew.accelerated_training_enabled(id) {
         flags |= ACCELERATED_TRAINING;
     }
     if crew.auto_return.get(&id) == Some(&true) {
