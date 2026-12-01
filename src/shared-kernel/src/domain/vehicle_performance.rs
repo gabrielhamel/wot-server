@@ -305,17 +305,3 @@ pub fn shell_zero_distance([near, far]: [f32; 2]) -> f32 {
         f32::INFINITY
     }
 }
-/// Low trajectory elevation in radians for a shot to the given displacement.
-pub fn projectile_elevation(horizontal: f32, height: f32, speed: f32, gravity: f32) -> f32 {
-    if gravity <= 0.0 || horizontal < 0.001 {
-        return height.atan2(horizontal);
-    }
-    let squared_speed = speed * speed;
-    let discriminant = squared_speed * squared_speed
-        - gravity * (gravity * horizontal * horizontal + 2.0 * height * squared_speed);
-    if discriminant < 0.0 {
-        return squared_speed.atan2(gravity * horizontal);
-    }
-    (gravity * horizontal * horizontal + 2.0 * height * squared_speed)
-        .atan2(horizontal * (squared_speed + discriminant.sqrt()))
-}

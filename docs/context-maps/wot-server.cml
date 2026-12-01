@@ -17,6 +17,9 @@ ContextMap Server {
   SharedKernel [U] -> [D] Battles {
     implementationTechnology = "VehiclePerformance supplies the effective mobility profile including 3D wheel positions and dimensions, shell ballistics, explosive and stun definitions, equipped turret bounds, armor meshes with optional engine compartment anchors, device health, loadout ramming modifiers, reload rules and base spotting inputs used by the simulation. ArenaSeason and BattleOutfits determine the outfit replicated to each client."
   }
+  SharedKernel [U] -> [D] BotController {
+    implementationTechnology = "Shared low-trajectory elevation solver used by QuickyBaby and the battle simulation."
+  }
   Platform [U] -> [D] Accounts {
     implementationTechnology = "Common client-format codecs and PostgreSQL span adapter"
   }
@@ -48,7 +51,7 @@ ContextMap Server {
     implementationTechnology = "Versioned resource bundle containing garage and driver perk definitions, camouflage price groups, regular tech trees, vehicle labels, vehicle contact bounds and material-tagged armor meshes"
   }
   ResourceExtraction [U,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Versioned resource bundle containing script definitions and component class presence for Mercury dispatch"
+    implementationTechnology = "Versioned resource bundle exposes script definitions and component class presence through the shared Mercury script source contract"
   }
   GameClient [U] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Mercury UDP login, handoff, session replacement notices, garage, shared Training Room RPCs, invitations, BW_CHAT2 room messages and garage-to-arena handoff; native Store token and configured host in the browser allowlist"
@@ -63,13 +66,13 @@ ContextMap Server {
     implementationTechnology = "Bidirectional gRPC and Protobuf registration, activation snapshots with own loadout and player-scoped observations, per-seat commands, coalesced poses and ordered outcomes across concurrent arenas."
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or reserved connector assignments, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
+    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved through typed connector IDs, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
     implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps and battle parameter definitions and lists live bot connectors, accepts a behavior per bot seat and hands selected sessions to the prepared arena."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors, accepts a behavior per bot seat and hands selected sessions to the prepared arena."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."

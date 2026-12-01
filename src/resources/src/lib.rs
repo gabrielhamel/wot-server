@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "mercury-script")]
+mod mercury;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,

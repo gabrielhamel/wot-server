@@ -11,7 +11,8 @@ Player Administration uses the published account and catalog data and submits
 grants through [Player Sessions](../player-sessions/README.md) to coordinate
 with live game sessions. It authenticates dashboard Store requests and delegates
 checkout to [Store](../store/README.md). The Battles page collects the
-operator's map, duration, teams, vehicles and overrides. The HTTP adapter
+operator's map, duration, teams, vehicles and overrides using the entrant and
+duration limits supplied by Player Sessions. The HTTP adapter
 translates those selections into the Player Sessions Training battle launch
 contract. Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form

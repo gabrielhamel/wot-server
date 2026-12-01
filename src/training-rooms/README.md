@@ -9,7 +9,8 @@ Player Sessions translates native room commands and supplies the opaque member
 keys and payloads used for delivery. It authenticates the live connection,
 resolves equipped vehicles through Accounts, and handles handoff and return.
 Battles prepares and runs the arena. The dashboard can also launch a Training
-battle directly through Player Sessions.
+battle directly through Player Sessions, which uses the Training Rooms duration
+bounds and increment for both validation and dashboard options.
 
 | Layer | Responsibilities |
 | --- | --- |

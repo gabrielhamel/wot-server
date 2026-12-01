@@ -7,6 +7,7 @@ use wot_accounts::contract::{
 use wot_battles::contract::BattleParameterDefinition;
 use wot_battles::contract::bots::BotConnectors;
 pub use wot_battles::contract::{BotBehavior, bots::BotConnectorChoice};
+use wot_training_rooms::contract::TrainingRoomSettings;
 
 #[derive(Clone)]
 pub struct TrainingBattleLaunches {
@@ -41,7 +42,25 @@ pub struct BattleOptions {
     pub players: Vec<AvailablePlayer>,
     pub observer_available: bool,
     pub parameters: &'static [BattleParameterDefinition],
+    pub limits: TrainingBattleLimits,
 }
+
+#[derive(Clone, Copy, Serialize)]
+pub struct TrainingBattleLimits {
+    pub max_entrants: usize,
+    pub min_duration_seconds: i32,
+    pub max_duration_seconds: i32,
+    pub duration_step_seconds: i32,
+    pub default_duration_seconds: i32,
+}
+
+pub(crate) const TRAINING_BATTLE_LIMITS: TrainingBattleLimits = TrainingBattleLimits {
+    max_entrants: 30,
+    min_duration_seconds: TrainingRoomSettings::MIN_DURATION_SECONDS,
+    max_duration_seconds: TrainingRoomSettings::MAX_DURATION_SECONDS,
+    duration_step_seconds: TrainingRoomSettings::DURATION_STEP_SECONDS,
+    default_duration_seconds: 900,
+};
 
 #[derive(Serialize)]
 pub struct BattleChoice<T> {
@@ -86,7 +105,10 @@ pub struct TrainingBattleBot {
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum TrainingBattleError {
     #[error(
-        "Select a map, a duration from 5 to 30 minutes, and vehicles on both teams. Include at least one connected player and no more than 30 entrants."
+        "Select a map, a duration from {} to {} minutes, and vehicles on both teams. Include at least one connected player and no more than {} entrants.",
+        TRAINING_BATTLE_LIMITS.min_duration_seconds / 60,
+        TRAINING_BATTLE_LIMITS.max_duration_seconds / 60,
+        TRAINING_BATTLE_LIMITS.max_entrants
     )]
     InvalidSetup,
     #[error("A battle parameter is unknown or outside its supported range.")]

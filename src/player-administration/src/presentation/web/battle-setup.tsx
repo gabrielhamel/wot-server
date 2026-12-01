@@ -26,13 +26,10 @@ import { BattleParameterEditor } from "./battle-parameters";
 import { ChoiceSelect } from "./battle-select";
 import { BattleLoadoutConfiguration } from "./battle-loadout-configuration";
 
-const MAX_ENTRANTS = 30;
 const TEAM_OPTIONS = [
   { id: 1, name: "Team 1" },
   { id: 2, name: "Team 2" },
 ];
-const MIN_DURATION_MINUTES = 5;
-const MAX_DURATION_MINUTES = 30;
 
 const OBSERVER = 0;
 type Player = {
@@ -116,6 +113,7 @@ function isReady(
   return (
     options.maps.some(({ id }) => id === map) &&
     players.length > 0 &&
+    players.length + bots.length <= options.limits.max_entrants &&
     players.every((player) => {
       const available = options.players.find(({ id }) => id === player.account_id);
       if (!available || available.unavailable_reason) return false;
@@ -146,7 +144,7 @@ export function BattleSetup() {
   const [options, setOptions] = useState<BattleOptions>();
   const [connectors, setConnectors] = useState<BotConnectorChoice[]>([]);
   const [map, setMap] = useState<number | "">("");
-  const [duration, setDuration] = useState("15");
+  const [duration, setDuration] = useState("");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
   const [players, setPlayers] = useState<Player[]>([]);
   const [playerSearch, setPlayerSearch] = useState("");
@@ -176,7 +174,7 @@ export function BattleSetup() {
 
   function reset() {
     setMap("");
-    setDuration("15");
+    setDuration(options ? String(options.limits.default_duration_seconds / 60) : "");
     setParameterDrafts({});
     setPlayers([]);
     setPlayerSearch("");
@@ -197,9 +195,9 @@ export function BattleSetup() {
           const saved = await restoreLastBattle(data, controller.signal);
           if (controller.signal.aborted) return;
           initialized.current = true;
+          setDuration(saved?.duration ?? String(data.limits.default_duration_seconds / 60));
           if (saved) {
             setMap(saved.map);
-            setDuration(saved.duration);
             setParameterDrafts(saved.parameters);
             setBots(saved.bots.map((bot) => ({ ...bot, key: ++nextBot.current })));
             setWarnings(saved.warnings);
@@ -274,9 +272,15 @@ export function BattleSetup() {
       (definition.integer && !Number.isInteger(number));
     return { ...definition, value, invalid };
   });
-  const minutes = Number(duration);
+  const limits = options?.limits;
+  const durationSeconds = Number(duration) * 60;
   const validDuration =
-    Number.isInteger(minutes) && minutes >= MIN_DURATION_MINUTES && minutes <= MAX_DURATION_MINUTES;
+    limits !== undefined &&
+    duration !== "" &&
+    Number.isSafeInteger(durationSeconds) &&
+    durationSeconds >= limits.min_duration_seconds &&
+    durationSeconds <= limits.max_duration_seconds &&
+    (durationSeconds - limits.min_duration_seconds) % limits.duration_step_seconds === 0;
   const canLaunch =
     map !== "" &&
     validDuration &&
@@ -311,7 +315,7 @@ export function BattleSetup() {
       );
       const setup = {
         arena_type: map,
-        duration_seconds: minutes * 60,
+        duration_seconds: durationSeconds,
         parameters,
         bots: bots.map(({ team, behavior, connector_id, loadout }) => ({
           team,
@@ -368,7 +372,7 @@ export function BattleSetup() {
     reset: "Battle setup reset to defaults.",
     saved: "Settings saved for your next battle.",
   }[source];
-  const full = players.length + bots.length >= MAX_ENTRANTS;
+  const full = limits !== undefined && players.length + bots.length >= limits.max_entrants;
   return (
     <Stack spacing={2}>
       <Title title="Start battle" />
@@ -386,7 +390,7 @@ export function BattleSetup() {
       {options && options.maps.length === 0 && (
         <Alert severity="warning">Training battles are unavailable on this server.</Alert>
       )}
-      {options && options.maps.length > 0 && (
+      {options && limits && options.maps.length > 0 && (
         <Box
           component="fieldset"
           disabled={saving || loading}
@@ -410,9 +414,17 @@ export function BattleSetup() {
                 type="number"
                 value={duration}
                 error={!validDuration}
-                helperText={validDuration ? undefined : "Enter a whole number from 5 to 30."}
+                helperText={
+                  validDuration
+                    ? undefined
+                    : `Enter ${limits.min_duration_seconds / 60} to ${limits.max_duration_seconds / 60} minutes in steps of ${limits.duration_step_seconds / 60}.`
+                }
                 slotProps={{
-                  htmlInput: { min: MIN_DURATION_MINUTES, max: MAX_DURATION_MINUTES, step: 1 },
+                  htmlInput: {
+                    min: limits.min_duration_seconds / 60,
+                    max: limits.max_duration_seconds / 60,
+                    step: limits.duration_step_seconds / 60,
+                  },
                 }}
                 onChange={(event) => {
                   markEdited();
@@ -673,7 +685,7 @@ export function BattleSetup() {
             <Stack spacing={1} alignItems="start">
               <Typography variant="body2" color="text.secondary">
                 Include a connected player and at least one vehicle on each team. Up to{" "}
-                {MAX_ENTRANTS} entrants.
+                {limits.max_entrants} entrants.
               </Typography>
               <Button variant="contained" disabled={!canLaunch} onClick={() => void launch()}>
                 {saving ? "Starting battle…" : "Start battle"}

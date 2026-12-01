@@ -31,6 +31,9 @@ Pending launches recheck the current session, entity and account
 revision before transferring players. Player Sessions associates the preparation
 IDs issued by Battles with pending Training Room and dashboard launches and
 routes each result to the corresponding workflow.
+Dashboard launch options publish the entrant cap and duration settings. The
+duration bounds and increment come from Training Rooms. Battles owns parsing
+for connector IDs and checks availability when Player Sessions reserves a seat.
 
 | Layer | Responsibilities |
 | --- | --- |

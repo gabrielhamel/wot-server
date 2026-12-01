@@ -17,6 +17,7 @@ The [web workspace](src/server-runtime/src/infrastructure/web/package.json) bund
 [Shared Kernel](src/shared-kernel/README.md) supplies the account ID model to
 Player Administration, Player Sessions, and Social. Accounts and Battles
 share the equipped vehicle fittings, performance and seasonal outfit types.
+Battles and QuickyBaby use the Shared Kernel's trajectory solver for aiming.
 [Platform](src/shared-infrastructure/README.md) supplies shared codecs to Accounts and
 Player Sessions, shared Mercury transport to Player Sessions and Battles, bounded HTTP serving to the shared web listener, and
 tracing adapters to runtime infrastructure and server composition. The admin and Store browser views use Platform's TypeScript HTTP transport, telemetry and theme. Both support boundaries are independent of their consumers.
@@ -47,7 +48,8 @@ the game protocol to that contract and delivers updates to native clients.
 the [bundle contract](src/resources/README.md) to Accounts, Player Sessions and Battles. The
 extractor reads installed client packages and loose files. Accounts loads the
 garage catalog, vehicle contact bounds and armor meshes from the bundle. Player
-Sessions loads ABI definitions and component class metadata. Battles loads the
+Sessions supplies ABI definitions and component class metadata through
+Platform's script source contract. Battles loads the
 arena catalog, terrain and scenery collision meshes with destructible fragments,
 and receives the equipped armor meshes and shell ballistics through the launch contract.
 

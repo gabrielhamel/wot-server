@@ -55,6 +55,9 @@ from the same sequence as other arena entities before activation. Each queued
 operation retains its originating span.
 The gRPC adapter uses per-seat bounded delivery and a dedicated input queue.
 Connector sessions and transport encoding run outside the simulation worker.
+The Battles bot contract supplies the connector ID type used to validate
+dashboard choices and reserve connector seats. HTTP and gRPC carry its
+string representation.
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
 The Battles contract publishes defaults and bounds so Player Sessions can

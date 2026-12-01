@@ -6,7 +6,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tracing::Span;
 
 use super::BotSession;
-use crate::application::bots::BotId;
+use crate::application::bots::{BotConnectorId, BotId};
 
 use wot_bot_protocol::MAX_SEATS_PER_CONNECTOR;
 
@@ -20,12 +20,12 @@ const MAX_CONNECTORS: usize = 32;
 
 #[derive(Clone, Default)]
 pub struct BotConnectors {
-    inner: Arc<Mutex<BTreeMap<String, Connector>>>,
+    inner: Arc<Mutex<BTreeMap<BotConnectorId, Connector>>>,
 }
 
 #[derive(serde::Serialize)]
 pub struct BotConnectorChoice {
-    pub id: String,
+    pub id: BotConnectorId,
     pub name: String,
 }
 
@@ -36,7 +36,7 @@ struct Connector {
 }
 
 pub struct BotAssignment {
-    connector: String,
+    connector: BotConnectorId,
     bot: BotId,
     delivery: mpsc::OwnedPermit<Assignment>,
     seat: OwnedSemaphorePermit,
@@ -66,7 +66,7 @@ impl BotAssignment {
     }
 
     pub(super) fn connector(&self) -> &str {
-        &self.connector
+        self.connector.as_str()
     }
 }
 
@@ -87,13 +87,13 @@ impl BotConnectors {
         choices
     }
 
-    pub fn reserve(&self, id: &str, bot: BotId) -> Option<BotAssignment> {
+    pub fn reserve(&self, id: &BotConnectorId, bot: BotId) -> Option<BotAssignment> {
         let entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let connector = entries.get(id)?;
         let seat = connector.seats.clone().try_acquire_owned().ok()?;
         let delivery = connector.assignments.clone().try_reserve_owned().ok()?;
         Some(BotAssignment {
-            connector: id.into(),
+            connector: id.clone(),
             bot,
             delivery,
             seat,
@@ -104,7 +104,7 @@ impl BotConnectors {
         let (sender, receiver) = mpsc::channel(MAX_SEATS_PER_CONNECTOR);
         let mut entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let id = loop {
-            let candidate = format!("{:032x}", fastrand::u128(..));
+            let candidate = BotConnectorId::from_generated(fastrand::u128(..));
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 entries.entry(candidate.clone())
             {
@@ -137,7 +137,7 @@ impl BotConnectors {
 
 struct Registration {
     registry: BotConnectors,
-    id: String,
+    id: BotConnectorId,
 }
 
 impl Drop for Registration {

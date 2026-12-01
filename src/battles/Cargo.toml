@@ -24,6 +24,7 @@ wot-resources.workspace = true
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
+wot-resources = { workspace = true, features = ["mercury-script"] }
 opentelemetry.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-opentelemetry.workspace = true

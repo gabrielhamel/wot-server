@@ -357,7 +357,7 @@ fn engage(
             }
         }
         let from_gun = Quat::from_rotation_y(-yaw) * from_pivot - shot_position;
-        let pitch = -wot_shared_kernel::projectile_elevation(
+        let pitch = -wot_shared_kernel::ballistics::projectile_elevation(
             from_gun.z.max(0.0),
             from_gun.y,
             shell.speed_mps,
