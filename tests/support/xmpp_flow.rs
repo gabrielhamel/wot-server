@@ -222,6 +222,17 @@ pub fn exercise(
     assert!(rejected.until("</failure>").contains("not-authorized"));
     rejected.close();
     let mut first = Chat::connect(address, a_id, &a_token);
+    first.message(b_id, "   ");
+    assert!(first.until("</message>").contains("not-allowed"));
+    first.close();
+    let mut first = Chat::connect(address, a_id, &a_token);
+    let restored = first.before_ping();
+    assert!(
+        !restored.contains(&format!(
+            "<message type='chat' from='{b_id}@wot-server.local'"
+        )),
+        "A rejected message restored a conversation: {restored}"
+    );
     first.write("<unknown id='unsupported-stanza'/>");
     first.write("<iq type='set' id='unsupported-storage'><query xmlns='http://wargaming.net/xmpp#storage'/></iq>");
     assert!(first.until("</iq>").contains("feature-not-implemented"));

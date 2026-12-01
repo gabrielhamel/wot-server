@@ -1,5 +1,8 @@
-use super::super::domain::{ChatMessage, Player, PrivateChatEligibility, PrivateConversation};
+use super::super::domain::{
+    ChatMessage, Player, PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
+};
 use super::PostgresSocial;
+use anyhow::Context;
 use sqlx::{Postgres, Transaction};
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -128,6 +131,122 @@ async fn load(tx: &mut Tx<'_>, id: i32) -> anyhow::Result<StoredConversation> {
     })
 }
 
+async fn find_or_create_conversation(
+    tx: &mut Tx<'_>,
+    first: i64,
+    second: i64,
+) -> anyhow::Result<Option<i32>> {
+    let statement =
+        "SELECT id FROM social.private_conversations WHERE first_id=$1 AND second_id=$2";
+    if let Some(id) = wot_platform::observability::database(
+        "social",
+        statement,
+        sqlx::query_scalar(statement)
+            .bind(first)
+            .bind(second)
+            .fetch_optional(&mut **tx),
+    )
+    .await?
+    {
+        return Ok(Some(id));
+    }
+    for player in [first, second] {
+        let count: i64 = {
+            let statement = "SELECT count(*) FROM social.private_conversations WHERE first_id=$1 OR second_id=$1";
+            wot_platform::observability::database(
+                "social",
+                statement,
+                sqlx::query_scalar(statement)
+                    .bind(player)
+                    .fetch_one(&mut **tx),
+            )
+            .await
+        }?;
+        if count >= 300 {
+            return Ok(None);
+        }
+    }
+    let id: i32 = {
+        let statement = "INSERT INTO social.private_conversations(first_id,second_id) VALUES($1,$2) RETURNING id";
+        wot_platform::observability::database(
+            "social",
+            statement,
+            sqlx::query_scalar(statement)
+                .bind(first)
+                .bind(second)
+                .fetch_one(&mut **tx),
+        )
+        .await
+    }?;
+    Ok(Some(id))
+}
+
+async fn append_message(
+    tx: &mut Tx<'_>,
+    participants: [i64; 2],
+    id: i32,
+    owner: i64,
+    text: &str,
+) -> anyhow::Result<(i64, f64)> {
+    for player in participants {
+        retain_recent(tx, player, id).await?;
+    }
+    let saved: (i64, f64) = {
+        let statement = "INSERT INTO social.private_messages(conversation_id,sender_id,body) VALUES($1,$2,$3) RETURNING id,sent_at";
+        wot_platform::observability::database(
+            "social",
+            statement,
+            sqlx::query_as(statement)
+                .bind(id)
+                .bind(owner)
+                .bind(text)
+                .fetch_one(&mut **tx),
+        )
+        .await
+    }?;
+    {
+        let statement = "DELETE FROM social.private_messages WHERE conversation_id=$1 AND id NOT IN (SELECT id FROM social.private_messages WHERE conversation_id=$1 ORDER BY id DESC LIMIT 100)";
+        wot_platform::observability::database(
+            "social",
+            statement,
+            sqlx::query(statement).bind(id).execute(&mut **tx),
+        )
+        .await
+    }?;
+    {
+        let statement = "UPDATE social.private_conversations SET first_open=TRUE,second_open=TRUE,last_used=extract(epoch FROM clock_timestamp()) WHERE id=$1";
+        wot_platform::observability::database(
+            "social",
+            statement,
+            sqlx::query(statement).bind(id).execute(&mut **tx),
+        )
+        .await
+    }?;
+    Ok(saved)
+}
+
+async fn send_to_peer(
+    tx: &mut Tx<'_>,
+    sender: Player,
+    peer: i64,
+    text: &str,
+) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>> {
+    let (first, second) = (sender.id.min(peer), sender.id.max(peer));
+    if locked_eligibility(tx, first, second).await? == PrivateChatEligibility::Blocked {
+        return Ok(Err(PrivateMessageRejection::Blocked));
+    }
+    let Some(conversation) = find_or_create_conversation(tx, first, second).await? else {
+        return Ok(Err(PrivateMessageRejection::ConversationLimit));
+    };
+    let (id, sent_at) = append_message(tx, [first, second], conversation, sender.id, text).await?;
+    Ok(Ok(ChatMessage {
+        id,
+        sender,
+        sent_at,
+        text: text.to_owned(),
+    }))
+}
+
 impl PostgresSocial {
     pub(super) async fn check_private_chat(
         &self,
@@ -154,34 +273,9 @@ impl PostgresSocial {
         locked_eligibility(&mut tx, first, second)
             .await?
             .require_allowed()?;
-        for player in [owner, peer] {
-            let count: i64 = {
-                let statement = "SELECT count(*) FROM social.private_conversations WHERE (first_id=$1 OR second_id=$1) AND NOT (first_id=$2 AND second_id=$3)";
-                wot_platform::observability::database(
-                    "social",
-                    statement,
-                    sqlx::query_scalar(statement)
-                        .bind(player)
-                        .bind(first)
-                        .bind(second)
-                        .fetch_one(&mut *tx),
-                )
-                .await
-            }?;
-            anyhow::ensure!(count < 300, "Saved conversation limit reached");
-        }
-        let id: i32 = {
-            let statement = "INSERT INTO social.private_conversations(first_id,second_id) VALUES($1,$2) ON CONFLICT(first_id,second_id) DO UPDATE SET first_id=EXCLUDED.first_id RETURNING id";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query_scalar(statement)
-                    .bind(first)
-                    .bind(second)
-                    .fetch_one(&mut *tx),
-            )
-            .await
-        }?;
+        let id = find_or_create_conversation(&mut tx, first, second)
+            .await?
+            .context("Saved conversation limit reached")?;
         retain_recent(&mut tx, owner, id).await?;
         {
             let statement = "UPDATE social.private_conversations SET first_open=first_open OR first_id=$2, second_open=second_open OR second_id=$2, last_used=extract(epoch FROM clock_timestamp()) WHERE id=$1";
@@ -201,6 +295,34 @@ impl PostgresSocial {
             .ok_or_else(|| anyhow::anyhow!("Unknown player"))?;
         wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
         Ok(room)
+    }
+
+    pub(super) async fn save_private_message(
+        &self,
+        owner: i64,
+        peer: i64,
+        text: &str,
+    ) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>> {
+        let names = self.player_names(&[owner, peer]).await?;
+        let (Some(name), Some(_)) = (names.get(&owner), names.get(&peer)) else {
+            return Ok(Err(PrivateMessageRejection::InvalidRecipient));
+        };
+        let sender = Player {
+            id: owner,
+            name: name.clone(),
+        };
+        let mut tx =
+            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
+        match send_to_peer(&mut tx, sender, peer, text).await {
+            Ok(Ok(message)) => {
+                wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
+                Ok(Ok(message))
+            }
+            result => {
+                wot_platform::observability::database("social", "ROLLBACK", tx.rollback()).await?;
+                result
+            }
+        }
     }
 
     #[tracing::instrument(name = "social.conversations.send_message", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation, input.text.bytes = text.len()), err)]
@@ -242,40 +364,7 @@ impl PostgresSocial {
             .await
         }?;
         anyhow::ensure!(subscribed, "Private window is closed");
-        for player in [first, second] {
-            retain_recent(&mut tx, player, id).await?;
-        }
-        {
-            let statement = "INSERT INTO social.private_messages(conversation_id,sender_id,body) VALUES($1,$2,$3)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement)
-                    .bind(id)
-                    .bind(owner)
-                    .bind(text)
-                    .execute(&mut *tx),
-            )
-            .await
-        }?;
-        {
-            let statement = "DELETE FROM social.private_messages WHERE conversation_id=$1 AND id NOT IN (SELECT id FROM social.private_messages WHERE conversation_id=$1 ORDER BY id DESC LIMIT 100)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement).bind(id).execute(&mut *tx),
-            )
-            .await
-        }?;
-        {
-            let statement = "UPDATE social.private_conversations SET first_open=TRUE,second_open=TRUE,last_used=extract(epoch FROM clock_timestamp()) WHERE id=$1";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement).bind(id).execute(&mut *tx),
-            )
-            .await
-        }?;
+        append_message(&mut tx, [first, second], id, owner, text).await?;
         let room = load(&mut tx, id).await?;
         let room = room
             .with_names(&names)

@@ -1,6 +1,7 @@
 use super::domain::{
-    Contact, ContactChange, FriendshipAction, FriendshipChange, FriendshipRejection, Player,
-    PrivateChatEligibility, PrivateConversation,
+    ChatMessage, Contact, ContactChange, FriendshipAction, FriendshipChange, FriendshipRejection,
+    Player, PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
+    valid_message_body,
 };
 use std::sync::Arc;
 
@@ -25,6 +26,12 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
         peer: i64,
     ) -> anyhow::Result<PrivateChatEligibility>;
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation>;
+    async fn send_private_message(
+        &self,
+        owner: i64,
+        peer: i64,
+        text: &str,
+    ) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>>;
     async fn send(
         &self,
         owner: i64,
@@ -170,6 +177,40 @@ impl SocialService {
         );
         self.repository.open(owner, peer).await
     }
+
+    #[tracing::instrument(name = "social.send_private_message", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.text.bytes = text.len(), output.outcome = tracing::field::Empty, output.message.id = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
+    pub async fn send_private_message(
+        &self,
+        owner: i64,
+        peer: i64,
+        text: &str,
+    ) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>> {
+        let result = if !super::domain::distinct_accounts(owner, peer) {
+            Ok(Err(PrivateMessageRejection::InvalidRecipient))
+        } else if !valid_message_body(text) {
+            Ok(Err(PrivateMessageRejection::InvalidBody))
+        } else {
+            self.repository
+                .send_private_message(owner, peer, text)
+                .await
+        };
+        let span = tracing::Span::current();
+        match &result {
+            Ok(Ok(message)) => {
+                span.record("output.outcome", "committed");
+                span.record("output.message.id", message.id);
+            }
+            Ok(Err(reason)) => {
+                span.record("output.outcome", reason.outcome());
+            }
+            Err(error) => {
+                span.record("output.outcome", "failed");
+                span.record("otel.status_code", "ERROR");
+                tracing::error!(%error, "Could not save private message");
+            }
+        }
+        result
+    }
     #[tracing::instrument(name = "social.send", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation, input.text.bytes = text.len()), err)]
     pub async fn send(
         &self,
@@ -177,12 +218,7 @@ impl SocialService {
         conversation: u32,
         text: &str,
     ) -> anyhow::Result<PrivateConversation> {
-        anyhow::ensure!(
-            !text.trim().is_empty()
-                && text.len() <= 2048
-                && !text.chars().any(|c| c.is_control() && c != '\n'),
-            "Invalid message"
-        );
+        anyhow::ensure!(valid_message_body(text), "Invalid message");
         self.repository.send(owner, conversation, text).await
     }
     #[tracing::instrument(name = "social.close", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation), err)]

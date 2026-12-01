@@ -22,7 +22,10 @@ The XMPP window title is the target player's canonical display name. Creating a
 window does not notify the target; a message does. Closing a native window remains
 a client-local action and never closes the other player's window.
 
-Messages commit to PostgreSQL before live delivery. An offline recipient's messages
+Social validates the recipient and text before changing any private window.
+A valid direct send checks bilateral blocks, opens or reuses the saved pair,
+records the message and updates both recent-window lists in one PostgreSQL
+transaction. XMPP delivers the message returned by that commit. An offline recipient's messages
 are available when they reconnect. Recent conversations are restored with their
 peer's name. Login replays only messages from the peer; a conversation without
 incoming messages gets a bodyless announcement identifying the peer. When the
