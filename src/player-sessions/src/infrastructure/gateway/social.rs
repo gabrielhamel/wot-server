@@ -1,7 +1,12 @@
 use super::*;
 use crate::infrastructure::schema::{ChatActionData, MessengerArgs};
 use wot_platform::mercury::app::entity::{Bytes, EntityId};
-use wot_social::contract::{ContactChange, Conversation};
+use wot_social::contract::{ContactChange, Conversation, PrivateChatEligibility};
+
+pub(super) struct PendingOperation {
+    entity: EntityKey<Account>,
+    changes_contacts: bool,
+}
 
 mod command {
     pub const ADD_FRIEND: u8 = 3;
@@ -18,7 +23,6 @@ mod command {
     pub const BROADCAST: u8 = 39;
 }
 
-#[derive(Clone)]
 pub(super) enum Request {
     Search {
         request: u16,
@@ -35,10 +39,41 @@ pub(super) enum Request {
         peer: i64,
         change: ContactChange,
     },
+    Private {
+        request: i64,
+        peer: i64,
+        peer_entity: EntityKey<Account>,
+        command: PrivateCommand,
+    },
 }
+pub(super) enum PrivateCommand {
+    Open,
+    Enter { channel: u32 },
+    Send { channel: u32, text: String },
+}
+
+impl PrivateCommand {
+    fn response(&self) -> (u8, u32) {
+        match self {
+            Self::Open => (18, 0),
+            Self::Enter { channel } => (7, *channel),
+            Self::Send { channel, .. } => (1, *channel),
+        }
+    }
+
+    fn blocked_code(&self) -> u8 {
+        match self {
+            Self::Open => 25,
+            Self::Enter { .. } => 9,
+            Self::Send { .. } => 19,
+        }
+    }
+}
+
 pub(super) enum Reply {
     Players(Vec<Player>),
     Contacts(Vec<Contact>),
+    Eligibility(PrivateChatEligibility),
 }
 
 fn action(request: i64, action: u8, channel: u32, data: Value) -> ChatActionData {
@@ -98,15 +133,18 @@ impl Gateway {
         })
     }
 
-    fn ignores(&self, owner: i64, peer: i64) -> bool {
+    fn private_chat_entity(&self, account_id: i64) -> Option<EntityKey<Account>> {
         self.sessions
             .values()
-            .find(|s| s.account.snapshot.id() == owner)
-            .is_none_or(|s| {
-                !s.social_ready
-                    || s.social_pending
-                    || s.contacts.iter().any(|c| c.player.id == peer && c.ignored)
+            .find(|session| {
+                session.account.snapshot.id() == account_id
+                    && session.social_ready
+                    && !session
+                        .social_pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.changes_contacts)
             })
+            .and_then(|session| session.entity)
     }
 
     #[tracing::instrument(name = "player_sessions.social.social_command", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.client.address = %client, input.request_id = tracing::field::Empty, input.action = tracing::field::Empty, input.channel = tracing::field::Empty, input.text.bytes = tracing::field::Empty, input.prefix.bytes = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
@@ -219,23 +257,16 @@ impl Gateway {
                     }
                     command::FRIEND_STATUS => self.send_presence(client, entity, int_arg)?,
                     command::CREATE_PRIVATE => {
-                        if self.online_player(int_arg).is_none()
-                            || self.ignores(owner, int_arg)
-                            || self.ignores(int_arg, owner)
-                        {
-                            return self.social_error(entity, request_id, 18, 0, 25);
-                        }
-                        let already_open = self
-                            .conversations
-                            .between(owner, int_arg)
-                            .is_some_and(|room| room.is_subscribed(owner));
-                        let Some(room) = self.conversations.open(owner, int_arg) else {
+                        if owner == int_arg {
                             return self.social_error(entity, request_id, 18, 0, 14);
-                        };
-                        if already_open {
-                            self.send_chat(entity, action(-1, 4, room.id, Value::None))?;
                         }
-                        self.announce_room(&room, owner, owner, request_id)?;
+                        self.check_private_chat(
+                            client,
+                            entity,
+                            request_id,
+                            int_arg,
+                            PrivateCommand::Open,
+                        )?;
                     }
                     command::MEMBERS => {
                         let Some(room) = self.conversations.joined(channel.0, owner).cloned()
@@ -249,13 +280,19 @@ impl Gateway {
                         )?;
                     }
                     command::ENTER => {
-                        let already_open = self.conversations.joined(channel.0, owner).is_some();
-                        let Some(room) = self.conversations.subscribe(channel.0, owner) else {
+                        if self.conversations.joined(channel.0, owner).is_some() {
+                            return Ok(());
+                        }
+                        let Some(peer) = self.conversations.peer(channel.0, owner) else {
                             return self.social_error(entity, request_id, 7, channel.0, 9);
                         };
-                        if !already_open {
-                            self.announce_room(&room, owner, owner, request_id)?;
-                        }
+                        self.check_private_chat(
+                            client,
+                            entity,
+                            request_id,
+                            peer,
+                            PrivateCommand::Enter { channel: channel.0 },
+                        )?;
                     }
                     command::LEAVE => {
                         if self.conversations.close(channel.0, owner).is_some() {
@@ -279,23 +316,20 @@ impl Gateway {
                         {
                             return self.social_error(entity, request_id, 1, channel.0, 34);
                         }
-                        if room.participants.iter().any(|id| self.ignores(*id, owner)) {
-                            return self.social_error(entity, request_id, 1, channel.0, 19);
-                        }
-                        let name = self
-                            .online_player(owner)
-                            .map(|(_, p)| p.name)
-                            .unwrap_or_default();
-                        let mut message =
-                            action(request_id, 1, channel.0, Value::Bytes(str_arg.into_bytes()));
-                        message.originator = owner;
-                        message.originatorNickName = name;
-                        for id in room.participants {
-                            let result = self.deliver_private_message(&room, id, owner, &message);
-                            if let Err(error) = result {
-                                tracing::error!(%error, "Private message delivery failed");
-                            }
-                        }
+                        let Some(peer) = room.participants.iter().copied().find(|id| *id != owner)
+                        else {
+                            return self.social_error(entity, request_id, 1, channel.0, 9);
+                        };
+                        self.check_private_chat(
+                            client,
+                            entity,
+                            request_id,
+                            peer,
+                            PrivateCommand::Send {
+                                channel: channel.0,
+                                text: str_arg,
+                            },
+                        )?;
                     }
                     0 | 22 | 23 => {}
                     command::SYSTEM_CHANNELS => {
@@ -316,6 +350,94 @@ impl Gateway {
             _ => {}
         }
         Ok(())
+    }
+
+    fn check_private_chat(
+        &mut self,
+        client: ClientKey,
+        entity: EntityKey<Account>,
+        request: i64,
+        peer: i64,
+        command: PrivateCommand,
+    ) -> Result<()> {
+        let peer_entity = self.private_chat_entity(peer);
+        let Some(peer_entity) = peer_entity.filter(|_| {
+            self.sessions
+                .get(&client)
+                .is_some_and(|session| session.social_ready)
+        }) else {
+            let (action, channel) = command.response();
+            return self.social_error(entity, request, action, channel, command.blocked_code());
+        };
+        self.social_job(
+            client,
+            entity,
+            Request::Private {
+                request,
+                peer,
+                peer_entity,
+                command,
+            },
+        )
+    }
+
+    fn complete_private_chat(
+        &mut self,
+        entity: EntityKey<Account>,
+        owner: i64,
+        peer: i64,
+        request: i64,
+        command: PrivateCommand,
+    ) -> Result<()> {
+        match command {
+            PrivateCommand::Open => {
+                let already_open = self
+                    .conversations
+                    .between(owner, peer)
+                    .is_some_and(|room| room.is_subscribed(owner));
+                let Some(room) = self.conversations.open(owner, peer) else {
+                    return self.social_error(entity, request, 18, 0, 14);
+                };
+                if already_open {
+                    self.send_chat(entity, action(-1, 4, room.id, Value::None))?;
+                }
+                self.announce_room(&room, owner, owner, request)
+            }
+            PrivateCommand::Enter { channel } => {
+                if self.conversations.joined(channel, owner).is_some() {
+                    return Ok(());
+                }
+                let Some(room) = self.conversations.subscribe(channel, owner) else {
+                    return self.social_error(entity, request, 7, channel, 9);
+                };
+                self.announce_room(&room, owner, owner, request)
+            }
+            PrivateCommand::Send { channel, text } => {
+                let Some(room) = self
+                    .conversations
+                    .joined(channel, owner)
+                    .filter(|room| room.participants.contains(&peer))
+                    .cloned()
+                else {
+                    return self.social_error(entity, request, 1, channel, 9);
+                };
+                let Some((_, player)) = self.online_player(owner) else {
+                    return Ok(());
+                };
+                let mut message = action(request, 1, channel, Value::Bytes(text.into_bytes()));
+                message.originator = owner;
+                message.originatorNickName = player.name;
+                for recipient in room.participants {
+                    if let Err(error) =
+                        self.deliver_private_message(&room, recipient, owner, &message)
+                    {
+                        tracing::Span::current().record("otel.status_code", "ERROR");
+                        tracing::error!(%error, "Private message delivery failed");
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     fn search_error(&mut self, entity: EntityKey<Account>, request: u16, code: i32) -> Result<()> {
@@ -341,9 +463,19 @@ impl Gateway {
             return Ok(());
         };
         let permit = self.workers.clone().try_acquire_owned();
-        if session.social_pending || Instant::now() < session.social_next || permit.is_err() {
+        let use_cooldown = !matches!(&request, Request::Private { .. });
+        if session.social_pending.is_some()
+            || (use_cooldown && Instant::now() < session.social_next)
+            || permit.is_err()
+        {
             tracing::Span::current().record("output.outcome", "busy");
             return match request {
+                Request::Private {
+                    request, command, ..
+                } => {
+                    let (action, channel) = command.response();
+                    self.social_error(entity, request, action, channel, 26)
+                }
                 Request::Search { request, .. } => self.search_error(entity, request, 6),
                 Request::Roster { request } => self.social_error(entity, request, 13, 0, 26),
                 Request::Change {
@@ -352,15 +484,23 @@ impl Gateway {
             };
         }
         tracing::Span::current().record("output.outcome", "started");
-        session.social_pending = true;
-        session.social_next = Instant::now() + Duration::from_millis(100);
+        session.social_pending = Some(PendingOperation {
+            entity,
+            changes_contacts: matches!(&request, Request::Change { .. }),
+        });
+        if use_cooldown {
+            session.social_next = Instant::now() + Duration::from_millis(100);
+        }
         let owner = session.account.snapshot.id();
-        let online_ids: Vec<_> = self
-            .sessions
-            .values()
-            .filter(|s| s.entity.is_some())
-            .map(|s| s.account.snapshot.id())
-            .collect();
+        let online_ids: Vec<_> = if matches!(&request, Request::Search { online: true, .. }) {
+            self.sessions
+                .values()
+                .filter(|s| s.entity.is_some())
+                .map(|s| s.account.snapshot.id())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let social = self.social.clone();
         let sender = self.sender.clone();
         self.runtime
@@ -368,6 +508,10 @@ impl Gateway {
                 let _permit = permit;
                 let result = tokio::time::timeout(Duration::from_secs(10), async {
                     match &request {
+                        Request::Private { peer, .. } => social
+                            .private_chat_eligibility(owner, *peer)
+                            .await
+                            .map(Reply::Eligibility),
                         Request::Search { prefix, online, .. } => social
                             .search(prefix, online.then_some(online_ids.as_slice()))
                             .await
@@ -397,7 +541,7 @@ impl Gateway {
         Ok(())
     }
 
-    #[tracing::instrument(name = "player_sessions.social.social_complete", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.client.address = %client, output.success = result.is_ok()), err)]
+    #[tracing::instrument(name = "player_sessions.social.social_complete", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.client.address = %client, output.success = result.is_ok(), output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub(super) fn social_complete(
         &mut self,
         client: ClientKey,
@@ -406,17 +550,58 @@ impl Gateway {
         result: Result<Reply>,
     ) -> Result<()> {
         if let Err(error) = &result {
+            tracing::Span::current().record("otel.status_code", "ERROR");
+            tracing::Span::current().record("output.outcome", "unavailable");
             tracing::error!(%error, "Social operation failed");
         }
-        let Some(session) = self
-            .sessions
-            .get_mut(&client)
-            .filter(|s| s.entity == Some(entity))
-        else {
+        let Some(session) = self.sessions.get_mut(&client).filter(|session| {
+            session
+                .social_pending
+                .as_ref()
+                .is_some_and(|pending| pending.entity == entity)
+        }) else {
+            tracing::Span::current().record("output.outcome", "stale");
             return Ok(());
         };
-        session.social_pending = false;
+        session.social_pending = None;
+        if session.entity != Some(entity) {
+            tracing::Span::current().record("output.outcome", "stale");
+            return Ok(());
+        }
+        let owner = session.account.snapshot.id();
         match (request, result) {
+            (
+                Request::Private {
+                    request,
+                    peer,
+                    peer_entity,
+                    command,
+                },
+                Ok(Reply::Eligibility(eligibility)),
+            ) => {
+                let (action, channel) = command.response();
+                let rejection = match eligibility {
+                    PrivateChatEligibility::Blocked => Some("blocked"),
+                    PrivateChatEligibility::Allowed
+                        if self.private_chat_entity(peer) != Some(peer_entity) =>
+                    {
+                        Some("stale")
+                    }
+                    PrivateChatEligibility::Allowed => None,
+                };
+                if let Some(reason) = rejection {
+                    tracing::Span::current().record("output.outcome", reason);
+                    return self.social_error(
+                        entity,
+                        request,
+                        action,
+                        channel,
+                        command.blocked_code(),
+                    );
+                }
+                tracing::Span::current().record("output.outcome", "allowed");
+                self.complete_private_chat(entity, owner, peer, request, command)?;
+            }
             (
                 Request::Search {
                     request,
@@ -480,6 +665,13 @@ impl Gateway {
                 self.send_presence(client, entity, peer)?;
             }
             (request, _) => match request {
+                Request::Private {
+                    request, command, ..
+                } => {
+                    let (action, channel) = command.response();
+                    self.social_error(entity, request, action, channel, 26)?
+                }
+
                 Request::Search { request, .. } => self.search_error(entity, request, 8)?,
                 Request::Roster { request } => self.social_error(entity, request, 13, 0, 1)?,
                 Request::Change {

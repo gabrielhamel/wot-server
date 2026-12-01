@@ -389,6 +389,66 @@ pub fn assert_unimplemented_chat_traces(account: i64) {
     }
 }
 
+pub fn assert_private_chat_eligibility(owner: i64, peer: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    let owner = owner.to_string();
+    let peer = peer.to_string();
+    for (request, outcome) in [
+        ("1120", "allowed"),
+        ("1121", "blocked"),
+        ("1122", "blocked"),
+        ("1125", "blocked"),
+        ("1123", "allowed"),
+    ] {
+        let root = spans
+            .iter()
+            .find(|span| {
+                span.name == "game.command"
+                    && has_attribute(span, "user.id", &owner)
+                    && has_attribute(span, "input.request_id", request)
+            })
+            .expect("private chat command");
+        let trace: Vec<_> = spans
+            .iter()
+            .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
+            .collect();
+        let job = trace
+            .iter()
+            .find(|span| span.name == "player_sessions.social.social_job")
+            .expect("bounded Social job");
+        let policy = trace
+            .iter()
+            .find(|span| {
+                span.name == "social.private_chat_eligibility"
+                    && span.parent_span_id == job.span_context.span_id()
+            })
+            .expect("Social eligibility decision");
+        assert!(has_attribute(policy, "ddd.bounded_context.name", "social"));
+        assert!(has_attribute(policy, "input.owner", &owner));
+        assert!(has_attribute(policy, "input.peer", &peer));
+        assert!(has_attribute(policy, "output.outcome", outcome));
+        let pair = trace
+            .iter()
+            .find(|span| {
+                span.name == "social.conversations.lock_pair"
+                    && span.parent_span_id == policy.span_context.span_id()
+            })
+            .expect("serialized participant check");
+        assert!(trace.iter().any(|span| span.name == "postgresql.query"
+            && span.parent_span_id == pair.span_context.span_id()
+            && span.attributes.iter().any(|attr| {
+                attr.key.as_str() == "db.query.text"
+                    && attr
+                        .value
+                        .as_str()
+                        .contains("social.social_contacts WHERE ignored")
+            })));
+        assert!(trace.iter().any(|span| span.name == "mercury.response"
+            && has_attribute(span, "rpc.method", "onChatAction")
+            && has_attribute(span, "output.delivery", "sent")));
+    }
+}
+
 pub fn assert_xmpp_disconnect(peer: SocketAddr, account: i64, reason: &str) {
     let (connection, spans) = xmpp_connection_span(peer);
     assert_eq!(connection.status, Status::Unset);

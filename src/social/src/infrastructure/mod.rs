@@ -2,7 +2,8 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    Contact, ContactChange, Friendship, FriendshipAction, Player, PrivateConversation,
+    Contact, ContactChange, Friendship, FriendshipAction, Player, PrivateChatEligibility,
+    PrivateConversation,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -223,6 +224,14 @@ impl SocialRepository for PostgresSocial {
                 name: player.display_name,
             }))
     }
+    async fn private_chat_eligibility(
+        &self,
+        owner: i64,
+        peer: i64,
+    ) -> anyhow::Result<PrivateChatEligibility> {
+        self.check_private_chat(owner, peer).await
+    }
+
     #[tracing::instrument(name = "social.open", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation> {
         self.open_conversation(owner, peer).await

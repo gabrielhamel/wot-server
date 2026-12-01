@@ -1,11 +1,15 @@
-use super::super::domain::{ChatMessage, Player, PrivateConversation, PrivateConversationBlocked};
+use super::super::domain::{ChatMessage, Player, PrivateChatEligibility, PrivateConversation};
 use super::PostgresSocial;
 use sqlx::{Postgres, Transaction};
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
 #[tracing::instrument(name = "social.conversations.lock_pair", skip_all, fields(ddd.bounded_context.name = "social", input.first = first, input.second = second), err)]
-async fn lock_pair(tx: &mut Tx<'_>, first: i64, second: i64) -> anyhow::Result<()> {
+async fn locked_eligibility(
+    tx: &mut Tx<'_>,
+    first: i64,
+    second: i64,
+) -> anyhow::Result<PrivateChatEligibility> {
     for id in [first, second] {
         {
             let statement = "SELECT pg_advisory_xact_lock($1)";
@@ -17,22 +21,21 @@ async fn lock_pair(tx: &mut Tx<'_>, first: i64, second: i64) -> anyhow::Result<(
             .await
         }?;
     }
-    let ignored: bool = {
-        let statement = "SELECT EXISTS(SELECT 1 FROM social.social_contacts WHERE ignored AND ((owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)))";
-        wot_platform::observability::database(
-            "social",
-            statement,
-            sqlx::query_scalar(statement)
-                .bind(first)
-                .bind(second)
-                .fetch_one(&mut **tx),
-        )
-        .await
-    }?;
-    if ignored {
-        return Err(PrivateConversationBlocked.into());
-    }
-    Ok(())
+    let statement = "SELECT EXISTS(SELECT 1 FROM social.social_contacts WHERE ignored AND ((owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)))";
+    let ignored: bool = wot_platform::observability::database(
+        "social",
+        statement,
+        sqlx::query_scalar(statement)
+            .bind(first)
+            .bind(second)
+            .fetch_one(&mut **tx),
+    )
+    .await?;
+    Ok(if ignored {
+        PrivateChatEligibility::Blocked
+    } else {
+        PrivateChatEligibility::Allowed
+    })
 }
 
 #[tracing::instrument(name = "social.conversations.retain_recent", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation), err)]
@@ -126,6 +129,18 @@ async fn load(tx: &mut Tx<'_>, id: i32) -> anyhow::Result<StoredConversation> {
 }
 
 impl PostgresSocial {
+    pub(super) async fn check_private_chat(
+        &self,
+        owner: i64,
+        peer: i64,
+    ) -> anyhow::Result<PrivateChatEligibility> {
+        let mut tx =
+            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
+        let eligibility = locked_eligibility(&mut tx, owner.min(peer), owner.max(peer)).await?;
+        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
+        Ok(eligibility)
+    }
+
     #[tracing::instrument(name = "social.conversations.open_conversation", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
     pub(super) async fn open_conversation(
         &self,
@@ -136,7 +151,9 @@ impl PostgresSocial {
         let (first, second) = (owner.min(peer), owner.max(peer));
         let mut tx =
             wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        lock_pair(&mut tx, first, second).await?;
+        locked_eligibility(&mut tx, first, second)
+            .await?
+            .require_allowed()?;
         for player in [owner, peer] {
             let count: i64 = {
                 let statement = "SELECT count(*) FROM social.private_conversations WHERE (first_id=$1 OR second_id=$1) AND NOT (first_id=$2 AND second_id=$3)";
@@ -209,7 +226,9 @@ impl PostgresSocial {
         let names = self.require_players(first, second).await?;
         let mut tx =
             wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        lock_pair(&mut tx, first, second).await?;
+        locked_eligibility(&mut tx, first, second)
+            .await?
+            .require_allowed()?;
         let subscribed: bool = {
             let statement = "SELECT CASE WHEN first_id=$2 THEN first_open ELSE second_open END FROM social.private_conversations WHERE id=$1";
             wot_platform::observability::database(

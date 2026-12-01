@@ -348,6 +348,7 @@ pub fn exercise(
     assert!(history.contains(&format!(
         "<body>Offline reply</body><wgexts xmlns='http://wargaming.net/xmpp#v2'><userid>{b_id}</userid><nickname>TestPlayerB</nickname>"
     )));
+    let legacy_room = crate::social_flow::open_private(a, script, 1120, b_id);
     second.write(&format!("<iq type='set' id='block-name'><block xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'><nickname>ForgedName</nickname></item></block></iq>"));
     assert!(second.until("</iq>").contains("type='result'"));
     let block_push = second.until("</iq>");
@@ -358,6 +359,7 @@ pub fn exercise(
     assert!(blocklist.contains("<nickname>TestPlayerA</nickname>"));
     assert!(blocklist.contains(&format!("<userid>{a_id}</userid>")));
 
+    crate::social_flow::assert_blocked_private_chat(a, b, script, legacy_room, b_id);
     let blocked_history = first.history(b_id, "blocked-history");
     assert!(!blocked_history.contains("<body"), "{blocked_history}");
     let blocker_history = second.history(a_id, "blocker-history");
@@ -380,6 +382,10 @@ pub fn exercise(
         second
             .until("</iq>")
             .contains("<nickname>TestPlayerA</nickname>")
+    );
+    assert_eq!(
+        crate::social_flow::open_private(a, script, 1123, b_id),
+        legacy_room
     );
     let unblocked_history = first.history(b_id, "unblocked-history");
     assert!(unblocked_history.contains("Online reply"));
@@ -419,4 +425,5 @@ pub fn exercise(
     final_peer.until("</iq>");
     assert!(final_peer.until("</iq>").contains("subscription='remove'"));
     final_peer.close();
+    crate::telemetry_capture::assert_private_chat_eligibility(a_id, b_id);
 }
