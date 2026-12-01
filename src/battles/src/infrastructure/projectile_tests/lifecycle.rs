@@ -216,6 +216,7 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
         .find(|definition| {
             definition.kind == crate::domain::consumables::ConsumableKind::Repair
                 && definition.cooldown > 0
+                && (definition.reusable || definition.quantity > 1)
         })
         .copied()
         .unwrap();

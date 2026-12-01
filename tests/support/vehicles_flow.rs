@@ -220,9 +220,15 @@ pub fn assert_progression_writes(buyer: i64, seller: i64) {
             assert!(sql[2].starts_with(write) && sql[2].contains("accounts.owned_vehicles"));
         }
         let response = child(gateway, "player_sessions.gateway.progression_response");
-        let reply = child(response, "mercury.response");
-        assert!(has(reply, "input.request_id", request));
-        assert!(has(reply, "output.response_code", "0"));
+        assert!(
+            spans.iter().any(|reply| reply.name == "mercury.response"
+                && reply.parent_span_id == response.span_context.span_id()
+                && reply.span_context.trace_id() == response.span_context.trace_id()
+                && has(reply, "input.request_id", request)
+                && has(reply, "output.response_code", "0")
+                && has(reply, "output.delivery", "sent")),
+            "missing reply for request {request}"
+        );
     }
 }
 

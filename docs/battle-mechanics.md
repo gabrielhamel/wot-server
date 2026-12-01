@@ -177,10 +177,10 @@ injured crew and clears stun. An automatic extinguisher activates when a fire
 starts and the item is ready. The current item definitions supply cooldowns and
 reuse counts. Activation requires a living player in an active round, a fitted,
 ready item and an applicable condition. The [tank](../src/battles/src/domain/vehicle.rs)
-applies the effect and charges the fitted slot only when it repairs a module,
-treats crew or stun, or extinguishes a fire. The [arena adapter](../src/battles/src/infrastructure/consumables.rs)
-uses that result to update visible vehicles and the driver's HUD. Rejected
-activations preserve the charge and cooldown. See the [replay and client-definition evidence](battle-replays.md#battle-hud-events-in-lakeville-and-live-oaks).
+updates the fitted item's remaining uses and cooldown only after applying an effect.
+The [arena adapter](../src/battles/src/infrastructure/consumables.rs) uses that
+effect to update visible vehicles and the driver's HUD. See the
+[replay and client-definition evidence](battle-replays.md#battle-hud-events-in-lakeville-and-live-oaks).
 
 ## Movement, aiming and projectiles
 

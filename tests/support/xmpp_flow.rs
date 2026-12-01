@@ -195,6 +195,39 @@ pub fn exercise_game_disconnect(
     );
 }
 
+fn assert_block_list_batches(
+    chat: &mut Chat,
+    pool: &sqlx::PgPool,
+    owner: i64,
+    first: i64,
+    second: i64,
+) {
+    assert_block_list_rejections(chat, pool, owner, first, second);
+    for (request, action) in [
+        ("block-batch", "block"),
+        ("repeat-block", "block"),
+        ("unblock-batch", "unblock"),
+    ] {
+        chat.write(&format!("<iq type='set' id='{request}'><{action} xmlns='urn:xmpp:blocking'><item jid='{first}@wot-server.local'/><item jid='{second}@wot-server.local'/></{action}></iq>"));
+        assert!(chat.until("</iq>").contains("type='result'"));
+        let push = chat.until("</iq>");
+        assert!(
+            push.contains("<nickname>TestPlayerA</nickname>")
+                && push.contains("<nickname>EquipmentPlayer</nickname>"),
+            "{push}"
+        );
+        chat.write("<iq type='get' id='batch-state'><blocklist xmlns='urn:xmpp:blocking'/></iq>");
+        let block_list = chat.until("</iq>");
+        for peer in [first, second] {
+            assert_eq!(
+                block_list.contains(&format!("<userid>{peer}</userid>")),
+                action == "block"
+            );
+        }
+    }
+    crate::telemetry_capture::assert_block_list_traces(owner);
+}
+
 fn assert_block_list_rejections(
     chat: &mut Chat,
     pool: &sqlx::PgPool,
@@ -236,7 +269,7 @@ fn assert_block_list_rejections(
     let roster = chat.until("</iq>");
     assert!(
         roster.contains(&format!(
-            "jid='{first}@wot-server.local' name='TestPlayerA' subscription='both'"
+            "jid='{first}@wot-server.local' name='TestPlayerA' subscription='none'"
         )),
         "{roster}"
     );
@@ -426,25 +459,15 @@ pub fn exercise(
         "<body>Offline reply</body><wgexts xmlns='http://wargaming.net/xmpp#v2'><userid>{b_id}</userid><nickname>TestPlayerB</nickname>"
     )));
     let legacy_room = crate::social_flow::open_private(a, script, 1120, b_id);
-    assert_block_list_rejections(&mut second, pool, b_id, a_id, equipment);
-    second.write(&format!("<iq type='set' id='block-name'><block xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'><nickname>ForgedName</nickname></item><item jid='{equipment}@wot-server.local'/></block></iq>"));
+    second.write(&format!("<iq type='set' id='block-name'><block xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'><nickname>ForgedName</nickname></item></block></iq>"));
     assert!(second.until("</iq>").contains("type='result'"));
     let block_push = second.until("</iq>");
     assert!(block_push.contains("<nickname>TestPlayerA</nickname>"));
-    assert!(block_push.contains("<nickname>EquipmentPlayer</nickname>"));
     assert!(!block_push.contains("ForgedName"));
     second.write("<iq type='get' id='saved-blocks'><blocklist xmlns='urn:xmpp:blocking'/></iq>");
     let blocklist = second.until("</iq>");
-    for peer in [a_id, equipment] {
-        assert!(blocklist.contains(&format!("<userid>{peer}</userid>")));
-    }
-    second.write(&format!("<iq type='set' id='repeat-block'><block xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'/><item jid='{equipment}@wot-server.local'/></block></iq>"));
-    assert!(second.until("</iq>").contains("type='result'"));
-    assert!(
-        second
-            .until("</iq>")
-            .contains("<nickname>EquipmentPlayer</nickname>")
-    );
+    assert!(blocklist.contains("<nickname>TestPlayerA</nickname>"));
+    assert!(blocklist.contains(&format!("<userid>{a_id}</userid>")));
 
     crate::social_flow::assert_blocked_private_chat(a, b, script, legacy_room, b_id);
     first.write(&format!(
@@ -463,7 +486,7 @@ pub fn exercise(
         !sender_reply.contains("<message type='error'"),
         "{sender_reply}"
     );
-    second.write(&format!("<iq type='set' id='unblock-name'><unblock xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'/><item jid='{equipment}@wot-server.local'/></unblock></iq>"));
+    second.write(&format!("<iq type='set' id='unblock-name'><unblock xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'/></unblock></iq>"));
     assert!(
         !second
             .until("</iq>")
@@ -474,9 +497,6 @@ pub fn exercise(
             .until("</iq>")
             .contains("<nickname>TestPlayerA</nickname>")
     );
-    second.write("<iq type='get' id='cleared-blocks'><blocklist xmlns='urn:xmpp:blocking'/></iq>");
-    assert!(!second.until("</iq>").contains("<item "));
-    crate::telemetry_capture::assert_block_list_traces(b_id);
     assert_eq!(
         crate::social_flow::open_private(a, script, 1123, b_id),
         legacy_room
@@ -490,6 +510,10 @@ pub fn exercise(
     assert!(second.until("</iq>").contains("name='TestPlayerA'"));
     first.close();
     second.close();
+    let mut batch_client = Chat::connect(address, b_id, &b_token);
+    batch_client.before_ping();
+    assert_block_list_batches(&mut batch_client, pool, b_id, a_id, equipment);
+    batch_client.close();
     let mut malformed = TcpStream::connect(address).unwrap();
     malformed
         .set_read_timeout(Some(Duration::from_secs(5)))

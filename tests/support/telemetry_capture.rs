@@ -473,7 +473,7 @@ pub fn assert_block_list_traces(owner: i64) {
     let spans = exporter().get_finished_spans().unwrap();
     for (id, action, outcome, end, changed, replies) in [
         (
-            "block-name",
+            "block-batch",
             "Block",
             "changed",
             Some("COMMIT"),
@@ -489,7 +489,7 @@ pub fn assert_block_list_traces(owner: i64) {
             2,
         ),
         (
-            "unblock-name",
+            "unblock-batch",
             "Unblock",
             "changed",
             Some("COMMIT"),

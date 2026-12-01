@@ -173,9 +173,15 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
         }
         let response = child(gateway, "player_sessions.gateway.progression_response");
         assert!(has(response, "output.outcome", completion));
-        let reply = child(response, "mercury.response");
-        assert!(has(reply, "input.request_id", request));
-        assert!(has(reply, "output.response_code", result));
+        assert!(
+            spans.iter().any(|reply| reply.name == "mercury.response"
+                && reply.parent_span_id == response.span_context.span_id()
+                && reply.span_context.trace_id() == response.span_context.trace_id()
+                && has(reply, "input.request_id", request)
+                && has(reply, "output.response_code", result)
+                && has(reply, "output.delivery", "sent")),
+            "missing reply for request {request}"
+        );
     }
 }
 
