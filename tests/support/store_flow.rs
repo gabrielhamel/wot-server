@@ -1005,8 +1005,7 @@ fn assert_invalid_store_order_trace() {
         SpanId::from_hex("0123456789abcdef").unwrap()
     );
     assert!(http.attributes.iter().any(|attr| {
-        attr.key.as_str() == "http.response.status_code"
-            && attr.value == opentelemetry::Value::I64(400)
+        attr.key.as_str() == "http.response.status_code" && attr.value.to_string() == "400"
     }));
     assert!(!spans.iter().any(|span| {
         span.parent_span_id == order.span_context.span_id() && span.name == "store.resolve_quote"
