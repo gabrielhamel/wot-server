@@ -2,6 +2,7 @@ use std::{collections::HashSet, time::Duration};
 
 pub(crate) mod bots;
 mod commands;
+pub(crate) mod feedback;
 
 pub use commands::{AvatarCommand, VehicleCommand, VehicleControl};
 

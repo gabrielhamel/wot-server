@@ -622,6 +622,101 @@ mod tests {
     use crate::application::bots::{BotPose, BotPoses};
 
     #[tokio::test]
+    async fn damage_feedback_reaches_the_bot_with_the_originating_trace() {
+        use crate::application::{
+            bots::BotCombatEvent,
+            feedback::{DamageFeedback, DamageSource},
+        };
+        use opentelemetry::trace::TracerProvider;
+        use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+        use tracing_subscriber::prelude::*;
+
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("damage-feedback")));
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let (outbox, mut mercury) = mpsc::channel(1);
+        let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        let bot = BotId(34);
+        let participant = ParticipantId::bot(bot.0);
+        let (peer, connection) = BotPeer::new(12, bot, Instant::now());
+        delivery.bots.insert(participant, peer);
+        let (worker, _) = mpsc::channel(1);
+        let (commands, _) = mpsc::channel(1);
+        let mut session =
+            BotControl(worker.downgrade(), commands.downgrade()).session(12, bot, connection);
+
+        let cause = tracing::info_span!("test.damage");
+        for (source, received, reason) in [
+            (DamageSource::Shot(Default::default()), true, 0),
+            (DamageSource::Fire, false, 1),
+            (DamageSource::Ramming, true, 2),
+        ] {
+            let feedback = DamageFeedback {
+                other_vehicle: 57,
+                amount: 319,
+                received,
+                source,
+            };
+            cause
+                .in_scope(|| delivery.send_damage_feedback(participant, feedback))
+                .unwrap();
+            let event = tokio::time::timeout(Duration::from_secs(1), session.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let BotEvent::Combat { event, .. } = event else {
+                panic!("expected combat event");
+            };
+            assert_eq!(
+                event,
+                BotCombatEvent::Damage {
+                    vehicle: 57,
+                    damage: 319,
+                    received,
+                    reason
+                }
+            );
+        }
+        assert!(matches!(
+            mercury.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        drop(cause);
+        let spans = exporter.get_finished_spans().unwrap();
+        let source = spans
+            .iter()
+            .find(|span| span.name == "test.damage")
+            .unwrap();
+        let deliveries: Vec<_> = spans
+            .iter()
+            .filter(|span| span.name == "battles.bot.delivery")
+            .collect();
+        assert_eq!(deliveries.len(), 3);
+        for span in deliveries {
+            assert_eq!(span.parent_span_id, source.span_context.span_id());
+            assert_eq!(span.span_context.trace_id(), source.span_context.trace_id());
+            for (key, value) in [
+                ("ddd.bounded_context.name", "battles"),
+                ("input.entity_id", "34"),
+                ("input.battle.id", "12"),
+                ("input.bot.event", "combat"),
+                ("output.outcome", "delivered"),
+            ] {
+                assert!(
+                    span.attributes
+                        .iter()
+                        .any(|field| field.key.as_str() == key && field.value.to_string() == value),
+                    "missing {key}={value}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn pose_updates_coalesce_and_reliable_overflow_closes_the_session() {
         let now = Instant::now();
         let (mut peer, connection) = BotPeer::new(12, BotId(34), now);

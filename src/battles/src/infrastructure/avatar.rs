@@ -1,3 +1,4 @@
+use crate::application::feedback::{DamageFeedback, DamageSource};
 use wot_platform::mercury::app::entity::{Bytes, EntityId, entity_schema};
 use wot_shared_kernel::ShellEffects;
 
@@ -28,23 +29,6 @@ pub(super) const WORLD_COLLISION_ATTACK_REASON: u8 = 3;
 pub(super) const NO_ATTACK_REASON: u8 = 16;
 
 impl BattleEvent {
-    pub(super) fn shot_damage(
-        other_vehicle: u32,
-        damage: u16,
-        received: bool,
-        shell: ShellEffects,
-    ) -> Self {
-        let shell_type = shell.damage_log_type.filter(|_| received);
-        Self::damage(
-            other_vehicle,
-            damage,
-            received,
-            0,
-            shell_type,
-            shell.premium,
-        )
-    }
-
     pub(super) fn critical_hit(
         other_vehicle: u32,
         criticals: u8,
@@ -65,51 +49,33 @@ impl BattleEvent {
     }
 
     pub(super) fn blocked_shot(attacker: u32, damage: u16, shell: ShellEffects) -> Self {
-        let mut event = Self::shot_damage(attacker, damage, true, shell);
-        event.eventType = 5;
-        event
-    }
-
-    pub(super) fn fire_damage(other_vehicle: u32, damage: u16, received: bool) -> Self {
-        Self::damage(
-            other_vehicle,
+        const BLOCKED_SHOT: u8 = 5;
+        Self::damage_event(
+            BLOCKED_SHOT,
+            attacker,
             damage,
-            received,
-            FIRE_ATTACK_REASON,
-            None,
-            false,
+            SHOT_ATTACK_REASON,
+            Some(shell),
         )
     }
 
-    pub(super) fn ramming_damage(other_vehicle: u32, damage: u16, received: bool) -> Self {
-        Self::damage(
-            other_vehicle,
-            damage,
-            received,
-            RAMMING_ATTACK_REASON,
-            None,
-            false,
-        )
-    }
-
-    fn damage(
+    fn damage_event(
+        event_type: u8,
         other_vehicle: u32,
-        damage: u16,
-        received: bool,
+        amount: u16,
         reason: u8,
-        shell_type: Option<u8>,
-        premium: bool,
+        shell: Option<ShellEffects>,
     ) -> Self {
-        const DAMAGE: u8 = 7;
-        const RECEIVED_DAMAGE: u8 = 10;
         const UNKNOWN_SHELL_TYPE: u8 = 127;
         const NO_SECONDARY_ATTACK_REASON: u64 = 16;
         const NO_EXTENDED_ATTACK_REASON: u64 = 255;
 
+        let shell_type = shell.and_then(|effects| effects.damage_log_type);
+        let premium = shell.is_some_and(|effects| effects.premium);
         Self {
-            eventType: if received { RECEIVED_DAMAGE } else { DAMAGE },
+            eventType: event_type,
             targetID: EntityId(other_vehicle),
-            details: (u64::from(damage) << 25)
+            details: (u64::from(amount) << 25)
                 | (u64::from(reason) << 17)
                 | (u64::from(shell_type.unwrap_or(UNKNOWN_SHELL_TYPE)) << 9)
                 | (u64::from(shell_type.is_some() && premium) << 8)
@@ -117,6 +83,29 @@ impl BattleEvent {
                 | (NO_EXTENDED_ATTACK_REASON << 43),
             count: 1,
         }
+    }
+}
+
+impl From<DamageFeedback> for BattleEvent {
+    fn from(feedback: DamageFeedback) -> Self {
+        const DAMAGE_DEALT: u8 = 7;
+        const DAMAGE_RECEIVED: u8 = 10;
+        let (reason, shell) = match feedback.source {
+            DamageSource::Shot(shell) => (SHOT_ATTACK_REASON, feedback.received.then_some(shell)),
+            DamageSource::Fire => (FIRE_ATTACK_REASON, None),
+            DamageSource::Ramming => (RAMMING_ATTACK_REASON, None),
+        };
+        Self::damage_event(
+            if feedback.received {
+                DAMAGE_RECEIVED
+            } else {
+                DAMAGE_DEALT
+            },
+            feedback.other_vehicle,
+            feedback.amount,
+            reason,
+            shell,
+        )
     }
 }
 
@@ -324,14 +313,6 @@ impl AvatarUpdate {
                 vehicle: result.vehicleID,
                 hit_flags: result.hitFlags,
             }),
-            Self::BattleEvents(event) if matches!(event.eventType, 7 | 10) => {
-                Some(BotCombatEvent::Damage {
-                    vehicle: event.targetID.0,
-                    damage: ((event.details >> 25) & u64::from(u16::MAX)) as u16,
-                    received: event.eventType == 10,
-                    reason: ((event.details >> 17) & 0xff) as u8,
-                })
-            }
             Self::Arena { .. }
             | Self::RoundFinished { .. }
             | Self::ContactHealth { .. }

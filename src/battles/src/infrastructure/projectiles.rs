@@ -4,6 +4,7 @@ use super::{
     vehicle_damage::ActiveFire,
     *,
 };
+use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::{
     armor::{ArmorHit, ArmorOutcome},
     devices::{DeviceDamage, DeviceEvent},
@@ -812,14 +813,14 @@ impl Battle {
                 }
                 if damage > 0 && feedback {
                     let received = peer == victim;
-                    delivery.send_avatar(
+                    delivery.send_damage_feedback(
                         peer,
-                        AvatarUpdate::BattleEvents(BattleEvent::shot_damage(
-                            if received { attacker } else { id },
-                            damage as u16,
+                        DamageFeedback {
+                            other_vehicle: if received { attacker } else { id },
+                            amount: damage as u16,
                             received,
-                            shot.effects,
-                        )),
+                            source: DamageSource::Shot(shot.effects),
+                        },
                     )?;
                 }
                 if peer == victim && damage > 0 {

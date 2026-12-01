@@ -103,6 +103,11 @@ screens, modern direct-fire HE, artillery splash and modeled device damage. At c
 sends the outcome and local hit ray, and replicates penetration marks to arena
 viewers. See the [replay and resource evidence](../../docs/battle-replays.md#persistent-vehicle-impact-marks).
 
+The simulation selects damage feedback recipients using the attacker's visibility
+of the damaged vehicle. The victim receives the attacker's entity ID and a
+visible hit gives the attacker the victim's entity ID. Both the Mercury damage
+log and the bot connector project this observation into their own formats.
+
 | Term | Meaning |
 | --- | --- |
 | Bot | A combat tank and roster entry with idle controls or a connector assignment. It shares player tank physics, combat and spotting rules. |

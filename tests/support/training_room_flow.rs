@@ -1933,6 +1933,14 @@ pub fn exercise_battle(
     assert_eq!(details >> 25 & 0xffff, rolled_damage as u64);
     assert_eq!(details >> 17 & 0xff, 0);
     assert_eq!(details >> 9 & 0x7f, 1);
+    assert_eq!(details & 0xff, 16);
+    assert_eq!(details >> 43, 255);
+    assert!(
+        !host
+            .methods
+            .iter()
+            .any(|(name, _)| name == "onBattleEvents")
+    );
     guest.until(script, |p| {
         p.methods
             .iter()

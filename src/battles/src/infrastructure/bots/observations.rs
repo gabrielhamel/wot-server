@@ -1,11 +1,38 @@
 use super::*;
 use crate::{
-    application::bots::{
-        BotGunMarker, BotMinimapContact, BotOverturnStatus, BotOwnVehicle, BotPose, BotPoses,
-        BotRosterEntry, BotRoundPhase, BotShells, BotVehicleContact,
+    application::{
+        bots::{
+            BotCombatEvent, BotGunMarker, BotMinimapContact, BotOverturnStatus, BotOwnVehicle,
+            BotPose, BotPoses, BotRosterEntry, BotRoundPhase, BotShells, BotVehicleContact,
+        },
+        feedback::{DamageFeedback, DamageSource},
     },
     domain::devices::{ENGINE_AND_FUEL, TRACKS},
 };
+
+impl From<DamageFeedback> for BotCombatEvent {
+    fn from(feedback: DamageFeedback) -> Self {
+        Self::Damage {
+            vehicle: feedback.other_vehicle,
+            damage: feedback.amount,
+            received: feedback.received,
+            reason: match feedback.source {
+                DamageSource::Shot(_) => 0,
+                DamageSource::Fire => 1,
+                DamageSource::Ramming => 2,
+            },
+        }
+    }
+}
+
+impl BotPeer {
+    pub(in super::super) fn send_combat(&mut self, event: BotCombatEvent) {
+        self.send(BotEvent::Combat {
+            tick: self.tick(Instant::now()),
+            event,
+        });
+    }
+}
 
 impl Participant {
     fn bot_contact(&self) -> BotVehicleContact {
