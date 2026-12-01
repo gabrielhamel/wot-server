@@ -962,7 +962,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let launch_pair = || request("POST", "/battles", &cookie, json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [
-                {"account_id": interrupted_account, "team": 2, "inventory_id": 1},
+                {"account_id": interrupted_account, "team": 1, "inventory_id": 1},
                 {"account_id": traced_player, "team": 1, "inventory_id": 1}
             ],
             "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
