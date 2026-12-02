@@ -103,15 +103,11 @@ jobs:
           prefix="${game_version}-"
           limit=128
           bot_file=
-          bot_image="$image"
+          bot_image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wot-bot-quickybaby"
           if [[ -f bots/bot-quickybaby/Dockerfile ]]; then
             bot_file=bots/bot-quickybaby/Dockerfile
-            bot_image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wot-bot-quickybaby"
           elif [[ -f Dockerfile.bot-quickybaby ]]; then
             bot_file=Dockerfile.bot-quickybaby
-          fi
-          if [[ -n "$bot_file" ]]; then
-            limit=$((limit - 15))
           fi
           if [[ "$ref_tag" != "$RELEASE_TAG" || "$ref_tag" =~ ^[0-9a-f]{40}$ ]] ||
             (( ${#prefix} + ${#ref_tag} > limit )); then
@@ -121,18 +117,9 @@ jobs:
           {
             if [[ -n "$bot_file" ]]; then
               echo "bot_dockerfile=$bot_file"
-              if [[ "$bot_image" != "$image" ]]; then
-                echo "bot_commit=$bot_image:${game_version}-${revision}"
-                echo "bot_tag=$bot_image:$prefix$ref_tag"
-                echo "bot_latest=$bot_image:latest"
-                echo "bot_legacy_commit=$image:bot-quickybaby-${game_version}-${revision}"
-                echo "bot_legacy_tag=$image:bot-quickybaby-${prefix}${ref_tag}"
-                echo "bot_legacy_latest=$image:bot-quickybaby-latest"
-              else
-                echo "bot_commit=$image:bot-quickybaby-${game_version}-${revision}"
-                echo "bot_tag=$image:bot-quickybaby-${prefix}${ref_tag}"
-                echo "bot_latest=$image:bot-quickybaby-latest"
-              fi
+              echo "bot_commit=$bot_image:${game_version}-${revision}"
+              echo "bot_tag=$bot_image:$prefix$ref_tag"
+              echo "bot_latest=$bot_image:latest"
             fi
             echo "revision=$revision"
             echo "commit=$commit_image"
@@ -148,7 +135,6 @@ jobs:
         env:
           TAG_IMAGE: ${{ steps.image.outputs.tag }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
-          BOT_LEGACY_TAG: ${{ steps.image.outputs.bot_legacy_tag }}
         run: |
           response=$(mktemp)
           trap 'rm -f "$response"' EXIT
@@ -182,11 +168,7 @@ jobs:
           }
           check_image "$TAG_IMAGE" server_exists
           if [[ -n "$BOT_TAG_IMAGE" ]]; then
-            if [[ -n "$BOT_LEGACY_TAG" ]]; then
-              check_image "$BOT_TAG_IMAGE" bot_exists true
-            else
-              check_image "$BOT_TAG_IMAGE" bot_exists
-            fi
+            check_image "$BOT_TAG_IMAGE" bot_exists true
           fi
 
       - name: Run native E2E from the release checkout
@@ -364,9 +346,6 @@ jobs:
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
           BOT_LATEST_IMAGE: ${{ steps.image.outputs.bot_latest }}
-          BOT_LEGACY_COMMIT: ${{ steps.image.outputs.bot_legacy_commit }}
-          BOT_LEGACY_TAG: ${{ steps.image.outputs.bot_legacy_tag }}
-          BOT_LEGACY_LATEST: ${{ steps.image.outputs.bot_legacy_latest }}
         run: |
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXX")
           export DOCKER_CONFIG
@@ -388,10 +367,6 @@ jobs:
             echo "published-image=$TAG_IMAGE" >> "$GITHUB_OUTPUT"
           fi
           if [[ "$PUBLISH_BOT" == success ]]; then
-            if [[ -n "$BOT_LEGACY_COMMIT" ]]; then
-              docker tag "$BOT_IMAGE" "$BOT_LEGACY_COMMIT"
-              publish "$BOT_LEGACY_COMMIT" "$BOT_LEGACY_LATEST" "$BOT_LEGACY_TAG"
-            fi
             publish "$BOT_IMAGE" "$BOT_LATEST_IMAGE" "$BOT_TAG_IMAGE"
             if [[ "$PUBLISH_SERVER" != success ]]; then
               echo "published-image=$BOT_TAG_IMAGE" >> "$GITHUB_OUTPUT"
@@ -399,7 +374,7 @@ jobs:
           fi
 
       - name: Verify the bot package is public
-        if: steps.push.outcome == 'success' && steps.build-bot.outcome == 'success' && steps.image.outputs.bot_legacy_tag != ''
+        if: steps.push.outcome == 'success' && steps.build-bot.outcome == 'success'
         env:
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
@@ -429,12 +404,8 @@ jobs:
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
           BOT_LATEST_IMAGE: ${{ steps.image.outputs.bot_latest }}
-          BOT_LEGACY_COMMIT: ${{ steps.image.outputs.bot_legacy_commit }}
-          BOT_LEGACY_TAG: ${{ steps.image.outputs.bot_legacy_tag }}
-          BOT_LEGACY_LATEST: ${{ steps.image.outputs.bot_legacy_latest }}
         run: |
-          for image in "$TAG_IMAGE" "$LATEST_IMAGE" "$IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE" "$BOT_IMAGE" \
-            "$BOT_LEGACY_COMMIT" "$BOT_LEGACY_TAG" "$BOT_LEGACY_LATEST"; do
+          for image in "$TAG_IMAGE" "$LATEST_IMAGE" "$IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE" "$BOT_IMAGE"; do
             if [[ -n "$image" ]]; then docker image rm "$image" || true; fi
           done
           rm -rf -- resources
