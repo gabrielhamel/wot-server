@@ -584,7 +584,7 @@ mod tests {
                 round: Round::new(now, Duration::from_secs(300), &Default::default()),
                 launch: None,
                 shot_sequence: 0,
-                projectiles: Vec::new(),
+                projectiles: Default::default(),
                 finish_span: None,
                 roster_count: 0,
             },

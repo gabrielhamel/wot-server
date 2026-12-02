@@ -1,73 +1,129 @@
-use super::{
-    parameters::{BattleParameters, MAX_ARENA_SECONDS},
-    vehicle::Shot,
-};
 use glam::Vec3;
 
-pub(crate) struct FlightSegment {
+use super::{parameters::BattleParameters, vehicle::Shot};
+
+pub(crate) struct Flight {
     pub shot: Shot,
-    pub distance: f32,
-    pub started: f32,
-    pub seconds: f32,
-    launch_velocity: Vec3,
+    velocity: Vec3,
+    elapsed: f64,
+    time_limit: f64,
 }
 
-impl FlightSegment {
-    pub fn contact_speed(&self, elapsed: f32) -> f32 {
-        (self.launch_velocity - Vec3::Y * self.shot.ballistics.gravity * elapsed).length()
+pub(crate) struct FlightStep {
+    pub shot: Shot,
+    pub distance: f32,
+    pub seconds: f32,
+    velocity: Vec3,
+    range_expired: bool,
+}
+
+impl Flight {
+    pub fn new(shot: Shot, parameters: &BattleParameters) -> Self {
+        let time_limit = if parameters.max_flight_segments == 0 {
+            0.0
+        } else if shot.ballistics.gravity > 0.0 {
+            f64::from(parameters.flight_step_seconds) * parameters.max_flight_segments as f64
+        } else {
+            f64::INFINITY
+        };
+        Self {
+            velocity: shot.direction * shot.ballistics.speed,
+            shot,
+            elapsed: 0.0,
+            time_limit,
+        }
+    }
+
+    pub fn step(&self, seconds: f32, parameters: &BattleParameters) -> Option<FlightStep> {
+        let mut seconds = seconds.min((self.time_limit - self.elapsed) as f32);
+        let acceleration = Vec3::NEG_Y * self.shot.ballistics.gravity;
+        if self.shot.ballistics.gravity > 0.0 {
+            seconds = seconds.min(parameters.flight_step_seconds);
+        }
+        if seconds <= 0.0
+            || self.shot.max_distance <= 0.0
+            || (self.velocity == Vec3::ZERO && acceleration == Vec3::ZERO)
+        {
+            return None;
+        }
+        let displacement = (self.velocity + acceleration * (0.5 * seconds)) * seconds;
+        let length = displacement.length();
+        if !length.is_finite() {
+            return None;
+        }
+        let range_expired = length >= self.shot.max_distance;
+        let direction = if length > 0.0 {
+            displacement / length
+        } else {
+            self.shot.direction
+        };
+        let distance = length.min(self.shot.max_distance);
+        if range_expired {
+            seconds *= distance / length;
+        }
+        Some(FlightStep {
+            shot: Shot {
+                direction,
+                ..self.shot
+            },
+            distance,
+            seconds,
+            velocity: self.velocity,
+            range_expired,
+        })
+    }
+
+    pub fn advance(&mut self, step: &FlightStep) {
+        self.velocity = step.velocity_at(step.seconds);
+        self.elapsed += f64::from(step.seconds);
+        self.shot.origin += step.shot.direction * step.distance;
+        self.shot.travelled += step.distance;
+        self.shot.max_distance = if step.range_expired {
+            0.0
+        } else {
+            self.shot.max_distance - step.distance
+        };
+    }
+
+    pub fn end_reason(&self) -> &'static str {
+        if self.shot.max_distance <= 0.0 {
+            "range_expired"
+        } else if self.velocity == Vec3::ZERO && self.shot.ballistics.gravity == 0.0 {
+            "stationary_projectile"
+        } else {
+            "flight_limit"
+        }
+    }
+
+    pub fn ricocheted(&self) -> bool {
+        self.shot.ricocheted
+    }
+
+    pub fn finished(&self) -> bool {
+        self.shot.max_distance <= 0.0 || self.elapsed >= self.time_limit
     }
 }
 
-impl Shot {
-    pub fn flight_segments(
-        self,
-        parameters: &BattleParameters,
-    ) -> impl Iterator<Item = FlightSegment> + use<> {
-        let mut origin = self.origin;
-        let mut velocity = self.direction * self.ballistics.speed;
-        let acceleration = -Vec3::Y * self.ballistics.gravity;
-        let mut travelled = 0.0;
-        let mut elapsed = 0.0;
-        let step_seconds = parameters.flight_step_seconds;
-        (0..parameters.max_flight_segments).map_while(move |_| {
-            let remaining = self.max_distance - travelled;
-            let remaining_seconds = MAX_ARENA_SECONDS as f32 - elapsed;
-            if remaining <= 0.0 || remaining_seconds <= 0.0 {
-                return None;
-            }
-            let speed = velocity.length();
-            let step = if self.ballistics.gravity > 0.0 {
-                step_seconds
-            } else {
-                remaining / speed
-            }
-            .min(remaining_seconds);
-            let displacement = (velocity + acceleration * (0.5 * step)) * step;
-            let length = displacement.length();
-            if length < 0.00001 {
-                return None;
-            }
-            let distance = length.min(remaining);
-            let seconds = step * (distance / length);
-            let direction = displacement / length;
-            let mut shot = self;
-            shot.origin = origin;
-            shot.direction = direction;
-            shot.travelled += travelled;
-            shot.max_distance = remaining;
-            shot.ballistics.speed = speed;
-            let segment = FlightSegment {
-                shot,
-                distance,
-                started: elapsed,
-                seconds,
-                launch_velocity: velocity,
-            };
-            origin += direction * distance;
-            velocity += acceleration * seconds;
-            travelled += distance;
-            elapsed += seconds;
-            Some(segment)
-        })
+impl FlightStep {
+    pub fn seconds_at(&self, distance: f32) -> f32 {
+        self.seconds * (distance / self.distance).clamp(0.0, 1.0)
+    }
+
+    pub fn velocity_at(&self, seconds: f32) -> Vec3 {
+        self.velocity + Vec3::NEG_Y * (self.shot.ballistics.gravity * seconds)
+    }
+
+    pub fn impact_shot(&self, distance: f32) -> Shot {
+        let velocity = self.velocity_at(self.seconds_at(distance));
+        let direction = velocity.try_normalize().unwrap_or(self.shot.direction);
+        Shot {
+            origin: self.shot.origin + (self.shot.direction - direction) * distance,
+            direction,
+            ballistics: wot_shared_kernel::ShellBallistics {
+                speed: velocity.length(),
+                ..self.shot.ballistics
+            },
+            ..self.shot
+        }
     }
 }

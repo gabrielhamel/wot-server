@@ -99,12 +99,14 @@ a vehicle to its tracks. The driver receives independent track speeds in the Ava
 auxiliary physics property. Peers receive engine mode and, on compatible
 chassis, wheel scroll and steering properties.
 
-Projectile launch and contact are separate. The simulation queues contact
-until the tracer has travelled the distance to the selected intersection. The
-solver uses the equipped part meshes and plate materials to resolve armor,
-screens, modern direct-fire HE, artillery splash and modeled device damage. At contact it applies HP loss if applicable,
-sends the outcome and local hit ray, and replicates penetration marks to arena
-viewers. See the [replay and resource evidence](../../docs/battle-replays.md#persistent-vehicle-impact-marks).
+The simulation advances fired shells alongside 60 Hz vehicle movement.
+It sweeps their flight against terrain, current scenery and the equipped
+armor meshes. The first reached contact resolves armor, screens, direct-fire
+HE, artillery splash and modeled device damage. At contact the simulation
+applies HP loss if applicable, sends the outcome and local hit ray, and
+replicates penetration marks. The auto-aim lock follows a spotted vehicle's
+hull and updates the aiming point before launch. See [projectile
+flight](../../docs/battle-mechanics.md#projectile-flight).
 
 The simulation selects damage feedback recipients using the attacker's visibility
 of the damaged vehicle. The victim receives the attacker's entity ID and a

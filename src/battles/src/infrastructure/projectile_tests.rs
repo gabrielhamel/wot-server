@@ -1,7 +1,9 @@
 use super::*;
 
+mod auto_aim;
 mod engine_audio;
 mod falling;
+mod flight;
 mod lifecycle;
 mod overturn;
 mod ramming;
@@ -249,6 +251,8 @@ struct ImpactDelivery {
     feedback_events: Vec<(ParticipantId, avatar::BattleEvent)>,
     shot_results: Vec<(ParticipantId, ShotResult)>,
     viewpoints: Vec<(ParticipantId, u32)>,
+    auto_aim_losses: Vec<(ParticipantId, u8)>,
+    reject_auto_aim_loss: Option<ParticipantId>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
     impacts: Vec<(ParticipantId, Vec<ScriptValue>)>,
     reject_nrl_node: Option<[u8; 2]>,
@@ -258,7 +262,9 @@ struct ImpactDelivery {
 impl ArenaDelivery for ImpactDelivery {
     fn disconnect(&mut self, participant: ParticipantId) {
         assert_eq!(
-            self.reject_ramming_effect.or(self.reject_fall_health),
+            self.reject_ramming_effect
+                .or(self.reject_fall_health)
+                .or(self.reject_auto_aim_loss),
             Some(participant),
             "Unexpected disconnect"
         );
@@ -304,6 +310,13 @@ impl ArenaDelivery for ImpactDelivery {
             AvatarUpdate::Viewpoint { vehicle, .. } => {
                 let _delivery = tracing::info_span!("test.viewpoint_delivery").entered();
                 self.viewpoints.push((recipient, vehicle));
+            }
+            AvatarUpdate::AutoAimLost { reason } => {
+                let _delivery = tracing::info_span!("test.auto_aim_loss_delivery").entered();
+                if self.reject_auto_aim_loss == Some(recipient) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
+                self.auto_aim_losses.push((recipient, reason));
             }
             AvatarUpdate::ShotResults(result) => {
                 self.shot_results.push((recipient, result));
@@ -1848,8 +1861,8 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
                 "launched"
             );
         }
-        let impact = now + Duration::from_millis(100);
-        battle.advance_projectiles(&mut delivery, &wire, id, impact);
+        let impact = now + Duration::from_secs_f32(0.075);
+        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(100));
         let target = &battle.players[&VICTIM];
         assert_eq!(target.tank.health, 90);
         assert!(!target.tank.condition.disabled(Device::Engine));
@@ -1903,7 +1916,10 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
         assert!(matches!(info["deviceExtraIndex"], ScriptValue::UInt8(value) if value > 0));
         assert_eq!(info["equipmentID"], ScriptValue::UInt16(0));
         assert_eq!(info["notificationIndex"], ScriptValue::UInt8(0));
-        assert_eq!(info["startTime"], ScriptValue::Float64(0.1));
+        assert_eq!(
+            info["startTime"],
+            ScriptValue::Float64(impact.duration_since(now).as_secs_f64())
+        );
 
         battle.advance_damage(
             &mut delivery,

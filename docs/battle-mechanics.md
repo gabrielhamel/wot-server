@@ -187,9 +187,9 @@ effect to update visible vehicles and the driver's HUD. See the
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
 | Movement and physics | Engine power relative to mass, suspension, surface resistance and slope govern acceleration and traverse. Forward and reverse limits constrain powered speed. The article also covers physical interactions such as falling and drowning. | **Partial.** Training resolves mounted mobility modifiers, simulates terrain-aware driving and replicates vehicle pose and chassis motion. See [Training movement coverage](#training-movement-coverage). |
-| Aiming | Player aiming includes arcade and sniper views, target lead, auto-aim, penetration feedback and a strategic view for SPGs. Gun traverse, elevation and flight time affect where a shot can land. | **Partial.** The server accepts aim points and angles, advances the gun within traversal and pitch limits, and publishes an optional server marker. Target-tracking auto-aim, armor-derived feedback and the SPG trajectory workflow are open. See [turret and reticle evidence](battle-replays.md#turret-and-reticle-replication). |
-| Accuracy and dispersion | The aiming circle represents dispersion. Movement, traverse and firing can widen it, and it contracts as the gun settles. The server's shot distribution determines the shot direction within that model. | **Partial.** The marker uses the gun's base dispersion value. The shot follows the center ray, with no dynamic bloom, settling model or sampled dispersion. See the [vehicle model](../src/battles/src/domain/vehicle.rs). |
-| Ballistic trajectory | Flight time and projectile drop affect target lead and the ability to hit over terrain. Shell types and gun definitions can differ in range and velocity. | **Partial.** Direct-fire shots follow the gun ray at the shell’s configured velocity. SPG shots use the shell’s configured gravity and bounded curved segments. The tracer receives the matching velocity, gravity and effective range. The solver selects contacts from current poses and schedules the impact by travel time. Collision against a target moving during flight is open. See [projectile resolution](../src/battles/src/infrastructure/projectiles.rs) and [range expiry](battle-replays.md#range-expiry). |
+| Aiming | Player aiming includes arcade and sniper views, target lead, auto-aim, penetration feedback and a strategic view for SPGs. Gun traverse, elevation and flight time affect where a shot can land. | **Partial.** World and relative aim points use the loaded shell's speed and gravity to calculate gun elevation. Explicit gun angles and the native auto-aim lock use the same traverse limits. The lock follows the currently spotted target's hull pose. Armor-derived feedback and the strategic aiming workflow are open. See [turret and reticle evidence](battle-replays.md#turret-and-reticle-replication). |
+| Accuracy and dispersion | The aiming circle represents dispersion. Movement, traverse and firing can widen it, and it contracts as the gun settles. The server's shot distribution determines the shot direction within that model. | **Partial.** The marker uses the gun's base dispersion value. The shot follows the center aim trajectory. Dynamic bloom, settling and sampled dispersion remain open. See the [vehicle model](../src/battles/src/domain/vehicle.rs). |
+| Ballistic trajectory | Flight time and projectile drop affect target lead and the ability to hit over terrain. EU replays record curved flight for direct-fire shells. | **Implemented in Training.** The launch uses the shell's configured speed, gravity and effective range. The server sweeps the elapsed path through terrain, cover and interpolated vehicle armor poses on the movement timeline. A tank can enter or leave an active shell's path. The first reached contact controls damage and continuation. See [projectile flight](#projectile-flight) and [direct-fire replay evidence](battle-replays.md#direct-fire-ballistics-in-the-mines-replay). |
 | Damage per shot and per minute | Nominal damage per shot describes one hit. Sustained damage also depends on the gun's firing cycle, including time between shots within a magazine and the time to replenish it. | **Partial.** Training tracks rounds and supports single-shot, magazine and autoreloading cycles, plus shell selection and manual magazine reload. Live damage and reload modifiers can change actual sustained output in the official game. See [ammunition state](../src/battles/src/domain/ammunition.rs). |
 
 ### Driving and gun control
@@ -203,10 +203,11 @@ effect to update visible vehicles and the driver's HUD. See the
   airborne motion, rollover, vehicle pushing and water-depth hazards.
 - Arcade view aims from a raised third-person camera. Sniper view aims from
   near the gun with magnification. That separation can change what the
-  camera sees around an obstacle and what the gun can reach. Auto-aim
-  maintains a lock on a visible vehicle and follows an aim point on it,
-  with manual lead still needed for motion. The gun's ballistic path can
-  clear an obstacle that blocks the camera line of sight. The archive
+  camera sees around an obstacle and what the gun can reach. The archive
+  describes auto-aim following an aim point on a spotted vehicle even
+  behind solid cover, with manual lead still needed for motion. A hit
+  depends on what the shell intersects during flight. The gun's ballistic
+  path can clear an obstacle that blocks the camera line of sight. The archive
   describes automatic elevation correction while aiming at a highlighted
   target and a projected dispersion ellipse for strategic SPG aiming.
   The article's historical penetration indicator compares the selected
@@ -272,10 +273,10 @@ squared without overflow.
 Decimal settings accept fractional input and round to `f32` precision.
 Fractions and cosines use their mathematical ranges. The track repair
 multiplier uses the 120-second maximum base repair time when calculating
-its upper limit. Projectile processing caps each flight at 640 segments
-and each damage roll at 12 samples to bound synchronous work. Device hits
-use the capacity of the strike buffer. The ballistic step accepts up to the
-arena clock budget divided by the maximum segment count.
+its upper limit. The configured ballistic segment count is bounded at 640
+and each damage roll at 12 samples. Device hits use the capacity of the
+strike buffer. The ballistic step accepts up to the arena clock budget
+divided by the maximum segment count.
 
 The 60 Hz physics step and single-precision collision geometry determine the
 physics limits. Geometry uses a minimum fallback collider half extent of
@@ -294,6 +295,15 @@ arithmetic and cap the result using the per-step velocity limit.
 The native movement bitmask identifies commands. Shell ballistics and equipped
 vehicle performance come from the resource bundle. The tracer policy uses each
 recipient's known Vehicle entities.
+
+#### Aiming
+
+Under **Aiming**, **Auto-aim turret offset multiplier** defaults to 0.5 and
+accepts any finite `f32`. **Auto-aim longitudinal offset limit (hull lengths)**
+defaults to 0.2 and accepts finite nonnegative `f32` values. The first scales
+the local turret offset from the hull-centred aim point. The second limits
+the fore-and-aft part of that offset. The lock follows the target's current
+pose as spotting updates. Physical cover can still intercept a shot.
 
 #### Engine audio
 
@@ -784,7 +794,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | Remaining gap | What is missing |
 | --- | --- |
 | Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
-| Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees, authoritative debris motion, exact shell damage, shell continuation through broken cover and splash destruction remain open. |
+| Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees and authoritative debris motion remain open. Shell damage, continuation through broken cover and splash destruction still need comparison with production. |
 | Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Mapped water surfaces can trigger [drowning](#drowning) and round elimination. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
@@ -880,6 +890,25 @@ encoding and decoding. The preview supplies evidence for the mechanics it
 describes, while server-specific damage and RNG behavior need live comparison.
 [Wargaming's penetration guide][eu-penetration] · [Wargaming's HE rework][eu-he]
 
+### Projectile flight
+
+The shoot command consumes a ready round and emits the launch tracer. The
+shell then advances along bounded swept segments on the 60 Hz movement
+timeline. Each segment uses the two vehicle armor poses around that interval.
+Translations and rotations between Rapier samples are approximated in the
+local armor casts. Armor layers reached within the segment are resolved in
+path order. Penetrated screens, destructible cover and ricochets can leave
+an active shell for the next segment. An earlier shell can break cover
+before a later shell reaches it. Vehicle-driven scenery damage is sampled
+at the movement step boundary. Losing sight of a target changes aiming
+and feedback eligibility. Collision still follows the physical path.
+
+The maximum ballistic segments and ballistic integration step settings
+set a per-leg time budget for curved flight. The physics timeline may
+split an integration step into shorter sweeps. The fixed active-shell
+capacity is 256 per arena. Reaching the effective range retires the
+shell and lets the client expire its tracer.
+
 ### Projectile tracers
 
 Training uses the published 565 m draw range for known sources. The archived
@@ -889,8 +918,8 @@ views, it accepts origins within
 inside the viewport. These inputs belong to tracer delivery. Training uses per-viewer spotting
 and the gun direction for its direct-view fallback. The strategic camera
 viewport remains open.
-The client receives the same launch velocity used by flight simulation and
-the shell's effective range. The effect metadata controls how the native client
+The client receives the same launch velocity, downward acceleration and
+effective range used by flight simulation. The effect metadata controls how the native client
 draws that tracer, including artillery visuals.
 
 ### Critical damage and recovery
@@ -1093,9 +1122,9 @@ events and verify cue selection in the client.
   Calibrate fire damage and passive module repair timing.
 - **Active consumables.** Implement repair kits, first-aid kits, and fire
   extinguishers with their cooldowns.
-- **Tracers and flight.** Connect the strategic camera viewport to the hidden-source tracer
-  policy.
-  Check for collisions against vehicles that move during shell flight.
+- **Tracers and aim.** Connect the strategic camera viewport to the hidden-source
+  tracer policy. Capture the current native lock transitions and compare client
+  aim, authoritative gun pitch and impact for the same shots.
 - **Native client validation.** Verify stun timers, module and crew indicators,
   ammo-rack effects, and artillery tracers in a live client session.
 

@@ -434,6 +434,9 @@ mod tests {
                 .explosive
                 .is_some_and(|he| he.spall_damage[0] > 0.0 && he.artillery_radius == 0.0)
         }));
+        assert!(t1.gun.shell_ballistics.values().any(|shell| {
+            matches!(shell.kind, wot_shared_kernel::ShellKind::ArmorPiercing) && shell.gravity > 0.0
+        }));
         let artillery = performance("usa:A18_M41");
         assert!(artillery.gun.shell_ballistics.values().any(|shell| {
             shell.gravity > 0.0

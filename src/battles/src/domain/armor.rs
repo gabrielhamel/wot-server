@@ -6,7 +6,7 @@ use super::{
     parameters::BattleParameters,
     vehicle::{Shot, Tank},
 };
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use wot_shared_kernel::{
     ArmorPlate, Device, EngineCompartment, ShellKind, shell_value_at_distance,
 };
@@ -55,13 +55,112 @@ pub(crate) struct ArmorHit {
     remaining_mm: f32,
 }
 
-pub(crate) struct ArmorPath(Vec<Surface>);
+pub(crate) type ArmorMaterial = (u8, u32);
+
+pub(crate) struct ArmorPath {
+    surfaces: Vec<Surface>,
+    external_limit: f32,
+}
 
 impl ArmorPath {
     pub fn first_distance(&self) -> f32 {
-        self.0
+        self.surfaces
             .first()
             .map_or(f32::INFINITY, |surface| surface.distance)
+    }
+
+    pub fn limit_external_contacts(&mut self, step: f32) {
+        self.external_limit = self.external_limit.min(step);
+    }
+
+    pub fn skip_pierced_screens(&mut self, materials: &[ArmorMaterial]) {
+        self.surfaces.retain(|surface| {
+            surface.plate.damage_factor > 0.0
+                || !surface.plate.once
+                || !materials.contains(&(surface.segment.part, surface.material))
+        });
+    }
+
+    pub fn pierced_screens(&self, distance: f32) -> impl Iterator<Item = ArmorMaterial> + '_ {
+        self.surfaces
+            .iter()
+            .take_while(move |surface| surface.distance <= distance)
+            .filter(|surface| surface.plate.once && surface.plate.damage_factor <= 0.0)
+            .map(|surface| (surface.segment.part, surface.material))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ArmorPoses([(Vec3, Quat); 4]);
+
+impl ArmorPoses {
+    pub fn of(tank: &Tank) -> Option<Self> {
+        let profile = tank.performance.as_ref()?;
+        Some(Self(std::array::from_fn(|index| {
+            let offset = profile.armor[index]
+                .as_ref()
+                .map_or(Vec3::ZERO, |part| part.offset);
+            tank.armor_pose(index, offset)
+        })))
+    }
+
+    pub fn at(self, end: Self, fraction: f32) -> Self {
+        if fraction == 0.0 || self == end {
+            return self;
+        }
+        if fraction == 1.0 {
+            return end;
+        }
+        Self(std::array::from_fn(|index| {
+            let (origin, rotation) = self.0[index];
+            let (end_origin, end_rotation) = end.0[index];
+            (
+                origin.lerp(end_origin, fraction),
+                rotation.slerp(end_rotation, fraction),
+            )
+        }))
+    }
+}
+
+struct ArmorRay {
+    origin: Vec3,
+    direction: Vec3,
+    local_metres_per_metre: f32,
+    start_rotation: Quat,
+    end_rotation: Quat,
+    local_step: f32,
+}
+
+impl ArmorRay {
+    fn new(shot: &Shot, start: (Vec3, Quat), end: (Vec3, Quat), step: f32) -> Option<Self> {
+        let (start_position, start_rotation) = start;
+        let (end_position, end_rotation) = end;
+        let origin = start_rotation.inverse() * (shot.origin - start_position);
+        let direction = if start == end {
+            start_rotation.inverse() * shot.direction
+        } else {
+            let endpoint = shot.origin + shot.direction * step;
+            (end_rotation.inverse() * (endpoint - end_position) - origin) / step
+        };
+        let local_metres_per_metre = direction.length();
+        Some(Self {
+            origin,
+            direction: direction.try_normalize()?,
+            local_metres_per_metre,
+            start_rotation,
+            end_rotation,
+            local_step: step * local_metres_per_metre,
+        })
+    }
+
+    fn world_normal(&self, normal: Vec3, distance: f32) -> Vec3 {
+        if self.start_rotation == self.end_rotation {
+            return self.start_rotation * normal;
+        }
+        self.start_rotation.slerp(
+            self.end_rotation,
+            (distance / self.local_step).clamp(0.0, 1.0),
+        ) * normal
     }
 }
 
@@ -93,10 +192,11 @@ impl Shot {
     pub fn resolve_armor(
         &self,
         target_id: u32,
-        path: ArmorPath,
+        path: &ArmorPath,
         parameters: &BattleParameters,
     ) -> Option<ArmorHit> {
-        let hit = self.resolve_surfaces(&path.0, parameters);
+        let hit =
+            self.resolve_surfaces_with_limit(&path.surfaces, parameters, path.external_limit, true);
         if let Some(hit) = hit {
             let span = tracing::Span::current();
             span.record("output.part.index", hit.segment.part);
@@ -127,16 +227,26 @@ impl Shot {
         hit
     }
 
+    pub fn armor_contact_distance(
+        &self,
+        path: &ArmorPath,
+        parameters: &BattleParameters,
+    ) -> Option<f32> {
+        self.resolve_surfaces_with_limit(&path.surfaces, parameters, path.external_limit, false)
+            .map(|hit| hit.distance)
+    }
+
     pub fn penetration_at(&self, distance: f32) -> f32 {
         let penetration =
             (shell_value_at_distance(self.ballistics.penetration_mm, self.travelled + distance)
                 * self.penetration_roll
                 - self.penetration_loss)
                 .max(0.0);
-        if self.heat_jet
+        if let Some(origin) = self.heat_jet_origin
             && let ShellKind::HollowCharge { jet_loss_per_metre } = self.ballistics.kind
         {
-            return penetration * (1.0 - distance * jet_loss_per_metre).max(0.0);
+            let gap = (self.travelled + distance - origin).max(0.0);
+            return penetration * (1.0 - gap * jet_loss_per_metre).max(0.0);
         }
         penetration
     }
@@ -168,7 +278,8 @@ impl Shot {
         let unspent = shell_value_at_distance(self.ballistics.penetration_mm, next.travelled)
             * self.penetration_roll;
         next.penetration_loss = (unspent - hit.remaining_mm).max(0.0);
-        next.heat_jet = matches!(self.ballistics.kind, ShellKind::HollowCharge { .. });
+        next.heat_jet_origin = matches!(self.ballistics.kind, ShellKind::HollowCharge { .. })
+            .then_some(next.travelled);
         Some(next)
     }
 
@@ -190,15 +301,30 @@ impl Shot {
     }
 
     pub fn armor_path(&self, target: &Tank, range: f32) -> Option<ArmorPath> {
+        let poses = ArmorPoses::of(target)?;
+        self.swept_armor_path(target, poses, poses, 1.0, range)
+    }
+
+    pub fn swept_armor_path(
+        &self,
+        target: &Tank,
+        start: ArmorPoses,
+        end: ArmorPoses,
+        step: f32,
+        range: f32,
+    ) -> Option<ArmorPath> {
         let mut surfaces = Vec::new();
         let profile = target.performance.as_ref()?;
         for (index, mounted) in profile.armor.iter().enumerate() {
             let Some(mounted) = mounted else {
                 continue;
             };
-            let (origin, rotation) = target.armor_pose(index, mounted.offset);
-            let origin = rotation.inverse() * (self.origin - origin);
-            let direction = rotation.inverse() * self.direction;
+            let Some(ray) = ArmorRay::new(self, start.0[index], end.0[index], step) else {
+                continue;
+            };
+            let origin = ray.origin;
+            let direction = ray.direction;
+            let range = range * ray.local_metres_per_metre;
             let bounds = mounted.mesh.bounds;
             let Some([near, far]) = clip_ray(bounds, origin, direction) else {
                 continue;
@@ -229,12 +355,13 @@ impl Shot {
                         1.0
                     }
                 });
+                let normal = ray.world_normal(normal, distance);
                 surfaces.push(Surface {
-                    distance,
+                    distance: distance / ray.local_metres_per_metre,
                     material: triangle.material,
                     plate: triangle.plate,
-                    cosine: normal.dot(direction).abs().clamp(0.0, 1.0),
-                    normal: rotation * normal,
+                    cosine: normal.dot(self.direction).abs().clamp(0.0, 1.0),
+                    normal,
                     track_damage_factor,
                     segment,
                 });
@@ -246,7 +373,7 @@ impl Shot {
                 let distance = entry.max(first_hull + 0.001);
                 if distance < exit && distance <= range {
                     surfaces.push(Surface {
-                        distance,
+                        distance: distance / ray.local_metres_per_metre,
                         material: engine.material,
                         plate: ArmorPlate {
                             thickness_mm: 0.0,
@@ -285,12 +412,15 @@ impl Shot {
                 && a.material == b.material
                 && (a.distance - b.distance).abs() < 0.001
         });
-        (!surfaces.is_empty()).then_some(ArmorPath(surfaces))
+        (!surfaces.is_empty()).then_some(ArmorPath {
+            surfaces,
+            external_limit: range,
+        })
     }
 
     pub fn exposed_armor(&self, target: &Tank, range: f32) -> Option<(f32, f32)> {
         self.armor_path(target, range)?
-            .0
+            .surfaces
             .into_iter()
             .find(|contact| contact.plate.damage_factor > 0.0)
             .map(|contact| (contact.distance, contact.plate.thickness_mm))
@@ -303,10 +433,21 @@ impl Shot {
         ) * self.damage_roll
     }
 
+    #[cfg(test)]
     fn resolve_surfaces(
         &self,
         surfaces: &[Surface],
         parameters: &BattleParameters,
+    ) -> Option<ArmorHit> {
+        self.resolve_surfaces_with_limit(surfaces, parameters, f32::INFINITY, true)
+    }
+
+    fn resolve_surfaces_with_limit(
+        &self,
+        surfaces: &[Surface],
+        parameters: &BattleParameters,
+        external_limit: f32,
+        roll_devices: bool,
     ) -> Option<ArmorHit> {
         let shell = self.ballistics;
         let first = surfaces.first()?;
@@ -325,6 +466,9 @@ impl Shot {
                 normal,
                 ..
             } = surface;
+            if distance > external_limit {
+                break;
+            }
             let material_key = (segment.part, material);
             if seen.contains(&material_key) {
                 continue;
@@ -353,7 +497,7 @@ impl Shot {
             };
             if (ap || heat)
                 && jet_exit.is_none()
-                && !self.heat_jet
+                && self.heat_jet_origin.is_none()
                 && plate.ricochets
                 && thickness > 0.0
                 && cosine <= shell.ricochet_cos
@@ -388,12 +532,14 @@ impl Shot {
                         if ap && is_track(*internal) {
                             break;
                         }
-                        self.record_device(*internal, false, &mut hit.devices, parameters);
+                        if roll_devices {
+                            self.record_device(*internal, false, &mut hit.devices, parameters);
+                        }
                         internal_penetration -= internal.plate.thickness_mm;
                     }
                     hit.remaining_mm = penetration - effective;
                     let onward = &surfaces[index + 1..];
-                    if ap && onward.iter().copied().any(is_track) {
+                    if roll_devices && ap && onward.iter().copied().any(is_track) {
                         self.strike_tracks_beyond_hull(
                             surface, onward, &mut seen, &mut hit, parameters,
                         );
@@ -426,7 +572,8 @@ impl Shot {
                         .max(1);
                     }
                 }
-                if hit.outcome == ArmorOutcome::Spall
+                if roll_devices
+                    && hit.outcome == ArmorOutcome::Spall
                     && let Some(he) = shell.explosive
                     && surface.cosine >= he.spall_cone_cos
                 {
@@ -462,7 +609,9 @@ impl Shot {
                 hit.outcome = ArmorOutcome::ScreenBlocked;
                 return Some(hit);
             }
-            self.record_device(surface, false, &mut devices, parameters);
+            if roll_devices {
+                self.record_device(surface, false, &mut devices, parameters);
+            }
             hit.devices = devices;
             penetration = (penetration - effective * loss_factor).max(0.0);
             hit.remaining_mm = penetration;

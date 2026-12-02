@@ -65,7 +65,7 @@ pub(crate) struct Shot {
     pub travelled: f32,
     pub penetration_loss: f32,
     pub ricocheted: bool,
-    pub heat_jet: bool,
+    pub heat_jet_origin: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -503,32 +503,19 @@ impl Tank {
         gun: &wot_shared_kernel::GunPerformance,
     ) -> (f32, f32) {
         let (pivot, shot_position) = self.gun_mount();
-        let target = self.hull_rotation().inverse() * (target - self.position) - pivot;
-        let horizontal = target.xz().length();
-        let yaw = if horizontal > f32::EPSILON {
-            // At the final yaw, the target and the shot origin share the same lateral coordinate.
-            let offset = (shot_position.x / horizontal).clamp(-1.0, 1.0).asin();
-            angle(target.x.atan2(target.z) - offset)
-        } else {
-            self.gun_yaw
-        };
-        let from_gun = Quat::from_rotation_y(-yaw) * target - shot_position;
-        let horizontal = from_gun.z.max(0.0);
-        let pitch = gun
+        let hull = self.hull_rotation();
+        let (speed, gravity) = gun
             .shell_ballistics
             .get(&self.ammunition.settings()[0])
-            .map_or_else(
-                || from_gun.y.atan2(horizontal),
-                |shell| {
-                    wot_shared_kernel::ballistics::projectile_elevation(
-                        horizontal,
-                        from_gun.y,
-                        shell.speed,
-                        shell.gravity,
-                    )
-                },
-            );
-        (yaw, -pitch)
+            .map_or((0.0, 0.0), |shell| (shell.speed, shell.gravity));
+        wot_shared_kernel::ballistics::gun_aim_angles(
+            target - self.position - hull * pivot,
+            hull,
+            shot_position,
+            self.gun_yaw,
+            speed,
+            gravity,
+        )
     }
 
     pub fn packed_gun_angles(&self) -> u16 {
@@ -599,7 +586,7 @@ impl Tank {
             travelled: 0.0,
             penetration_loss: 0.0,
             ricocheted: false,
-            heat_jet: false,
+            heat_jet_origin: None,
             direction: ray.direction,
             damage,
             max_distance: max_distance.min(ballistics.damage_limited_range),
@@ -870,6 +857,7 @@ mod tests {
     mod consumables;
 
     use super::*;
+    use crate::domain::ballistics::Flight;
     use std::time::Duration;
     use wot_shared_kernel::{GunLoading, GunPerformance};
 
@@ -1012,13 +1000,14 @@ mod tests {
             let shot = tuned.fire(Instant::now()).unwrap();
             assert!((shot.ballistics.speed - expected_speed).abs() < 0.001);
             assert_eq!(tuned.gun_ray().speed, shot.ballistics.speed);
-            let segment = shot.flight_segments(&parameters).next();
+            let flight = Flight::new(shot, &parameters);
             if expected_speed == 0.0 {
-                assert!(segment.is_none());
+                assert!(flight.step(1.0, &parameters).is_none());
             } else {
-                let segment = segment.unwrap();
-                assert_eq!(segment.distance, shot.max_distance);
-                assert!((segment.seconds - shot.max_distance / expected_speed).abs() < 0.001);
+                let expected_seconds = shot.max_distance / expected_speed;
+                let step = flight.step(expected_seconds + 1.0, &parameters).unwrap();
+                assert_eq!(step.distance, shot.max_distance);
+                assert!((step.seconds - expected_seconds).abs() < 0.001);
             }
         }
     }
@@ -1370,6 +1359,34 @@ mod tests {
             tank.advance_gun(0.1);
             assert_eq!(tank.packed_gun_angles(), settled);
         }
+    }
+
+    #[test]
+    fn a_banked_gun_compensates_world_gravity_from_its_offset_muzzle() {
+        let mut tank = tank(vec![(10, 1)]);
+        let profile = tank.performance.as_mut().unwrap();
+        profile.turret_pivot = Some(Vec3::new(0.2, 2.0, -0.6));
+        profile.gun.shot_position = Some(Vec3::new(0.6, 0.5, 1.2));
+        let shell = profile.gun.shell_ballistics.get_mut(&10).unwrap();
+        shell.speed = 200.0;
+        shell.gravity = 12.0;
+        tank.position = Vec3::new(16.0, 0.63, -10.0);
+        tank.yaw = 0.8;
+        tank.set_hull_tilt(Vec3::new(0.4, -0.25, 0.8));
+        tank.gun_yaw = 0.82;
+        tank.gun_pitch = -0.15;
+        let expected = tank.gun_ray();
+        let seconds = 1.8;
+        let drop = Vec3::Y * (0.5 * 12.0 * seconds * seconds);
+        let target = expected.origin + expected.direction * (expected.speed * seconds) - drop;
+
+        tank.gun_yaw = -0.5;
+        tank.gun_pitch = 0.0;
+        assert!(tank.aim_at(Aim::WorldPoint(target)));
+        assert!(!tank.advance_gun(10.0));
+        let shot = tank.fire(Instant::now()).unwrap();
+        let endpoint = shot.origin + shot.direction * (shot.ballistics.speed * seconds) - drop;
+        assert!(endpoint.distance(target) < 0.001, "{endpoint} vs {target}");
     }
 
     #[test]

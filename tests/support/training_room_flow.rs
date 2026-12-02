@@ -1372,6 +1372,7 @@ pub struct BattleFixture {
     shell_damage: u16,
     shell_range: f32,
     shell_speed: f32,
+    shell_gravity: f32,
     has_obstacles: bool,
     has_damage_stickers: bool,
     has_vehicle_bounds: bool,
@@ -1409,6 +1410,7 @@ pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixtur
             .round() as u16,
         shell_range: shot.get_child_float("maxDistance").unwrap(),
         shell_speed: shot.get_child_float("speed").unwrap() * speed_factor,
+        shell_gravity: shot.get_child_float("gravity").unwrap() * speed_factor.powi(2),
         has_obstacles: resources.has_scenery_collisions(BATTLE_GEOMETRY),
         has_vehicle_bounds: resources
             .vehicle_collision_bounds(
@@ -1763,7 +1765,11 @@ pub fn exercise_battle(
         guest.cell.as_ref().unwrap().vehicle_id,
     );
     guest.cell_command(script, "vehicle_shoot", vec![]);
-    host.cell_command(script, "autoAim", vec![Value::Int32(0), Value::UInt8(0)]);
+    host.cell_command(
+        script,
+        "setSendKillCamSimulationData",
+        vec![Value::UInt8(0)],
+    );
     let in_battle = |p: &Peer| {
         p.methods.iter().any(|(name, args)| {
         if name != "updateArena" || args[0].as_i64() != Some(3) { return false; }
@@ -1789,6 +1795,8 @@ pub fn exercise_battle(
         assert!(peer.positions[&own].distance(spawn) < 0.10);
         assert!(!peer.positions.contains_key(&enemy));
     }
+    assert_unreachable_auto_aim(host, guest, script, second);
+    assert_unreachable_auto_aim(guest, host, script, first);
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(0x80)]);
     host.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(1)]);
     guest.cell_command(script, "vehicle_moveWith", vec![Value::UInt8(1)]);
@@ -1840,7 +1848,7 @@ pub fn exercise_battle(
         "vehicle_trackWorldPointWithGun",
         vec![Value::Vector3(target)],
     );
-    wait_for_gun_marker_at(host, script, first, target, 0.06);
+    wait_for_gun_marker_at(host, script, first, target, fixture.shell_gravity, 0.06);
     host.cell_command(script, "setServerMarker", vec![Value::UInt8(0)]);
     host.cell_command(
         script,
@@ -1911,20 +1919,31 @@ pub fn exercise_battle(
     let (
         Value::Vector3(origin),
         Value::Vector3(velocity),
+        Value::Float32(gravity),
         Value::Float32(range),
         Value::Vector3(end),
-    ) = (&tracer[7], &tracer[8], &tracer[10], &endpoint[1])
+    ) = (
+        &tracer[7],
+        &tracer[8],
+        &tracer[9],
+        &tracer[10],
+        &endpoint[1],
+    )
     else {
         panic!("expected tracer geometry");
     };
     assert_eq!(*range, fixture.shell_range);
     assert!((velocity.length() - fixture.shell_speed).abs() < 0.01);
-    let ray = velocity.normalize();
-    let offset = *end - *origin;
-    assert!(offset.cross(ray).length() < 0.01);
-    assert!((target - *origin).cross(ray).length() < 0.10);
-    assert!((centered - *origin).cross(ray).length() > 0.15);
-    assert!((0.0..=*range).contains(&offset.dot(ray)));
+    assert!(*gravity > 0.0 && (*gravity - fixture.shell_gravity).abs() < 0.001);
+    let (elapsed, error) = flight_error(*origin, *velocity, *gravity, *end);
+    assert!(
+        elapsed > 0.0 && error < 0.03,
+        "tracer endpoint error {error} m"
+    );
+    assert!((0.0..=*range).contains(&end.distance(*origin)));
+    assert!((*end - *origin).cross(velocity.normalize()).length() > 1.0);
+    assert!(flight_error(*origin, *velocity, *gravity, target).1 < 0.10);
+    assert!(flight_error(*origin, *velocity, *gravity, centered).1 > 0.15);
 
     assert!(origin.distance(guest.positions[&second]) > 565.0);
     assert!(
@@ -2127,7 +2146,7 @@ pub fn exercise_battle(
                 "trackRelativePointWithGun",
                 vec![Value::Vector3(offset)],
             );
-            wait_for_gun_marker_at(host, script, first, stone_wall, 0.15);
+            wait_for_gun_marker_at(host, script, first, stone_wall, fixture.shell_gravity, 0.15);
             drop(aiming);
         });
         assert_scene_impact(host, guest, script, 2, 20.0..80.0);
@@ -2241,6 +2260,38 @@ pub fn exercise_battle(
     room_id
 }
 
+fn assert_unreachable_auto_aim(
+    requester: &mut Peer,
+    other: &mut Peer,
+    script: &ScriptDispatch,
+    target: u32,
+) {
+    let requester_start = requester.methods.len();
+    let other_start = other.methods.len();
+    requester.cell_command(
+        script,
+        "autoAim",
+        vec![Value::Int32(target as i32), Value::UInt8(0)],
+    );
+    requester.until(script, |peer| {
+        peer.methods[requester_start..]
+            .iter()
+            .any(|(name, _)| name == "onAutoAimVehicleLost")
+    });
+    let callbacks: Vec<_> = requester.methods[requester_start..]
+        .iter()
+        .filter(|(name, _)| name == "onAutoAimVehicleLost")
+        .map(|(_, args)| args.as_slice())
+        .collect();
+    assert_eq!(callbacks, [&[Value::UInt8(8)][..]]);
+    other.observe_consecutive_arena_ticks(script, 2);
+    assert!(
+        !other.methods[other_start..]
+            .iter()
+            .any(|(name, _)| name == "onAutoAimVehicleLost")
+    );
+}
+
 fn assert_range_expiry(host: &mut Peer, guest: &mut Peer, script: &ScriptDispatch, range: f32) {
     let start = [host.methods.len(), guest.methods.len()];
     host.cell_command(script, "vehicle_shoot", vec![]);
@@ -2258,7 +2309,8 @@ fn assert_range_expiry(host: &mut Peer, guest: &mut Peer, script: &ScriptDispatc
     let Value::Vector3(velocity) = tracer[8] else {
         panic!("Expected tracer velocity");
     };
-    let flight = ((range / velocity.length()) * 10.0).ceil() as u8;
+    let flight = (((range / velocity.xz().length()) * 10.0).ceil() + 1.0) as u8;
+    assert!(flight <= 127);
     for (peer, since) in [(&mut *host, start[0]), (&mut *guest, start[1])] {
         let tick = peer.arena_tick.unwrap();
         peer.until(script, |p| {
@@ -2326,13 +2378,28 @@ fn assert_scene_impact(
     assert_eq!(blast[1..3], tracer[3..5]);
     assert_eq!(blast[3], Value::UInt8(material));
     assert_eq!(blast[4..6], tracer[5..7]);
-    let (Value::Vector3(endpoint), Value::Vector3(origin), Value::Vector3(velocity)) =
-        (&blast[6], &tracer[7], &tracer[8])
+    let (
+        Value::Vector3(endpoint),
+        Value::Vector3(direction),
+        Value::Float32(impact_speed),
+        Value::Vector3(origin),
+        Value::Vector3(velocity),
+        Value::Float32(gravity),
+    ) = (
+        &blast[6], &blast[7], &blast[8], &tracer[7], &tracer[8], &tracer[9],
+    )
     else {
         panic!("expected impact geometry");
     };
     assert!(expected_distance.contains(&endpoint.distance(*origin)));
-    assert!((*endpoint - *origin).normalize().dot(velocity.normalize()) > 0.999);
+    let (elapsed, error) = flight_error(*origin, *velocity, *gravity, *endpoint);
+    assert!(
+        elapsed > 0.0 && error < 0.03,
+        "scene impact error {error} m"
+    );
+    let impact_velocity = *velocity - glam::Vec3::Y * (*gravity * elapsed);
+    assert!((impact_velocity.length() - *impact_speed).abs() < 0.02);
+    assert!(direction.distance(impact_velocity.normalize()) < 0.001);
     assert!(matches!(&blast[9], Value::Seq(destructibles) if destructibles.is_empty()));
     assert!(
         !guest.methods[start[1]..]
@@ -2421,34 +2488,44 @@ fn assert_gun_marker(
     assert_eq!(markers(host).len(), marker_count);
 }
 
+fn flight_error(
+    origin: glam::Vec3,
+    velocity: glam::Vec3,
+    gravity: f32,
+    point: glam::Vec3,
+) -> (f32, f32) {
+    let horizontal = velocity.xz();
+    let elapsed = (point - origin).xz().dot(horizontal) / horizontal.length_squared();
+    let position =
+        origin + velocity * elapsed - glam::Vec3::Y * (0.5 * gravity * elapsed * elapsed);
+    (elapsed, point.distance(position))
+}
+
 fn wait_for_gun_marker_at(
     peer: &mut Peer,
     script: &ScriptDispatch,
     vehicle: u32,
     target: glam::Vec3,
+    gravity: f32,
     tolerance: f32,
 ) {
-    let distances = |origin: glam::Vec3, velocity: glam::Vec3| {
-        let offset = target - origin;
-        let direction = velocity.normalize();
-        (offset.dot(direction), offset.cross(direction).length())
-    };
+    let aim = |origin, velocity| flight_error(origin, velocity, gravity, target);
     peer.until_with_diagnostics(
         script,
         |p| {
             gun_markers(p, script).last().is_some_and(|&(origin, velocity, _)| {
-                let (along, miss) = distances(origin, velocity);
-                along > 0.0 && miss < tolerance
+                let (elapsed, miss) = aim(origin, velocity);
+                elapsed > 0.0 && miss < tolerance
             })
         },
         |p| {
             let markers = gun_markers(p, script);
             let latest = markers.last().map(|&(origin, velocity, _)| {
-                let (along, miss) = distances(origin, velocity);
-                (origin, velocity, along, miss)
+                let (elapsed, miss) = aim(origin, velocity);
+                (origin, velocity, elapsed, miss)
             });
             format!(
-                " aiming vehicle {vehicle} at {target:?} within {tolerance} m, tick {:?}, hull {:?}, orientation {:?}, packed gun angles {:?}, {} markers, last (origin, velocity, distance along ray, ray miss) {latest:?}",
+                " aiming vehicle {vehicle} at {target:?} within {tolerance} m, tick {:?}, hull {:?}, orientation {:?}, packed gun angles {:?}, {} markers, last (origin, velocity, flight seconds, flight error) {latest:?}",
                 p.arena_tick,
                 p.positions.get(&vehicle),
                 p.vehicle_directions.get(&vehicle),
@@ -2733,7 +2810,11 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
     }));
     let unimplemented = traces
         .iter()
-        .find(|s| s.name == "game.cell_command" && has(s, "output.outcome", "unimplemented"))
+        .find(|s| {
+            s.name == "game.cell_command"
+                && has(s, "rpc.method", "setSendKillCamSimulationData")
+                && has(s, "output.outcome", "unimplemented")
+        })
         .expect("unsupported arena cell operation");
     assert!(matches!(
         unimplemented.status,
@@ -2744,6 +2825,48 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             .events
             .iter()
             .any(|event| event.name == "Arena cell method is not implemented")
+    );
+
+    let rejected_locks: Vec<_> = traces
+        .iter()
+        .filter(|span| {
+            span.name == "battles.control"
+                && has(span, "rpc.method", "autoAim")
+                && has(span, "output.outcome", "target_unreachable")
+        })
+        .collect();
+    assert_eq!(rejected_locks.len(), 2);
+    for control in &rejected_locks {
+        assert!(has(control, "input.aim.magnetic", "false"));
+        let target = attribute(control, "input.target.entity_id").unwrap();
+        assert_ne!(target, "0");
+        assert!(traces.iter().any(|request| {
+            request.name == "game.cell_command"
+                && has(request, "rpc.method", "autoAim")
+                && has(request, "output.outcome", "target_unreachable")
+                && child_of(control, request)
+        }));
+        let loss = traces
+            .iter()
+            .find(|span| span.name == "battles.auto_aim_lost" && child_of(span, control))
+            .expect("auto-aim loss in the command trace");
+        assert!(has(loss, "input.target.entity_id", &target));
+        assert!(has(loss, "input.aim.loss_reason", "target_unreachable"));
+        assert!(has(loss, "output.outcome", "enqueued"));
+        assert_eq!(
+            traces
+                .iter()
+                .filter(|span| span.name == "mercury.response"
+                    && child_of(span, loss)
+                    && has(span, "rpc.method", "onAutoAimVehicleLost")
+                    && has(span, "output.delivery", "sent"))
+                .count(),
+            1
+        );
+    }
+    assert_ne!(
+        attribute(rejected_locks[0], "input.participant.id"),
+        attribute(rejected_locks[1], "input.participant.id")
     );
 
     let marker_request = traces
@@ -2804,6 +2927,11 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         "input.shell.velocity_mps",
         &fixture.shell_speed.to_string()
     ));
+    let gravity = attribute(hit, "input.shell.gravity_mps2")
+        .unwrap()
+        .parse::<f32>()
+        .unwrap();
+    assert!((gravity - fixture.shell_gravity).abs() < 0.001);
     assert!(has(hit, "output.tracer.recipients", "1"));
     assert!(has(hit, "output.hit_direction.blocked", "false"));
 
@@ -3191,11 +3319,12 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             .any(|link| link.span_context == pending.span_context)
     );
     let range = fixture.shell_range.to_string();
-    let miss = traces
+    let expiry = traces
         .iter()
         .find(|s| {
             s.name == "battles.shot"
-                && has(s, "output.outcome", "miss")
+                && has(s, "output.outcome", "range_expired")
+                && has(s, "output.projectile.termination", "range_expired")
                 && has(s, "input.shell.max_distance_metres", &range)
         })
         .expect("range expiry trace");
@@ -3203,7 +3332,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         traces
             .iter()
             .filter(|s| s.name == "mercury.response"
-                && child_of(s, miss)
+                && child_of(s, expiry)
                 && has(s, "rpc.method", "showTracer")
                 && has(s, "output.delivery", "sent"))
             .count(),

@@ -331,16 +331,14 @@ fn engage(
         if origin.distance(world) > shell.metres || !scene.env.map.shot_clear(origin, world) {
             return None;
         }
-        let from_pivot = hull.inverse() * (world - own_position) - pivot;
-        let horizontal = from_pivot.xz().length();
-        let yaw = if horizontal > f32::EPSILON {
-            angle(
-                from_pivot.x.atan2(from_pivot.z)
-                    - (shot_position.x / horizontal).clamp(-1.0, 1.0).asin(),
-            )
-        } else {
-            own.gun_yaw
-        };
+        let (yaw, pitch) = wot_shared_kernel::ballistics::gun_aim_angles(
+            world - own_position - hull * pivot,
+            hull,
+            shot_position,
+            own.gun_yaw,
+            shell.speed_mps,
+            shell.gravity_mps2,
+        );
         if let Some((min, max)) = loadout.gun_yaw_limits {
             let error = angle(yaw - (min + max) * 0.5);
             if error.abs() > (max - min) * 0.5 + settings.alignment {
@@ -357,13 +355,6 @@ fn engage(
                 ));
             }
         }
-        let from_gun = Quat::from_rotation_y(-yaw) * from_pivot - shot_position;
-        let pitch = -wot_shared_kernel::ballistics::projectile_elevation(
-            from_gun.z.max(0.0),
-            from_gun.y,
-            shell.speed_mps,
-            shell.gravity_mps2,
-        );
         let revolution = yaw.rem_euclid(TAU) / TAU;
         let low = pitch_at(&loadout.gun_min_pitch, revolution);
         let high = pitch_at(&loadout.gun_max_pitch, revolution).max(low);

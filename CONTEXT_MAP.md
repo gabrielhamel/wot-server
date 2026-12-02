@@ -17,7 +17,8 @@ The [web workspace](src/server-runtime/src/infrastructure/web/package.json) bund
 [Shared Kernel](src/shared-kernel/README.md) supplies the account ID model to
 Player Administration, Player Sessions, and Social. Accounts and Battles
 share the equipped vehicle fittings, performance and seasonal outfit types.
-Battles and QuickyBaby use the Shared Kernel's trajectory solver for aiming.
+Battles and QuickyBaby use the Shared Kernel's gun-angle solver for ballistic
+aiming with the equipped shell and current hull pose.
 [Platform](src/shared-infrastructure/README.md) supplies shared codecs to Accounts and
 Player Sessions, shared Mercury transport to Player Sessions and Battles, bounded HTTP serving to the shared web listener, and
 tracing adapters to runtime infrastructure and server composition. The admin and Store browser views use Platform's TypeScript HTTP transport, telemetry and theme. Both support boundaries are independent of their consumers.
@@ -57,10 +58,14 @@ arena catalog and immutable map geometry to build each simulation. QuickyBaby
 opens the same geometry locally for its steering and shot checks.
 
 [Battles](src/battles/README.md) owns live arenas, round phases, participants,
-vehicle simulation and native battle replication. Player Sessions submits a
+vehicle simulation, projectile flight and native battle replication. Player Sessions submits a
 confirmed Training Room roster using the Battles launch contract and handles
 the garage handoff and return. Player Sessions maps participant IDs to live
-connections. Battles registers its Avatar and Vehicle cell controls with BaseApp against the loaded bundle. Its Mercury adapter translates the registered calls into typed battle commands. Separate bounded in-process queues link Player Sessions to
+connections. Battles registers its Avatar and Vehicle cell controls with BaseApp
+against the loaded bundle. Its Mercury adapter translates registered calls,
+including native auto-aim, into typed battle commands. Battles follows the
+tracked vehicle's visible pose and sends any lock loss to the owning client.
+Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
 The simulation owns live arena state and advances the tick. The round decides

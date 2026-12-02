@@ -6,7 +6,7 @@ use super::{
 };
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::{
-    armor::{ArmorHit, ArmorOutcome},
+    armor::{ArmorHit, ArmorMaterial, ArmorOutcome},
     devices::{DeviceDamage, DeviceEvent},
     tracer::{self, TracerView},
     vehicle::Shot,
@@ -34,24 +34,16 @@ const DEVICE_DAMAGED_BY_PROJECTILE: u32 = 1 << 10;
 const ARMOR_BLOCKED_WITH_DAMAGE: u32 = 1 << 25;
 const DIRECT_PROJECTILE: u32 = 1 << 20;
 const RICOCHET_PROJECTILE: u32 = 1 << 23;
-const MAX_PENDING_IMPACTS: usize = 256;
+mod flight;
+pub(super) use flight::Projectiles;
 const MAX_OBSTACLES_PIERCED: u8 = 8;
 const MAX_SCENE_SCREENS: u8 = 8;
 
-pub(super) struct PendingImpact {
-    due: Instant,
+struct Impact {
     distance: f32,
-    flight_seconds: f32,
-    contact: Contact,
     shot: Shot,
-    shot_id: i32,
-    shooter: ParticipantId,
-    attacker: u32,
-    team: u8,
-    obstacles_pierced: u8,
-    tracer_peers: Vec<ParticipantId>,
-    screens_pierced: u8,
-    span: tracing::Span,
+    contact: Contact,
+    pierced_screens: Vec<ArmorMaterial>,
 }
 
 enum Contact {
@@ -61,13 +53,6 @@ enum Contact {
         id: u32,
         hit: Box<ArmorHit>,
     },
-}
-
-struct PlannedContact {
-    shot: Shot,
-    distance: f32,
-    flight: f32,
-    contact: Contact,
 }
 
 struct VehicleHit {
@@ -110,6 +95,7 @@ impl Battle {
         input.shell.gravity_mps2 = tracing::field::Empty,
         output.tracer.recipients = tracing::field::Empty,
         output.projectile.flight_seconds = tracing::field::Empty,
+        output.projectile.termination = tracing::field::Empty,
         output.damage_stickers.count = tracing::field::Empty,
         output.scene_impact.distance_metres = tracing::field::Empty,
         output.obstacle.material_kind = tracing::field::Empty,
@@ -149,7 +135,7 @@ impl Battle {
         now: Instant,
     ) -> Result<&'static str> {
         let span = tracing::Span::current();
-        if self.projectiles.len() >= MAX_PENDING_IMPACTS {
+        if self.projectiles.is_full() {
             span.record("output.outcome", "projectile_queue_full");
             return Ok("projectile_queue_full");
         }
@@ -200,13 +186,7 @@ impl Battle {
         self.shot_sequence = self.shot_sequence.wrapping_add(1);
         let shot_id = self.shot_sequence;
         span.record("output.shot.id", shot_id);
-        let contact = self.plan_contact(shot, team, None);
-        let outcome = if contact.is_some() {
-            "launched"
-        } else {
-            "miss"
-        };
-        span.record("output.outcome", outcome);
+        span.record("output.outcome", "launched");
         let mut tracer_peers = Vec::new();
         for (&peer, participant) in &self.players {
             if !participant.entered {
@@ -255,21 +235,10 @@ impl Battle {
             }
         }
         span.record("output.tracer.recipients", tracer_peers.len());
-        if let Some(PlannedContact {
+        self.launch_projectile(
             shot,
-            distance,
-            flight,
-            contact,
-        }) = contact
-        {
-            span.record("output.projectile.flight_seconds", flight);
-            let due = now + Duration::from_secs_f32(flight);
-            self.queue_impact(PendingImpact {
-                due,
-                distance,
-                flight_seconds: flight,
-                contact,
-                shot,
+            flight::ShotContext {
+                launched_at: now,
                 shot_id,
                 shooter: client,
                 attacker: entity_id,
@@ -278,125 +247,9 @@ impl Battle {
                 screens_pierced: 0,
                 tracer_peers,
                 span,
-            });
-        }
-        Ok(outcome)
-    }
-
-    fn plan_contact(
-        &self,
-        shot: Shot,
-        team: u8,
-        ignore: Option<ParticipantId>,
-    ) -> Option<PlannedContact> {
-        shot.flight_segments(&self.parameters).find_map(|segment| {
-            let (distance, contact) =
-                self.projectile_contact(&segment.shot, segment.distance, team, ignore)?;
-            let partial = segment.seconds * (distance / segment.distance);
-            let mut shot = segment.shot;
-            shot.ballistics.speed = segment.contact_speed(partial);
-            Some(PlannedContact {
-                shot,
-                distance,
-                flight: segment.started + partial,
-                contact,
-            })
-        })
-    }
-
-    fn projectile_contact(
-        &self,
-        shot: &Shot,
-        limit: f32,
-        team: u8,
-        ignore: Option<ParticipantId>,
-    ) -> Option<(f32, Contact)> {
-        let span = tracing::Span::current();
-        // Resolve a layered target along one local tangent when its entry lies near
-        // the end of a flight segment.
-        let lookahead = (limit + 12.0).min(shot.max_distance);
-        let ground = self
-            .ground
-            .shot_intersection(shot.origin, shot.direction, lookahead);
-        let obstacle =
-            self.obstacles
-                .intersect(shot.origin, shot.direction, ground.unwrap_or(lookahead));
-        let scene = obstacle
-            .map(|hit| (hit.distance, Some(hit)))
-            .or_else(|| ground.map(|distance| (distance, None)));
-        let range = scene.map_or(lookahead, |(distance, _)| distance);
-        let target = self
-            .players
-            .iter()
-            .filter(|&(&participant, p)| {
-                p.team != team
-                    && Some(participant) != ignore
-                    && p.has_combat_vehicle()
-                    && p.tank.health > 0
-            })
-            .filter_map(|(&participant, p)| {
-                let path = shot.armor_path(&p.tank, range)?;
-                (path.first_distance() <= limit).then_some((participant, p.vehicle.entity_id, path))
-            })
-            .min_by(|(_, a, left), (_, b, right)| {
-                left.first_distance()
-                    .total_cmp(&right.first_distance())
-                    .then(a.cmp(b))
-            });
-        let vehicle = target.and_then(|(participant, id, path)| {
-            let hit = shot.resolve_armor(id, path, &self.parameters)?;
-            Some((
-                hit.distance,
-                Contact::Vehicle {
-                    participant,
-                    id,
-                    hit: Box::new(hit),
-                },
-            ))
-        });
-        vehicle.or_else(|| {
-            scene
-                .filter(|(distance, _)| *distance <= limit)
-                .map(|(distance, obstacle)| {
-                    span.record("output.scene_impact.distance_metres", distance);
-                    if let Some(hit) = obstacle {
-                        span.record("output.obstacle.material_kind", hit.material);
-                    }
-                    (distance, Contact::Scene(obstacle))
-                })
-        })
-    }
-
-    fn queue_impact(&mut self, impact: PendingImpact) {
-        let index = self
-            .projectiles
-            .partition_point(|pending| pending.due <= impact.due);
-        self.projectiles.insert(index, impact);
-    }
-
-    pub(super) fn advance_projectiles(
-        &mut self,
-        delivery: &mut impl ArenaDelivery,
-        wire: &ArenaWire,
-        battle_id: u32,
-        now: Instant,
-    ) {
-        while self.round.phase == RoundPhase::Battle
-            && self
-                .projectiles
-                .first()
-                .is_some_and(|impact| impact.due <= now && impact.due < self.round.deadline)
-        {
-            let impact = self.projectiles.remove(0);
-            impact
-                .span
-                .in_scope(|| self.resolve_impact(delivery, wire, battle_id, now, &impact));
-        }
-        if self.round.phase == RoundPhase::Finished || now >= self.round.deadline {
-            for impact in self.projectiles.drain(..) {
-                impact.span.record("output.outcome", "round_inactive");
-            }
-        }
+            },
+        );
+        Ok("launched")
     }
 
     fn resolve_impact(
@@ -405,23 +258,26 @@ impl Battle {
         wire: &ArenaWire,
         battle_id: u32,
         now: Instant,
-        impact: &PendingImpact,
-    ) {
-        let PendingImpact {
-            ref shot,
+        impact: Impact,
+        projectile: &mut flight::Projectile,
+    ) -> (bool, bool) {
+        let Impact {
+            ref shot, distance, ..
+        } = impact;
+        let flight::ShotContext {
             shot_id,
-            distance,
             shooter,
             attacker,
             team,
-            ref span,
             ..
-        } = *impact;
+        } = projectile.context;
+        let span = projectile.context.span.clone();
+        let mut collision_changed = false;
         let mut vehicle_hit = None;
         let mut destructibles = Vec::new();
         let mut continuation = None;
-        let mut obstacles_pierced = impact.obstacles_pierced;
-        let mut screens_pierced = impact.screens_pierced;
+        let mut obstacles_pierced = projectile.context.obstacles_pierced;
+        let mut screens_pierced = projectile.context.screens_pierced;
         let outcome = match impact.contact {
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
@@ -451,6 +307,7 @@ impl Battle {
                     }
                     span.record("output.obstacle.fragment_destroyed", !broken.is_empty());
                     if !broken.is_empty() {
+                        collision_changed = true;
                         let yaw = shot.direction.x.atan2(shot.direction.z);
                         destructibles = self.publish_breakages(
                             delivery,
@@ -530,7 +387,7 @@ impl Battle {
                     } else {
                         hit.damage
                     };
-                    let (previous, health) = victim.apply_damage(damage, now, span);
+                    let (previous, health) = victim.apply_damage(damage, now, &span);
                     let fire_stopped = health == 0 && victim.active_fire.take().is_some();
                     let ignition = critical.fire_started.filter(|_| health > 0);
                     if let Some(origin) = ignition {
@@ -613,7 +470,7 @@ impl Battle {
                     if continuation.is_some()
                         || (shot.ricocheted
                             && peer == shooter
-                            && !impact.tracer_peers.contains(&peer))
+                            && !projectile.context.tracer_peers.contains(&peer))
                     {
                         return Ok(());
                     }
@@ -626,7 +483,7 @@ impl Battle {
                         (obstacle.map(|hit| hit.material), &destructibles),
                     );
                 }
-                if impact.tracer_peers.contains(&peer)
+                if projectile.context.tracer_peers.contains(&peer)
                     && continuation.is_none_or(|(onward, _)| onward.ricocheted != shot.ricocheted)
                 {
                     delivery.send_avatar(
@@ -857,7 +714,7 @@ impl Battle {
         if let Some((onward, excluded)) = continuation {
             let bounced = onward.ricocheted != shot.ricocheted;
             let shot = onward;
-            let mut tracer_peers = impact.tracer_peers.clone();
+            let mut tracer_peers = projectile.context.tracer_peers.clone();
             let shot_id = if bounced {
                 tracer_peers.clear();
                 self.shot_sequence = self.shot_sequence.wrapping_add(1);
@@ -882,33 +739,17 @@ impl Battle {
             } else {
                 shot_id
             };
-            if let Some(PlannedContact {
+            projectile.continue_with(
                 shot,
-                distance,
-                flight,
-                contact,
-            }) = self.plan_contact(shot, team, excluded)
-            {
-                span.record(
-                    "output.projectile.flight_seconds",
-                    impact.flight_seconds + flight,
-                );
-                self.queue_impact(PendingImpact {
-                    due: impact.due + Duration::from_secs_f32(flight),
-                    distance,
-                    flight_seconds: impact.flight_seconds + flight,
-                    contact,
-                    shot,
-                    shot_id,
-                    shooter,
-                    attacker,
-                    team,
-                    obstacles_pierced,
-                    tracer_peers,
-                    screens_pierced,
-                    span: span.clone(),
-                });
-            }
+                &self.parameters,
+                now,
+                excluded,
+                impact.pierced_screens,
+            );
+            projectile.context.shot_id = shot_id;
+            projectile.context.obstacles_pierced = obstacles_pierced;
+            projectile.context.screens_pierced = screens_pierced;
+            projectile.context.tracer_peers = tracer_peers;
         }
         let exploded = continuation.is_none() && shot.ballistics.explosive.is_some();
         if exploded {
@@ -946,6 +787,17 @@ impl Battle {
                 splash,
             );
         }
+        if continuation.is_none() {
+            span.record(
+                "output.projectile.termination",
+                if vehicle_hit.is_some() {
+                    "vehicle_contact"
+                } else {
+                    "scene_contact"
+                },
+            );
+        }
+        collision_changed |= exploded || vehicle_hit.as_ref().is_some_and(|hit| hit.health == 0);
         if vehicle_hit.is_some() || exploded {
             self.check_round_result(
                 delivery,
@@ -954,6 +806,7 @@ impl Battle {
                 RoundEvent::ProjectileImpact { firing_team: team },
             );
         }
+        (continuation.is_some(), collision_changed)
     }
 }
 

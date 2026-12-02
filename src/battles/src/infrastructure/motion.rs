@@ -30,11 +30,26 @@ struct PreviousMotion {
     drive: Option<Span>,
 }
 
+pub(super) enum MovementStep {
+    Start(f64),
+    End(f64),
+}
+
 impl Battle {
+    #[cfg(test)]
     pub(in crate::infrastructure) fn advance_world(
         &mut self,
         seconds: f32,
         arena_time: f64,
+    ) -> Vec<MotionUpdate> {
+        self.advance_world_through(seconds, arena_time, |_, _| {})
+    }
+
+    pub(super) fn advance_world_through(
+        &mut self,
+        seconds: f32,
+        arena_time: f64,
+        mut on_step: impl FnMut(&mut Self, MovementStep),
     ) -> Vec<MotionUpdate> {
         let mut previous = HashMap::new();
         let mut parents = HashMap::new();
@@ -56,6 +71,7 @@ impl Battle {
                 .as_ref()
                 .or(player.held_drive.as_ref())
                 .or(player.pending_aim.as_ref())
+                .or_else(|| player.auto_aim.as_ref().map(|lock| &lock.span))
             {
                 parents.insert(id, parent.clone());
             }
@@ -84,14 +100,24 @@ impl Battle {
             "otel.status_code" = tracing::field::Empty,
         );
         let motions = step.in_scope(|| {
-            self.physics.advance(
-                seconds,
-                arena_time,
-                &self.ground,
-                &mut self.obstacles,
-                &mut self.players,
-                self.round.phase,
-            )
+            let mut frame = self
+                .physics
+                .begin_frame(seconds, arena_time, &mut self.players);
+            if let Some((start, _)) = frame.next_interval() {
+                on_step(self, MovementStep::Start(start));
+            }
+            while let Some((_, end)) = frame.next_interval() {
+                self.physics.advance_step(
+                    &mut frame,
+                    end,
+                    &self.ground,
+                    &mut self.obstacles,
+                    &mut self.players,
+                    self.round.phase,
+                );
+                on_step(self, MovementStep::End(end));
+            }
+            self.physics.finish_frame(frame)
         });
         step.record(
             "output.physics.substeps",

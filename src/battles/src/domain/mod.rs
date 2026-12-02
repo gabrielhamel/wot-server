@@ -1,6 +1,7 @@
 mod ammunition;
 pub(crate) mod armor;
-mod ballistics;
+pub(super) mod auto_aim;
+pub(super) mod ballistics;
 pub(super) mod consumables;
 pub(super) mod devices;
 pub(super) mod drowning;

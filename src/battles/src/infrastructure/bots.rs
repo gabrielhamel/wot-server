@@ -482,7 +482,6 @@ impl BattleSimulation {
                 return;
             };
             if let Some(command) = input.command.action.vehicle_control(id, player.avatar_id) {
-                battle.advance_projectiles(delivery, wire, input.battle, now);
                 battle.control(delivery, wire, input.battle, command, now, &request)
             } else {
                 leave = true;
@@ -490,8 +489,7 @@ impl BattleSimulation {
             }
         };
         let outcome = match outcome {
-            // Met or missed a precomputed contact is internal projectile state.
-            "launched" | "miss" => "fired",
+            "launched" => "fired",
             outcome => outcome,
         };
         request.record("output.outcome", outcome);
