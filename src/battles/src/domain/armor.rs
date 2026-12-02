@@ -1,5 +1,7 @@
 mod impact;
+mod inspection;
 pub(crate) use impact::ImpactArmor;
+pub(crate) use inspection::InspectionPose;
 
 use super::{
     devices::{DEVICE_STRIKE_CAPACITY, DeviceStrike, TRACKS},
@@ -60,6 +62,13 @@ pub(crate) struct ArmorHit {
 }
 
 pub(crate) type ArmorMaterial = (u8, u32);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeviceRoll {
+    Skip,
+    Sample,
+    Possible,
+}
 
 pub(crate) struct ArmorPath {
     surfaces: Vec<Surface>,
@@ -262,8 +271,12 @@ impl Shot {
         path: &ArmorPath,
         parameters: &BattleParameters,
     ) -> Option<ArmorHit> {
-        let hit =
-            self.resolve_surfaces_with_limit(&path.surfaces, parameters, path.external_limit, true);
+        let hit = self.resolve_surfaces_with_limit(
+            &path.surfaces,
+            parameters,
+            path.external_limit,
+            DeviceRoll::Sample,
+        );
         if let Some(hit) = hit {
             let span = tracing::Span::current();
             span.record("output.part.index", hit.segment.part);
@@ -299,8 +312,13 @@ impl Shot {
         path: &ArmorPath,
         parameters: &BattleParameters,
     ) -> Option<f32> {
-        self.resolve_surfaces_with_limit(&path.surfaces, parameters, path.external_limit, false)
-            .map(|hit| hit.distance)
+        self.resolve_surfaces_with_limit(
+            &path.surfaces,
+            parameters,
+            path.external_limit,
+            DeviceRoll::Skip,
+        )
+        .map(|hit| hit.distance)
     }
 
     pub fn penetration_at(&self, distance: f32) -> f32 {
@@ -404,6 +422,16 @@ impl Shot {
         step: f32,
         range: f32,
     ) -> Option<ArmorPath> {
+        self.trace_armor(target, (start, end, step), range, None)
+    }
+
+    fn trace_armor(
+        &self,
+        target: &Tank,
+        (start, end, step): (ArmorPoses, ArmorPoses, f32),
+        range: f32,
+        prepared: Option<&ImpactArmor>,
+    ) -> Option<ArmorPath> {
         let mut surfaces = Vec::new();
         let profile = target.performance.as_ref()?;
         for (index, mounted) in profile.armor.iter().enumerate() {
@@ -424,7 +452,21 @@ impl Shot {
                 continue;
             }
             let mut first_hull = f32::INFINITY;
-            for triangle in &mounted.mesh.triangles {
+            let triangles = &mounted.mesh.triangles;
+            let group_size = if prepared.is_some() {
+                impact::TRIANGLES_PER_GROUP
+            } else {
+                triangles.len().max(1)
+            };
+            let candidates = triangles
+                .chunks(group_size)
+                .enumerate()
+                .filter(|(group, _)| {
+                    prepared.is_none_or(|armor| {
+                        armor.group_intersects(index, *group, origin, direction)
+                    })
+                });
+            for triangle in candidates.flat_map(|(_, triangles)| triangles) {
                 let [a, b, c] = triangle.vertices;
                 let Some(distance) = triangle_distance(a, b, c, origin, direction)
                     .filter(|&distance| distance <= range)
@@ -530,7 +572,7 @@ impl Shot {
         surfaces: &[Surface],
         parameters: &BattleParameters,
     ) -> Option<ArmorHit> {
-        self.resolve_surfaces_with_limit(surfaces, parameters, f32::INFINITY, true)
+        self.resolve_surfaces_with_limit(surfaces, parameters, f32::INFINITY, DeviceRoll::Sample)
     }
 
     fn resolve_surfaces_with_limit(
@@ -538,7 +580,7 @@ impl Shot {
         surfaces: &[Surface],
         parameters: &BattleParameters,
         external_limit: f32,
-        roll_devices: bool,
+        devices_policy: DeviceRoll,
     ) -> Option<ArmorHit> {
         let shell = self.ballistics;
         let first = surfaces.first()?;
@@ -627,16 +669,30 @@ impl Shot {
                         if ap && is_track(*internal) {
                             break;
                         }
-                        if roll_devices {
-                            self.record_device(*internal, false, &mut hit.devices, parameters);
+                        if devices_policy != DeviceRoll::Skip {
+                            self.record_device(
+                                *internal,
+                                false,
+                                &mut hit.devices,
+                                parameters,
+                                devices_policy,
+                            );
                         }
                         internal_penetration -= internal.plate.thickness_mm;
                     }
                     hit.remaining_mm = penetration - effective;
                     let onward = &surfaces[index + 1..];
-                    if roll_devices && ap && onward.iter().copied().any(is_track) {
+                    if devices_policy != DeviceRoll::Skip
+                        && ap
+                        && onward.iter().copied().any(is_track)
+                    {
                         self.strike_tracks_beyond_hull(
-                            surface, onward, &mut seen, &mut hit, parameters,
+                            surface,
+                            onward,
+                            &mut seen,
+                            &mut hit,
+                            parameters,
+                            devices_policy,
                         );
                     }
                     hit.damage = rolled_damage(
@@ -674,7 +730,7 @@ impl Shot {
                         }
                     }
                 }
-                if roll_devices
+                if devices_policy != DeviceRoll::Skip
                     && hit.outcome == ArmorOutcome::Spall
                     && let Some(he) = shell.explosive
                     && surface.cosine >= he.spall_cone_cos
@@ -685,7 +741,13 @@ impl Shot {
                         {
                             break;
                         }
-                        self.record_device(*internal, true, &mut hit.devices, parameters);
+                        self.record_device(
+                            *internal,
+                            true,
+                            &mut hit.devices,
+                            parameters,
+                            devices_policy,
+                        );
                         if !he.piercing_spalls && internal.plate.thickness_mm > 0.0 {
                             break;
                         }
@@ -711,8 +773,8 @@ impl Shot {
                 hit.outcome = ArmorOutcome::ScreenBlocked;
                 return Some(hit);
             }
-            if roll_devices {
-                self.record_device(surface, false, &mut devices, parameters);
+            if devices_policy != DeviceRoll::Skip {
+                self.record_device(surface, false, &mut devices, parameters, devices_policy);
             }
             hit.devices = devices;
             penetration = (penetration - effective * loss_factor).max(0.0);
@@ -760,6 +822,7 @@ impl Shot {
         seen: &mut Vec<(u8, u32)>,
         hit: &mut ArmorHit,
         parameters: &BattleParameters,
+        devices_policy: DeviceRoll,
     ) {
         let entering = entry.normal.dot(self.direction);
         let mut exited = false;
@@ -790,7 +853,13 @@ impl Shot {
                     break;
                 }
                 if exited && is_track(surface) {
-                    self.record_device(surface, false, &mut hit.devices, parameters);
+                    self.record_device(
+                        surface,
+                        false,
+                        &mut hit.devices,
+                        parameters,
+                        devices_policy,
+                    );
                 }
                 if surface.plate.once {
                     seen.push(key);
@@ -805,6 +874,7 @@ impl Shot {
         explosion: bool,
         devices: &mut [Option<DeviceStrike>],
         parameters: &BattleParameters,
+        devices_policy: DeviceRoll,
     ) {
         let Some(device) = hit.plate.device else {
             return;
@@ -821,7 +891,10 @@ impl Shot {
         } else {
             device.projectile_chance
         };
-        if parameters.combat_rng && (chance <= 0.0 || fastrand::f32() >= chance) {
+        if parameters.combat_rng
+            && (chance <= 0.0
+                || (devices_policy == DeviceRoll::Sample && fastrand::f32() >= chance))
+        {
             return;
         }
         let damage = if !explosion && is_track(hit) {

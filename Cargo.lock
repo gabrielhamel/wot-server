@@ -4102,6 +4102,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "glam 0.29.3",
+ "libm",
  "opentelemetry",
  "opentelemetry_sdk",
  "rapier3d",

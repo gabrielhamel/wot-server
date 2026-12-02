@@ -262,3 +262,134 @@ fn driver_departure_ends_first_person_and_preserves_follow_on_a_living_tank() {
                 && s.parent_span_id == departure.span_context.span_id())
     );
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_camera() {
+    use crate::contract::bots::BotAction;
+    let (id, mut battle, wire) = prepare_projectile_battle(
+        &[1, 2, 1],
+        BattleParameters::default(),
+        Some(crate::contract::BotBehavior::Stationary),
+    );
+    let driver = ParticipantId::bot(32);
+    let viewer = battle.players.get_mut(&SHOOTER).unwrap();
+    viewer.observer = true;
+    viewer.spectating = Some(32);
+    let point = Vec3::new(25.0, 7.0, -180.0);
+    let now = battle.started_at + Duration::from_secs_f64(9.25);
+    let mut delivery = ImpactDelivery::default();
+    let aim = |battle: &mut Battle, data: &mut ImpactDelivery, point: Vec3| {
+        let control = BotAction::AimStrategic {
+            point: point.to_array(),
+            zoom: 40,
+        }
+        .vehicle_control(driver, 31)
+        .unwrap();
+        battle.control(data, &wire, id, control, now, &tracing::Span::current())
+    };
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("bot.strategic")));
+    let untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info_span!("bot.strategic.request").in_scope(|| {
+            battle.players.get_mut(&driver).unwrap().entered = true;
+            assert_eq!(
+                aim(&mut battle, &mut delivery, point),
+                "strategic_aim_unavailable"
+            );
+            assert!(delivery.avatar_properties.is_empty());
+            battle
+                .players
+                .get_mut(&driver)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .artillery = true;
+            assert_eq!(aim(&mut battle, &mut delivery, Vec3::NAN), "invalid_aim");
+            assert!(battle.players[&driver].remote_camera.is_none());
+
+            assert_eq!(aim(&mut battle, &mut delivery, point), "accepted");
+            assert_eq!(
+                battle.set_observer_fpv(&mut delivery, &wire, SHOOTER, 32, true),
+                "accepted"
+            );
+        });
+    });
+    drop(untraced);
+    let expected = RemoteCamera {
+        time: 9.25,
+        shot_point: point,
+        zoom: 40,
+        mode: 1,
+    };
+    assert_eq!(battle.players[&driver].remote_camera, Some(expected));
+    assert!(
+        battle
+            .players
+            .get_mut(&driver)
+            .unwrap()
+            .pending_aim
+            .take()
+            .is_some()
+    );
+    assert_eq!(delivery.avatar_properties.len(), 3);
+    assert!(
+        delivery
+            .avatar_properties
+            .iter()
+            .all(|(recipient, _, _)| *recipient == SHOOTER)
+    );
+    assert_eq!(delivery.avatar_properties[0].2, encoded_camera(expected));
+    assert_eq!(delivery.avatar_properties[1].2, encoded_camera(expected));
+    assert_eq!(delivery.avatar_properties[2].2, [1]);
+    let spans = exporter.get_finished_spans().unwrap();
+    let parent = spans
+        .iter()
+        .find(|s| s.name == "bot.strategic.request")
+        .unwrap();
+    let control_for = |outcome| {
+        spans.iter().find(|s| {
+            s.name == "battles.control"
+                && s.parent_span_id == parent.span_context.span_id()
+                && s.attributes
+                    .iter()
+                    .any(|a| a.key.as_str() == "output.outcome" && a.value.to_string() == outcome)
+        })
+    };
+    assert!(control_for("invalid_aim").is_some());
+    assert!(control_for("strategic_aim_unavailable").is_some());
+    let control = control_for("accepted").unwrap();
+    for (key, value) in [
+        ("input.camera.mode", "1"),
+        ("input.camera.zoom", "40"),
+        ("input.aim.kind", "world_point"),
+        ("output.recipients.count", "1"),
+    ] {
+        assert!(
+            control
+                .attributes
+                .iter()
+                .any(|a| a.key.as_str() == key && a.value.to_string() == value),
+            "{key}"
+        );
+    }
+    assert!(
+        spans
+            .iter()
+            .any(|s| s.name == "test.avatar_property_delivery"
+                && s.parent_span_id == control.span_context.span_id())
+    );
+
+    battle.finish_bots(&mut delivery, Some(&wire), now, RoundOutcome::TimeLimit);
+    assert!(battle.players[&driver].remote_camera.is_none());
+    assert!(!battle.players[&SHOOTER].observer_fpv);
+    assert_eq!(battle.players[&SHOOTER].spectating, Some(32));
+    assert_eq!(delivery.avatar_properties.last().unwrap().2, [0]);
+}

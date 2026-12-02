@@ -141,6 +141,32 @@ impl Battle {
                 VehicleCommand::AimWorld(point) if avatar_target => {
                     player.aim(Aim::WorldPoint(point), &operation)
                 }
+                VehicleCommand::AimStrategic { point, zoom } if avatar_target => {
+                    let sample = crate::application::RemoteCamera::strategic(
+                        now.saturating_duration_since(self.started_at).as_secs_f64(),
+                        point,
+                        zoom,
+                    );
+                    operation.record("input.camera.mode", sample.mode);
+                    operation.record("input.camera.zoom", zoom);
+                    if !player.entered
+                        || player.entry.is_some()
+                        || !player
+                            .tank
+                            .performance
+                            .as_ref()
+                            .is_some_and(|profile| profile.artillery)
+                    {
+                        "strategic_aim_unavailable"
+                    } else {
+                        let outcome = player.aim(Aim::WorldPoint(point), &operation);
+                        if outcome == "accepted" {
+                            self.relay_remote_camera(delivery, wire, event.participant, sample)
+                        } else {
+                            outcome
+                        }
+                    }
+                }
                 VehicleCommand::AimAngles { yaw, pitch } if avatar_target || vehicle_target => {
                     player.aim(Aim::HullAngles { yaw, pitch }, &operation)
                 }

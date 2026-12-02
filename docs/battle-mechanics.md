@@ -166,13 +166,14 @@ A dedicated observer starts on a living ally, preferring a ready tank in roster
 order. It can subsequently follow either team. If a followed vehicle dies or is
 removed, the server selects a surviving ally or returns the viewer to their own
 vehicle. A dedicated observer can press Space to use a human driver's camera
-when the client supplies its mode, aim point and zoom. In strategic or artillery
+when the client supplies its mode, aim point and zoom. A controlled bot SPG
+also supplies a strategic camera while aiming. In strategic or artillery
 view, the observer's camera can move in world space while the selected tank
 continues to supply visibility and HUD state. Returning to follow view
 reattaches the Avatar to the hull. When a driver disconnects, first-person
 observers return to follow view and can continue watching the living tank.
 The arena keeps that tank’s health, module damage and repairs current on the
-spectator’s HUD for as long as it remains selected. Bots supply movement and gun direction for the follow camera. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
+spectator’s HUD for as long as it remains selected. Bots supply movement and gun direction for the follow camera. When a bot controller detaches, observers watching its strategic view return to follow view. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
 
 Readiness persists for the rest of the battle once a combatant has connected
 and reported ready. Destruction sets the roster's killed state independently.

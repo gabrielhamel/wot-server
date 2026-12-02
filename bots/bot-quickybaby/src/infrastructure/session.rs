@@ -20,8 +20,8 @@ use wot_resources::maps::MapGeometry;
 use wot_telemetry::{set_remote_trace_parent, traceparent};
 
 use crate::{
-    application::{Bot, Command, Metrics},
-    domain::{Geometry, Settings},
+    application::{Bot, Command, Metrics, team_view},
+    domain::{Geometry, Poses, Settings},
 };
 
 use super::{pending::PendingCommands, wire};
@@ -111,10 +111,12 @@ pub(crate) async fn run(
                         }
                     }
                     Message::Poses(poses) => {
+                        let mut poses = Poses::from(poses);
+                        poses.teammates = team_view(&seats.bots, key, poses.tick);
                         if let Some(bot) = seats.bots.get_mut(&key)
                             && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map)
                         {
-                            bot.update(key, map.as_ref(), poses.into(), &settings, &metrics, |command| {
+                            bot.update(key, map.as_ref(), poses, &settings, &metrics, |command| {
                                 queue_command(command, &outbound, &metrics, &mut pending)
                             });
                         }
@@ -152,6 +154,10 @@ pub(crate) async fn run(
 }
 
 impl Geometry for MapGeometry {
+    fn height_at(&self, position: Vec2) -> Option<f32> {
+        self.height_at(position)
+    }
+
     fn path_clear(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> bool {
         self.path_clear(start, end, max_grade, half_width)
     }
@@ -341,14 +347,15 @@ fn record_response(
     if let Some(parent) = result.traceparent.as_deref() {
         set_remote_trace_parent(&span, parent);
     }
-    if result.tick.is_none()
-        && let Some(bot) = bot
-    {
-        bot.retry_inputs();
+    if let Some(bot) = bot {
+        bot.command_result(result.request_id, &result.outcome);
     }
     let reason = command_reason(&result.outcome);
     span.record("output.reason", reason);
-    let outcome = if matches!(reason, "accepted" | "fired") {
+    let outcome = if matches!(
+        reason,
+        "accepted" | "fired" | "shell_selected" | "shell_change_started"
+    ) {
         "accepted"
     } else {
         "rejected"
@@ -370,9 +377,14 @@ fn command_reason(value: &str) -> &'static str {
     match value {
         "accepted" => "accepted",
         "fired" => "fired",
+        "shell_selected" => "shell_selected",
+        "shell_change_started" => "shell_change_started",
+        "shell_unavailable" => "shell_unavailable",
+        "target_unavailable" => "target_unavailable",
         "busy" => "busy",
         "invalid_command" => "invalid_command",
         "invalid_aim" => "invalid_aim",
+        "strategic_aim_unavailable" => "strategic_aim_unavailable",
         "round_inactive" => "round_inactive",
         "seat_unavailable" => "seat_unavailable",
         "seat_closed" => "seat_closed",

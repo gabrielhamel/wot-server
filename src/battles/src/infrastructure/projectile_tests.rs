@@ -997,6 +997,7 @@ pub(super) fn profile() -> VehiclePerformance {
             .to_vec(),
     };
     VehiclePerformance {
+        artillery: false,
         forward_speed: 10.0,
         reverse_speed: 5.0,
         hull_traverse: 1.0,

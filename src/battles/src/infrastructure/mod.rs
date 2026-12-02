@@ -127,8 +127,11 @@ impl Entrant {
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
+        use crate::application::bots::{BotShellFamily, BotShellRange};
+        use wot_shared_kernel::ShellKind;
         let performance = self.vehicle.performance.as_ref();
         crate::application::bots::BotLoadout {
+            artillery: performance.is_some_and(|profile| profile.artillery),
             vehicle_type_id: self.vehicle.vehicle_type_id,
             descriptor: self.vehicle.descriptor.clone(),
             fittings: self.vehicle.fittings.clone(),
@@ -154,12 +157,19 @@ impl Entrant {
                         let gun = &value.gun;
                         let shell = gun.shell_ballistics.get(id)?;
                         let range = gun.shell_ranges.get(id)?.min(shell.damage_limited_range);
-                        Some((
-                            *id,
-                            range,
-                            self.parameters.shell_velocity_mps(shell.speed),
-                            shell.gravity,
-                        ))
+                        Some(BotShellRange {
+                            shell: *id,
+                            metres: range,
+                            speed_mps: self.parameters.shell_velocity_mps(shell.speed),
+                            gravity_mps2: shell.gravity,
+                            family: match shell.kind {
+                                ShellKind::ArmorPiercing => BotShellFamily::Ap,
+                                ShellKind::HighExplosive { .. } => BotShellFamily::He,
+                                ShellKind::HollowCharge { .. } => BotShellFamily::Heat,
+                                ShellKind::Other => BotShellFamily::Unspecified,
+                            },
+                            penetration_mm: shell.penetration_mm,
+                        })
                     })
                     .collect()
             }),
@@ -1098,7 +1108,7 @@ impl BattleSimulation {
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
             }
-            battle.publish_bot_observations(delivery, now, &movement);
+            battle.publish_bot_observations(delivery, self.wire.as_deref(), now, &movement);
             let movement: Vec<_> = movement
                 .into_iter()
                 .map(|(entity_id, command)| {
@@ -1209,7 +1219,7 @@ impl BattleSimulation {
         }
         if connected == 0 {
             let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, now, outcome);
+            battle.finish_bots(delivery, self.wire.as_deref(), now, outcome);
             self.active.remove(&id);
         } else if battle
             .players
@@ -1243,7 +1253,7 @@ impl BattleSimulation {
             .all(|player| player.entry.is_none() || player.departed)
         {
             let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, Instant::now(), outcome);
+            battle.finish_bots(delivery, self.wire.as_deref(), Instant::now(), outcome);
             self.active.remove(&id);
         } else {
             if let Some(wire) = &self.wire {

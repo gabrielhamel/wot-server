@@ -1,8 +1,8 @@
 # QuickyBaby
 
 QuickyBaby is a standalone gRPC bot connector. It registers one display name
-and maintains independent pursuit, navigation and aiming state for every
-assigned tank. It loads terrain and static scenery from the same extracted
+and coordinates its seats by battle and team. Each tank steers, aims and
+fires from its own observations. It loads terrain and static scenery from the same extracted
 resource bundle used by the server, through the [Game Resources map reader](../../src/resources/README.md).
 
 The published image includes the full bundle. For a native installation, place the
@@ -73,6 +73,9 @@ Run with `--help` to see the full list of flags and defaults.
 
 | Flag | Default | What it controls |
 | --- | ---: | --- |
+| `--ally-distance-metres` | 65 | Mobile bots regroup when the nearest living ally is farther away |
+| `--pursuit-metres` | 300 | Maximum distance to pursue an enemy the bot cannot engage from its current position |
+| `--he-penetration-chance` | 0.8 | Minimum estimated penetration probability to prefer HE over another available shell (strictly greater) |
 | `--probe-metres` | 10 | Obstacle lookahead in metres |
 | `--max-grade` | 0.65 | Maximum terrain grade, measured as rise per metre |
 | `--waypoint-metres` | 5 | Arrival distance in metres for patrol waypoints and last known enemy positions |
@@ -93,16 +96,49 @@ through the startup flags.
 
 ## Behavior
 
-QuickyBaby searches toward the opposing spawn, then patrols when it has no
-contact. It acquires the nearest live enemy it knows about through the battle's
-spotting rules and keeps that target through reloads and temporary loss of
-contact. It pursues the last known position and looks for a new target if it
-arrives without regaining contact, the pursuit stalls, or the target is
-eliminated.
+Mobile bots regroup with the nearest living ally, including human teammates.
+Once separated, they close to half the regroup distance before resuming pursuit
+or patrol. Seats on the same team in the same battle share their positions,
+sightings and current targets. Each seat ranks known enemies by their current
+HP. On equal HP it prefers the enemy visible to more friendly seats, then the
+enemy already targeted by more seats, then the lower vehicle ID. A bot can
+turn and fire from its current position or close on a target within its
+configured pursuit distance. It reconsiders the target as health and sightings
+change. A mobile bot can pursue a last known position until it arrives or
+stops making progress. Without a contact it searches toward the opposing
+spawn and then patrols.
+
+When a visible target's centre is behind cover, the connector can still
+inspect it for exposed armor within shell range. If it finds no usable shot
+and cannot pursue the target, it checks other enemies and can inspect it
+again after one second.
 
 Steering probes local scenery, visible vehicles, arena boundaries and terrain
 grade. The bot tries alternate headings or reverses when blocked. It can stall
-in enclosed terrain or on routes that require a long detour. It uses the
-fitted gun's range, turret limits, ammunition and reload timing. It checks for
-clear terrain and scenery before braking, then fires at the visible target's
-current position after the gun and hull settle.
+in enclosed terrain or on routes that require a long detour. The bot waits for
+its selected shell to load and for the gun and hull to settle before firing.
+It also checks its shot path against visible teammates, using each ally’s
+track spacing and observed hull and turret centres for clearance.
+
+For a visible target, the bot requests an armor assessment and waits for the
+result before firing. On a mobile target it prefers a point where the same
+round can damage both the suspension and vehicle HP. If the track is the only
+part it can hit on that path, the bot will spend one round trying to break it.
+After the server confirms that shot, or when either track is visibly broken, it
+prioritizes HP damage. It ranks the sampled points for penetration and checks
+that the gun can reach each point through the map geometry.
+
+A qualifying HE round takes priority for the chosen shot. Otherwise the bot
+prefers AP or APCR, using estimated penetration chance and then rated
+penetration at the engagement distance. A gun with only HE in stock can still
+fire the available round. When armor information is unavailable it uses the visible
+aim points, or the minimap position for a strategic shot, and selects from its
+available ammunition without assuming HE will penetrate.
+
+SPGs hold position even when separated from their team. They can turn the hull
+to bring a target into the gun's traverse limits. They use the equipped shell’s
+game trajectory to test the arc against terrain and scenery. A currently
+spotted enemy outside draw distance can be engaged at its reported minimap
+position using local terrain height. A lost contact supplies no firing point.
+An observer following the SPG can press Space to watch its native strategic
+view at the chosen aim point.

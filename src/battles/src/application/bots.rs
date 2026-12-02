@@ -41,6 +41,7 @@ pub struct BotSeat {
 pub enum BotAction {
     Drive(DriveInput),
     AimWorld([f32; 3]),
+    AimStrategic { point: [f32; 3], zoom: u8 },
     AimRelative([f32; 3]),
     AimAngles { yaw: f32, pitch: f32 },
     Fire,
@@ -49,6 +50,7 @@ pub enum BotAction {
     Reload,
     SetServerGunMarker(bool),
     LeaveBattle,
+    InspectVehicle(u32),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -113,18 +115,37 @@ pub struct BotSnapshot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotLoadout {
+    pub artillery: bool,
     pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
     pub fittings: wot_shared_kernel::BattleFittings,
     pub outfit: Vec<u8>,
     pub crew_size: u32,
     pub gun_yaw_limits: Option<[f32; 2]>,
-    pub shell_ranges: Vec<(i32, f32, f32, f32)>,
+    pub shell_ranges: Vec<BotShellRange>,
     pub gun_min_pitch: Vec<(f32, f32)>,
     pub gun_max_pitch: Vec<(f32, f32)>,
     pub gun_pivot: [f32; 3],
     pub shot_position: [f32; 3],
     pub track_half_width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BotShellRange {
+    pub shell: i32,
+    pub metres: f32,
+    pub speed_mps: f32,
+    pub gravity_mps2: f32,
+    pub family: BotShellFamily,
+    pub penetration_mm: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotShellFamily {
+    Unspecified,
+    Ap,
+    He,
+    Heat,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,7 +216,17 @@ pub enum BotOverturnStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BotShotOption {
+    pub point: [f32; 3],
+    pub shell: i32,
+    pub penetration_chance: f32,
+    pub track: bool,
+    pub hull: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct BotPose {
+    pub track_half_width: f32,
     pub vehicle: u32,
     pub position: [f32; 3],
     pub roll: f32,
@@ -204,6 +235,8 @@ pub struct BotPose {
     pub gun_yaw: f32,
     pub gun_pitch: f32,
     pub aim_points: [Option<[f32; 3]>; 2],
+    pub shot_options: Vec<BotShotOption>,
+    pub shot_options_evaluated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

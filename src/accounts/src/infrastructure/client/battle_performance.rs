@@ -400,6 +400,7 @@ mod tests {
         };
 
         let t1 = performance("usa:A01_T1_Cunningham");
+        assert!(!t1.artillery);
         assert!(t1.armor.iter().all(Option::is_some));
         let hull = &t1.armor[1].as_ref().unwrap().mesh;
         if has_visuals {
@@ -438,6 +439,7 @@ mod tests {
             matches!(shell.kind, wot_shared_kernel::ShellKind::ArmorPiercing) && shell.gravity > 0.0
         }));
         let artillery = performance("usa:A18_M41");
+        assert!(artillery.artillery);
         assert!(artillery.gun.shell_ballistics.values().any(|shell| {
             shell.gravity > 0.0
                 && shell
@@ -453,6 +455,7 @@ mod tests {
         assert_eq!(t1.gun.shell_ballistics.len(), t1.gun.shell_damage.len());
 
         let su85 = performance("ussr:R02_SU-85");
+        assert!(!su85.artillery);
         assert!(su85.gun.turret_traverse > 0.0);
         let [left, right] = su85.gun.yaw_limits.unwrap();
         assert!(left < 0.0 && right > 0.0 && right - left < std::f32::consts::PI);

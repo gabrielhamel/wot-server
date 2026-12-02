@@ -7,6 +7,10 @@ struct GeometryFixture {
 }
 
 impl Geometry for GeometryFixture {
+    fn height_at(&self, _: Vec2) -> Option<f32> {
+        Some(0.0)
+    }
+
     fn path_clear(&self, start: Vec2, end: Vec2, _: f32, _: f32) -> bool {
         !self.wall || end.y <= start.y || (end.x - start.x).abs() >= 4.0
     }
@@ -37,6 +41,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
         own: Some(OwnVehicle {
             health: 600,
             selected_shell: 20,
+            available_shells: vec![20],
             loaded_shells: vec![20],
             reload_ends_at_ms: None,
         }),
@@ -65,6 +70,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
             metres: 400.0,
             speed_mps: 200.0,
             gravity_mps2: 0.0,
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -110,11 +116,13 @@ fn aims_and_fires_only_after_the_vehicle_settles() {
     state.visible.push(Contact {
         vehicle: 11,
         health: 600,
+        immobilized: false,
     });
     poses.visible.push(Pose {
         vehicle: 11,
         position: Some(target),
         aim_points: vec![target],
+        shot_options_evaluated: true,
         ..Default::default()
     });
     poses.own_speed_mps = 3.0;
@@ -158,3 +166,7 @@ fn connector_waypoint_override_advances_patrol_at_the_configured_distance() {
     assert!(Options::try_parse_from(["bot-quickybaby", "--waypoint-metres", "NaN"]).is_err());
     assert!(Options::try_parse_from(["bot-quickybaby", "--stuck-ticks", "0"]).is_err());
 }
+
+mod teamwork;
+
+mod firing;

@@ -21,7 +21,7 @@ the same Training battle mode and can include bots. Battles
 gives bots a vehicle and a roster row and marks them ready. Bots share the
 player simulation. Stationary seats start idle. An admin can assign seats to
 a connected client through the [gRPC bot contract](../../docs/bot-control.md).
-One connector stream can control seats across multiple arenas.
+One connector stream can control seats across multiple arenas. Each seat can inspect a visible enemy for game armor and track aim options evaluated using the shooter's equipped shells.
 The last connected player's departure releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official

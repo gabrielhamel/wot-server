@@ -3,12 +3,81 @@ use crate::{
     application::{
         bots::{
             BotCombatEvent, BotGunMarker, BotMinimapContact, BotOverturnStatus, BotOwnVehicle,
-            BotPose, BotPoses, BotRosterEntry, BotRoundPhase, BotShells, BotVehicleContact,
+            BotPose, BotPoses, BotRosterEntry, BotRoundPhase, BotShells, BotShotOption,
+            BotVehicleContact,
         },
         feedback::{DamageFeedback, DamageSource},
     },
-    domain::devices::{ENGINE_AND_FUEL, TRACKS},
+    domain::{
+        armor::InspectionPose,
+        devices::{ENGINE_AND_FUEL, TRACKS},
+    },
 };
+
+#[derive(Default)]
+pub(super) struct Inspection {
+    target: Option<u32>,
+    request: Option<Span>,
+    cached: Option<(InspectionPose, Vec<BotShotOption>)>,
+}
+
+impl Inspection {
+    pub(super) fn select(
+        &mut self,
+        entity: u32,
+        visible_enemy: bool,
+        request: &Span,
+    ) -> &'static str {
+        let target = (entity != 0 && visible_enemy).then_some(entity);
+        if self.target != target {
+            self.cached = None;
+        }
+        self.target = target;
+        self.request = target.map(|_| request.clone());
+        if entity == 0 || visible_enemy {
+            "accepted"
+        } else {
+            "target_unavailable"
+        }
+    }
+
+    fn observe(&mut self, viewer: &Participant, target: &Participant, pose: &mut BotPose) {
+        let geometry = InspectionPose::new(&viewer.tank, &target.tank);
+        if self
+            .cached
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != geometry)
+        {
+            let span = tracing::info_span!(
+                "battles.bot.inspect_armor",
+                ddd.bounded_context.name = "battles",
+                input.entity_id = viewer.vehicle.entity_id,
+                input.target.entity_id = pose.vehicle,
+                output.shot_options.count = tracing::field::Empty
+            );
+            let options = span.in_scope(|| {
+                target
+                    .impact_armor
+                    .inspect(&viewer.tank, &target.tank, geometry)
+                    .into_iter()
+                    .map(|option| BotShotOption {
+                        point: option.point.to_array(),
+                        shell: option.shell,
+                        track: option.track,
+                        hull: option.hull,
+                        penetration_chance: option.penetration_chance,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            span.record("output.shot_options.count", options.len());
+            self.cached = Some((geometry, options));
+        }
+        if let Some((_, options)) = &self.cached {
+            pose.shot_options_evaluated = true;
+            pose.shot_options.clone_from(options);
+        }
+    }
+}
 
 impl From<DamageFeedback> for BotCombatEvent {
     fn from(feedback: DamageFeedback) -> Self {
@@ -48,6 +117,11 @@ impl Participant {
         let [roll, pitch, yaw] = self.vehicle.direction.to_array();
         let [gun_yaw, gun_pitch] = self.tank.gun_angles();
         BotPose {
+            track_half_width: self
+                .tank
+                .performance
+                .as_ref()
+                .map_or(0.0, |p| p.mobility.track_half_width),
             vehicle: self.vehicle.entity_id,
             position: self.vehicle.position.to_array(),
             roll,
@@ -55,6 +129,8 @@ impl Participant {
             yaw,
             gun_yaw,
             gun_pitch,
+            shot_options: Vec::new(),
+            shot_options_evaluated: false,
             aim_points: [1, 2].map(|part| {
                 let mounted = self.tank.performance.as_ref()?.armor.get(part)?.as_ref()?;
                 let [min, max] = mounted.mesh.bounds;
@@ -166,7 +242,12 @@ impl Battle {
         }
     }
 
-    pub(super) fn bot_poses(&self, viewer: &Participant, tick: u32) -> BotPoses {
+    pub(super) fn bot_poses(
+        &self,
+        viewer: &Participant,
+        tick: u32,
+        inspection: &mut Inspection,
+    ) -> BotPoses {
         let mut visible = self
             .players
             .values()
@@ -174,7 +255,19 @@ impl Battle {
                 target.vehicle.entity_id != viewer.vehicle.entity_id
                     && viewer.visible_vehicles.contains(&target.vehicle.entity_id)
             })
-            .map(Participant::bot_pose)
+            .map(|target| {
+                let mut pose = target.bot_pose();
+                if inspection.target == Some(pose.vehicle)
+                    && target.team != viewer.team
+                    && viewer.tank.health > 0
+                    && target.tank.health > 0
+                    && !target.observer
+                    && !target.departed
+                {
+                    inspection.observe(viewer, target, &mut pose);
+                }
+                pose
+            })
             .collect::<Vec<_>>();
         visible.sort_unstable_by_key(|pose| pose.vehicle);
         let (own_engine_gear, own_engine_relative_rpm) = viewer.tank.engine_audio();
@@ -209,13 +302,14 @@ impl Battle {
     pub(in super::super) fn publish_bot_observations(
         &mut self,
         delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
         now: Instant,
         movement: &[(u32, Span)],
     ) {
         let tick = self.ticks(now);
         if let Some(result) = self.round.outcome() {
             let parent = self.finish_span.clone().unwrap_or_else(Span::current);
-            parent.in_scope(|| self.finish_bots(delivery, now, result));
+            parent.in_scope(|| self.finish_bots(delivery, wire, now, result));
             return;
         }
         for (&id, viewer) in self
@@ -242,7 +336,11 @@ impl Battle {
                         state: Box::new(state),
                     });
                 }
-                peer.send(BotEvent::Poses(self.bot_poses(viewer, tick)));
+                let parent = peer.inspection.request.take().unwrap_or_else(Span::current);
+                parent.in_scope(|| {
+                    let poses = self.bot_poses(viewer, tick, &mut peer.inspection);
+                    peer.send(BotEvent::Poses(poses));
+                });
             });
         }
     }
@@ -250,16 +348,19 @@ impl Battle {
     pub(in super::super) fn finish_bots(
         &mut self,
         delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
         now: Instant,
         outcome: RoundOutcome,
     ) {
         let (winner_team, reason) = wire::round_outcome_fields(outcome);
         let tick = self.ticks(now);
-        for (&id, player) in self
+        let bots: Vec<_> = self
             .players
-            .iter_mut()
+            .iter()
             .filter(|(_, player)| player.entry.is_none() && player.entered)
-        {
+            .map(|(&id, _)| id)
+            .collect();
+        for id in bots {
             if let Some(peer) = delivery.bot(id) {
                 peer.send(BotEvent::BattleEnded {
                     tick,
@@ -268,8 +369,7 @@ impl Battle {
                 });
             }
             delivery.close_bot(id);
-            player.reset_bot_input();
-            player.entered = false;
+            self.reset_bot_controller(delivery, wire, id, false);
         }
     }
 }

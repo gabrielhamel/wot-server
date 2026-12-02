@@ -137,6 +137,7 @@ impl BotCommands {
             input.entity_id = self.bot.0,
             input.request_id = command.request_id,
             input.bot.action = command.action.name(),
+            input.target.entity_id = tracing::field::Empty,
             output.outcome = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
@@ -243,6 +244,7 @@ pub(super) struct BotPeer {
     sequence: u64,
     last_request: Option<u64>,
     state: Option<BotState>,
+    inspection: observations::Inspection,
     stopped: bool,
     battle: u32,
     bot: BotId,
@@ -263,6 +265,7 @@ impl BotPeer {
                 sequence: 0,
                 last_request: None,
                 state: None,
+                inspection: Default::default(),
                 stopped: false,
                 battle,
                 bot,
@@ -413,10 +416,7 @@ impl BattleSimulation {
             .bot_loadout
             .clone()
             .ok_or(BotControlError::BotUnavailable)?;
-        viewer.reset_bot_input();
-        viewer.visible_vehicles.clear();
-        viewer.minimap_positions.clear();
-        viewer.entered = true;
+        battle.reset_bot_controller(delivery, self.wire.as_deref(), id, true);
         let viewer = battle
             .players
             .get(&id)
@@ -433,13 +433,14 @@ impl BattleSimulation {
         let (mut peer, connection) = BotPeer::new(battle_id, bot, battle.started_at);
         let state = battle.bot_state(viewer);
         peer.state = Some(state.clone());
+        let poses = battle.bot_poses(viewer, battle.ticks(now), &mut peer.inspection);
         peer.send(BotEvent::Snapshot(Box::new(BotSnapshot {
             battle_id,
             bot_id: bot,
             map_id: battle.arena_type,
             map_resource: battle.map.geometry.clone(),
             state,
-            poses: battle.bot_poses(viewer, battle.ticks(now)),
+            poses,
             loadout,
             bounds: battle.map.bounds.map(|point| point.to_array()),
             team_spawns: battle.map.spawns.map(|point| point.to_array()),
@@ -481,7 +482,20 @@ impl BattleSimulation {
                 request.record("output.outcome", "bot_unavailable");
                 return;
             };
-            if let Some(command) = input.command.action.vehicle_control(id, player.avatar_id) {
+            if let BotAction::InspectVehicle(target) = input.command.action {
+                request.record("input.target.entity_id", target);
+                let visible = player.visible_vehicles.contains(&target)
+                    && player.tank.health > 0
+                    && battle.players.values().any(|other| {
+                        other.vehicle.entity_id == target
+                            && other.team != player.team
+                            && !other.observer
+                            && !other.departed
+                            && other.tank.health > 0
+                    });
+                peer.inspection.select(target, visible, &request)
+            } else if let Some(command) = input.command.action.vehicle_control(id, player.avatar_id)
+            {
                 battle.control(delivery, wire, input.battle, command, now, &request)
             } else {
                 leave = true;
@@ -507,22 +521,44 @@ impl BattleSimulation {
     }
 
     pub(super) fn reap_bots(&mut self, delivery: &mut delivery::QueuedDelivery) {
-        delivery.bots.retain(|id, peer| {
-            if !peer.closed() {
-                return true;
+        let mut closed = Vec::new();
+        delivery.bots.retain(|&id, peer| {
+            if peer.closed() {
+                closed.push((peer.battle, id));
+                false
+            } else {
+                true
             }
-            if let Some(player) = self
-                .active
-                .get_mut(&peer.battle)
-                .and_then(|battle| battle.players.get_mut(id))
-            {
-                player.reset_bot_input();
-                player.entered = false;
-                player.visible_vehicles.clear();
-                player.minimap_positions.clear();
-            }
-            false
         });
+        for (battle_id, id) in closed {
+            if let Some(battle) = self.active.get_mut(&battle_id) {
+                battle.reset_bot_controller(delivery, self.wire.as_deref(), id, false);
+            }
+        }
+    }
+}
+
+impl Battle {
+    fn reset_bot_controller(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
+        id: ParticipantId,
+        entered: bool,
+    ) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.entered = entered;
+        player.visible_vehicles.clear();
+        player.minimap_positions.clear();
+        player.reset_bot_input();
+        let vehicle = player.vehicle.entity_id;
+        if player.remote_camera.take().is_some()
+            && let Some(wire) = wire
+        {
+            self.end_driver_camera(delivery, wire, vehicle);
+        }
     }
 }
 
@@ -548,6 +584,7 @@ impl BotAction {
         match self {
             Self::Drive(_) => "drive",
             Self::AimWorld(_) => "aim_world",
+            Self::AimStrategic { .. } => "aim_strategic",
             Self::AimRelative(_) => "aim_relative",
             Self::AimAngles { .. } => "aim_angles",
             Self::Fire => "fire",
@@ -556,6 +593,7 @@ impl BotAction {
             Self::Reload => "reload",
             Self::SetServerGunMarker(_) => "set_server_gun_marker",
             Self::LeaveBattle => "leave_battle",
+            Self::InspectVehicle(_) => "inspect_vehicle",
         }
     }
 
@@ -589,6 +627,13 @@ impl BotAction {
                 )
             }
             Self::AimWorld(point) => (VehicleCommand::AimWorld(point.into()), 1),
+            Self::AimStrategic { point, zoom } => (
+                VehicleCommand::AimStrategic {
+                    point: point.into(),
+                    zoom,
+                },
+                2,
+            ),
             Self::AimRelative(offset) => (VehicleCommand::AimRelative(offset.into()), 1),
             Self::AimAngles { yaw, pitch } => (VehicleCommand::AimAngles { yaw, pitch }, 2),
             Self::Fire => (VehicleCommand::Shoot, 0),
@@ -602,7 +647,7 @@ impl BotAction {
                 2,
             ),
             Self::SetServerGunMarker(enabled) => (VehicleCommand::SetServerMarker(enabled), 1),
-            Self::LeaveBattle => return None,
+            Self::LeaveBattle | Self::InspectVehicle(_) => return None,
         };
         Some(VehicleControl {
             participant,
@@ -743,6 +788,7 @@ mod tests {
             peer.send(BotEvent::Poses(BotPoses {
                 tick,
                 own: BotPose {
+                    track_half_width: 0.0,
                     vehicle: 34,
                     position: [tick as f32, 0.0, 0.0],
                     roll: 0.0,
@@ -751,6 +797,8 @@ mod tests {
                     gun_yaw: 0.0,
                     gun_pitch: 0.0,
                     aim_points: [None; 2],
+                    shot_options: vec![],
+                    shot_options_evaluated: false,
                 },
                 own_track_speeds_mps: [0.0; 2],
                 own_engine_gear: 0,

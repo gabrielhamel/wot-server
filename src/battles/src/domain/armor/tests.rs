@@ -72,6 +72,84 @@ fn surface(distance: f32, material: u32, plate: ArmorPlate, angle: f32) -> Surfa
 }
 
 #[test]
+fn inspection_measures_full_penetration_separately_from_suspension_and_hp_damage() {
+    let mut shell = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: true,
+        },
+        100.0,
+    );
+    shell.ballistics.uniform_penetration = true;
+    shell.ballistics.penetration_randomization = 0.25;
+    let mut track = surface(20.0, 1, plate(5.0, 0.0), 0.0);
+    track.plate.device = Some(ArmorDevice {
+        device: Device::TrackLeft,
+        projectile_chance: 0.2,
+        explosion_chance: 0.0,
+        health: None,
+        can_ignite_engine: false,
+    });
+    let hull = surface(20.5, 2, plate(70.0, 1.0), 0.0);
+    let assessment = |shot, surfaces: Vec<Surface>, parameters: &BattleParameters| {
+        inspection::assess(
+            shot,
+            &ArmorPath {
+                surfaces,
+                external_limit: 100.0,
+            },
+            parameters,
+        )
+        .unwrap()
+    };
+    let parameters = BattleParameters {
+        combat_rng: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        assessment(shell, vec![hull], &parameters),
+        (1.0, false, true)
+    );
+    assert_eq!(
+        assessment(shell, vec![track], &parameters),
+        (0.0, true, false)
+    );
+    let (chance, strikes_track, damages_hull) = assessment(shell, vec![track, hull], &parameters);
+    assert!(strikes_track && damages_hull);
+    // This HE round spends 15 mm on the screen. A roll of at least 85/100 penetrates the hull.
+    assert!((0.799..=0.8).contains(&chance));
+    shell.ballistics.uniform_penetration = false;
+    let (chance, _, _) = assessment(shell, vec![track, hull], &parameters);
+    assert!((0.96..0.98).contains(&chance));
+    for deterministic in [
+        BattleParameters {
+            combat_rng: false,
+            ..parameters
+        },
+        BattleParameters {
+            normal_roll_max_samples: 0,
+            ..parameters
+        },
+        BattleParameters {
+            normal_roll_standard_deviation: f32::MAX,
+            ..parameters
+        },
+    ] {
+        assert_eq!(assessment(shell, vec![track, hull], &deterministic).0, 1.0);
+    }
+    track.plate.device.as_mut().unwrap().projectile_chance = 0.0;
+    assert!(!assessment(shell, vec![track, hull], &parameters).1);
+    shell.ballistics.kind = ShellKind::HighExplosive {
+        shield_penetration: false,
+        obstacle_penetration: false,
+    };
+    assert_eq!(
+        assessment(shell, vec![track, hull], &parameters),
+        (0.0, false, false)
+    );
+}
+
+#[test]
 fn ap_normalizes_and_uses_both_caliber_rules() {
     let mut shot = shot(ShellKind::ArmorPiercing, 85.0);
     let angled = surface(30.0, 1, plate(50.0, 1.0), 60.0);
@@ -212,8 +290,7 @@ fn modern_he_spalls_at_main_armor_and_respects_screen_loss() {
     );
 }
 
-#[test]
-fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
+fn off_center_turret() -> Tank {
     let mesh = Arc::new(ArmorMesh {
         engine_compartment: None,
         bounds: [Vec3::new(-1.0, 0.0, -0.2), Vec3::new(1.0, 2.0, 0.2)],
@@ -236,13 +313,14 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
         }),
         None,
     ];
-    let tank = Tank::new(
+    Tank::new(
         BattleParameters::default(),
         Vec3::ZERO,
         Vec3::ZERO,
         100,
         vec![],
         Some(VehiclePerformance {
+            artillery: false,
             forward_speed: 12.0,
             reverse_speed: 5.0,
             hull_traverse: 0.5,
@@ -275,7 +353,44 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
                 shell_ballistics: Default::default(),
             },
         }),
+    )
+}
+
+#[test]
+fn inspection_returns_a_real_face_on_the_mounted_turret() {
+    let target = off_center_turret();
+    let mut loadout = target.performance.clone().unwrap();
+    let round = shot(ShellKind::ArmorPiercing, 100.0);
+    loadout.gun.shell_damage.insert(4, round.damage);
+    loadout.gun.shell_ballistics.insert(4, round.ballistics);
+    loadout.gun.shell_ranges.insert(4, round.max_distance);
+    let mut shooter = Tank::new(
+        Default::default(),
+        Vec3::Z * 25.0,
+        Vec3::ZERO,
+        100,
+        vec![(4, 2)],
+        Some(loadout),
     );
+    let armor = ImpactArmor::prepare(target.performance.as_ref());
+    let pose = InspectionPose::new(&shooter, &target);
+    let options = armor.inspect(&shooter, &target, pose);
+    assert!(options.iter().any(|option| option.shell == 4
+        && option.point.x > 0.1
+        && option.penetration_chance == 1.0
+        && option.hull
+        && !option.track));
+    shooter.position = Vec3::Z * (round.max_distance + 10.0);
+    assert!(
+        armor
+            .inspect(&shooter, &target, InspectionPose::new(&shooter, &target))
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
+    let tank = off_center_turret();
     let mut shot = shot(ShellKind::ArmorPiercing, 100.0);
     let path = shot.armor_path(&tank, shot.max_distance).unwrap();
     assert_eq!(path.first_distance(), 25.0);

@@ -22,6 +22,67 @@ fn projectile_launch_rise(horizontal: f32, height: f32, speed: f32, gravity: f32
     (rise / (squared_speed + discriminant.sqrt())) as f32
 }
 
+/// The low arc used by world-point aiming, evaluated from a specific muzzle origin.
+#[derive(Clone, Copy)]
+pub struct AimTrajectory {
+    velocity: Vec3,
+    gravity: f32,
+    duration: f32,
+}
+
+impl AimTrajectory {
+    pub fn to_point(displacement: Vec3, speed: f32, gravity: f32) -> Option<Self> {
+        if speed <= 0.0 || gravity < 0.0 || !displacement.is_finite() {
+            return None;
+        }
+        let delta = displacement.as_dvec3();
+        let speed_squared = f64::from(speed).powi(2);
+        let gravity64 = f64::from(gravity);
+        let energy = speed_squared - gravity64 * delta.y;
+        let discriminant = energy * energy - gravity64.powi(2) * delta.length_squared();
+        if discriminant < 0.0 {
+            return None;
+        }
+        let duration =
+            (2.0 * delta.length_squared() / (energy + discriminant.sqrt())).sqrt() as f32;
+        if !duration.is_finite() || duration <= 0.0 {
+            return None;
+        }
+        let velocity = displacement / duration + Vec3::Y * (0.5 * gravity * duration);
+        velocity.is_finite().then_some(Self {
+            velocity,
+            gravity,
+            duration,
+        })
+    }
+
+    pub fn duration_seconds(self) -> f32 {
+        self.duration
+    }
+
+    pub fn displacement_at(self, fraction: f32) -> Vec3 {
+        let t = self.duration * fraction;
+        (self.velocity - Vec3::Y * (0.5 * self.gravity * t)) * t
+    }
+
+    pub fn impact_direction(self) -> Vec3 {
+        (self.velocity - Vec3::Y * (self.gravity * self.duration)).normalize_or_zero()
+    }
+
+    /// Approximate the simulation's accumulated segment lengths along the arc.
+    pub fn travel_distance(self) -> f32 {
+        if self.gravity == 0.0 {
+            return self.velocity.length() * self.duration;
+        }
+        let dt = self.duration / 8.0;
+        (0..8)
+            .map(|i| {
+                (self.velocity - Vec3::Y * (self.gravity * dt * (i as f32 + 0.5))).length() * dt
+            })
+            .sum()
+    }
+}
+
 /// Gun yaw and pitch in the hull frame for a world-space displacement from the turret pivot.
 /// The shot origin is offset from the pivot in the turret frame and rotates with its yaw.
 pub fn gun_aim_angles(
@@ -67,7 +128,22 @@ pub fn gun_aim_angles(
 
 #[cfg(test)]
 mod tests {
-    use super::projectile_elevation as elevation;
+    use super::{AimTrajectory, projectile_elevation as elevation};
+    use glam::Vec3;
+
+    #[test]
+    fn reachable_arc_reaches_the_world_point_with_a_descending_arrival() {
+        let target = Vec3::new(0.0, 0.0, 180.0);
+        let arc = AimTrajectory::to_point(target, 45.0, 10.0).unwrap();
+        assert!(arc.displacement_at(1.0).abs_diff_eq(target, 0.001));
+        assert!(arc.displacement_at(0.5).y > 5.0);
+        assert!(arc.impact_direction().y < 0.0);
+        assert!(arc.travel_distance() > target.length());
+        assert!(AimTrajectory::to_point(Vec3::Z * 300.0, 45.0, 10.0).is_none());
+        let direct = AimTrajectory::to_point(target, 45.0, 0.0).unwrap();
+        assert_eq!(direct.travel_distance(), target.length());
+        assert_eq!(direct.impact_direction(), Vec3::Z);
+    }
 
     #[test]
     fn angle_intersects_target_after_gravity_drop() {

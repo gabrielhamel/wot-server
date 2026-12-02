@@ -1387,6 +1387,18 @@ presses still need a matching bidirectional capture.
 [observer input](references/wot-src/sources/res/scripts/client/AvatarInputHandler/__init__.py),
 [observer state](references/wot-src/sources/res/scripts/client/avatar_components/AvatarObserver.py).
 
+In the same installed `scripts.pkg`, `aih_constants.pyc` loads ARCADE,
+STRATEGIC, ARTY and SNIPER at bytecode offsets 153, 159, 165 and 171 before
+storing `CTRL_MODES` at 279. Strategic mode therefore has index 1. In
+`remote_camera_sender.pyc` the sender reads `getShotPoint` at 349, `getZoom`
+at 361 and `BigWorld.serverTime` at 409. The packaged strategic camera selects
+`StrategicAimingSystemRemote` for an observer. The bot connector chooses zoom
+byte 40 for its synthetic camera. The native aiming system owns the zoom scale.
+The server regression checks the bytes received by the following Avatar and
+the first-person toggle. A graphical SPG observer capture is still pending.
+[Strategic camera](references/wot-src/sources/res/scripts/client/AvatarInputHandler/DynamicCameras/StrategicCamera.py),
+[control mode enumeration](references/wot-src/sources/res/scripts/client/aih_constants.py).
+
 The roster client dispatches `isAlive` and `isAvatarReady` independently.
 Its row combines the two into separate status bits. The samples above
 establish death and camera changes; historical readiness across a network

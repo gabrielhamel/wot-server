@@ -49,6 +49,12 @@ impl From<api::State> for domain::State {
             own: state.own.map(|own| domain::OwnVehicle {
                 health: own.health,
                 selected_shell: own.selected_shell,
+                available_shells: own
+                    .shells
+                    .iter()
+                    .filter(|round| round.remaining > 0)
+                    .map(|round| round.shell)
+                    .collect(),
                 loaded_shells: own
                     .shells
                     .into_iter()
@@ -63,6 +69,7 @@ impl From<api::State> for domain::State {
                 .map(|contact| domain::Contact {
                     vehicle: contact.vehicle,
                     health: contact.health,
+                    immobilized: contact.broken_tracks.into_iter().any(|broken| broken),
                 })
                 .collect(),
             minimap: state
@@ -81,6 +88,7 @@ impl From<api::State> for domain::State {
 impl From<api::Poses> for domain::Poses {
     fn from(poses: api::Poses) -> Self {
         Self {
+            teammates: domain::TeamView::default(),
             tick: poses.tick,
             own: poses.own.map(pose),
             visible: poses.visible.into_iter().map(pose).collect(),
@@ -100,11 +108,19 @@ impl From<api::Loadout> for domain::Loadout {
         };
         Self {
             gun_yaw_limits: loadout.gun_yaw_min.zip(loadout.gun_yaw_max),
+            artillery: loadout.artillery,
             shell_ranges: loadout
                 .shell_ranges
                 .into_iter()
                 .map(|shell| domain::ShellRange {
                     shell: shell.shell,
+                    family: match shell.family() {
+                        api::ShellFamily::Ap => domain::ShellFamily::Ap,
+                        api::ShellFamily::Heat => domain::ShellFamily::Heat,
+                        api::ShellFamily::He => domain::ShellFamily::He,
+                        _ => domain::ShellFamily::Unknown,
+                    },
+                    penetration_mm: [shell.penetration_near_mm, shell.penetration_far_mm],
                     metres: shell.metres,
                     speed_mps: shell.speed_mps,
                     gravity_mps2: shell.gravity_mps2,
@@ -123,12 +139,16 @@ impl From<crate::application::Command> for api::Command {
     fn from(command: crate::application::Command) -> Self {
         use api::command::Action;
         let action = match command.action {
+            crate::application::Action::InspectVehicle(id) => Action::InspectVehicle(id),
+            crate::application::Action::SelectShell(shell) => Action::SelectShell(shell),
             crate::application::Action::Drive(drive) => Action::Drive(drive_command(drive)),
-            crate::application::Action::Aim(point) => Action::AimWorld(api::Vector3 {
-                x: point.x,
-                y: point.y,
-                z: point.z,
-            }),
+            crate::application::Action::Aim(point) => Action::AimWorld(world_point(point)),
+            crate::application::Action::AimStrategic(point) => {
+                Action::AimStrategic(api::StrategicAim {
+                    point: Some(world_point(point)),
+                    zoom: 40,
+                })
+            }
             crate::application::Action::Fire => Action::Fire(api::Empty {}),
         };
         Self {
@@ -145,6 +165,7 @@ impl From<crate::application::Command> for api::Command {
 
 fn pose(value: api::Pose) -> domain::Pose {
     domain::Pose {
+        track_half_width: value.track_half_width,
         vehicle: value.vehicle,
         position: value.position.map(vector),
         roll: value.roll,
@@ -153,6 +174,31 @@ fn pose(value: api::Pose) -> domain::Pose {
         gun_yaw: value.gun_yaw,
         gun_pitch: value.gun_pitch,
         aim_points: value.aim_points.into_iter().map(vector).collect(),
+        shot_options_evaluated: value.shot_options_evaluated,
+        shot_options: value
+            .shot_options
+            .into_iter()
+            .filter_map(|option| {
+                let point = vector(option.point?);
+                (point.is_finite() && (0.0..=1.0).contains(&option.penetration_chance)).then_some(
+                    domain::ShotOption {
+                        point,
+                        shell: option.shell,
+                        penetration_chance: option.penetration_chance,
+                        track: option.track,
+                        hull: option.hull,
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+fn world_point(point: Vec3) -> api::Vector3 {
+    api::Vector3 {
+        x: point.x,
+        y: point.y,
+        z: point.z,
     }
 }
 

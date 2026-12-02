@@ -22,6 +22,10 @@ pub(super) fn command(request: api::Command) -> Option<bot::BotCommand> {
             },
             brake: value.brake,
         }),
+        Action::AimStrategic(aim) => bot::BotAction::AimStrategic {
+            point: finite_point(aim.point?)?,
+            zoom: u8::try_from(aim.zoom).ok()?,
+        },
         Action::AimWorld(point) => bot::BotAction::AimWorld(finite_point(point)?),
         Action::AimRelative(point) => bot::BotAction::AimRelative(finite_point(point)?),
         Action::AimAngles(angles) if angles.yaw.is_finite() && angles.pitch.is_finite() => {
@@ -36,6 +40,7 @@ pub(super) fn command(request: api::Command) -> Option<bot::BotCommand> {
         Action::QueueShell(shell) => bot::BotAction::QueueShell(shell),
         Action::Reload(_) => bot::BotAction::Reload,
         Action::ServerGunMarker(enabled) => bot::BotAction::SetServerGunMarker(enabled),
+        Action::InspectVehicle(target) => bot::BotAction::InspectVehicle(target),
         Action::LeaveBattle(_) => bot::BotAction::LeaveBattle,
     };
     Some(bot::BotCommand {
@@ -76,6 +81,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                 state: Some(state_message(state)),
                 poses: Some(poses_message(poses)),
                 loadout: Some(api::Loadout {
+                    artillery: loadout.artillery,
                     vehicle_type_id: loadout.vehicle_type_id,
                     vehicle_descriptor: loadout.descriptor,
                     outfit: loadout.outfit,
@@ -85,11 +91,20 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                     shell_ranges: loadout
                         .shell_ranges
                         .into_iter()
-                        .map(|(shell, metres, speed_mps, gravity_mps2)| api::ShellRange {
-                            shell,
-                            metres,
-                            speed_mps,
-                            gravity_mps2,
+                        .map(|shell| api::ShellRange {
+                            shell: shell.shell,
+                            metres: shell.metres,
+                            speed_mps: shell.speed_mps,
+                            gravity_mps2: shell.gravity_mps2,
+                            family: match shell.family {
+                                bot::BotShellFamily::Unspecified => api::ShellFamily::Unspecified,
+                                bot::BotShellFamily::Ap => api::ShellFamily::Ap,
+                                bot::BotShellFamily::He => api::ShellFamily::He,
+                                bot::BotShellFamily::Heat => api::ShellFamily::Heat,
+                            }
+                            .into(),
+                            penetration_near_mm: shell.penetration_mm[0],
+                            penetration_far_mm: shell.penetration_mm[1],
                         })
                         .collect(),
                     fittings: Some(api::InstalledFittings {
@@ -234,6 +249,7 @@ fn own_vehicle(value: bot::BotOwnVehicle) -> api::OwnVehicle {
 
 fn pose(value: bot::BotPose) -> api::Pose {
     api::Pose {
+        track_half_width: value.track_half_width,
         vehicle: value.vehicle,
         position: Some(vector(value.position)),
         roll: value.roll,
@@ -242,6 +258,18 @@ fn pose(value: bot::BotPose) -> api::Pose {
         gun_yaw: value.gun_yaw,
         gun_pitch: value.gun_pitch,
         aim_points: value.aim_points.into_iter().flatten().map(vector).collect(),
+        shot_options_evaluated: value.shot_options_evaluated,
+        shot_options: value
+            .shot_options
+            .into_iter()
+            .map(|option| api::ShotOption {
+                point: Some(vector(option.point)),
+                shell: option.shell,
+                penetration_chance: option.penetration_chance,
+                track: option.track,
+                hull: option.hull,
+            })
+            .collect(),
     }
 }
 
@@ -374,5 +402,49 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             received,
             reason: reason.into(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strategic_aim_requires_a_finite_point_and_a_native_zoom_byte() {
+        let decode = |point, zoom| {
+            command(api::Command {
+                request_id: 5,
+                action: Some(api::command::Action::AimStrategic(api::StrategicAim {
+                    point,
+                    zoom,
+                })),
+                ..Default::default()
+            })
+            .map(|command| command.action)
+        };
+        let point = api::Vector3 {
+            x: 5.0,
+            y: 1.0,
+            z: 71.0,
+        };
+        assert_eq!(
+            decode(Some(point), 255),
+            Some(bot::BotAction::AimStrategic {
+                point: [5.0, 1.0, 71.0],
+                zoom: 255,
+            })
+        );
+        assert!(decode(None, 40).is_none());
+        assert!(
+            decode(
+                Some(api::Vector3 {
+                    y: f32::NAN,
+                    ..point
+                }),
+                40
+            )
+            .is_none()
+        );
+        assert!(decode(Some(point), 256).is_none());
     }
 }

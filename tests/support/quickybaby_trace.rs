@@ -240,7 +240,7 @@ impl TracedConnector {
         self.bot.child.try_wait().unwrap().is_none()
     }
 
-    pub(super) fn pending_export(&self) -> Option<String> {
+    pub(super) fn pending_export(&self, expected_peers: &[(u32, u32)]) -> Option<String> {
         let exported = self.exported.lock().unwrap();
         if !exported.registered_log {
             return Some("QuickyBaby registration log".into());
@@ -252,25 +252,26 @@ impl TracedConnector {
                 span.name == "bot.command.send"
                     && string_attribute(span, "input.command.kind") == Some("drive")
             })
-            .filter_map(
-                |span| match attribute(&span.attributes, "input.entity_id")? {
-                    Value::IntValue(id) => u32::try_from(*id).ok(),
-                    Value::StringValue(id) => id.parse::<u32>().ok(),
-                    _ => None,
-                },
-            )
+            .filter_map(|span| unsigned_attribute(span, "input.entity_id"))
             .collect();
-        if commanded_seats.len() != 2 {
-            return Some(format!(
-                "drive commands for two seats, received {commanded_seats:?}"
-            ));
-        }
-        for outcome in ["accepted", "rejected"] {
+        for &(seat, peers) in expected_peers {
+            if !commanded_seats.contains(&seat) {
+                return Some(format!("drive command for seat {seat}"));
+            }
             if !exported.spans.iter().any(|span| {
-                span.name == "bot.command.receive"
-                    && string_attribute(span, "output.outcome") == Some(outcome)
+                span.name == "bot.decide"
+                    && unsigned_attribute(span, "input.entity_id") == Some(seat)
+                    && unsigned_attribute(span, "input.bot.teammates") == Some(peers)
+                    && string_attribute(span, "output.outcome") != Some("idle")
             }) {
-                return Some(format!("QuickyBaby {outcome} command trace"));
+                return Some(format!(
+                    "seat {seat} deciding with {peers} connector teammates"
+                ));
+            }
+        }
+        for (outcome, reason) in [("accepted", "accepted"), ("rejected", "invalid_command")] {
+            if command_receipt(&exported.spans, outcome, reason).is_none() {
+                return Some(format!("QuickyBaby {outcome} command trace for {reason}"));
             }
         }
         [
@@ -307,7 +308,7 @@ pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
     assert_eq!(
         map_loads.len(),
         1,
-        "both assigned seats share the loaded map"
+        "all three assigned seats share the loaded map"
     );
     assert_eq!(
         string_attribute(map_loads[0], "output.outcome"),
@@ -329,14 +330,8 @@ pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
     );
     child(&server, "battles.bot.register", register, true, None);
 
-    for outcome in ["accepted", "rejected"] {
-        let receive = connector
-            .iter()
-            .find(|span| {
-                span.name == "bot.command.receive"
-                    && string_attribute(span, "output.outcome") == Some(outcome)
-            })
-            .unwrap();
+    for (outcome, reason) in [("accepted", "accepted"), ("rejected", "invalid_command")] {
+        let receive = command_receipt(connector, outcome, reason).unwrap();
         let decision = connector
             .iter()
             .find(|span| span.name == "bot.decide" && span.trace_id == receive.trace_id)
@@ -383,6 +378,14 @@ pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
     }
 }
 
+fn command_receipt<'a>(spans: &'a [Span], outcome: &str, reason: &str) -> Option<&'a Span> {
+    spans.iter().find(|span| {
+        span.name == "bot.command.receive"
+            && string_attribute(span, "output.outcome") == Some(outcome)
+            && string_attribute(span, "output.reason") == Some(reason)
+    })
+}
+
 fn child<'a>(
     spans: &'a [Span],
     name: &str,
@@ -406,6 +409,14 @@ fn child<'a>(
 
 fn remote_parent(span: &Span) -> bool {
     span.flags & SpanFlags::ContextIsRemoteMask as u32 != 0
+}
+
+fn unsigned_attribute(span: &Span, key: &str) -> Option<u32> {
+    match attribute(&span.attributes, key)? {
+        Value::IntValue(value) => u32::try_from(*value).ok(),
+        Value::StringValue(value) => value.parse().ok(),
+        _ => None,
+    }
 }
 
 fn string_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a str> {

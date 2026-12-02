@@ -920,6 +920,7 @@ mod tests {
             100,
             ammo,
             Some(VehiclePerformance {
+                artillery: false,
                 forward_speed: 12.0,
                 reverse_speed: 4.0,
                 hull_traverse: 0.8,

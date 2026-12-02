@@ -90,11 +90,17 @@ listener alongside the gateway and inspects command and notification traces.
 
 The admin battle E2E stages QuickyBaby beside the server's full resource bundle.
 It launches the executable from an empty working directory with only
-`--endpoint`, assigns two seats on one map and checks that both send drive commands
-after a single map load. A local OTLP collector verifies the registration log,
-command metrics and request-to-response traces, including a server-side rejection.
-A separate gRPC fixture supplies an aligned, visible target and checks that the
-packaged connector sends a fire command using the bundled map geometry.
+`--endpoint`, assigns three seats across two teams on one map and checks that
+each sends drive commands after a single map load. The decision traces verify
+that the two allied seats see each other and the opposing seat has no connector
+teammate. A local OTLP collector verifies the registration log, command metrics
+and request-to-response traces, including a server-side rejection.
+A separate gRPC fixture gives two allied seats a nearby full-health enemy and
+a more distant low-health enemy. The tank sends an ordinary aim command and
+the SPG sends a strategic aim command. Both must inspect the wounded enemy,
+select the qualifying HE round, wait through its reload and fire using the
+bundled map geometry. Resource-backed observer tests check native strategic
+camera delivery and the return to the follow camera when the connector detaches.
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.
 

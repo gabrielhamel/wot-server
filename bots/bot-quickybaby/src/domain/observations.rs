@@ -16,7 +16,9 @@ pub(crate) struct RosterEntry {
     pub observer: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Contact {
+    pub immobilized: bool,
     pub vehicle: u32,
     pub health: i32,
 }
@@ -30,12 +32,14 @@ pub(crate) struct MinimapContact {
 pub(crate) struct OwnVehicle {
     pub health: i32,
     pub selected_shell: i32,
+    pub available_shells: Vec<i32>,
     pub loaded_shells: Vec<i32>,
     pub reload_ends_at_ms: Option<u64>,
 }
 
 #[derive(Default)]
 pub(crate) struct Poses {
+    pub teammates: super::TeamView,
     pub tick: u32,
     pub own: Option<Pose>,
     pub visible: Vec<Pose>,
@@ -47,6 +51,7 @@ pub(crate) struct Poses {
 
 #[derive(Default)]
 pub(crate) struct Pose {
+    pub track_half_width: f32,
     pub vehicle: u32,
     pub position: Option<Vec3>,
     pub roll: f32,
@@ -55,10 +60,13 @@ pub(crate) struct Pose {
     pub gun_yaw: f32,
     pub gun_pitch: f32,
     pub aim_points: Vec<Vec3>,
+    pub shot_options: Vec<ShotOption>,
+    pub shot_options_evaluated: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Loadout {
+    pub artillery: bool,
     pub gun_yaw_limits: Option<(f32, f32)>,
     pub shell_ranges: Vec<ShellRange>,
     pub gun_min_pitch: Vec<PitchLimit>,
@@ -68,7 +76,27 @@ pub(crate) struct Loadout {
     pub track_half_width: f32,
 }
 
+pub(crate) struct ShotOption {
+    pub point: Vec3,
+    pub shell: i32,
+    pub penetration_chance: f32,
+    pub track: bool,
+    pub hull: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ShellFamily {
+    #[default]
+    Unknown,
+    Ap,
+    Heat,
+    He,
+}
+
+#[derive(Default)]
 pub(crate) struct ShellRange {
+    pub family: ShellFamily,
+    pub penetration_mm: [f32; 2],
     pub shell: i32,
     pub metres: f32,
     pub speed_mps: f32,

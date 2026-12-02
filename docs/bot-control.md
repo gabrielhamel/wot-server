@@ -44,8 +44,8 @@ battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition, gun limits and initial observations. |
-| Connector → Server | `Command` | Submit driving, world or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
+| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, the artillery class flag, ammunition families and penetration values, gun limits and initial observations. |
+| Connector → Server | `Command` | Submit driving, world, strategic or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, visible enemy armor inspection, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
 | Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
 | Server → Connector | `Poses` | Latest authoritative own and visible vehicle poses and enabled server gun marker. Intermediate poses may be coalesced. |
@@ -93,3 +93,40 @@ The stream carries map identifiers and bounds. QuickyBaby uses local terrain
 and static scenery, plus its visible contacts, for steering and shot checks.
 Scenery destroyed during the battle can still affect the client’s local
 geometry checks.
+
+### Armor inspection and strategic aiming
+
+Send `inspect_vehicle` with a visible living enemy's entity ID to request aim
+options for that seat. Zero clears the request. The server acknowledges the
+selection through `CommandResult`. Inspecting an unavailable target returns
+`target_unavailable`. Check the target pose's `shot_options_evaluated` flag
+before treating an empty option list as an assessment. Each option identifies a
+world-space point, an equipped shell, its estimated chance of penetrating the
+vehicle's damageable armor, and whether the shot can damage a track, vehicle
+HP, or both. The chance is conditional on the shot following that path.
+Dispersion, target movement and intervening map objects can change the outcome.
+
+The server samples up to twelve face and component points per equipped shell
+for a single inspected enemy. It traces the shell's arrival direction against
+mounted armor, including intervening screens. It evaluates the same plate and
+device rules as a live hit without drawing combat RNG. Penetration probability
+uses the configured uniform or truncated normal roll. The track flag represents
+a possible device strike at nominal penetration. The hull flag represents a
+possible loss of vehicle HP. Unchanged muzzle and target geometry reuse the
+seat's previous assessment.
+
+The loadout's `artillery` flag comes from the game's SPG vehicle tag. QuickyBaby
+sends `aim_strategic` for strategic shots, including current enemy minimap contacts
+outside draw distance. It obtains the map height for a minimap contact locally.
+Only a visible vehicle can supply track condition and armor samples. The pose
+also carries the vehicle’s track half-width in metres for clearance checks.
+
+`aim_strategic` takes a world point and a zoom byte (0–255). For an active
+SPG seat the server uses the ordinary world-point gun aim and sends the same
+point to native followers in a strategic camera sample, timestamped in arena
+seconds. QuickyBaby uses zoom byte 40. An observer following that SPG can press
+Space to enter its strategic view after the first sample. The camera grants no
+additional target observations to the bot. Detaching the controller returns
+observers to the follow camera. A non-SPG seat receives
+`strategic_aim_unavailable`. The server validates the world point and zoom
+before publication.

@@ -28,10 +28,13 @@ message Command {
     Empty reload = 10;
     bool server_gun_marker = 11;
     Empty leave_battle = 12;
+    uint32 inspect_vehicle = 14;
+    StrategicAim aim_strategic = 15;
   }
 }
 message Empty {}
 message Vector3 { float x = 1; float y = 2; float z = 3; }
+message StrategicAim { Vector3 point = 1; uint32 zoom = 2; }
 message Angles { float yaw = 1; float pitch = 2; }
 enum Throttle { NEUTRAL = 0; FORWARD = 1; REVERSE = 2; }
 enum Steering { STRAIGHT = 0; LEFT = 1; RIGHT = 2; }
@@ -83,6 +86,7 @@ message Loadout {
   Vector3 gun_pivot = 11;
   Vector3 shot_position = 12;
   float track_half_width = 13;
+  bool artillery = 14;
 }
 message InstalledFittings {
   optional sint32 chassis = 1;
@@ -95,7 +99,16 @@ message InstalledFittings {
   repeated sint32 consumables = 8;
   optional sint32 directive = 9;
 }
-message ShellRange { sint32 shell = 1; float metres = 2; float speed_mps = 3; float gravity_mps2 = 4; }
+enum ShellFamily { UNSPECIFIED = 0; AP = 1; HE = 2; HEAT = 3; }
+message ShellRange {
+  sint32 shell = 1;
+  float metres = 2;
+  float speed_mps = 3;
+  float gravity_mps2 = 4;
+  ShellFamily family = 5;
+  float penetration_near_mm = 6;
+  float penetration_far_mm = 7;
+}
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {
   uint64 request_id = 1;
@@ -153,6 +166,16 @@ message Pose {
   float gun_yaw = 6;
   float gun_pitch = 7;
   repeated Vector3 aim_points = 8;
+  repeated ShotOption shot_options = 9;
+  bool shot_options_evaluated = 10;
+  float track_half_width = 11;
+}
+message ShotOption {
+  Vector3 point = 1;
+  sint32 shell = 2;
+  float penetration_chance = 3;
+  bool track = 4;
+  bool hull = 5;
 }
 message GunMarker {
   Vector3 origin = 1;

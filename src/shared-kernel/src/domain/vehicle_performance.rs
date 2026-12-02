@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub struct VehiclePerformance {
+    pub artillery: bool,
     pub forward_speed: f32,
     pub reverse_speed: f32,
     pub hull_traverse: f32,

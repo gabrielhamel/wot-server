@@ -35,6 +35,7 @@ pub(super) struct VehicleModules {
     pub(super) shell_name_keys: BTreeMap<i32, String>,
     exterior_slots: BTreeMap<(i32, i32), VehicleCosmeticSlots>,
     chassis_exteriors: BTreeMap<i32, ChassisExterior>,
+    artillery: bool,
     speed_limits: Option<[f32; 2]>,
     hull_traverse: BTreeMap<i32, f32>,
     chassis_mobility: BTreeMap<i32, Mobility>,
@@ -135,6 +136,7 @@ impl VehicleModules {
         .filter_map(|(kind, device)| Some((device, *self.devices.get(modules.get(&kind)?)?)))
         .collect();
         Some(VehiclePerformance {
+            artillery: self.artillery,
             forward_speed,
             reverse_speed,
             hull_traverse: traverse,
@@ -257,6 +259,7 @@ impl VehicleModules {
             .and_then(|hull| hull.get_child_integer("maxHealth"));
         let speed_limits = battle_performance::speed_limits(&vehicle);
         let tags = modules.vehicle_tags(name);
+        let artillery = tags.split_whitespace().any(|tag| tag == "SPG");
         let wheeled = tags.split_whitespace().any(|tag| tag == "wheeledVehicle");
         let track_lock = !wheeled
             && tags
@@ -595,12 +598,9 @@ impl VehicleModules {
                             if let Some(range) = battle_performance::shell_range(local, shared) {
                                 shell_ranges.insert(shell_id, range);
                             }
-                            if let Some(profile) = armor.shell_ballistics(
-                                local,
-                                shared,
-                                shell,
-                                tags.split_whitespace().any(|tag| tag == "SPG"),
-                            ) {
+                            if let Some(profile) =
+                                armor.shell_ballistics(local, shared, shell, artillery)
+                            {
                                 ballistics.insert(shell_id, profile);
                             }
                             if let Some(effect) = effects.resolve(local.or(shared), shell) {
@@ -700,6 +700,7 @@ impl VehicleModules {
             turret_armor,
             turret_bounds,
             gun_armor,
+            artillery,
             speed_limits,
             hull_traverse,
             chassis_mobility,
