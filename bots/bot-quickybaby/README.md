@@ -35,8 +35,7 @@ docker run --rm --network wot ghcr.io/gabrielhamel/wot-bot-quickybaby:latest \
   --endpoint http://wot-server:20018
 ```
 
-The previous `ghcr.io/gabrielhamel/wot-server:bot-quickybaby-latest` tag
-remains available as an alias. See the [release container guide](../../docs/container.md#quickybaby-image)
+See the [release container guide](../../docs/container.md#quickybaby-image)
 for publication.
 
 ## Architecture and telemetry

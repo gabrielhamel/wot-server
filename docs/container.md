@@ -87,6 +87,5 @@ packaged server before pushing. Deploy it from
 GitHub creates a new personal container package with private visibility.
 After the first push, set the dedicated package visibility to **Public** in
 its GitHub package settings and rerun publication verification. The workflow
-checks that the image manifests are anonymously readable. The existing
-bot tags on the public server package remain available as aliases.
+checks that the image manifests are anonymously readable.
 [GitHub package visibility documentation](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
