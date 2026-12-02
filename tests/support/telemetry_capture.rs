@@ -872,6 +872,16 @@ pub fn assert_garage_bootstrap(visible: bool, version_property: &str, components
                     "output.training_room.description_enabled",
                     &visible.to_string(),
                 )
+                && spans.iter().any(|encode| {
+                    encode.name == "player_sessions.encode_garage"
+                        && encode.span_context.trace_id() == bootstrap.span_context.trace_id()
+                        && encode.parent_span_id == bootstrap.span_context.span_id()
+                        && has(encode, "output.outcome", "encoded")
+                        && encode.attributes.iter().any(|attribute| {
+                            attribute.key.as_str() == "output.account.settings_count"
+                                && matches!(attribute.value, opentelemetry::Value::I64(count) if count > 0)
+                        })
+                })
                 && spans.iter().any(|response| {
                     response.name == "mercury.response"
                         && response.span_context.trace_id() == bootstrap.span_context.trace_id()

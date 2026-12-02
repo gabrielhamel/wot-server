@@ -511,6 +511,23 @@ impl Peer {
                             else {
                                 panic!("Account initial server settings")
                             };
+                            assert_eq!(
+                                settings.get(&"grinch_config".into()),
+                                Some(&wot_platform::pickle!({
+                                    "isEnabled": false,
+                                    "peripheryIDs": {},
+                                    "primeTimes": {},
+                                    "seasons": {},
+                                    "cycleTimes": {},
+                                    "squadConfig": {"tags": {}},
+                                })),
+                            );
+                            assert_eq!(
+                                settings.get(&"grinch_progression_config".into()),
+                                Some(&wot_platform::pickle!({
+                                    "progressionTokenID": "", "seasons": {},
+                                })),
+                            );
                             self.training_room_visible = match settings
                                 .get(&pickle::Value::from("isTrainingBattleEnabled"))
                             {

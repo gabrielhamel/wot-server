@@ -1,5 +1,24 @@
 # Client breaking changes
 
+## EU 2.4.2.1 garage initialization
+
+On 2026-12-02, EU client `v.2.4.2.1 #1011` authenticated and synchronized its
+inventory, then stayed on “Updating the Garage…”. The running
+`win64/WorldOfTanks.exe` had SHA-256
+`19719934fe1a737ce6dca8a88f5f9dac3bb15cc899fa900f1683d1310a0fdcaf`.
+The client log showed `LobbyView.create` failing in `addGrinchSquadType`
+when `GrinchController.isEnabled` indexed a missing event configuration.
+`GrinchProgressionController.token` also failed on the missing progression
+configuration during inventory updates.
+
+The current packages `grinch.pkg` and `grinch_progression.pkg` define the
+settings keys in `grinch_common/grinch_constants.pyc` and
+`grinch_progression_common/grinch_progression_constants.pyc`. The associated
+`helpers/server_settings.pyc` modules define the disabled mode and empty
+progression defaults. Account creation now sends both dictionaries in
+`initialServerSettings`. The garage E2E checks the decoded fields and the
+exported trace through Account encoding and `showGUI` delivery.
+
 ## EU 2.4.1 to 2.4.2
 
 The Account version field in `scripts/entity_defs/interfaces/AccountVersion.def`
