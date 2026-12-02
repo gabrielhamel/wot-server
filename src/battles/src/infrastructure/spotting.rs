@@ -186,7 +186,7 @@ impl Battle {
                     && (viewpoint.observer
                         || (target.team == viewpoint.team && self.spotting.linked(origin, id))
                         || (target.team != viewpoint.team && self.spotting.knows_enemy(origin, id))
-                        || (target.tank.health <= 0 && viewpoint.visible_vehicles.contains(&id)))
+                        || (target.tank.health <= 0 && target.has_combat_vehicle()))
             })
             .map(|target| target.vehicle.entity_id)
             .collect();

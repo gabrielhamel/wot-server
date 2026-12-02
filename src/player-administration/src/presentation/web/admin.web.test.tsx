@@ -1747,6 +1747,15 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
             max: 3.4028234663852886e38,
           },
           {
+            ...gameplay(
+              "turret_rotation_speed_multiplier",
+              "Turret rotation speed multiplier",
+              1,
+              "number",
+            ),
+            max: 3.4028234663852886e38,
+          },
+          {
             ...gameplay("reload_time_multiplier", "Reload time multiplier", 1, "number"),
             max: 3.4028234663852886e38,
           },
@@ -1768,6 +1777,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
             min: 0.01,
             max: 100,
           },
+          gameplay("friendly_fire", "Friendly fire", 0),
           gameplay("combat_rng", "Combat RNG", 1),
           gameplay("disable_module_damage", "Disable module damage", 0),
           {
@@ -1843,6 +1853,10 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     expect(screen.getByRole("spinbutton", { name: "Hull rotation speed multiplier" })).toHaveValue(
       1,
     );
+    expect(
+      screen.getByRole("spinbutton", { name: "Turret rotation speed multiplier" }),
+    ).toHaveValue(1);
+    expect(screen.getByRole("switch", { name: "Friendly fire" })).not.toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "Shell velocity multiplier" })).toHaveValue(1);
     expect(screen.getByRole("switch", { name: "Disable module damage" })).not.toBeChecked();
@@ -1901,6 +1915,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
       "Regeneration",
       "Combat RNG",
       "Disable module damage",
+      "Friendly fire",
     ]) {
       await second.user.click(screen.getByRole("switch", { name }));
     }
@@ -1920,6 +1935,11 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     const reload = screen.getByRole("spinbutton", { name: "Reload time multiplier" });
     await second.user.clear(rotation);
     await second.user.type(rotation, "1.5");
+    const turretRotation = screen.getByRole("spinbutton", {
+      name: "Turret rotation speed multiplier",
+    });
+    await second.user.clear(turretRotation);
+    await second.user.type(turretRotation, "2.5");
     await second.user.clear(reload);
     await second.user.type(reload, "-1");
     expect(start).toBeDisabled();
@@ -1956,6 +1976,8 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         spotting_system: 1,
         horsepower_multiplier: 2.5,
         hull_rotation_speed_multiplier: 1.5,
+        turret_rotation_speed_multiplier: 2.5,
+        friendly_fire: 1,
         reload_time_multiplier: 0.5,
         shell_velocity_multiplier: 2,
         disable_module_damage: 1,
@@ -2000,6 +2022,10 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     expect(screen.getByRole("spinbutton", { name: "Hull rotation speed multiplier" })).toHaveValue(
       1.5,
     );
+    expect(screen.getByRole("switch", { name: "Friendly fire" })).toBeChecked();
+    expect(
+      screen.getByRole("spinbutton", { name: "Turret rotation speed multiplier" }),
+    ).toHaveValue(2.5);
     expect(screen.getByRole("spinbutton", { name: "Reload time multiplier" })).toHaveValue(0.5);
     expect(screen.getByRole("spinbutton", { name: "Shell velocity multiplier" })).toHaveValue(2);
     expect(screen.getByRole("switch", { name: "Max HP" })).toBeChecked();

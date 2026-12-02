@@ -5,10 +5,10 @@ use rapier3d::parry::query::{NonlinearRigidMotion, ShapeCastHit, ShapeCastOption
 use rapier3d::parry::shape::Cuboid;
 use rapier3d::prelude::{Aabb, Collider, Shape, SharedShape};
 
-pub(super) struct TrackContact {
+pub(super) struct SceneryContact {
     fragment: Fragment,
     normal: Vec2,
-    speed: f32,
+    approach_mps: f32,
     pressure: f32,
 }
 
@@ -208,7 +208,8 @@ impl StepState {
             }
             let normal = game_vec(hit.normal1).xz().normalize_or_zero();
             let contact_velocity = motion.linvel + angular.cross(hit.witness1 - mass_center);
-            let speed = (-contact_velocity.dot(hit.normal1)).clamp(0.0, 25.0);
+            let approach_mps = -contact_velocity.dot(hit.normal1);
+            let speed = approach_mps.clamp(0.0, 25.0);
             if world.colliders.get(handle).is_some_and(Collider::is_sensor) {
                 if !self
                     .damage
@@ -220,12 +221,12 @@ impl StepState {
                 continue;
             }
             let press = (-self.press.dot(normal)).max(self.pivot_press).max(0.0);
-            if self.damage.impact_damage(speed, press).1 < scenery.remaining_health(fragment) {
+            if self.damage.impact_damage(speed, press) < scenery.remaining_health(fragment) {
                 // Let an actual hull or peer push supply its full impulse before charging partial damage.
-                self.track_contact = Some(TrackContact {
+                self.track_contact = Some(SceneryContact {
                     fragment,
                     normal,
-                    speed,
+                    approach_mps,
                     pressure: press,
                 });
                 return;
@@ -264,7 +265,7 @@ impl StepState {
     ) {
         let before = self.damage.broken.len();
         let speed_scale = self.damage.speed_scale;
-        let received_push = tank
+        let push_impulse = tank
             .active_contacts(world)
             .filter_map(|(own, pair)| {
                 let first = pair.collider1 == own;
@@ -281,6 +282,7 @@ impl StepState {
                 })
             })
             .sum::<Vector>();
+        let push_impulse = game_vec(push_impulse).xz();
         for (own, pair) in tank.active_contacts(world) {
             let first = pair.collider1 == own;
             self.motion.body_contact = true;
@@ -327,20 +329,19 @@ impl StepState {
             };
             let point = part.position().transform_point(local);
             let velocity = self.velocity + self.angular_velocity.cross(point - self.mass_center);
-            let speed = (-velocity.dot(incoming_normal)).clamp(0.0, 25.0);
             let normal = game_vec(incoming_normal).xz().normalize_or_zero();
-            let press = (-self.press.dot(normal))
-                .max(self.pivot_press)
-                .max(-game_vec(received_push).xz().dot(normal) * pressure_per_impulse)
-                .max(0.0);
             if scenery.remaining_health(fragment) > 0 {
-                self.damage
-                    .damage_contact(scenery, fragment, normal, speed, press);
+                let hit = SceneryContact {
+                    fragment,
+                    normal,
+                    approach_mps: -velocity.dot(incoming_normal),
+                    pressure: (-self.press.dot(normal)).max(self.pivot_press).max(0.0),
+                };
+                self.damage_scenery(scenery, hit, push_impulse, pressure_per_impulse);
             }
         }
         if let Some(hit) = self.track_contact.take() {
-            self.damage
-                .damage_contact(scenery, hit.fragment, hit.normal, hit.speed, hit.pressure);
+            self.damage_scenery(scenery, hit, push_impulse, pressure_per_impulse);
         }
         if self.damage.broken.len() > before {
             self.motion.post_solve_fractures += self.damage.broken.len() - before;
@@ -351,5 +352,30 @@ impl StepState {
                 apply_fracture_slowdown(body, self.damage.speed_scale / speed_scale);
             }
         }
+    }
+
+    fn damage_scenery(
+        &mut self,
+        scenery: &mut Scenery,
+        hit: SceneryContact,
+        push_impulse: Vec2,
+        pressure_per_impulse: f32,
+    ) {
+        let impulse = (-push_impulse.dot(hit.normal)).max(0.0);
+        self.motion.scenery_push_impulse_ns = self.motion.scenery_push_impulse_ns.max(impulse);
+        let incoming_speed = hit.approach_mps.clamp(0.0, 25.0);
+        let speed = (hit.approach_mps + impulse / self.damage.mass_kg).clamp(0.0, 25.0);
+        let load = hit.pressure.max(impulse * pressure_per_impulse);
+        // The same impulse can arrive as an impact or sustained pressure against a barrier.
+        // Charge its larger contribution once.
+        let (speed, pressure) = if self.damage.kinetic_damage(speed) + hit.pressure
+            >= self.damage.kinetic_damage(incoming_speed) + load
+        {
+            (speed, hit.pressure)
+        } else {
+            (incoming_speed, load)
+        };
+        self.damage
+            .damage_contact(scenery, hit.fragment, hit.normal, speed, pressure);
     }
 }

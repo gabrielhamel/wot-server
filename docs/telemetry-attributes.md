@@ -157,6 +157,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.world.post_solve_fractures`](../src/battles/src/infrastructure/physics/contacts.rs) | Number of scenery fragments destroyed by this hull after the solver ran during this tick, including any dependent fragments. |
 | [`output.world.light_fragile_fractures`](../src/battles/src/infrastructure/motion/scenery.rs) | Number of low-durability fragile props this hull destroyed in the scenery sweep without contact forces during the current tick. |
 | [`input.battle.scenery.light_fragile_max_health`](../src/battles/src/infrastructure/mod.rs) | Maximum placed durability of drive-through fragile scenery in the prepared battle. Zero disables drive-through. |
+| [`input.vehicle.wreck`](../src/battles/src/infrastructure/motion.rs) | True when the vehicle has zero HP on a world motion update. |
+| [`output.world.scenery_push_impulse_ns`](../src/battles/src/infrastructure/motion.rs) | Peak horizontal impulse from other vehicles directed into a contacted breakable surface during this tick, in newton-seconds. |
 | [`output.world.scenery_speed_scale`](../src/battles/src/infrastructure/motion.rs) | Unitless retained longitudinal speed multiplier after breaking scenery during this tick. One indicates full retention. |
 | [`output.obstacle.fragment_destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Whether a projectile impact depleted a scenery fragment's health. Omitted for static scenery and terrain. |
 | [`input.scenery.source`](../src/battles/src/infrastructure/scenery/mod.rs) | Cause of the fracture batch, `contact` or `shot`. |
@@ -174,6 +176,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.ramming.first_vehicle`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.second_vehicle` | Native vehicle entity IDs for the two sides of a ramming contact. Ordered by arena participant ID. |
 | [`input.ramming.closing_speed_mps`](../src/battles/src/infrastructure/physics/impacts.rs) | Pre-solve relative velocity toward the other vehicle along the contact normal, in metres per second. |
 | [`input.ramming.allied`](../src/battles/src/infrastructure/ramming.rs) | True for a same-team contact, whose collision effect causes no HP loss. |
+| [`input.ramming.first_wreck`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.second_wreck` | Whether each vehicle was already destroyed for this ramming impact. |
 | [`input.ramming.first_armor_mm`](../src/battles/src/domain/armor/impact.rs), `input.ramming.second_armor_mm` | Nominal structural and screen thickness in millimetres. Recorded for each side when armor absorption could affect the result. Zero means no eligible plate was found. |
 | [`input.ramming.first_dealt_multiplier`](../src/battles/src/infrastructure/ramming.rs), `input.ramming.first_received_multiplier`, `input.ramming.second_dealt_multiplier`, `input.ramming.second_received_multiplier` | Dimensionless effective outgoing and incoming factors on the two colliding loadouts. |
 | [`input.ramming.dealt_multiplier`](../src/accounts/src/infrastructure/client/custom_battle_loadout.rs), `input.ramming.received_multiplier` | Optional Admin loadout overrides. |
@@ -204,6 +207,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.shell.caliber_mm`](../src/battles/src/infrastructure/projectiles.rs) | Effect caliber in millimetres on the shot span, or physical shell caliber on the armor resolution span. |
 | [`input.shell.damage`](../src/battles/src/infrastructure/projectiles.rs) | Nominal hit points for the fired shell before capping by the target's remaining health. Omitted on rejected shots. |
 | [`input.aim.kind`](../src/battles/src/infrastructure/controls.rs) | Aim representation on an aim command, `world_point` or `hull_angles`. |
+| [`input.vehicle.roof_ground_contact`](../src/battles/src/infrastructure/projectiles.rs) | On a shot attempt with a shooter present and queue space available, true when the vehicle is roof-down and its hull or turret has a supporting contact with terrain or scenery. |
 | [`input.aim.locked`](../src/battles/src/infrastructure/wire/controls.rs) | True for a request to fix the turret and gun angles of a roof-down hull. False for a request to clear the fixed angles. |
 | [`input.aim.server_marker`](../src/battles/src/infrastructure/controls.rs) | Boolean supplied by the Avatar's server reticle setting command. |
 | [`input.replication.kind`](../src/battles/src/infrastructure/controls.rs) | Arena delivery kind, including `position`, `hull_aim` (driver orientation, track motion and engine audio), `engine_mode`, `wheels_scroll`, `steering_angles`, `gun_angles`, `gun_marker` and `ammunition`. |
@@ -593,6 +597,8 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.load_timeout.seconds`](../src/battles/src/infrastructure/mod.rs), `input.battle.countdown.seconds`, `input.battle.results.seconds` | Effective arena phase durations in whole seconds, including defaults, recorded on battle preparation. |
 | [`input.battle.spotting_system`](../src/battles/src/infrastructure/spotting.rs) | Effective spotting mode, `arcade` or `everyone_visible`, on battle preparation and each spotting pass. |
 | [`input.battle.horsepower_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.weight_multiplier` | Effective dimensionless multipliers on battle preparation, including defaults. |
+| [`input.battle.turret_rotation_speed_multiplier`](../src/battles/src/infrastructure/mod.rs) | Dimensionless scale on fitted horizontal turret traverse, recorded on battle preparation. |
+| [`input.battle.friendly_fire`](../src/battles/src/infrastructure/mod.rs) | Whether the arena permits damage between teammates. Recorded on preparation, [shots](../src/battles/src/infrastructure/projectiles.rs), [explosions](../src/battles/src/infrastructure/explosions.rs) and [ramming](../src/battles/src/infrastructure/ramming.rs). |
 | [`input.battle.hull_rotation_speed_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.reload_time_multiplier` | Effective dimensionless multipliers for base chassis traverse and fitted gun reload durations, recorded on battle preparation. |
 | [`input.battle.shell_velocity_multiplier`](../src/battles/src/infrastructure/mod.rs) | Effective dimensionless shell launch velocity multiplier, recorded on battle preparation. Each shot records the resulting speed in `input.shell.velocity_mps`. |
 | [`input.battle.disable_module_damage`](../src/battles/src/infrastructure/mod.rs) | Whether the battle suppresses module damage, recorded on battle preparation. |

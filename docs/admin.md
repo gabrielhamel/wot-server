@@ -128,8 +128,12 @@ players** updates availability after a crew change, login, disconnect or
 garage return. The server checks readiness again when starting the battle.
 
 Expand **Battle parameters** to find **Gameplay** above the simulation tuning
-sections. Set the spotting system, horsepower and weight multipliers, vehicle
-speed limit, unlimited ammo and life, and combat RNG for the next arena.
+sections. Set the spotting system, mobility, reload and shell speed multipliers,
+ammunition and HP rules, and combat RNG for the next arena. **Turret rotation
+speed multiplier** adjusts horizontal turret traverse independently of hull
+traverse. Turn on **Friendly fire** to allow teammate damage from shots,
+artillery splash, and ramming. Your own shells can damage your tank with
+either setting.
 Fog of war appears in the spotting menu as an unavailable option. See the
 [Gameplay settings](battle-mechanics.md#gameplay-settings) for defaults and
 behavior. **Reset battle setup** returns the form to the server defaults.

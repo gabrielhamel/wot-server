@@ -418,7 +418,9 @@ successfully queued gear.
 and fixed step count. A drive or aim command can parent the shared step. Each hull's
 `battles.world_motion` follows its own command or the available command of a
 tank that pushed it. It records support, contact, displacement, pitch, roll
-and fracture before pose and scenery delivery. For a dynamic hull, the same
+and fracture before pose and scenery delivery. The span identifies wrecks and
+records the largest vehicle impulse directed into a breakable surface during
+the tick. For a dynamic hull, the same
 span reports its final sideways and vertical speeds, whether it uses the
 mesh-derived hull collider, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
@@ -452,7 +454,8 @@ that parent through delivery. Outcomes include `no_damage`, `damaged`,
 
 `battles.ramming` follows the world-motion span of the vehicle with the greater
 velocity toward the other. An impact records the vehicle IDs, closing speed,
-sampled armor, modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
+whether either vehicle was a wreck, the friendly fire setting, sampled armor,
+modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
 driver HUD, collision effect and any resulting elimination retain that parent
 through the delivery queue. A round decided by simultaneous lethal impacts links
 its period span to the other lethal impacts in that physics step. The ramming
@@ -468,6 +471,15 @@ Map collision loading counts numbered trunks available for contact. An arena ele
 delivery retains this span as its parent through the gateway. A batch without
 native identities records `no_native_identity`. A queue error marks the span
 as failed and disconnects the affected peer.
+
+`battles.prepare` records the effective friendly fire switch and turret rotation
+speed multiplier. On a shoot command, `battles.shot` records whether the
+roof is down and supported by the world. That contact rejects the command
+with `vehicle_overturned` before ammunition is consumed. A shell stopped by
+a wreck or a protected teammate records `vehicle_contact` as its terminal event,
+the target entity ID, zero direct damage and the outcome `wreck_impact` or
+`friendly_fire_disabled`. The shot and explosion spans carry the friendly fire
+setting through impact delivery.
 
 Shots retain their parent through target selection, ground and obstacle
 intersection, the wait for the tracer's flight, and the impact and health

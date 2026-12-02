@@ -26,9 +26,9 @@ an empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client
 reference.
 
 The [round model](../src/battles/src/domain/round.rs) decides results from the
-trigger and the teams with surviving combat vehicles. Projectile impacts award
-the firing team a win when the opposing team has no surviving tank. When a
-physics substep destroys both teams through ramming, the result is an
+trigger and the teams with surviving combat vehicles. After a projectile impact and its splash, the team with the surviving
+vehicles wins, including when self-damage or friendly fire eliminates the firing
+team. An impact or a ramming substep that eliminates both teams produces an
 elimination draw. A departure that leaves both teams without a surviving tank
 produces a technical result. Departures can decide the round during loading or
 countdown as well as during combat. Once the results period begins, the winner
@@ -147,6 +147,10 @@ when the target has no visible Vehicle entity. A tracer still ends at a tank
 impact. The victim keeps damage, critical and blocked-damage feedback.
 The arena publishes roster death metadata to all players so the kill feed and
 minimap can update even when the destroyed vehicle is out of draw range.
+Arcade creates a wreck at its current position with destroyed health whenever
+it enters the viewer’s draw radius, including wrecks the viewer never spotted
+while alive. The wreck leaves the view outside that radius and reappears when
+it comes back within range. It does not report contacts or trigger Sixth Sense.
 
 A destroyed player can cycle through living teammates or return to their wreck.
 On a switch the server creates the visible tanks, moves the Avatar to the
@@ -364,6 +368,8 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Spotting system | Arcade | Arcade uses direct detection, concealment, radio sharing, and the vehicle draw radius. Everyone visible delivers every present combat vehicle across the map, including bots, regardless of range, cover, or radio links. It skips detection and Sixth Sense. Fog of war is disabled in the menu and rejected by the server. |
 | Horsepower multiplier | 1 | Scales equipped engine power for acceleration and scenery pushing. Zero disables engine power. Accepts finite values from zero through the largest finite `f32`. |
 | Hull rotation speed multiplier | 1 | Scales the equipped chassis base rotation rate and its chassis-specific traverse limit before terrain and steering effects. Zero removes powered hull traverse. Accepts finite values from zero through the largest finite `f32`. The physics angular speed ceiling still applies. |
+| Turret rotation speed multiplier | 1 | Scales the fitted horizontal traverse rate within the vehicle’s yaw limits and collision clearance. Zero holds the current yaw. Accepts finite values from zero through the largest finite `f32`. Gun elevation keeps its fitted rate. |
+| Friendly fire | Off | Turning it on allows teammate damage from direct fire, artillery splash and ramming. Allied vehicles obstruct shots in both modes. A returning shell or the shooter’s own artillery splash can damage or destroy the shooter in either mode. |
 | Reload time multiplier | 1 | Scales the fitted gun's full reload, intra-clip delay, forced shell-change reload and autoreload stages. Zero makes timers ready immediately, with reloads processed on the normal simulation update. Accepts finite values from zero through the largest finite `f32`. Effective durations are capped at the arena clock limit. |
 | Shell velocity multiplier | 1 | Scales each fitted shell's muzzle velocity for projectile flight, aiming and tracers. Zero removes initial motion, with gravity still acting on shells that use it. Accepts finite values from zero through the largest finite `f32`. Effective speed is capped to keep the aiming calculation finite. |
 | Vehicle speed limit | On | Turning it off bypasses the forward and reverse governors at full throttle. Half- and quarter-speed commands still use their configured cruise speeds. Traction, drag, and the solver's velocity ceiling still apply. |
@@ -375,9 +381,16 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Combat RNG | On | Turning it off uses nominal shell penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
 | Disable module damage | Off | Turning it on prevents module damage from shells, explosions, ramming and falls, including track damage, module-triggered fires and ammo rack detonation. Hull HP damage, crew injuries and stun follow their usual rules. |
 
-Bots share the simulation and replication of idle player tanks. Living
-bots are dynamic bodies, so contacts, traction, slopes, and obstacles affect
-them. Destroyed tanks become fixed wrecks under the same rules.
+Players, bots and their wrecks have dynamic rigid bodies. A destroyed tank
+retains its mass, pose and momentum. It can roll, be pushed and strike other
+vehicles or scenery at zero HP.
+
+Arena entry adds the `NO_ALLY_DAMAGE` capability when friendly fire is off
+and removes it when friendly fire is on. The EU client’s battle HUD reads that
+capability for allied hit feedback. The registered EU build `v.2.4.2.1 #1011`
+(`WorldOfTanks.exe` SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
+contains the capability and override operations in `scripts.pkg`. See the
+[client capability reader](references/wot-src/sources/res/scripts/client/gui/battle_control/arena_visitor.py#L394).
 
 ### Vehicle position snapshots
 
@@ -739,13 +752,13 @@ The extractor reads Havok collision data for placed models through its
 data. Server contact tests run in Rust. The native client runs its own
 destruction effects.
 
-Rapier resolves contact between live tanks, immovable wrecks and arena
-boundaries. Installed mass determines the response to an impact. Forces from
-a moving tank can reach a breakable through an unattended tank it pushes.
-When live enemies first collide, their closing speed, mass, contact armor
-and fitted loadout determine the HP loss to each. Continued pushing does
-no additional damage until the vehicles separate. Allied contacts retain
-the collision effect. See the [ramming model and replay evidence](ramming.md).
+Rapier resolves contact between live tanks, wrecks and arena boundaries.
+Momentum can pass through several vehicles. A tank or wreck at the far end
+can break a tree or wall with the motion it receives. When vehicles first
+collide, their closing speed, mass, contact armor and fitted loadout determine
+the damage to surviving tanks. Continued pushing does no additional ramming
+damage until the vehicles separate. The friendly fire setting controls teammate
+ramming damage. See the [ramming model and replay evidence](ramming.md).
 
 The equipped turret housing is a second collider on the same body. Its
 local transform follows the mounted turret pivot and solved traverse angle.
@@ -761,8 +774,10 @@ and the [client roof calculation](references/wot-src/sources/res/scripts/common/
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
 
-A tipped vehicle cannot drive or fire. While it lies on either side, the
-turret can still traverse within its collision clearance. The turret and
+Tipping disables powered drive. A tank can fire in midair at any roll angle
+and while resting on its side. A roof-down tank is blocked from firing while
+its hull or turret has a supporting contact with terrain or scenery. On either
+side, the turret can still traverse within its collision clearance. The turret and
 gun hold their last hull-relative angles once the roof faces more toward
 the ground than sideways. Battles sends those angles to the owner through
 `OwnVehicle.fixAngles` so the client holds the same aim. Leaving the roof-down
@@ -800,8 +815,11 @@ handler closes the timer for the blocked state. The two-participant regression
 decodes these updates using the installed resource definitions and checks the
 upright pose at expiry.
 
-The resource-backed driving scenarios verify that a pushed tank breaks
-one numbered wall fragment while an adjacent fragment remains intact.
+The resource-backed driving scenarios cover a three-tank impact with a wreck
+at the middle or the end of the chain. The last vehicle can fracture a wall
+under load or coast into a tree and break it. A separate two-tank scenario
+verifies that a pushed tank breaks one numbered wall fragment while an adjacent
+fragment remains intact.
 Both tanks retain their health. The fracture and replicated hull pose retain
 the initiating drive trace. The El Halluf scenario verifies a numbered tree
 falls on contact. Serene Coast verifies hull support across a bridge and
@@ -845,7 +863,7 @@ mobility profile to vehicle preparation and drive steps to replication.
 
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
-| Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. Eligible shells can continue on the reflected ray for up to ten calibers and can hit the same tank again or another nearby enemy tank. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. Contacts with allies or wrecks and server-only internal geometry remain open. |
+| Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. Eligible shells can continue on the reflected ray for up to ten calibers and can hit the same tank again or another vehicle nearby. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. A wreck stops the shell at its first armor surface. Protected teammates also stop shells. Server-only internal geometry remains open. |
 | Shell and armor damage | A penetrating hit applies rolled damage and the plate's damage factor. Some contacts produce an impact with zero vehicle HP loss. | **Partial.** The server rolls penetration and hull damage from the equipped shell definitions and caps HP loss at the target's current health. The client receives the actual part and a short component-local ray through the contact. The normal roll distribution is an approximation. |
 | Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Ground impacts can break trees. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
 | Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and exact fire tuning remain open. Active repair and first aid use fitted consumables. |
@@ -878,7 +896,7 @@ A ricochet ends the incoming tracer and can start a reflected tracer. The
 reflected projectile can travel up to ten times its caliber (1 m for a 100 mm
 round), bounded by the range left at the bounce. It can penetrate a different
 part of the same vehicle, such as the hull after striking the turret, or a
-nearby enemy vehicle if its remaining penetration defeats the next plate. The
+nearby damageable vehicle if its remaining penetration defeats the next plate. The
 reflected leg checks terrain and scenery and can register a second ricochet,
 which ends the projectile's flight. See the
 [archived Wargaming Battle Mechanics guide][wg-archived-battle-mechanics].
@@ -891,7 +909,8 @@ approximation. The previous area-splash rule is historical for direct-fire HE.
 Artillery has a separate ground splash path. It checks terrain and scenery
 cover along sample rays toward exposed main armor, then applies radius falloff
 and armor absorption. Shells with a stun profile can stun targets within their
-own radius. A direct hit can stun without dealing splash damage twice. Training
+own radius. A direct hit can stun without dealing splash damage twice. The shooter can
+take splash damage from a nearby impact, including a shell fired into a wall. Training
 uses the vehicle's stun property and reduces gun traverse while stunned.
 The server approximates blast exposure and stun falloff. It still needs a
 native comparison for timers and the full stun effects on vehicle stats. A modern HE shell can
@@ -920,8 +939,12 @@ shell then advances along bounded swept segments on the 60 Hz movement
 timeline. Each segment uses the two vehicle armor poses around that interval.
 Translations and rotations between Rapier samples are approximated in the
 local armor casts. Armor layers reached within the segment are resolved in
-path order. Penetrated screens, destructible cover and ricochets can leave
-an active shell for the next segment. An earlier shell can break cover
+path order. Wrecks and protected teammates stop shells before vehicles behind
+them. The shooter’s armor is eligible for hits after the shell clears the launch
+geometry, including when a vertical shot falls back onto the shooter. When a
+wreck has no usable hull triangles, the shell checks its physical hull bounds.
+Penetrated screens, destructible cover and ricochets can leave an active shell
+for the next segment. An earlier shell can break cover
 before a later shell reaches it. Vehicle-driven scenery damage is sampled
 at the movement step boundary. Losing sight of a target changes aiming
 and feedback eligibility. Collision still follows the physical path.

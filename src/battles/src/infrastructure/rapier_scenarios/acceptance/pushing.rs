@@ -168,3 +168,129 @@ fn powered_push_replicates_the_parked_hull(bot: bool) {
         && child_of(span, fracture)
         && has(span, "input.entity_id", "22")));
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn a_three_tank_impact_transfers_momentum_through_a_wreck_into_scenery() {
+    for (part, health, wreck, gap) in [
+        (obstacles::FIRST_MODULE, 35, ParticipantId(3), 0.0),
+        (obstacles::TREE_PART, 1, ParticipantId(2), 1.0),
+    ] {
+        let (id, mut simulation) = prepare(3);
+        let battle = simulation.active.get_mut(&id).unwrap();
+        battle.parameters.ramming_damage_per_kilojoule = 0.0;
+        battle.parameters.scenery_push_force_scale = 0.0;
+        battle.ground = Arc::new(terrain::Terrain::flat_with_material(0));
+        let pusher = ParticipantId(1);
+        let middle = ParticipantId(2);
+        let last = ParticipantId(3);
+        let length = battle.players[&last].tank.collision_extents().0.z * 2.0;
+        let spacing = length + battle.parameters.contact_skin_metres * 2.0;
+        let wall_z = spacing * 2.0 + length * 0.5 + battle.parameters.contact_skin_metres + gap;
+        for (peer, z) in [(pusher, -0.5), (middle, spacing), (last, spacing * 2.0)] {
+            place(battle.players.get_mut(&peer).unwrap(), Vec3::Z * z, 0.0);
+        }
+        let native = 0x7f7f_0002;
+        battle.obstacles = obstacles::Scenery::test_numbered_mesh(
+            Some(native),
+            vec![(
+                [
+                    Vec3::new(-3.0, -1.0, wall_z),
+                    Vec3::new(3.0, -1.0, wall_z),
+                    Vec3::new(0.0, 4.0, wall_z),
+                ],
+                Some((part, health)),
+            )],
+        );
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            battle.map.bounds,
+            battle.parameters,
+        )
+        .unwrap();
+        for tick in 1..=10 {
+            battle.advance_world(0.1, f64::from(tick) / 10.0);
+        }
+        let fragment = obstacles::Fragment {
+            object: wot_resources::maps::collision::Object::Native(native),
+            part,
+            health,
+            cascade: 0,
+        };
+        assert_eq!(battle.obstacles.remaining_health(fragment), health);
+        battle
+            .players
+            .get_mut(&wreck)
+            .unwrap()
+            .tank
+            .hit(100, battle.started_at);
+        battle
+            .physics
+            .seed_vehicle_velocity(&mut battle.players, pusher, Vec3::Z * 20.0, 0.0);
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let _subscriber = tracing::subscriber::set_default(tracing_subscriber::registry().with(
+            tracing_opentelemetry::layer().with_tracer(provider.tracer("three-tank-impact")),
+        ));
+        let (outbox, _receiver) = tokio::sync::mpsc::channel(128);
+        let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        tracing::info_span!("test.chain_drive")
+            .in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
+        let battle = simulation.active.get_mut(&id).unwrap();
+        let mut broken = Vec::new();
+        for tick in 11..=20 {
+            let updates = battle.advance_world(0.1, f64::from(tick) / 10.0);
+            for motion in updates {
+                for fragment in motion.broken {
+                    broken.push((motion.client, fragment.part, tick));
+                }
+            }
+            if !broken.is_empty() {
+                break;
+            }
+        }
+        let [(source, broken_part, tick)] = broken[..] else {
+            panic!("expected one broken fragment, got {broken:?}");
+        };
+        assert_eq!((source, broken_part), (last, part));
+        if gap == 0.0 {
+            assert_eq!(
+                tick, 11,
+                "the impulse must break the wall on the first tick"
+            );
+        } else {
+            assert!(battle.players[&last].vehicle.position.z > 2.0 * spacing + gap * 0.8);
+        }
+        assert!(battle.players[&pusher].vehicle.position.z < wall_z - length);
+        assert_eq!(battle.obstacles.remaining_health(fragment), 0);
+        assert_eq!(battle.players[&wreck].tank.health, 0);
+        drop(simulation);
+        let spans = exporter.get_finished_spans().unwrap();
+        let fracture = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.world_motion"
+                    && has(span, "input.entity_id", "32")
+                    && has(span, "output.world.fragments_destroyed", "1")
+            })
+            .unwrap();
+        if gap == 0.0 {
+            assert!(has(fracture, "input.vehicle.wreck", "true"));
+            assert!(
+                fracture
+                    .attributes
+                    .iter()
+                    .any(|a| a.key.as_str() == "output.world.scenery_push_impulse_ns"
+                        && matches!(a.value, opentelemetry::Value::F64(v) if v > 0.0))
+            );
+            assert!(
+                spans
+                    .iter()
+                    .any(|span| span.name == "battles.control" && child_of(fracture, span))
+            );
+        }
+    }
+}

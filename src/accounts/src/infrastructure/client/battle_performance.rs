@@ -448,6 +448,7 @@ mod tests {
         assert_eq!(t1.gun.shell_ballistics.len(), t1.gun.shell_damage.len());
 
         let su85 = performance("ussr:R02_SU-85");
+        assert!(su85.gun.turret_traverse > 0.0);
         let [left, right] = su85.gun.yaw_limits.unwrap();
         assert!(left < 0.0 && right > 0.0 && right - left < std::f32::consts::PI);
         assert!(su85.forward_speed > su85.reverse_speed && su85.reverse_speed > 0.0);

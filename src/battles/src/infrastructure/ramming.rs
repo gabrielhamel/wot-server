@@ -88,7 +88,7 @@ impl Battle {
             let mut lethal_impacts = Vec::new();
             for &impact in substep {
                 let ids = impact.participants;
-                if ids[0] == ids[1] || !ids.iter().all(|id| live.contains(id)) {
+                if ids[0] == ids[1] || !ids.iter().any(|id| live.contains(id)) {
                     continue;
                 }
                 let [lead, other] = impact.initiator_order();
@@ -133,6 +133,8 @@ impl Battle {
             ddd.bounded_context.name = "battles", input.battle.id = battle_id,
             input.ramming.first_vehicle = a.vehicle.entity_id, input.ramming.second_vehicle = b.vehicle.entity_id,
             input.ramming.closing_speed_mps = impact.closing_speed_mps, input.ramming.allied = allied,
+            input.ramming.first_wreck = a.tank.health <= 0, input.ramming.second_wreck = b.tank.health <= 0,
+            input.battle.friendly_fire = self.parameters.friendly_fire,
             input.ramming.first_armor_mm = tracing::field::Empty, input.ramming.second_armor_mm = tracing::field::Empty,
             input.ramming.first_dealt_multiplier = a.tank.performance.as_ref().map(|p| p.ramming.damage_dealt_factor),
             input.ramming.first_received_multiplier = a.tank.performance.as_ref().map(|p| p.ramming.damage_received_factor),
@@ -224,10 +226,10 @@ impl Battle {
             "output.outcome",
             if delivered < recipients {
                 "delivery_failed"
-            } else if allied {
-                "allied_contact"
             } else if hits.iter().any(|hit| hit.lost > 0) {
                 "damaged"
+            } else if allied {
+                "allied_contact"
             } else {
                 "no_damage"
             },
@@ -265,7 +267,7 @@ impl VehicleImpact {
                 .unwrap_or_default(),
         });
         let mut potential = ramming::resolve(self.closing_speed_mps, vehicles, parameters);
-        if allied {
+        if allied && !parameters.friendly_fire {
             potential.hp = [0; 2];
             return potential;
         }

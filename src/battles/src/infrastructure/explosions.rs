@@ -34,6 +34,7 @@ impl Battle {
         ddd.bounded_context.name = "battles", input.entity_id = blast.attacker,
         input.projectile.distance_metres = blast.shot.travelled + blast.distance,
         input.explosion.vehicle_splash = vehicles,
+        input.battle.friendly_fire = self.parameters.friendly_fire,
         output.explosion.trees = tracing::field::Empty,
         output.explosion.targets = tracing::field::Empty,
         output.explosion.stunned = tracing::field::Empty,
@@ -47,9 +48,9 @@ impl Battle {
         now: Instant,
         blast: Explosion<'_>,
         vehicles: bool,
-    ) {
+    ) -> bool {
         let Some(profile) = blast.shot.ballistics.explosive else {
-            return;
+            return false;
         };
         let center = blast.shot.origin + blast.shot.direction * blast.distance;
         let damage = blast.shot.damage_at(blast.distance);
@@ -73,7 +74,7 @@ impl Battle {
             .artillery_radius
             .max(profile.stun.map_or(0.0, |stun| stun.radius));
         if (!vehicles && blast.direct_hit.is_none()) || radius <= 0.0 {
-            return;
+            return false;
         }
         let origin = center + Vec3::Y * 0.03;
         let mut hits = Vec::new();
@@ -91,13 +92,11 @@ impl Battle {
             }
             let mut strongest = 0.0_f32;
             let mut closest = f32::INFINITY;
+            let damage_allowed =
+                participant.allows_shell_damage(blast.attacker, blast.team, &self.parameters);
             if let Some(hit) = direct {
                 closest = 0.0;
-                if vehicles
-                    && hit.damage == 0
-                    && profile.artillery_radius > 0.0
-                    && participant.team != blast.team
-                {
+                if vehicles && hit.damage == 0 && profile.artillery_radius > 0.0 && damage_allowed {
                     strongest = (damage * profile.splash_factor
                         - hit.armor_mm * profile.armor_absorption)
                         .max(0.0);
@@ -129,7 +128,7 @@ impl Battle {
                     continue;
                 }
                 closest = closest.min(distance);
-                if distance <= profile.artillery_radius && participant.team != blast.team {
+                if distance <= profile.artillery_radius && damage_allowed {
                     let fraction = 1.0 - distance / profile.artillery_radius;
                     let falloff = profile.edge_factor + (1.0 - profile.edge_factor) * fraction;
                     strongest = strongest.max(
@@ -222,10 +221,12 @@ impl Battle {
                 }
             }
         }
+        let mut destroyed = false;
         for hit in applied
             .iter()
             .filter(|hit| hit.previous > 0 && hit.health == 0)
         {
+            destroyed = true;
             self.publish_death(
                 delivery,
                 wire,
@@ -234,6 +235,7 @@ impl Battle {
                 super::avatar::SHOT_ATTACK_REASON,
             );
         }
+        destroyed
     }
 
     fn publish_blast_hit(
@@ -259,7 +261,7 @@ impl Battle {
             )?;
         }
         let damage = hit.previous - hit.health;
-        if peer == blast.shooter && visible {
+        if peer == blast.shooter && peer != hit.victim && visible {
             let flags = (1 << 21)
                 | (u32::from(damage > 0) << 13)
                 | (u32::from(hit.stunned.is_some()) << 22)
@@ -299,6 +301,15 @@ impl Battle {
                 (hit.previous, hit.health),
                 blast.attacker,
                 0,
+            )?;
+        }
+        if peer == hit.victim {
+            wire.publish_own_health(
+                delivery,
+                peer,
+                hit.entity,
+                hit.health,
+                super::avatar::SHOT_ATTACK_REASON as i8,
             )?;
         }
         let source = viewer.feedback_vehicle();

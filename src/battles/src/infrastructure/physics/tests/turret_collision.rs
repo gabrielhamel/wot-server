@@ -272,7 +272,6 @@ fn two_turrets_approaching_the_same_gap_in_one_substep_see_each_others_traverse(
         ParticipantId(2),
         &other,
         Vec3::ZERO,
-        RigidBodyType::Dynamic,
     );
     let geometry = scene.physics.turret_shapes.mounted(&other).unwrap();
     geometry.attach(

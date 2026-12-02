@@ -84,6 +84,7 @@ pub struct Peer {
     pub responses: Vec<(i16, i16)>,
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
+    pub friendly_fire: Option<bool>,
     pub cell: Option<client::arena::CreateCellPlayer>,
     pub geometry: Option<client::arena::GeometryMapping>,
     pub arena_entities: Vec<client::arena::CreateArenaEntity>,
@@ -148,6 +149,7 @@ impl Peer {
             responses: Vec::new(),
             player_entity_id: 0,
             entered_arena: None,
+            friendly_fire: None,
             cell: None,
             geometry: None,
             arena_entities: Vec::new(),
@@ -500,10 +502,14 @@ impl Peer {
                                 else {
                                     panic!("Avatar arena extra data");
                                 };
-                                assert_eq!(
-                                    extra.get(&"bonusCapsOverrides".into()),
-                                    Some(&wot_platform::pickle!({2: {"add": {"LIFT_OVER"}}})),
+                                let caps = &extra[&"bonusCapsOverrides".into()];
+                                let enabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE"}}});
+                                let disabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE"}}});
+                                assert!(
+                                    caps == &enabled || caps == &disabled,
+                                    "unexpected Training capabilities {caps}"
                                 );
+                                self.friendly_fire = Some(caps == &enabled);
                                 self.entered_arena = Some((arena, map));
                                 continue;
                             }
@@ -643,6 +649,7 @@ impl Peer {
                             self.created = false;
                             self.shown = false;
                             self.entered_arena = None;
+                            self.friendly_fire = None;
                             self.cell = None;
                             self.positions.clear();
                             self.vehicle_position_frames.clear();

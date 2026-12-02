@@ -6,7 +6,7 @@ use super::{
 };
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::{
-    armor::{ArmorHit, ArmorMaterial, ArmorOutcome},
+    armor::{ArmorHit, ArmorMaterial, ArmorOutcome, ImpactSegment},
     devices::{DeviceDamage, DeviceEvent},
     tracer::{self, TracerView},
     vehicle::Shot,
@@ -48,11 +48,20 @@ struct Impact {
 
 enum Contact {
     Scene(Option<obstacles::ObstacleHit>),
+    VehicleObstacle(VehicleObstacle),
     Vehicle {
         participant: ParticipantId,
         id: u32,
         hit: Box<ArmorHit>,
     },
+}
+
+#[derive(Clone, Copy)]
+struct VehicleObstacle {
+    entity: u32,
+    segment: ImpactSegment,
+    max_health: i16,
+    wreck: bool,
 }
 
 struct VehicleHit {
@@ -88,6 +97,8 @@ impl Battle {
         input.participant.id = client.0, input.entity_id = tracing::field::Empty,
         input.battle.unlimited_ammo = self.parameters.unlimited_ammo,
         input.battle.combat_rng = self.parameters.combat_rng,
+        input.battle.friendly_fire = self.parameters.friendly_fire,
+        input.vehicle.roof_ground_contact = tracing::field::Empty,
         input.ammunition.shell = tracing::field::Empty, input.shell.damage = tracing::field::Empty,
         input.shell.kind = tracing::field::Empty, input.shell.caliber_mm = tracing::field::Empty,
         input.shell.max_distance_metres = tracing::field::Empty,
@@ -147,7 +158,12 @@ impl Battle {
         span.record("input.entity_id", shooter.vehicle.entity_id);
         let shell = shooter.tank.shell_settings()[0];
         span.record("input.ammunition.shell", shell);
-        let shot = match shooter.tank.fire(now) {
+        let body_supported = self.physics.body_supported_by_world(client);
+        span.record(
+            "input.vehicle.roof_ground_contact",
+            shooter.tank.is_roof_down() && body_supported,
+        );
+        let shot = match shooter.tank.fire(now, body_supported) {
             Ok(shot) => shot,
             Err(reason) => {
                 span.record("output.outcome", reason);
@@ -282,6 +298,15 @@ impl Battle {
         let mut obstacles_pierced = projectile.context.obstacles_pierced;
         let mut screens_pierced = projectile.context.screens_pierced;
         let outcome = match impact.contact {
+            Contact::VehicleObstacle(hit) => {
+                span.record("output.target.entity_id", hit.entity);
+                span.record("output.damage", 0);
+                if hit.wreck {
+                    "wreck_impact"
+                } else {
+                    "friendly_fire_disabled"
+                }
+            }
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
                     let amount = shot
@@ -516,6 +541,20 @@ impl Battle {
                     detonated,
                 }) = vehicle_hit
                 else {
+                    if let Contact::VehicleObstacle(hit) = impact.contact
+                        && participant.visible_vehicles.contains(&hit.entity)
+                    {
+                        let effect = ShotImpact::new(
+                            attacker,
+                            0,
+                            hit.max_health,
+                            hit.segment,
+                            ArmorOutcome::Blocked,
+                            shot.effects,
+                            shot.ballistics.speed,
+                        );
+                        wire.show_shot_impact(delivery, peer, hit.entity, effect)?;
+                    }
                     return Ok(());
                 };
                 let damage = previous - health;
@@ -523,7 +562,7 @@ impl Battle {
                 let source = participant.feedback_vehicle();
                 let received = source == id;
                 let feedback = received || (source == attacker && visible);
-                if peer == shooter && visible {
+                if peer == shooter && peer != victim && visible {
                     let mut flags = if shot.ricocheted {
                         RICOCHET_PROJECTILE
                     } else {
@@ -756,9 +795,9 @@ impl Battle {
             projectile.context.tracer_peers = tracer_peers;
         }
         let exploded = continuation.is_none() && shot.ballistics.explosive.is_some();
-        if exploded {
+        let blast_kill = if exploded {
             let (splash, direct_hit) = match impact.contact {
-                Contact::Scene(_) => (true, None),
+                Contact::Scene(_) | Contact::VehicleObstacle(_) => (true, None),
                 Contact::Vehicle {
                     participant,
                     ref hit,
@@ -789,32 +828,39 @@ impl Battle {
                     direct_hit,
                 },
                 splash,
-            );
-        }
+            )
+        } else {
+            false
+        };
         if continuation.is_none() {
             span.record(
                 "output.projectile.termination",
-                if vehicle_hit.is_some() {
+                if !matches!(impact.contact, Contact::Scene(_)) {
                     "vehicle_contact"
                 } else {
                     "scene_contact"
                 },
             );
         }
-        collision_changed |= exploded || vehicle_hit.as_ref().is_some_and(|hit| hit.health == 0);
-        if vehicle_hit.is_some() || exploded {
-            self.check_round_result(
-                delivery,
-                battle_id,
-                now,
-                RoundEvent::ProjectileImpact { firing_team: team },
-            );
+        let destroyed = blast_kill || vehicle_hit.as_ref().is_some_and(|hit| hit.health == 0);
+        collision_changed |= exploded || destroyed;
+        if destroyed {
+            self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed);
         }
         (continuation.is_some(), collision_changed)
     }
 }
 
 impl Participant {
+    pub(super) fn allows_shell_damage(
+        &self,
+        attacker: u32,
+        team: u8,
+        parameters: &BattleParameters,
+    ) -> bool {
+        self.vehicle.entity_id == attacker || self.team != team || parameters.friendly_fire
+    }
+
     fn sees_tracer(&self, shot: &Shot, source_visible: bool) -> bool {
         let view = TracerView::Direct {
             direction: self.tank.gun_ray().direction,

@@ -171,6 +171,11 @@ impl ArenaWire {
         let (bonus_type, gui_type) = match mode {
             BattleMode::Training => (2, 2),
         };
+        let caps = if player.parameters.friendly_fire {
+            wot_platform::pickle!({"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE"}})
+        } else {
+            wot_platform::pickle!({"add": {"LIFT_OVER", "NO_ALLY_DAMAGE"}})
+        };
         let base_properties = dict(
             &avatar.data_ty,
             [
@@ -182,7 +187,7 @@ impl ArenaWire {
                 (
                     "arenaExtraData",
                     python(wot_platform::pickle!({
-                        "bonusCapsOverrides": {(i32::from(bonus_type)): {"add": {"LIFT_OVER"}}},
+                        "bonusCapsOverrides": {(i32::from(bonus_type)): caps},
                         "battleLevel": 1
                     })),
                 ),

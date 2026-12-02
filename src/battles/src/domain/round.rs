@@ -17,16 +17,6 @@ pub(crate) enum RoundWinner {
     TeamTwo,
 }
 
-impl RoundWinner {
-    fn from_team(team: u8) -> Self {
-        match team {
-            1 => Self::TeamOne,
-            2 => Self::TeamTwo,
-            _ => Self::Draw,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RoundOutcome {
     Elimination(RoundWinner),
@@ -36,19 +26,12 @@ pub(crate) enum RoundOutcome {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoundEvent {
-    ProjectileImpact { firing_team: u8 },
     VehicleDestroyed,
     ParticipantDeparted,
 }
 
 impl RoundEvent {
-    fn outcome(self, mut surviving_teams: impl Iterator<Item = u8>) -> Option<RoundOutcome> {
-        if let Self::ProjectileImpact { firing_team } = self {
-            return surviving_teams
-                .all(|team| team == firing_team)
-                .then(|| RoundOutcome::Elimination(RoundWinner::from_team(firing_team)));
-        }
-
+    fn outcome(self, surviving_teams: impl Iterator<Item = u8>) -> Option<RoundOutcome> {
         let mut team_one = false;
         let mut team_two = false;
         for team in surviving_teams {
@@ -195,11 +178,6 @@ mod tests {
         let outcome = RoundOutcome::Elimination(RoundWinner::TeamTwo);
         assert_eq!(round.outcome_on_last_departure(), RoundOutcome::Technical);
         assert!(!round.finish_if_decided(now, RoundEvent::VehicleDestroyed, [2].into_iter()));
-        assert!(!round.finish_if_decided(
-            now,
-            RoundEvent::ProjectileImpact { firing_team: 2 },
-            [2].into_iter()
-        ));
         assert!(round.finish_if_decided(now, RoundEvent::ParticipantDeparted, [2].into_iter()));
         assert!(!round.finish_if_decided(now, RoundEvent::ParticipantDeparted, [].into_iter()));
         assert_eq!(round.outcome(), Some(outcome));
@@ -215,19 +193,16 @@ mod tests {
 
     #[test]
     fn combat_and_departure_resolve_the_same_standings_according_to_their_cause() {
-        let firing = RoundEvent::ProjectileImpact { firing_team: 1 };
         let destruction = RoundEvent::VehicleDestroyed;
         let departure = RoundEvent::ParticipantDeparted;
         let team_one = Some(RoundOutcome::Elimination(RoundWinner::TeamOne));
         let team_two = Some(RoundOutcome::Elimination(RoundWinner::TeamTwo));
-        for cause in [firing, destruction, departure] {
+        for cause in [destruction, departure] {
             assert_eq!(cause.outcome([1, 2].into_iter()), None);
             assert_eq!(cause.outcome([1].into_iter()), team_one);
         }
-        assert_eq!(firing.outcome([2].into_iter()), None);
         assert_eq!(destruction.outcome([2].into_iter()), team_two);
         assert_eq!(departure.outcome([2].into_iter()), team_two);
-        assert_eq!(firing.outcome([].into_iter()), team_one);
         assert_eq!(
             destruction.outcome([].into_iter()),
             Some(RoundOutcome::Elimination(RoundWinner::Draw))

@@ -63,6 +63,12 @@ pub(crate) struct ArmorPath {
 }
 
 impl ArmorPath {
+    pub fn first_contact(&self) -> Option<(f32, ImpactSegment)> {
+        self.surfaces
+            .first()
+            .map(|surface| (surface.distance, surface.segment))
+    }
+
     pub fn first_distance(&self) -> f32 {
         self.surfaces
             .first()
@@ -93,15 +99,49 @@ impl ArmorPath {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ArmorPoses([(Vec3, Quat); 4]);
 
+impl Tank {
+    fn armor_component(&self, part: usize) -> Option<&wot_shared_kernel::MountedArmor> {
+        self.performance
+            .as_ref()?
+            .armor
+            .get(part)?
+            .as_ref()
+            .filter(|part| !part.mesh.triangles.is_empty())
+    }
+
+    fn solid_bounds(&self, part: usize) -> Option<[Vec3; 2]> {
+        self.armor_component(part)
+            .map(|part| part.mesh.bounds)
+            .or_else(|| {
+                (part == 1).then(|| {
+                    let (half, center) = self.collision_extents();
+                    [center - half, center + half]
+                })
+            })
+    }
+}
+
 impl ArmorPoses {
-    pub fn of(tank: &Tank) -> Option<Self> {
-        let profile = tank.performance.as_ref()?;
-        Some(Self(std::array::from_fn(|index| {
-            let offset = profile.armor[index]
-                .as_ref()
+    pub fn of(tank: &Tank) -> Self {
+        Self(std::array::from_fn(|index| {
+            let offset = tank
+                .armor_component(index)
                 .map_or(Vec3::ZERO, |part| part.offset);
             tank.armor_pose(index, offset)
-        })))
+        }))
+    }
+
+    pub fn contains(&self, tank: &Tank, point: Vec3) -> bool {
+        self.0
+            .iter()
+            .enumerate()
+            .any(|(index, (origin, rotation))| {
+                let Some([min, max]) = tank.solid_bounds(index) else {
+                    return false;
+                };
+                let local = rotation.inverse() * (point - *origin);
+                local.cmpge(min).all() && local.cmple(max).all()
+            })
     }
 
     pub fn at(self, end: Self, fraction: f32) -> Self {
@@ -176,6 +216,23 @@ struct Surface {
 }
 
 impl Shot {
+    pub fn launch_clearance(&self, tank: &Tank) -> f32 {
+        ArmorPoses::of(tank)
+            .0
+            .into_iter()
+            .enumerate()
+            .filter_map(|(part, (origin, rotation))| {
+                let inverse = rotation.inverse();
+                let [_, exit] = clip_ray(
+                    tank.solid_bounds(part)?,
+                    inverse * (self.origin - origin),
+                    inverse * self.direction,
+                )?;
+                Some(exit)
+            })
+            .fold(0.0, f32::max)
+    }
+
     #[tracing::instrument(name = "battles.resolve_armor", skip_all, fields(
         ddd.bounded_context.name = "battles", input.target.entity_id = target_id,
         input.shell.caliber_mm = self.ballistics.caliber_mm, input.battle.combat_rng = parameters.combat_rng,
@@ -301,8 +358,32 @@ impl Shot {
     }
 
     pub fn armor_path(&self, target: &Tank, range: f32) -> Option<ArmorPath> {
-        let poses = ArmorPoses::of(target)?;
+        let poses = ArmorPoses::of(target);
         self.swept_armor_path(target, poses, poses, 1.0, range)
+    }
+
+    pub fn fallback_hull_contact(
+        &self,
+        target: &Tank,
+        start: ArmorPoses,
+        end: ArmorPoses,
+        step: f32,
+        range: f32,
+    ) -> Option<(f32, ImpactSegment)> {
+        if target.armor_component(1).is_some() {
+            return None;
+        }
+        let bounds = target.solid_bounds(1)?;
+        let ray = ArmorRay::new(self, start.0[1], end.0[1], step)?;
+        let [near, far] = clip_ray(bounds, ray.origin, ray.direction)?;
+        let contact = near.max(0.0);
+        let distance = contact / ray.local_metres_per_metre;
+        (far >= 0.0 && distance <= range).then(|| {
+            (
+                distance,
+                impact_segment(1, bounds, ray.origin, ray.direction, near, far, contact),
+            )
+        })
     }
 
     pub fn swept_armor_path(

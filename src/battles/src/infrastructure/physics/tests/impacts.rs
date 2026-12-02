@@ -32,7 +32,6 @@ impl Vehicles {
             peer,
             &other_tank,
             Vec3::Z * other_tank.yaw,
-            RigidBodyType::Dynamic,
         );
         let states = [
             StepState::new(ParticipantId(1), &tank, 1),

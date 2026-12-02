@@ -1,10 +1,17 @@
 # Vehicle ramming
 
-During a battle, a closing impact between two live enemy vehicles can cost
-either or both vehicles HP. Allied vehicles can push each other and produce a
-collision effect. Scenery impacts, falls, and collisions with wrecks use
-separate physics paths. Native Training Rooms and Admin Battles share the
-defaults below.
+During a battle, a closing impact can cost either live vehicle HP. Enemy
+vehicles always use the ramming damage rules. Allied vehicles also use
+them when **Friendly fire** is enabled. With the default setting, allies
+can push each other and produce the collision effect.
+
+A destroyed vehicle keeps its mass, momentum, suspension, hull and turret
+colliders. A live tank that rams an enemy wreck can take damage from the
+impact. The wreck stays at zero HP. An unpowered tank or wreck can push
+further vehicles through Rapier contacts. A vehicle pushed against a tree or
+breakable wall can damage the fragment with its incoming speed or with the
+impulse it receives during that same physics step.
+Native Training Rooms and Admin Battles share the defaults below.
 
 ## Damage at contact
 
@@ -37,9 +44,9 @@ HP loss for A = round(max(0, energy share for A × damage per kJ − absorbed HP
 ```
 
 The same calculation applies to B with the two vehicles reversed. Both
-results are computed before applying either loss. Vehicles alive at the start
-of a physics substep contribute to every impact in that substep. Both teams
-can be eliminated in a draw. For example, with default parameters, two
+results are computed before applying either loss. Each live vehicle can take
+damage from multiple contacts in a substep. Both teams can be eliminated
+in a draw. For example, with default parameters, two
 30-tonne vehicles with a relative closing speed of 10 m/s each receive a
 1,500 kJ share. A 100 mm plate absorbs 110 of its 150 potential HP, leaving 40 HP of
 damage. A 30 mm plate on the other vehicle absorbs 33 HP, leaving 117.
@@ -62,7 +69,7 @@ their production coefficients unspecified.
 
 ### Modules and crew
 
-When an enemy impact deals HP damage and the victim survives, it can also
+When a vehicle impact deals HP damage and the victim survives, it can also
 damage one equipped module. A turret contact strikes the gun. A rear hull
 contact strikes the engine. Other hull contacts strike the track on the
 contact side. Multiply the mitigated HP damage by the module damage

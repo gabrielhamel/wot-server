@@ -353,3 +353,61 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
 
     assert_eq!(delivery.ramming_health.len(), 4);
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn ramming_an_enemy_wreck_moves_it_and_only_damages_the_live_vehicle() {
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("wreck-ramming")));
+    let (battle, delivery) = tracing::subscriber::with_default(subscriber, || {
+        collision(&[1, 2, 2], 100, None, |battle| {
+            battle.parameters.ramming_damage_per_kilojoule = 0.02;
+            battle.players.get_mut(&VICTIM).unwrap().tank.health = 0;
+        })
+    });
+    let wreck = &battle.players[&VICTIM];
+    assert!(wreck.vehicle.position.z > 8.0);
+    assert_eq!(wreck.tank.health, 0);
+    assert!(wreck.death.is_none());
+    assert!((1..100).contains(&battle.players[&SHOOTER].tank.health));
+    assert!(!delivery.ramming_health.is_empty());
+    assert!(
+        delivery
+            .ramming_health
+            .iter()
+            .all(|(_, entity, _)| *entity == 12)
+    );
+    drop(battle);
+    let spans = exporter.get_finished_spans().unwrap();
+    let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
+    assert!(
+        ram.attributes.iter().any(
+            |a| a.key.as_str() == "input.ramming.second_wreck" && a.value.to_string() == "true"
+        )
+    );
+    assert!(spans.iter().any(
+        |s| s.name == "test.health_delivery" && s.parent_span_id == ram.span_context.span_id()
+    ));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn friendly_fire_enables_reciprocal_damage_from_an_allied_ram() {
+    let (battle, delivery) = collision(&[1, 1, 2], 100, None, |battle| {
+        battle.parameters.friendly_fire = true;
+        battle.parameters.ramming_damage_per_kilojoule = 0.02;
+    });
+    for peer in [SHOOTER, VICTIM] {
+        assert!((1..100).contains(&battle.players[&peer].tank.health));
+        assert!(
+            delivery
+                .ramming_health
+                .iter()
+                .any(|(_, entity, _)| *entity == battle.players[&peer].vehicle.entity_id)
+        );
+    }
+}

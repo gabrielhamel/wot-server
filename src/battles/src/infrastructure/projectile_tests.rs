@@ -820,8 +820,8 @@ fn mount_test_plate(
 ) {
     let tank = &mut battle.players.get_mut(&participant).unwrap().tank;
     let (origin, rotation) = tank.armor_pose(part, Vec3::ZERO);
-    let across = Vec3::Y.cross(normal).normalize() * 0.15;
-    let up = Vec3::Y * 0.15;
+    let across = Vec3::Y.cross(normal).try_normalize().unwrap_or(Vec3::X) * 0.15;
+    let up = normal.cross(across);
     let [a, b, c, d] = [-across - up, across - up, across + up, -across + up]
         .map(|offset| rotation.inverse() * (center + offset - origin));
     let padding = Vec3::splat(0.001);
@@ -2223,6 +2223,93 @@ fn engine_and_fuel_damage_update_only_the_driver_and_show_repairs() {
     }
 }
 
+fn created_vehicle<'a>(
+    delivery: &ImpactDelivery,
+    wire: &'a ArenaWire,
+    viewer: ParticipantId,
+    target: u32,
+) -> (CreateArenaEntity, BTreeMap<&'a str, ScriptValue>) {
+    let (_, _, creation) = delivery
+        .track_updates
+        .iter()
+        .find(|(peer, kind, body)| {
+            *peer == viewer
+                && *kind == CreateArenaEntity::ID
+                && body.get(1..5) == Some(target.to_le_bytes().as_slice())
+        })
+        .unwrap();
+    let entity = <CreateArenaEntity as Codec<()>>::read(&mut creation.as_slice(), &()).unwrap();
+    let (_, vehicle) = wire.dispatch.entity_from_name("Vehicle").unwrap();
+    let (&count, mut payload) = entity.properties.split_first().unwrap();
+    let mut state = BTreeMap::new();
+    for _ in 0..count {
+        let (&index, rest) = payload.split_first().unwrap();
+        payload = rest;
+        let property = &vehicle.properties[usize::from(index)];
+        state.insert(
+            property.name.as_ref(),
+            ScriptValue::read(&mut payload, &property.ty).unwrap(),
+        );
+    }
+    assert!(payload.is_empty());
+    (entity, state)
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn arcade_creates_unspotted_wrecks_when_the_viewer_enters_and_reenters_draw_range() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    for (&id, player) in &mut battle.players {
+        player.visible_vehicles = HashSet::from([player.vehicle.entity_id]);
+        if id != SHOOTER {
+            player.tank.position = Vec3::Z * 600.0;
+            player.vehicle.position = player.tank.position;
+        }
+    }
+    let wreck = battle.players[&VICTIM].vehicle.entity_id;
+    let live_enemy = battle.players[&NEARBY_VICTIM].vehicle.entity_id;
+    let now = battle.started_at;
+    battle
+        .players
+        .get_mut(&VICTIM)
+        .unwrap()
+        .tank
+        .hit(u16::MAX, now);
+    for (tick, viewer_z) in [(0, 0.0), (1, 100.0), (2, 0.0), (3, 100.0)] {
+        let mut delivery = ImpactDelivery::default();
+        let viewer = battle.players.get_mut(&SHOOTER).unwrap();
+        viewer.tank.position = Vec3::Z * viewer_z;
+        viewer.vehicle.position = viewer.tank.position;
+        if tick == 3 {
+            let wreck = battle.players.get_mut(&VICTIM).unwrap();
+            wreck.tank.position += Vec3::X;
+            wreck.vehicle.position = wreck.tank.position;
+        }
+        battle.advance_spotting(&mut delivery, &wire, id, now + TICK * tick, &[]);
+        let visible = &battle.players[&SHOOTER].visible_vehicles;
+        assert!(!visible.contains(&live_enemy));
+        if viewer_z == 100.0 {
+            assert!(visible.contains(&wreck));
+            let (entity, state) = created_vehicle(&delivery, &wire, SHOOTER, wreck);
+            assert_eq!(entity.position, battle.players[&VICTIM].tank.position);
+            assert_eq!(state["health"], ScriptValue::Int16(0));
+            assert_eq!(state["isCrewActive"], ScriptValue::UInt8(0));
+        } else {
+            assert!(!visible.contains(&wreck));
+            if tick == 2 {
+                assert!(
+                    delivery
+                        .track_updates
+                        .iter()
+                        .any(|(peer, kind, body)| *peer == SHOOTER
+                            && *kind == LeaveArenaEntity::ID
+                            && body == &wreck.to_le_bytes())
+                );
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
@@ -2271,29 +2358,7 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
             start,
             &[(observer, drive.clone())],
         );
-        let (_, _, creation) = delivery
-            .track_updates
-            .iter()
-            .find(|(peer, kind, body)| {
-                *peer == SHOOTER
-                    && *kind == CreateArenaEntity::ID
-                    && body.get(1..5) == Some(enemy.to_le_bytes().as_slice())
-            })
-            .unwrap();
-        let entity = <CreateArenaEntity as Codec<()>>::read(&mut creation.as_slice(), &()).unwrap();
-        let (_, vehicle) = wire.dispatch.entity_from_name("Vehicle").unwrap();
-        let (&count, mut payload) = entity.properties.split_first().unwrap();
-        let mut state = BTreeMap::new();
-        for _ in 0..count {
-            let (&index, rest) = payload.split_first().unwrap();
-            payload = rest;
-            let property = &vehicle.properties[usize::from(index)];
-            state.insert(
-                property.name.as_ref(),
-                ScriptValue::read(&mut payload, &property.ty).unwrap(),
-            );
-        }
-        assert!(payload.is_empty());
+        let (_, state) = created_vehicle(&delivery, &wire, SHOOTER, enemy);
         assert_eq!(state["health"], ScriptValue::Int16(47));
         assert_eq!(state["gunAnglesPacked"], ScriptValue::UInt16(gun_angles));
         assert_eq!(
