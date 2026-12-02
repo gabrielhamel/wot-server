@@ -224,7 +224,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, bot_shell_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -610,8 +610,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
         assert!(resources.has_terrain(&snapshot.map_resource));
-        let bot_shell_speed = snapshot.loadout.shell_ranges.iter()
-            .find(|shell| shell.shell == snapshot.state.own.selected_shell).unwrap().speed_mps;
+        let selected = snapshot.state.own.selected_shell;
+        let public_speed = snapshot.loadout.shell_ranges.iter()
+            .find(|shell| shell.shell == selected).unwrap().speed_mps;
+        let fitted = serde_json::from_value(battle["bots"][0]["loadout"].clone()).unwrap();
+        let vehicle = garage.custom_battle_vehicle(&fitted, None).unwrap().unwrap();
+        let stock_speed = vehicle.performance.gun.shell_ballistics[&selected].speed;
+        assert!(stock_speed > 0.0);
+        assert_eq!(public_speed, stock_speed, "bot sees the equipped shell's stock speed");
+        let velocity_multiplier = battle["parameters"]["shell_velocity_multiplier"].as_f64().unwrap() as f32;
+        let expected_launch_speed = stock_speed * velocity_multiplier;
         let start = glam::Vec3::from_array(snapshot.poses.own.position);
         let issue = |controller: &mut BotSession, request_id, action| {
             controller.try_command(BotCommand { request_id, action }).unwrap();
@@ -1083,7 +1091,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, bot_shell_speed, (battle_id, controlled.0))
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0))
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1320,7 +1328,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .unwrap()
             .parse::<f32>()
             .unwrap(),
-        bot_shell_speed
+        expected_launch_speed
     );
     assert!(spans.iter().any(|span| {
         span.name == "battles.bot.delivery"
