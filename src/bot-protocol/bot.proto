@@ -14,7 +14,6 @@ message ClientMessage {
 message Register { string display_name = 1; }
 message Seat { uint32 battle_id = 1; uint32 bot_id = 2; }
 message Command {
-  reserved 14;
   Seat seat = 1;
   uint64 request_id = 2;
   optional string traceparent = 13;
@@ -29,7 +28,7 @@ message Command {
     Empty reload = 10;
     bool server_gun_marker = 11;
     Empty leave_battle = 12;
-    StrategicAim aim_strategic = 15;
+    StrategicAim aim_strategic = 14;
   }
 }
 message Empty {}
@@ -46,7 +45,6 @@ message Drive {
   bool brake = 4;
 }
 message ServerMessage {
-  reserved 10;
   Seat seat = 1;
   oneof message {
     Registered registered = 2;
@@ -57,7 +55,7 @@ message ServerMessage {
     Combat combat = 7;
     BattleEnded battle_ended = 8;
     SeatClosed seat_closed = 9;
-    SceneryChanged scenery_changed = 11;
+    SceneryChanged scenery_changed = 10;
   }
 }
 message SceneryChanged {
@@ -99,7 +97,6 @@ message Loadout {
   Vector3 gun_pivot = 11;
   Vector3 shot_position = 12;
   float track_half_width = 13;
-  reserved 14;
 }
 message InstalledFittings {
   optional sint32 chassis = 1;
@@ -117,7 +114,6 @@ message ShellRange {
   float metres = 2;
   float speed_mps = 3;
   float gravity_mps2 = 4;
-  reserved 5 to 10;
 }
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {
@@ -151,8 +147,7 @@ message VehicleContact {
   sint32 health = 2;
   repeated bool broken_tracks = 3;
   bool on_fire = 4;
-  reserved 5;
-  VehicleAppearance appearance = 6;
+  VehicleAppearance appearance = 5;
 }
 message VehicleAppearance {
   uint32 nation = 1;
@@ -189,7 +184,6 @@ message Pose {
   float yaw = 5;
   float gun_yaw = 6;
   float gun_pitch = 7;
-  reserved 8 to 11;
 }
 message GunMarker {
   Vector3 origin = 1;
@@ -206,7 +200,6 @@ message Poses {
   Angles own_fixed_aim = 6;
   repeated Pose visible = 7;
   GunMarker gun_marker = 8;
-  reserved 9 to 12;
 }
 message Combat {
   uint32 tick = 1;

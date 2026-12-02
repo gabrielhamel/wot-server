@@ -4,6 +4,9 @@ This crate generates Rust client and server types for the published Battles
 gRPC contract. Other languages can generate clients from the same
 [Protobuf schema](bot.proto).
 
+The server and connectors use the current schema together. Remove obsolete
+fields outright. Their field numbers are available for reuse.
+
 Each seat receives its own loadout, spotted vehicles' rendered model identifiers
 and poses, minimap contacts, and the native scenery destruction visible to that
 seat. Public appearance identifies only nation, vehicle type, chassis, turret
