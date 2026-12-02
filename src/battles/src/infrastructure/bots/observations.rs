@@ -13,6 +13,8 @@ use crate::{
         devices::{ENGINE_AND_FUEL, TRACKS},
     },
 };
+use opentelemetry::{Context as TraceContext, trace::TraceContextExt};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 #[derive(Default)]
 pub(super) struct Inspection {
@@ -106,16 +108,24 @@ impl BotPeer {
         let Some((_, _, first_cause)) = changes.peek() else {
             return;
         };
-        let parent = first_cause.cloned().unwrap_or_else(Span::current);
-        let span = tracing::info_span!(parent: &parent, "battles.bot.scenery",
-            ddd.bounded_context.name = "battles", input.battle.id = self.battle, input.entity_id = self.bot.0,
-            input.arena.tick = tick, output.scenery.fragments.count = tracing::field::Empty);
+        let parent = first_cause.cloned();
+        let span = tracing::info_span!(
+            "battles.bot.scenery",
+            ddd.bounded_context.name = "battles",
+            input.battle.id = self.battle,
+            input.entity_id = self.bot.0,
+            input.arena.tick = tick,
+            output.scenery.fragments.count = tracing::field::Empty
+        );
+        if let Some(parent) = &parent {
+            let _ = span.set_parent(TraceContext::new().with_remote_span_context(parent.clone()));
+        }
         let mut fragments = Vec::new();
         for (revision, part, cause) in changes {
             if let Some(cause) = cause
-                && cause.id() != parent.id()
+                && Some(cause) != parent.as_ref()
             {
-                span.follows_from(cause.id());
+                span.add_link(cause.clone());
             }
             fragments.push(part);
             self.scenery_revision = revision;
@@ -497,6 +507,15 @@ mod tests {
             ..part
         };
         cause.in_scope(|| scenery.damage(other, 10));
+        drop(cause);
+        assert!(
+            exporter
+                .get_finished_spans()
+                .unwrap()
+                .iter()
+                .any(|span| span.name == "test.shell")
+        );
+
         viewer.send_changed_scenery(&scenery, 2);
         let expected = vec![
             BotFragmentHealth {
@@ -531,7 +550,6 @@ mod tests {
             panic!("missing late snapshot")
         };
         assert_eq!(fragments, expected);
-        drop(cause);
         let spans = exporter.get_finished_spans().unwrap();
         let origin = spans.iter().find(|s| s.name == "test.shell").unwrap();
         let published: Vec<_> = spans

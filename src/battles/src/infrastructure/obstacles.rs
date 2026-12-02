@@ -1,6 +1,8 @@
 use super::*;
 use crate::application::bots::{BotFragmentHealth, BotSceneryObject};
 use glam::Affine3A;
+use opentelemetry::trace::{SpanContext, TraceContextExt};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 pub(super) use wot_resources::maps::collision::Fragment;
 use wot_resources::maps::collision::{
     Bounds, Mesh, Object, ObstacleGeometry, RETAIN_VEHICLE_WALL, VEHICLES_PASS,
@@ -60,7 +62,7 @@ type PartKey = (Object, u32);
 struct Damage {
     parts: HashMap<PartKey, (u32, u64)>,
     by_revision: BTreeMap<u64, PartKey>,
-    recent_causes: HashMap<u64, tracing::Span>,
+    recent_causes: HashMap<u64, SpanContext>,
     revision: u64,
 }
 
@@ -82,8 +84,12 @@ impl Damage {
         self.revision = self.revision.saturating_add(1);
         self.parts.insert(key, (health, self.revision));
         self.by_revision.insert(self.revision, key);
-        self.recent_causes
-            .insert(self.revision, tracing::Span::current());
+        let context = tracing::Span::current().context();
+        let cause = context.span();
+        if cause.span_context().is_valid() {
+            self.recent_causes
+                .insert(self.revision, cause.span_context().clone());
+        }
         true
     }
 }
@@ -132,7 +138,7 @@ impl Scenery {
     pub(super) fn changed_fragments(
         &self,
         after: u64,
-    ) -> impl Iterator<Item = (u64, BotFragmentHealth, Option<&tracing::Span>)> {
+    ) -> impl Iterator<Item = (u64, BotFragmentHealth, Option<&SpanContext>)> {
         use std::ops::Bound::{Excluded, Unbounded};
         self.damage
             .by_revision
