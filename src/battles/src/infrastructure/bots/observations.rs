@@ -116,7 +116,7 @@ impl Battle {
                     name: player.name.clone(),
                     team: player.team,
                     observer: player.observer,
-                    ready: player.ready,
+                    ready: player.ready && !player.departed,
                 })
                 .collect(),
             own: BotOwnVehicle {

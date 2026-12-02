@@ -402,14 +402,24 @@ impl RammedVehicle {
                 RAMMING_ATTACK_REASON as i8,
             )?;
         }
-        if own || (peer == attacker.participant && viewer.visible_vehicles.contains(&self.entity)) {
-            let other = if own { attacker.entity } else { self.entity };
+        let source = delivery
+            .observer_huds()
+            .feedback_source(peer, viewer.observer);
+        let received = source == self.participant;
+        if received
+            || (source == attacker.participant && viewer.visible_vehicles.contains(&self.entity))
+        {
+            let other = if received {
+                attacker.entity
+            } else {
+                self.entity
+            };
             delivery.send_damage_feedback(
                 peer,
                 DamageFeedback {
                     other_vehicle: other,
                     amount: self.lost,
-                    received: own,
+                    received,
                     source: DamageSource::Ramming,
                 },
             )?;

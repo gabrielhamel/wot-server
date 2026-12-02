@@ -133,7 +133,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.team`](../src/player-sessions/src/infrastructure/gateway/training/start.rs) | Team number from a Start Battle confirmation or the server-assigned team on arena entry. |
 | [`output.avatar_control`](../src/battles/src/infrastructure/mod.rs) | `server` once the Avatar control handoff is queued during arena entry. The child Mercury delivery span records the send outcome. |
 | [`input.force`](../src/player-sessions/src/infrastructure/gateway/training/start.rs) | Native team-ready flag supplied with command `411`. Values `0` and `1` are accepted. |
-| [`input.ready`](../src/battles/src/infrastructure/mod.rs) | True for a team confirmation and false for a team unlock. On arena roster updates, true once the Avatar is ready and false on departure. |
+| [`input.ready`](../src/battles/src/infrastructure/mod.rs) | True for a team confirmation and false for a team unlock. On arena roster updates, true on the Avatar's first ready confirmation. |
+| [`output.roster.ready`](../src/battles/src/infrastructure/mod.rs) | Whether the departing human reached Avatar readiness during this arena. The roster retains this value for the rest of the battle. |
 | [`input.element_id`](../src/shared-infrastructure/src/mercury/app/base/mod.rs) | One-byte Mercury element ID on arena delivery and incoming cell commands. |
 | [`input.drive.flags`](../src/battles/src/infrastructure/controls.rs) | Native movement bitmask supplied by the player. The high bit is reserved and rejected. The accepted mask is also recorded on Rapier hull readback. |
 | [`input.physics.tick_seconds`](../src/battles/src/infrastructure/motion.rs) | Duration in simulation seconds requested from the Rapier arena for this tick. |
@@ -734,7 +735,7 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | [`output.radio_groups.count`](../src/battles/src/infrastructure/spotting.rs) | Number of connected living allied radio groups, including isolated vehicles. |
 | [`output.vehicles.entered`](../src/battles/src/infrastructure/spotting.rs) | Number of viewer-specific Vehicle creations enqueued during the tick. |
 | [`output.vehicles.left`](../src/battles/src/infrastructure/spotting.rs) | Number of viewer-specific Vehicle removals enqueued during the tick. |
-| [`output.alerts.count`](../src/battles/src/infrastructure/spotting.rs) | Number of owner Sixth Sense alerts enqueued during the tick. |
+| [`output.alerts.count`](../src/battles/src/infrastructure/spotting.rs) | Number of successful Sixth Sense deliveries to drivers and spectators following their vehicles during the tick. The alert span identifies the vehicle that was spotted. |
 | [`output.outcome`](../src/battles/src/infrastructure/spotting.rs) | Sixth Sense delivery enqueue result, `enqueued` or `delivery_failed`. |
 | [`output.obstacles.foliage`](../src/resources/src/maps/collision/foliage.rs) | Number of foliage placements loaded during arena preparation. Zero when the file is missing or has no placements. |
 | [`output.obstacles.foliage.available`](../src/resources/src/maps/collision/foliage.rs) | Whether the extracted map has a foliage file. |
@@ -753,7 +754,11 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 
 | Field | Meaning |
 | --- | --- |
-| [`input.spectator.target_id`](../src/battles/src/infrastructure/controls.rs) | Requested arena entity ID for a camera switch. Zero requests a return to the player's own vehicle. `output.outcome` records `spectating`, `spectator_unavailable`, `spectator_target_unavailable`, `unimplemented` or `delivery_failed`. |
+| [`input.spectator.target_id`](../src/battles/src/infrastructure/controls.rs) | Arena entity ID on a camera selection, focus operation, first-person request or dedicated observer manual camera movement. Zero on a selection requests the player's own vehicle. |
+| [`input.spectator.reason`](../src/battles/src/infrastructure/spotting.rs) | Focus trigger, one of `requested`, `observer_ready`, `target_destroyed` or `target_removed`. The focus outcome records selection, rejection or delivery failure. |
+| [`input.spectator.first_person`](../src/battles/src/infrastructure/controls.rs) | Requested first-person state on an observer camera toggle. An unavailable target camera returns `camera_unavailable`. |
+| [`output.camera_resets.count`](../src/battles/src/infrastructure/observer_camera.rs) | Number of first-person observers returned to follow view during a combat driver's departure. Zero when no first-person viewers followed the driver. |
+| [`input.camera.mode`, `input.camera.zoom`](../src/battles/src/infrastructure/controls.rs) | Driver camera mode index and zoom byte from a native camera sample. `output.recipients.count` counts followers queued for a validated sample. |
 | [`input.equipment.id`](../src/battles/src/infrastructure/consumables.rs) | Compact item ID within the equipment type, without type or nation bits. Emitted for activation and cooldown completion. |
 | [`input.equipment.automatic`](../src/battles/src/infrastructure/consumables.rs) | True for fire-triggered activation. False for a player command. |
 | [`output.devices.count`](../src/battles/src/infrastructure/consumables.rs) | Number of modules or crew restored by a successful consumable activation. Extinguishing a fire or clearing only stun records zero. |

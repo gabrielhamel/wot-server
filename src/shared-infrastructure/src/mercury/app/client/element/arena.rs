@@ -162,6 +162,19 @@ impl SimpleElement for EnterArenaEntity {
 
 crate::__struct_simple_codec! {
     #[derive(Debug, Clone)]
+    pub struct SetVehicle {
+        pub passenger_id: u32,
+        pub vehicle_id: u32,
+    }
+}
+
+impl SimpleElement for SetVehicle {
+    const ID: u8 = 0x17;
+    const LEN: ElementLength = ElementLength::Fixed(8);
+}
+
+crate::__struct_simple_codec! {
+    #[derive(Debug, Clone)]
     pub struct LeaveArenaEntity {
         pub entity_id: u32,
     }

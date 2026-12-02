@@ -17,7 +17,62 @@ use wot_platform::mercury::{
     net::element::{Element, SimpleElement},
 };
 
+#[derive(Default)]
+pub(super) struct ObserverHuds {
+    target_by_observer: HashMap<ParticipantId, ParticipantId>,
+    observers_by_target: HashMap<ParticipantId, Vec<ParticipantId>>,
+}
+
+impl ObserverHuds {
+    pub(super) fn feedback_source(
+        &self,
+        recipient: ParticipantId,
+        observer: bool,
+    ) -> ParticipantId {
+        if observer {
+            self.target_by_observer
+                .get(&recipient)
+                .copied()
+                .unwrap_or(recipient)
+        } else {
+            recipient
+        }
+    }
+
+    pub(super) fn following(&self, driver: ParticipantId) -> &[ParticipantId] {
+        self.observers_by_target
+            .get(&driver)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn follow(&mut self, observer: ParticipantId, target: Option<ParticipantId>) {
+        if let Some(previous) = self.target_by_observer.remove(&observer)
+            && let Some(viewers) = self.observers_by_target.get_mut(&previous)
+        {
+            viewers.retain(|id| *id != observer);
+            if viewers.is_empty() {
+                self.observers_by_target.remove(&previous);
+            }
+        }
+        if let Some(driver) = target {
+            self.target_by_observer.insert(observer, driver);
+            self.observers_by_target
+                .entry(driver)
+                .or_default()
+                .push(observer);
+        }
+    }
+
+    pub(super) fn remove(&mut self, peer: ParticipantId) {
+        self.follow(peer, None);
+        for observer in self.observers_by_target.remove(&peer).unwrap_or_default() {
+            self.target_by_observer.remove(&observer);
+        }
+    }
+}
+
 pub(super) trait ArenaDelivery {
+    fn observer_huds(&mut self) -> &mut ObserverHuds;
     fn bot(&mut self, _participant: ParticipantId) -> Option<&mut BotPeer> {
         None
     }
@@ -98,19 +153,13 @@ impl BattleDelivery {
 pub struct BattlePositions {
     pub(super) battle_id: u32,
     pub(super) tick: u8,
-    pub(super) recipients: Vec<(ParticipantId, HashSet<u32>)>,
+    pub(super) recipients: Vec<(ParticipantId, HashSet<u32>, Option<glam::Vec3>)>,
     pub(super) vehicles: Vec<VehiclePosition>,
     pub(super) spans: Vec<Span>,
 }
 
 impl BattlePositions {
     pub fn deliver(self, adapter: &mut MercuryArena<'_>) {
-        let avatar = AvatarPosition {
-            reference: 0,
-            // The Avatar rides its Vehicle, so its pose is relative to the hull.
-            position: glam::Vec3::ZERO,
-            direction: glam::Vec3::ZERO,
-        };
         let replication = self
             .spans
             .first()
@@ -118,7 +167,7 @@ impl BattlePositions {
             .unwrap_or_else(tracing::Span::none);
         let mut delivered = 0;
         let mut attempted = 0;
-        for (participant, visible) in &self.recipients {
+        for (participant, visible, detached_camera) in &self.recipients {
             if !adapter.has_client(*participant) {
                 continue;
             }
@@ -127,7 +176,11 @@ impl BattlePositions {
                 adapter.deliver_positions(
                     *participant,
                     self.tick,
-                    avatar.clone(),
+                    AvatarPosition {
+                        reference: 0,
+                        position: detached_camera.unwrap_or(glam::Vec3::ZERO),
+                        direction: glam::Vec3::ZERO,
+                    },
                     self.vehicles
                         .iter()
                         .filter(|pose| visible.contains(&pose.entity_id))
@@ -173,6 +226,7 @@ pub(super) struct QueuedDelivery {
     pub(super) address: SocketAddrV4,
     pub(super) outbox: mpsc::Sender<BattleOutput>,
     pub(super) bots: HashMap<ParticipantId, BotPeer>,
+    observer_huds: ObserverHuds,
 }
 
 impl QueuedDelivery {
@@ -181,6 +235,7 @@ impl QueuedDelivery {
             address,
             outbox,
             bots: HashMap::new(),
+            observer_huds: ObserverHuds::default(),
         }
     }
 
@@ -203,6 +258,10 @@ impl QueuedDelivery {
 }
 
 impl ArenaDelivery for QueuedDelivery {
+    fn observer_huds(&mut self) -> &mut ObserverHuds {
+        &mut self.observer_huds
+    }
+
     fn bot(&mut self, participant: ParticipantId) -> Option<&mut BotPeer> {
         self.bots.get_mut(&participant)
     }
@@ -311,7 +370,7 @@ mod tests {
         let snapshot = || BattlePositions {
             battle_id: 1,
             tick: 7,
-            recipients: vec![(participant, Default::default())],
+            recipients: vec![(participant, Default::default(), None)],
             vehicles: Vec::new(),
             spans: Vec::new(),
         };

@@ -16,6 +16,7 @@ use wot_shared_kernel::ShellEffects;
 
 pub(super) const OWN_ENTITY_NODE: u16 = 1024;
 const GUN_MARKER_COMPONENT_NODE: u16 = 2048;
+pub(super) const OBSERVED_ENTITY_NODE: u16 = 3072;
 type Fields = BTreeMap<&'static str, WireValue>;
 
 // One byte for the array count and 16 bytes per hit point in a Variable8 property.
@@ -211,7 +212,7 @@ pub(super) fn track_extras(resources: &ResourceBundle) -> Result<[u8; 2]> {
 }
 
 impl ArenaWire {
-    pub(super) fn bind_fixed_property(
+    pub(in super::super) fn bind_fixed_property(
         dispatch: &ScriptDispatch,
         entity_type: u16,
         name: &str,
@@ -582,19 +583,60 @@ impl ArenaWire {
         result
     }
 
-    pub(super) fn own_component(
+    pub(super) fn own_component(&self, player: &Entrant) -> Result<NrlCreateNode> {
+        self.vehicle_hud_component(
+            player.vehicle_id,
+            OWN_ENTITY_NODE,
+            &player.configured_tank(self),
+            (Instant::now(), 0.0),
+            None,
+        )
+    }
+
+    pub(super) fn vehicle_hud_component(
         &self,
-        dispatch: &ScriptDispatch,
-        player: &Entrant,
+        vehicle: u32,
+        node: u16,
+        tank: &Tank,
+        clock: (Instant, f32),
+        drowning_deadline: Option<Duration>,
     ) -> Result<NrlCreateNode> {
-        let component = dispatch
+        let component = self
+            .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        let tank = player.configured_tank(self);
         let gun = tank.performance.as_ref().map(|profile| &profile.gun);
-        let mut fields = own_state(component, player.vehicle_id, &tank, Instant::now(), 0.0)?;
-        for name in ["vehicleDamageInfoList", "destroyedDevicesIsRepairing"] {
-            fields.insert(name, WireValue::Seq(Vec::new()));
+        let (now, arena_time) = clock;
+        let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
+        let [left, right] = TRACKS;
+        let [engine, fuel] = ENGINE_AND_FUEL;
+        let damage = [left, right, engine, fuel].map(|device| {
+            tank.condition
+                .damage_state(device)
+                .and_then(|state| state.change())
+        });
+        let (mut damaged, repairs) = self.device_hud_rows(component, tank, damage, 0, clock)?;
+        damaged.extend(self.crew_hud_rows(component, tank.condition.injured_crew(), 0, false)?);
+        fields.insert("vehicleDamageInfoList", WireValue::Seq(damaged));
+        fields.insert("destroyedDevicesIsRepairing", WireValue::Seq(repairs));
+        if let Some(deadline) = drowning_deadline {
+            fields.insert(
+                "drownLevel",
+                drown_level(
+                    component,
+                    2,
+                    [f64::from(arena_time), deadline.as_secs_f64()],
+                )?,
+            );
+        }
+        if tank.recovery.status != OverturnStatus::Safe {
+            fields.insert(
+                "overturnLevel",
+                overturn_value(component, tank.recovery.status, f64::from(arena_time))?,
+            );
+        }
+        if let Some(angles) = tank.fixed_aim() {
+            fields.insert("fixAngles", fixed_aim_value(component, Some(angles))?);
         }
         let ty = property_type(component, "syncVehicleAttrs")?;
         fields.insert(
@@ -637,13 +679,7 @@ impl ArenaWire {
                 ],
             )?,
         );
-        component_tree(
-            component,
-            self.own_vehicle_nrl_type,
-            player.vehicle_id,
-            OWN_ENTITY_NODE,
-            fields,
-        )
+        component_tree(component, self.own_vehicle_nrl_type, vehicle, node, fields)
     }
 
     #[tracing::instrument(name = "battles.overturn_recovery", skip_all, fields(
@@ -796,15 +832,14 @@ impl ArenaWire {
         component: &EntityDispatch,
         mut values: Fields,
     ) -> Result<()> {
+        let observers = delivery.observer_huds().following(client).to_vec();
         let mut records = Vec::new();
         for (index, property) in component.properties.iter().enumerate() {
             let Some(value) = values.remove(&*property.name) else {
                 continue;
             };
-            let node = OWN_ENTITY_NODE
-                .checked_add(2 + u16::try_from(index)?)
-                .context("OwnVehicle node overflow")?;
-            let mut record = node.to_be_bytes().to_vec();
+            let offset = 2 + u16::try_from(index)?;
+            let mut record = Vec::new();
             if property.volatile {
                 value.write(&mut record, &property.ty)?;
             } else {
@@ -813,13 +848,19 @@ impl ArenaWire {
                 record.push(0);
                 record.write_blob_variable(&body)?;
             }
-            records.push(record);
+            records.push((offset, record));
         }
-        for record in records {
-            delivery.send_arena_element(client, NrlData(record))?;
-            delivery.send_arena_element(client, ApplyNrlUpdate {})?;
+        let driver_result = send_hud_records(delivery, client, OWN_ENTITY_NODE, &records);
+        for observer in observers {
+            if let Err(error) = send_hud_records(delivery, observer, OBSERVED_ENTITY_NODE, &records)
+            {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+                error!(%error, participant = observer.0, "Could not deliver observed vehicle HUD");
+                delivery.observer_huds().follow(observer, None);
+                delivery.disconnect(observer);
+            }
         }
-        Ok(())
+        driver_result
     }
 
     pub(in super::super) fn publish_broken_tracks(
@@ -859,9 +900,27 @@ impl ArenaWire {
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
+        let updates = self.crew_hud_rows(component, crew, attacker, restored)?;
+        if updates.is_empty() {
+            return Ok(());
+        }
+        self.publish_own_properties(
+            delivery,
+            client,
+            component,
+            BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(updates))]),
+        )
+    }
+
+    fn crew_hud_rows(
+        &self,
+        component: &EntityDispatch,
+        crew: impl IntoIterator<Item = u32>,
+        attacker: u32,
+        restored: bool,
+    ) -> Result<Vec<WireValue>> {
         let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
-        let updates = crew
-            .into_iter()
+        crew.into_iter()
             .filter_map(|id| self.crew_extras.get(&id))
             .map(|&extra| {
                 dict(
@@ -878,16 +937,7 @@ impl ArenaWire {
                     ],
                 )
             })
-            .collect::<Result<Vec<_>>>()?;
-        if updates.is_empty() {
-            return Ok(());
-        }
-        self.publish_own_properties(
-            delivery,
-            client,
-            component,
-            BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(updates))]),
-        )
+            .collect()
     }
 
     pub(in super::super) fn publish_device_damage(
@@ -931,6 +981,32 @@ impl ArenaWire {
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
+        let (damage_rows, repair_rows) =
+            self.device_hud_rows(component, tank, events, attacker, clock)?;
+        if !damage_rows.is_empty() {
+            self.publish_own_properties(
+                delivery,
+                client,
+                component,
+                BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(damage_rows))]),
+            )?;
+        }
+        self.publish_own_properties(
+            delivery,
+            client,
+            component,
+            BTreeMap::from([("destroyedDevicesIsRepairing", WireValue::Seq(repair_rows))]),
+        )
+    }
+
+    fn device_hud_rows(
+        &self,
+        component: &EntityDispatch,
+        tank: &Tank,
+        events: [Option<DeviceEvent>; 4],
+        attacker: u32,
+        clock: (Instant, f32),
+    ) -> Result<(Vec<WireValue>, Vec<WireValue>)> {
         let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
         let repairs = rows(property_type(component, "destroyedDevicesIsRepairing")?)?;
         let mut damage_rows = Vec::new();
@@ -977,20 +1053,7 @@ impl ArenaWire {
                 )?);
             }
         }
-        if !damage_rows.is_empty() {
-            self.publish_own_properties(
-                delivery,
-                client,
-                component,
-                BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(damage_rows))]),
-            )?;
-        }
-        self.publish_own_properties(
-            delivery,
-            client,
-            component,
-            BTreeMap::from([("destroyedDevicesIsRepairing", WireValue::Seq(repair_rows))]),
-        )
+        Ok((damage_rows, repair_rows))
     }
 
     pub(in super::super) fn vehicle_properties<const N: usize>(
@@ -1206,6 +1269,24 @@ fn overturn_value(
             ),
         ],
     )
+}
+
+fn send_hud_records(
+    delivery: &mut impl ArenaDelivery,
+    peer: ParticipantId,
+    root: u16,
+    records: &[(u16, Vec<u8>)],
+) -> Result<()> {
+    for (offset, record) in records {
+        let node = root
+            .checked_add(*offset)
+            .context("OwnVehicle node overflow")?;
+        let mut data = node.to_be_bytes().to_vec();
+        data.extend_from_slice(record);
+        delivery.send_arena_element(peer, NrlData(data))?;
+        delivery.send_arena_element(peer, ApplyNrlUpdate {})?;
+    }
+    Ok(())
 }
 
 fn own_state(

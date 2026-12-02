@@ -2,7 +2,7 @@ use super::{avatar::DROWNING_ATTACK_REASON, motion::MotionUpdate, *};
 use crate::domain::drowning::{DrowningTransition, advance as advance_countdown};
 
 pub(super) struct Drowning {
-    deadline: Duration,
+    pub(super) deadline: Duration,
     pub(super) span: tracing::Span,
 }
 

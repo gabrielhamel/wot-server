@@ -39,7 +39,10 @@ mapping to the live Mercury client. The Mercury adapter translates incoming
 methods into typed commands and applies outputs from the arena delivery port.
 At startup it registers the supported Avatar and Vehicle cell methods and their
 argument types with BaseApp. The bundle supplies their wire IDs. A spectator
-camera request enters the same dispatch path as vehicle controls.
+camera request enters the same dispatch path as vehicle controls. Battles owns
+target eligibility, Avatar attachment and the selected tank's HUD and
+visibility. Dedicated observer seats can also receive the driver's camera
+sample for first-person viewing.
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live

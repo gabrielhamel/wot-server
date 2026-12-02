@@ -11,14 +11,13 @@ impl ArenaWire {
         client: ParticipantId,
         count: usize,
         row: usize,
-        ready: bool,
     ) -> Result<()> {
         self.roster_fields(
             delivery,
             client,
             count,
             row,
-            [("isAvatarReady", WireValue::UInt8(u8::from(ready)))],
+            [("isAvatarReady", WireValue::UInt8(1))],
         )
     }
 

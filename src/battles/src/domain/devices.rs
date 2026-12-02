@@ -259,6 +259,26 @@ impl Condition {
         result
     }
 
+    pub fn damage_state(&self, device: Device) -> Option<DeviceDamage> {
+        let state = self.devices.get(&device)?;
+        if state.health == 0 {
+            Some(DeviceDamage::Destroyed)
+        } else if state.health < state.profile.maximum && state.health <= state.profile.repaired {
+            Some(DeviceDamage::Critical)
+        } else {
+            None
+        }
+    }
+
+    pub fn injured_crew(&self) -> impl Iterator<Item = u32> + '_ {
+        self.devices
+            .iter()
+            .filter_map(|(&device, state)| match device {
+                Device::Crew(role) if state.health == 0 => Some(role),
+                _ => None,
+            })
+    }
+
     pub fn disabled(&self, device: Device) -> bool {
         self.devices
             .get(&device)

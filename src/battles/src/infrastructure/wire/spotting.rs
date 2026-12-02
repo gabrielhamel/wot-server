@@ -78,7 +78,7 @@ impl ArenaWire {
         Ok(())
     }
 
-    pub(super) fn sixth_sense_message(&self) -> Result<NrlData> {
+    pub(super) fn sixth_sense_message(&self, entity_node: u16) -> Result<NrlData> {
         let component = self
             .dispatch
             .entity_from_id(self.own_vehicle_type)
@@ -96,7 +96,7 @@ impl ArenaWire {
             "Invalid OwnVehicle.onObservedByEnemy schema"
         );
         let offset = u16::try_from(2 + component.properties.len() + method_index)?;
-        let node = controls::OWN_ENTITY_NODE
+        let node = entity_node
             .checked_add(offset)
             .context("OwnVehicle method node overflow")?;
         let mut message = node.to_be_bytes().to_vec();
@@ -108,8 +108,14 @@ impl ArenaWire {
         &self,
         delivery: &mut impl ArenaDelivery,
         peer: ParticipantId,
+        observed: bool,
     ) -> Result<()> {
-        delivery.send_arena_element(peer, self.sixth_sense_message()?)?;
+        let node = if observed {
+            controls::OBSERVED_ENTITY_NODE
+        } else {
+            controls::OWN_ENTITY_NODE
+        };
+        delivery.send_arena_element(peer, self.sixth_sense_message(node)?)?;
         delivery.send_arena_element(peer, ApplyNrlUpdate {})?;
         Ok(())
     }

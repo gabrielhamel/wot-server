@@ -5,9 +5,11 @@ mod engine_audio;
 mod falling;
 mod flight;
 mod lifecycle;
+mod observer_camera;
 mod overturn;
 mod ramming;
 mod simultaneous_ramming;
+mod spectator_hud;
 use crate::{
     application::BattleParticipant,
     domain::round::RoundWinner,
@@ -230,11 +232,13 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
 
 #[derive(Default)]
 struct ImpactDelivery {
+    observer_huds: delivery::ObserverHuds,
     avatar_properties: Vec<(ParticipantId, u8, Vec<u8>)>,
     reject_avatar_property: Option<u8>,
     indicators: Vec<(ParticipantId, AvatarUpdate)>,
     stickers: Vec<(ParticipantId, Vec<u8>)>,
     tracers: Vec<(i32, bool, f32)>,
+    tracer_recipients: Vec<ParticipantId>,
     stops: Vec<i32>,
     health_changes: Vec<u32>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
@@ -248,9 +252,11 @@ struct ImpactDelivery {
     disconnected: Vec<ParticipantId>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
+    damage_event_recipients: Vec<(ParticipantId, u8)>,
     feedback_events: Vec<(ParticipantId, avatar::BattleEvent)>,
     shot_results: Vec<(ParticipantId, ShotResult)>,
     viewpoints: Vec<(ParticipantId, u32)>,
+    reject_viewpoint: Option<ParticipantId>,
     auto_aim_losses: Vec<(ParticipantId, u8)>,
     reject_auto_aim_loss: Option<ParticipantId>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
@@ -260,11 +266,16 @@ struct ImpactDelivery {
 }
 
 impl ArenaDelivery for ImpactDelivery {
+    fn observer_huds(&mut self) -> &mut delivery::ObserverHuds {
+        &mut self.observer_huds
+    }
+
     fn disconnect(&mut self, participant: ParticipantId) {
         assert_eq!(
             self.reject_ramming_effect
                 .or(self.reject_fall_health)
-                .or(self.reject_auto_aim_loss),
+                .or(self.reject_auto_aim_loss)
+                .or(self.reject_viewpoint),
             Some(participant),
             "Unexpected disconnect"
         );
@@ -301,6 +312,8 @@ impl ArenaDelivery for ImpactDelivery {
                     return Ok(());
                 }
                 self.damage_logs += 1;
+                self.damage_event_recipients
+                    .push((recipient, event.eventType));
                 if (event.details >> 17) & 255 == 1 {
                     self.fire_logs.push((recipient, event));
                 } else if (event.details >> 17) & 255 == u64::from(avatar::RAMMING_ATTACK_REASON) {
@@ -309,6 +322,9 @@ impl ArenaDelivery for ImpactDelivery {
             }
             AvatarUpdate::Viewpoint { vehicle, .. } => {
                 let _delivery = tracing::info_span!("test.viewpoint_delivery").entered();
+                if self.reject_viewpoint == Some(recipient) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
                 self.viewpoints.push((recipient, vehicle));
             }
             AvatarUpdate::AutoAimLost { reason } => {
@@ -326,9 +342,12 @@ impl ArenaDelivery for ImpactDelivery {
                 ricochet,
                 range,
                 ..
-            } if recipient == SHOOTER => {
-                let _delivery = tracing::info_span!("test.tracer_delivery").entered();
-                self.tracers.push((id, ricochet, range));
+            } => {
+                self.tracer_recipients.push(recipient);
+                if recipient == SHOOTER {
+                    let _delivery = tracing::info_span!("test.tracer_delivery").entered();
+                    self.tracers.push((id, ricochet, range));
+                }
             }
             AvatarUpdate::StopTracer { id, .. } if recipient == SHOOTER => {
                 self.stops.push(id);
@@ -350,6 +369,8 @@ impl ArenaDelivery for ImpactDelivery {
                 | NrlCreateNode::ID
                 | ApplyNrlUnlink::ID
                 | CreateArenaEntity::ID
+                | wot_platform::mercury::app::client::element::arena::SetVehicle::ID
+                | wot_platform::mercury::app::client::element::arena::AvatarPosition::ID
                 | LeaveArenaEntity::ID
         ) {
             let mut payload = Vec::new();
@@ -375,6 +396,7 @@ impl ArenaDelivery for ImpactDelivery {
         property: impl Element<()> + Send + 'static,
     ) -> std::io::Result<()> {
         if entity.is_none() {
+            let _span = tracing::info_span!("test.avatar_property_delivery").entered();
             if self.reject_avatar_property == Some(element) {
                 return Err(std::io::ErrorKind::WouldBlock.into());
             }

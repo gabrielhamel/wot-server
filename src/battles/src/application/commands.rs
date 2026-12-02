@@ -16,6 +16,14 @@ pub struct VehicleControl {
     pub command: VehicleCommand,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RemoteCamera {
+    pub time: f64,
+    pub shot_point: Vec3,
+    pub zoom: u8,
+    pub mode: u8,
+}
+
 pub enum VehicleCommand {
     SetServerMarker(bool),
     Drive(u8),
@@ -25,6 +33,10 @@ pub enum VehicleCommand {
     AutoAim { target: u32, magnetic: bool },
     Shoot,
     Spectate { vehicle: u32, fixed_viewpoint: bool },
+    ObserverFirstPerson { enabled: bool, vehicle: u32 },
+    RemoteCamera(RemoteCamera),
+    DetachObserverCamera,
+    MoveObserverCamera(Vec3),
     ChangeSetting { setting: u8, value: i32 },
     Unsupported,
 }

@@ -193,7 +193,10 @@ impl Battle {
                 continue;
             }
             let result = (|| -> Result<()> {
-                if participant.sees_tracer(&shot, entity_id) {
+                if self
+                    .viewpoint(participant)
+                    .sees_tracer(&shot, participant.visible_vehicles.contains(&entity_id))
+                {
                     wire.show_tracer(delivery, peer, entity_id, shot_id, &shot)?;
                     tracer_peers.push(peer);
                 }
@@ -469,7 +472,7 @@ impl Battle {
                 if let Contact::Scene(obstacle) = impact.contact {
                     if continuation.is_some()
                         || (shot.ricocheted
-                            && peer == shooter
+                            && self.viewpoint(participant).vehicle.entity_id == attacker
                             && !projectile.context.tracer_peers.contains(&peer))
                     {
                         return Ok(());
@@ -517,7 +520,11 @@ impl Battle {
                 };
                 let damage = previous - health;
                 let visible = participant.visible_vehicles.contains(&id);
-                let feedback = peer == victim || (peer == shooter && visible);
+                let source = delivery
+                    .observer_huds()
+                    .feedback_source(peer, participant.observer);
+                let received = source == victim;
+                let feedback = received || (source == shooter && visible);
                 if peer == shooter && visible {
                     let mut flags = if shot.ricocheted {
                         RICOCHET_PROJECTILE
@@ -599,7 +606,7 @@ impl Battle {
                             | ArmorOutcome::Ricochet
                             | ArmorOutcome::ScreenBlocked
                     );
-                if peer == victim && (damage != 0 || criticals != 0 || blocked) {
+                if received && (damage != 0 || criticals != 0 || blocked) {
                     let indicator_damage = if blocked { shot.damage } else { damage as u16 };
                     delivery.send_avatar(
                         peer,
@@ -647,7 +654,6 @@ impl Battle {
                     wire.publish_fire_stop(delivery, peer, target.roster_row)?;
                 }
                 if feedback && criticals > 0 {
-                    let received = peer == victim;
                     delivery.send_avatar(
                         peer,
                         AvatarUpdate::BattleEvents(BattleEvent::critical_hit(
@@ -658,7 +664,7 @@ impl Battle {
                         )),
                     )?;
                 }
-                if peer == victim && blocked {
+                if received && blocked {
                     delivery.send_avatar(
                         peer,
                         AvatarUpdate::BattleEvents(BattleEvent::blocked_shot(
@@ -669,7 +675,6 @@ impl Battle {
                     )?;
                 }
                 if damage > 0 && feedback {
-                    let received = peer == victim;
                     delivery.send_damage_feedback(
                         peer,
                         DamageFeedback {
@@ -719,10 +724,11 @@ impl Battle {
                 tracer_peers.clear();
                 self.shot_sequence = self.shot_sequence.wrapping_add(1);
                 let id = self.shot_sequence;
-                for (&peer, _) in self.players.iter().filter(|(peer, player)| {
+                for (&peer, _) in self.players.iter().filter(|(_, player)| {
+                    let viewpoint = self.viewpoint(player);
                     player.entered
-                        && player.sees_tracer(&shot, attacker)
-                        && (**peer != shooter
+                        && viewpoint.sees_tracer(&shot, player.visible_vehicles.contains(&attacker))
+                        && (viewpoint.vehicle.entity_id != attacker
                             || vehicle_hit
                                 .as_ref()
                                 .is_none_or(|hit| player.visible_vehicles.contains(&hit.entity_id)))
@@ -811,14 +817,14 @@ impl Battle {
 }
 
 impl Participant {
-    fn sees_tracer(&self, shot: &Shot, source: u32) -> bool {
+    fn sees_tracer(&self, shot: &Shot, source_visible: bool) -> bool {
         let view = TracerView::Direct {
             direction: self.tank.gun_ray().direction,
         };
         tracer::visible(
             shot.origin,
             self.tank.position,
-            self.visible_vehicles.contains(&source),
+            source_visible,
             view,
             &self.tank.parameters,
         )

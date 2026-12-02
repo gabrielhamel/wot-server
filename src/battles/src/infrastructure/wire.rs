@@ -19,6 +19,8 @@ mod controls;
 mod fire;
 mod roster;
 mod round;
+mod spectator;
+pub(super) use spectator::place_avatar;
 mod spotting;
 
 pub(super) use round::{round_outcome_fields, send_round_period};
@@ -50,6 +52,7 @@ pub(super) struct ArenaWire {
     pub(super) consumables: HashMap<u16, crate::domain::consumables::ConsumableDefinition>,
     pub(super) crew_extras: HashMap<u32, u8>,
     fire: fire::FireWire,
+    pub(super) observer_camera: observer_camera::CameraWire,
 }
 
 pub(super) struct ArenaEntry {
@@ -84,6 +87,7 @@ impl ArenaWire {
             crew_extras: super::consumables::crew_extras(resources)?,
 
             fire: fire::FireWire::bind(&dispatch, resources)?,
+            observer_camera: observer_camera::CameraWire::bind(&dispatch, avatar_type)?,
             avatar_type,
             vehicle_type,
             info_type: type_id("AvatarInfo")?,
@@ -144,7 +148,8 @@ impl ArenaWire {
         let sample = Entrant::sample();
         schema.vehicle(&sample)?;
         schema.validate_controls()?;
-        schema.sixth_sense_message()?;
+        schema.sixth_sense_message(controls::OWN_ENTITY_NODE)?;
+        schema.sixth_sense_message(controls::OBSERVED_ENTITY_NODE)?;
         schema.validate_scenery()?;
         schema.entry(1, 1, BattleMode::Training, &sample, &[&sample])?;
         Ok(schema)
@@ -254,7 +259,7 @@ impl ArenaWire {
             avatar_entity_id: player.avatar_id,
             cell,
             own_vehicle: ArenaEntityProperties(own),
-            own_component: self.own_component(dispatch, player)?,
+            own_component: self.own_component(player)?,
             gun_marker: self.gun_marker_component(dispatch)?,
             info,
             roster: self.roster(dispatch, player.info_id, players)?,
@@ -310,12 +315,15 @@ impl ArenaWire {
                 vehicle,
                 [
                     ("publicInfo", public),
-                    ("health", WireValue::Int16(player.vehicle.health)),
+                    ("health", WireValue::Int16(player.initial_health())),
                     (
                         "avatarID",
                         entity_id(property_type("avatarID")?, player.avatar_id)?,
                     ),
-                    ("isCrewActive", WireValue::UInt8(1)),
+                    (
+                        "isCrewActive",
+                        WireValue::UInt8(u8::from(player.initial_health() > 0)),
+                    ),
                     (
                         "gunAnglesPacked",
                         WireValue::UInt16(player.initial_gun_angles()),
@@ -349,7 +357,14 @@ impl ArenaWire {
                     &rows.ty,
                     [
                         ("vehicleID", id(&rows.ty, "vehicleID", player.vehicle_id)?),
-                        ("isAlive", WireValue::UInt8(1)),
+                        (
+                            "isAlive",
+                            WireValue::UInt8(u8::from(player.initial_health() > 0)),
+                        ),
+                        (
+                            "isAvatarReady",
+                            WireValue::UInt8(u8::from(player.bot_behavior.is_some())),
+                        ),
                         (
                             "compDescr",
                             bytes(field(&rows.ty, "compDescr")?, &player.vehicle.descriptor),

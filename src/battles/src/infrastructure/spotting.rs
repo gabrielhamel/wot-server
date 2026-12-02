@@ -9,52 +9,127 @@ pub(super) struct MinimapContact {
 }
 
 impl Battle {
+    #[tracing::instrument(name = "battles.spectator_focus", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.participant.id = peer.0,
+        input.spectator.target_id = vehicle, input.spectator.reason = reason,
+        output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
+    ))]
     pub(super) fn spectate(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
         peer: ParticipantId,
         vehicle: u32,
+        reason: &'static str,
     ) -> &'static str {
+        let span = tracing::Span::current();
         let Some(viewer) = self
             .players
             .get(&peer)
             .filter(|player| player.entered && (player.observer || player.tank.health <= 0))
         else {
+            span.record("output.outcome", "spectator_unavailable");
             return "spectator_unavailable";
         };
         let own = viewer.vehicle.entity_id;
         let target = if vehicle == 0 { own } else { vehicle };
-        let Some(player) = self.players.values().find(|player| {
+        let Some((&target_peer, player)) = self.players.iter().find(|(_, player)| {
             player.vehicle.entity_id == target
                 && (target == own || self.can_spectate(viewer, player))
         }) else {
+            span.record("output.outcome", "spectator_target_unavailable");
             return "spectator_target_unavailable";
         };
-        let visible = viewer.visible_vehicles.contains(&target);
+        let (visible, minimap) = self.project_viewpoint(viewer, player);
+        let next = (target != own).then_some(target);
+        let target_changed = next != viewer.spectating;
+        let mut fire_roots = viewer.fire_roots.clone();
         let result = (|| -> Result<()> {
-            if !visible {
-                wire.publish_visible_vehicle(delivery, peer, player, self.started_at)?;
-            }
-            delivery.send_avatar(
+            self.publish_entering_vehicles(
+                delivery,
+                wire,
                 peer,
-                AvatarUpdate::Viewpoint {
-                    vehicle: target,
-                    position: player.vehicle.position,
-                },
+                viewer,
+                &visible,
+                &mut fire_roots,
             )?;
-            Ok(())
+            if target_changed {
+                wire.reset_observer_camera(delivery, peer, viewer)?;
+            }
+            wire.bind_spectator(
+                delivery,
+                peer,
+                viewer,
+                (target_peer, player),
+                self.started_at,
+            )?;
+            self.publish_leaving_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
+            self.publish_minimap(delivery, wire, peer, viewer, &visible, &minimap)
         })();
         if let Err(error) = result {
+            span.record("otel.status_code", "ERROR");
+            span.record("output.outcome", "delivery_failed");
             error!(%error, "Could not switch spectator viewpoint");
             delivery.disconnect(peer);
             return "delivery_failed";
         }
         if let Some(viewer) = self.players.get_mut(&peer) {
-            viewer.visible_vehicles.insert(target);
-            viewer.spectating = (target != own).then_some(target);
+            viewer.visible_vehicles = visible;
+            viewer.minimap_positions = minimap;
+            viewer.fire_roots = fire_roots;
+            viewer.spectating = next;
+            viewer.detached_camera = None;
+            if target_changed {
+                viewer.observer_fpv = false;
+            }
         }
+        span.record("output.outcome", "spectating");
         "spectating"
+    }
+
+    pub(super) fn focus_living_ally(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        reason: &'static str,
+    ) {
+        let Some(viewer) = self.players.get(&peer) else {
+            return;
+        };
+        let target = self
+            .players
+            .values()
+            .filter(|player| player.team == viewer.team && self.can_spectate(viewer, player))
+            .min_by_key(|player| {
+                (
+                    player.departed,
+                    !player.entered && player.entry.is_some(),
+                    !player.ready,
+                    player.roster_row,
+                )
+            })
+            .map(|player| player.vehicle.entity_id)
+            .unwrap_or(viewer.vehicle.entity_id);
+        self.spectate(delivery, wire, peer, target, reason);
+    }
+
+    pub(super) fn refocus_followers(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        vehicle: u32,
+        reason: &'static str,
+    ) {
+        let followers: Vec<_> = self
+            .players
+            .iter()
+            .filter(|(_, player)| player.entered && player.spectating == Some(vehicle))
+            .map(|(&peer, _)| peer)
+            .collect();
+        for peer in followers {
+            self.focus_living_ally(delivery, wire, peer, reason);
+        }
     }
 
     fn can_spectate(&self, viewer: &Participant, target: &Participant) -> bool {
@@ -63,20 +138,31 @@ impl Battle {
             && (viewer.observer || viewer.team == target.team)
     }
 
-    pub(super) fn project_visibility(
-        &self,
-        viewer: &Participant,
-    ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
-        let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
-        let own = viewer.vehicle.entity_id;
-        let viewpoint = viewer
+    pub(super) fn viewpoint<'a>(&'a self, viewer: &'a Participant) -> &'a Participant {
+        viewer
             .spectating
             .and_then(|id| {
                 self.players.values().find(|target| {
                     target.vehicle.entity_id == id && self.can_spectate(viewer, target)
                 })
             })
-            .unwrap_or(viewer);
+            .unwrap_or(viewer)
+    }
+
+    pub(super) fn project_visibility(
+        &self,
+        viewer: &Participant,
+    ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
+        self.project_viewpoint(viewer, self.viewpoint(viewer))
+    }
+
+    fn project_viewpoint(
+        &self,
+        viewer: &Participant,
+        viewpoint: &Participant,
+    ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
+        let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
+        let own = viewer.vehicle.entity_id;
         let origin = viewpoint.vehicle.entity_id;
         let visible: HashSet<_> = self
             .players
@@ -94,10 +180,10 @@ impl Battle {
                     .position
                     .distance_squared(target.tank.position)
                     <= self.parameters.spotting_draw_metres.powi(2)
-                    && (viewer.observer
-                        || (target.team == viewer.team && self.spotting.linked(origin, id))
-                        || (target.team != viewer.team && self.spotting.knows_enemy(origin, id))
-                        || (target.tank.health <= 0 && viewer.visible_vehicles.contains(&id)))
+                    && (viewpoint.observer
+                        || (target.team == viewpoint.team && self.spotting.linked(origin, id))
+                        || (target.team != viewpoint.team && self.spotting.knows_enemy(origin, id))
+                        || (target.tank.health <= 0 && viewpoint.visible_vehicles.contains(&id)))
             })
             .map(|target| target.vehicle.entity_id)
             .collect();
@@ -108,19 +194,19 @@ impl Battle {
             // Visible entities already provide minimap positions and health.
             .filter(|target| {
                 !everyone_visible
-                    && target.vehicle.entity_id != own
+                    && target.vehicle.entity_id != origin
                     && !target.observer
                     && target.tank.health > 0
             })
         {
             let id = target.vehicle.entity_id;
-            let allied = target.team == viewer.team;
+            let allied = target.team == viewpoint.team;
             let linked = self.spotting.linked(origin, id);
-            if allied && !linked && !viewer.observer {
-                if let Some(&last_position) = viewer.minimap_positions.get(&id) {
+            if allied && !linked && !viewpoint.observer {
+                if let Some(&last_position) = viewpoint.minimap_positions.get(&id) {
                     minimap.insert(id, last_position);
                 }
-            } else if viewer.observer || linked || self.spotting.knows_enemy(origin, id) {
+            } else if viewpoint.observer || linked || self.spotting.knows_enemy(origin, id) {
                 let pack = |coordinate: f32| coordinate.round().clamp(-32767.0, 32767.0) as i16;
                 let position = target.vehicle.position;
                 minimap.insert(
@@ -134,6 +220,106 @@ impl Battle {
             }
         }
         (visible, minimap)
+    }
+
+    fn publish_minimap(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        viewer: &Participant,
+        visible: &HashSet<u32>,
+        minimap: &HashMap<u32, MinimapContact>,
+    ) -> Result<()> {
+        for (&id, contact) in minimap {
+            if visible.contains(&id) {
+                continue;
+            }
+            let previous = viewer.minimap_positions.get(&id);
+            let just_left = viewer.visible_vehicles.contains(&id);
+            if just_left || previous.is_none_or(|last| last.position != contact.position) {
+                wire.roster_position(
+                    delivery,
+                    peer,
+                    self.roster_count,
+                    contact.row,
+                    contact.position,
+                )?;
+            }
+            if just_left || previous.is_none_or(|last| last.health != contact.health) {
+                delivery.send_avatar(
+                    peer,
+                    AvatarUpdate::ContactHealth {
+                        vehicle: id,
+                        health: contact.health,
+                    },
+                )?;
+            }
+        }
+        for (&id, contact) in &viewer.minimap_positions {
+            if !minimap.contains_key(&id) {
+                wire.roster_position(
+                    delivery,
+                    peer,
+                    self.roster_count,
+                    contact.row,
+                    [i16::MIN; 2],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_leaving_vehicles(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        viewer: &Participant,
+        visible: &HashSet<u32>,
+        fire_roots: &mut HashSet<usize>,
+    ) -> Result<()> {
+        for &id in viewer.visible_vehicles.difference(visible) {
+            if let Some(target) = self
+                .players
+                .values()
+                .find(|player| player.vehicle.entity_id == id)
+                && fire_roots.remove(&target.roster_row)
+            {
+                wire.unlink_remote_fire(delivery, peer, target.roster_row)?;
+            }
+            delivery.send_arena_element(peer, LeaveArenaEntity { entity_id: id })?;
+        }
+        Ok(())
+    }
+
+    fn publish_entering_vehicles(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        peer: ParticipantId,
+        viewer: &Participant,
+        visible: &HashSet<u32>,
+        fire_roots: &mut HashSet<usize>,
+    ) -> Result<()> {
+        for target in self.players.values().filter(|player| {
+            let id = player.vehicle.entity_id;
+            visible.contains(&id) && !viewer.visible_vehicles.contains(&id)
+        }) {
+            wire.publish_visible_vehicle(delivery, peer, target, self.started_at)?;
+            if let Some(fire) = &target.active_fire {
+                wire.publish_fire_start(
+                    delivery,
+                    peer,
+                    target.roster_row,
+                    false,
+                    fire,
+                    Some(target.vehicle.entity_id),
+                )?;
+                fire_roots.insert(target.roster_row);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn advance_spotting(
@@ -236,82 +422,20 @@ impl Battle {
                 let (visible, minimap) = self.project_visibility(viewer);
                 let mut fire_roots = viewer.fire_roots.clone();
                 let result = (|| -> Result<()> {
-                    for (&id, contact) in &minimap {
-                        if visible.contains(&id) {
-                            continue;
-                        }
-                        let previous = viewer.minimap_positions.get(&id);
-                        let just_left = viewer.visible_vehicles.contains(&id);
-                        if just_left
-                            || previous.is_none_or(|last| last.position != contact.position)
-                        {
-                            wire.roster_position(
-                                delivery,
-                                peer,
-                                self.roster_count,
-                                contact.row,
-                                contact.position,
-                            )?;
-                        }
-                        if just_left || previous.is_none_or(|last| last.health != contact.health) {
-                            delivery.send_avatar(
-                                peer,
-                                AvatarUpdate::ContactHealth {
-                                    vehicle: id,
-                                    health: contact.health,
-                                },
-                            )?;
-                        }
-                    }
-                    for (&id, contact) in &viewer.minimap_positions {
-                        if !minimap.contains_key(&id) {
-                            wire.roster_position(
-                                delivery,
-                                peer,
-                                self.roster_count,
-                                contact.row,
-                                [i16::MIN; 2],
-                            )?;
-                        }
-                    }
-                    for &id in viewer.visible_vehicles.difference(&visible) {
-                        if let Some(target) = self
-                            .players
-                            .values()
-                            .find(|player| player.vehicle.entity_id == id)
-                            && fire_roots.remove(&target.roster_row)
-                        {
-                            wire.unlink_remote_fire(delivery, peer, target.roster_row)?;
-                        }
-                        delivery.send_arena_element(peer, LeaveArenaEntity { entity_id: id })?;
-                        left += 1;
-                    }
-                    for target in self.players.values().filter(|player| {
-                        let id = player.vehicle.entity_id;
-                        visible.contains(&id) && !viewer.visible_vehicles.contains(&id)
-                    }) {
-                        wire.publish_visible_vehicle(delivery, peer, target, self.started_at)?;
-                        if let Some(fire) = &target.active_fire {
-                            wire.publish_fire_start(
-                                delivery,
-                                peer,
-                                target.roster_row,
-                                false,
-                                fire,
-                                Some(target.vehicle.entity_id),
-                            )?;
-                            fire_roots.insert(target.roster_row);
-                        }
-                        entered += 1;
-                    }
-                    if let Some(parent) = alerts_due.get(&own) {
+                    self.publish_minimap(delivery, wire, peer, viewer, &visible, &minimap)?;
+                    self.publish_leaving_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
+                    self.publish_entering_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
+                    entered += visible.difference(&viewer.visible_vehicles).count();
+                    left += viewer.visible_vehicles.difference(&visible).count();
+                    let subject = viewer.spectating.unwrap_or(own);
+                    if let Some(parent) = alerts_due.get(&subject) {
                         let alert = tracing::info_span!(parent: parent, "battles.sixth_sense",
                             ddd.bounded_context.name = "battles", input.battle.id = battle_id,
-                            input.entity_id = own, input.arena.tick = tick,
+                            input.entity_id = subject, input.arena.tick = tick,
                             output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                         alert.in_scope(|| {
                             delivery.bot_combat(peer, crate::application::bots::BotCombatEvent::SixthSense);
-                            let result = wire.publish_sixth_sense(delivery, peer);
+                            let result = wire.publish_sixth_sense(delivery, peer, viewer.spectating.is_some());
                             if let Err(error) = &result {
                                 alert.record("otel.status_code", "ERROR");
                                 alert.record("output.outcome", "delivery_failed");
