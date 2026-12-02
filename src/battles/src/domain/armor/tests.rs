@@ -37,7 +37,7 @@ fn shot(kind: ShellKind, penetration: f32) -> Shot {
         travelled: 0.0,
         penetration_loss: 0.0,
         ricocheted: false,
-        heat_jet: false,
+        heat_jet_origin: None,
     }
 }
 
@@ -280,7 +280,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
     let path = shot.armor_path(&tank, shot.max_distance).unwrap();
     assert_eq!(path.first_distance(), 25.0);
     let hit = shot
-        .resolve_armor(42, path, &BattleParameters::default())
+        .resolve_armor(42, &path, &BattleParameters::default())
         .unwrap();
     assert_eq!(hit.distance, 25.0);
     assert_eq!(hit.segment.part, 2);

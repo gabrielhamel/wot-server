@@ -343,6 +343,7 @@ impl Battle {
             span.record("output.vehicles.entered", entered);
             span.record("output.vehicles.left", left);
             span.record("output.alerts.count", alerts);
+            self.refresh_auto_aim(delivery, battle_id, now);
         });
     }
 }

@@ -40,6 +40,29 @@ pub(super) struct ArenaPhysics {
     scenery_regions: Vec<(Vec3, Vec3)>,
 }
 
+pub(super) struct PhysicsFrame {
+    states: Vec<StepState>,
+    seconds: f32,
+    arena_time: f64,
+    substeps: u32,
+    next: u32,
+    rejected_track_impulse: bool,
+}
+
+impl PhysicsFrame {
+    pub fn next_interval(&self) -> Option<(f64, f64)> {
+        if self.next >= self.substeps {
+            return None;
+        }
+        let left = f64::from(self.substeps - self.next);
+        let hz = f64::from(PHYSICS_HZ);
+        Some((
+            (self.arena_time - left / hz).max(0.0),
+            (self.arena_time - (left - 1.0) / hz).max(0.0),
+        ))
+    }
+}
+
 struct Chassis {
     body: RigidBodyHandle,
     collider: ColliderHandle,
@@ -222,6 +245,7 @@ impl ArenaPhysics {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn advance(
         &mut self,
         seconds: f32,
@@ -231,7 +255,19 @@ impl ArenaPhysics {
         players: &mut HashMap<ParticipantId, Participant>,
         phase: super::RoundPhase,
     ) -> Vec<PhysicsMotion> {
-        let battle_active = phase == super::RoundPhase::Battle;
+        let mut frame = self.begin_frame(seconds, arena_time, players);
+        while let Some((_, end)) = frame.next_interval() {
+            self.advance_step(&mut frame, end, ground, scenery, players, phase);
+        }
+        self.finish_frame(frame)
+    }
+
+    pub(super) fn begin_frame(
+        &mut self,
+        seconds: f32,
+        arena_time: f64,
+        players: &mut HashMap<ParticipantId, Participant>,
+    ) -> PhysicsFrame {
         self.sync_participants(players);
         let seconds = if seconds.is_finite() {
             seconds.max(0.0)
@@ -242,7 +278,7 @@ impl ArenaPhysics {
         self.remainder += f64::from(seconds).clamp(0.0, f64::from(MAX_STEPS_PER_TICK) * dt);
         let substeps = ((self.remainder / dt + 1e-7).floor() as u32).min(MAX_STEPS_PER_TICK);
         self.remainder = (self.remainder - f64::from(substeps) * dt).max(0.0);
-        let mut states: Vec<_> = self
+        let states = self
             .chassis
             .keys()
             .filter_map(|&id| {
@@ -251,161 +287,180 @@ impl ArenaPhysics {
                 Some(StepState::new(client, tank, substeps))
             })
             .collect();
-        let mut rejected_track_impulse = false;
-        for substep in 0..substeps {
-            let step_time = (arena_time - f64::from(substeps - substep - 1) * dt).max(0.0);
-            self.scenery_regions.clear();
-            self.scenery_regions
-                .extend(self.chassis.values().filter_map(|chassis| {
-                    let body = self.world.bodies.get(chassis.body)?;
-                    let start = game_vec(body.center_of_mass());
-                    let end = start
-                        + game_vec(body.linvel() + self.world.gravity * STEP_SECONDS)
-                            * STEP_SECONDS;
-                    let radius = Vec3::splat(chassis.query_radius);
-                    Some((start.min(end) - radius, start.max(end) + radius))
-                }));
-            self.scenery.update_near(
-                &mut self.world,
-                scenery,
-                self.scenery_regions.iter().copied(),
-            );
-            self.scenery.sync(scenery, &mut self.world.colliders);
-            let mut earlier_turret_travel = 0.0;
-            for state in &mut states {
-                let id = state.motion.client;
-                let (Some(player), Some(chassis)) =
-                    (players.get_mut(&id), self.chassis.get_mut(&id.0))
-                else {
-                    continue;
-                };
-                if phase != super::RoundPhase::Finished && player.tank.health > 0 {
-                    state.motion.aiming = turret::advance_aim(
-                        &mut self.world,
-                        chassis,
-                        &mut player.tank,
-                        &mut earlier_turret_travel,
-                    );
-                }
-                state.press = player.tank.scenery_push_direction()
-                    * player.tank.scenery_push_load(seconds, false);
-                state.pivot_press = player.tank.scenery_push_load(seconds, true);
-                if battle_active && player.tank.health > 0 {
-                    state.break_approaching_scenery(
-                        &mut self.world,
-                        &mut self.scenery,
-                        chassis,
-                        scenery,
-                    );
-                }
-                state.descent_mps = self
-                    .world
-                    .bodies
-                    .get(chassis.body)
-                    .map_or(0.0, |body| (-body.linvel().y).clamp(0.0, MAX_LINEAR_SPEED));
-                let supported = tracks::drive(
+        PhysicsFrame {
+            states,
+            seconds,
+            arena_time,
+            substeps,
+            next: 0,
+            rejected_track_impulse: false,
+        }
+    }
+
+    pub(super) fn advance_step(
+        &mut self,
+        frame: &mut PhysicsFrame,
+        step_time: f64,
+        ground: &Terrain,
+        scenery: &mut Scenery,
+        players: &mut HashMap<ParticipantId, Participant>,
+        phase: super::RoundPhase,
+    ) {
+        let substep = frame.next;
+        frame.next += 1;
+        let battle_active = phase == super::RoundPhase::Battle;
+        self.scenery_regions.clear();
+        self.scenery_regions
+            .extend(self.chassis.values().filter_map(|chassis| {
+                let body = self.world.bodies.get(chassis.body)?;
+                let start = game_vec(body.center_of_mass());
+                let end = start
+                    + game_vec(body.linvel() + self.world.gravity * STEP_SECONDS) * STEP_SECONDS;
+                let radius = Vec3::splat(chassis.query_radius);
+                Some((start.min(end) - radius, start.max(end) + radius))
+            }));
+        self.scenery.update_near(
+            &mut self.world,
+            scenery,
+            self.scenery_regions.iter().copied(),
+        );
+        self.scenery.sync(scenery, &mut self.world.colliders);
+        let mut earlier_turret_travel = 0.0;
+        for state in &mut frame.states {
+            let id = state.motion.client;
+            let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get_mut(&id.0))
+            else {
+                continue;
+            };
+            if phase != super::RoundPhase::Finished && player.tank.health > 0 {
+                state.motion.aiming = turret::advance_aim(
                     &mut self.world,
-                    &self.scenery,
                     chassis,
-                    ground,
                     &mut player.tank,
-                    &self.parameters,
-                );
-                rejected_track_impulse |= supported.rejected_impulse;
-                state.motion.grounded = supported.grounded;
-                state.track_landing_point = supported.landing_point;
-                state.motion.supported_tracks = supported.tracks;
-                state.motion.running_gear_contacts = state
-                    .motion
-                    .running_gear_contacts
-                    .max(supported.running_gear_contacts);
-                state.motion.climbing |= supported.climbing;
-                state.motion.uses_hull_mesh = chassis.uses_hull_mesh;
-                state.motion.brake_drift |= supported.brake_drift;
-                state.motion.planted = supported.planted;
-                state.motion.scenery_support = supported.scenery;
-                if let Some(body) = self.world.bodies.get_mut(chassis.body) {
-                    bound_solver_velocity(body);
-                    state.capture_velocity(body);
-                }
-            }
-            self.world.step();
-            let quarantine = self.world.quarantine();
-            if !quarantine.is_empty() {
-                tracing::Span::current().record("otel.status_code", "ERROR");
-                tracing::error!(
-                    bodies = quarantine.bodies().len(),
-                    colliders = quarantine.colliders().len(),
-                    "Rapier disabled non-finite arena physics objects"
+                    &mut earlier_turret_travel,
                 );
             }
-            self.record_vehicle_impacts(&mut states, substep, battle_active);
-            collision_response::damp_rebounds(&mut self.world, &self.scenery, &mut states);
-            for state in &mut states {
-                let id = state.motion.client;
-                let (Some(player), Some(chassis)) =
-                    (players.get_mut(&id), self.chassis.get_mut(&id.0))
-                else {
-                    continue;
-                };
-                state.record_landing(
-                    &self.world,
-                    chassis,
-                    &self.parameters,
-                    battle_active && player.tank.health > 0,
-                );
-                state.contacts(
+            state.press = player.tank.scenery_push_direction()
+                * player.tank.scenery_push_load(frame.seconds, false);
+            state.pivot_press = player.tank.scenery_push_load(frame.seconds, true);
+            if battle_active && player.tank.health > 0 {
+                state.break_approaching_scenery(
                     &mut self.world,
                     &mut self.scenery,
                     chassis,
                     scenery,
-                    (f64::from(self.parameters.scenery_push_force_scale) * f64::from(seconds)
-                        / f64::from(STEP_SECONDS))
-                    .min(f64::from(f32::MAX)) as f32,
-                    battle_active && player.tank.health > 0,
                 );
-                let Some(body) = self.world.bodies.get_mut(chassis.body) else {
-                    continue;
-                };
-                if !body.is_dynamic() || !body.is_enabled() {
-                    continue;
-                }
+            }
+            state.descent_mps = self
+                .world
+                .bodies
+                .get(chassis.body)
+                .map_or(0.0, |body| (-body.linvel().y).clamp(0.0, MAX_LINEAR_SPEED));
+            let supported = tracks::drive(
+                &mut self.world,
+                &self.scenery,
+                chassis,
+                ground,
+                &mut player.tank,
+                &self.parameters,
+            );
+            frame.rejected_track_impulse |= supported.rejected_impulse;
+            state.motion.grounded = supported.grounded;
+            state.track_landing_point = supported.landing_point;
+            state.motion.supported_tracks = supported.tracks;
+            state.motion.running_gear_contacts = state
+                .motion
+                .running_gear_contacts
+                .max(supported.running_gear_contacts);
+            state.motion.climbing |= supported.climbing;
+            state.motion.uses_hull_mesh = chassis.uses_hull_mesh;
+            state.motion.brake_drift |= supported.brake_drift;
+            state.motion.planted = supported.planted;
+            state.motion.scenery_support = supported.scenery;
+            if let Some(body) = self.world.bodies.get_mut(chassis.body) {
                 bound_solver_velocity(body);
-                let position = game_vec(body.translation());
-                let direction = game_direction(body);
-                let grounded = state.motion.grounded;
-                let rotation = *body.rotation();
-                player.tank.sync_physics(
-                    position,
-                    direction,
-                    body.linvel().dot(rotation * Vector::Z),
-                    body.angvel().dot(rotation * Vector::Y),
-                    grounded,
-                );
-                player.vehicle.position = position;
-                player.vehicle.direction = direction;
-                let parameters = &player.tank.parameters;
-                let resting_on_one_track = grounded && state.motion.supported_tracks == 1;
-                let recovery_eligible = (battle_active && player.tank.is_tipped()).then(|| {
-                    can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
-                });
-                state.motion.recovery_eligible = recovery_eligible;
-                if player.tank.recovery.placement_due(
-                    recovery_eligible.unwrap_or(false),
-                    step_time,
-                    parameters,
-                ) {
-                    let recovered = recover_upright(&mut self.world, chassis, player);
-                    player.tank.recovery.placement_result(recovered, step_time);
-                    state.motion.recovered |= recovered;
-                }
+                state.capture_velocity(body);
             }
         }
-        if rejected_track_impulse {
+        self.world.step();
+        let quarantine = self.world.quarantine();
+        if !quarantine.is_empty() {
+            tracing::Span::current().record("otel.status_code", "ERROR");
+            tracing::error!(
+                bodies = quarantine.bodies().len(),
+                colliders = quarantine.colliders().len(),
+                "Rapier disabled non-finite arena physics objects"
+            );
+        }
+        self.record_vehicle_impacts(&mut frame.states, substep, battle_active);
+        collision_response::damp_rebounds(&mut self.world, &self.scenery, &mut frame.states);
+        for state in &mut frame.states {
+            let id = state.motion.client;
+            let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get_mut(&id.0))
+            else {
+                continue;
+            };
+            state.record_landing(
+                &self.world,
+                chassis,
+                &self.parameters,
+                battle_active && player.tank.health > 0,
+            );
+            state.contacts(
+                &mut self.world,
+                &mut self.scenery,
+                chassis,
+                scenery,
+                (f64::from(self.parameters.scenery_push_force_scale) * f64::from(frame.seconds)
+                    / f64::from(STEP_SECONDS))
+                .min(f64::from(f32::MAX)) as f32,
+                battle_active && player.tank.health > 0,
+            );
+            let Some(body) = self.world.bodies.get_mut(chassis.body) else {
+                continue;
+            };
+            if !body.is_dynamic() || !body.is_enabled() {
+                continue;
+            }
+            bound_solver_velocity(body);
+            let position = game_vec(body.translation());
+            let direction = game_direction(body);
+            let grounded = state.motion.grounded;
+            let rotation = *body.rotation();
+            player.tank.sync_physics(
+                position,
+                direction,
+                body.linvel().dot(rotation * Vector::Z),
+                body.angvel().dot(rotation * Vector::Y),
+                grounded,
+            );
+            player.vehicle.position = position;
+            player.vehicle.direction = direction;
+            let parameters = &player.tank.parameters;
+            let resting_on_one_track = grounded && state.motion.supported_tracks == 1;
+            let recovery_eligible = (battle_active && player.tank.is_tipped()).then(|| {
+                can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
+            });
+            state.motion.recovery_eligible = recovery_eligible;
+            if player.tank.recovery.placement_due(
+                recovery_eligible.unwrap_or(false),
+                step_time,
+                parameters,
+            ) {
+                let recovered = recover_upright(&mut self.world, chassis, player);
+                player.tank.recovery.placement_result(recovered, step_time);
+                state.motion.recovered |= recovered;
+            }
+        }
+    }
+
+    pub(super) fn finish_frame(&self, frame: PhysicsFrame) -> Vec<PhysicsMotion> {
+        if frame.rejected_track_impulse {
             tracing::Span::current().record("otel.status_code", "ERROR");
             tracing::error!("Skipped non-finite arena track impulse");
         }
-        states
+        frame
+            .states
             .into_iter()
             .map(|mut state| {
                 state.motion.broken = state.damage.broken;

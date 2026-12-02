@@ -808,8 +808,8 @@ defines the earlier endpoint.
 
 Training starts with the equipped gun's nominal `maxDistance` and limits it
 by the zero crossings of the shell's penetration and damage curves. The
-server and tracer use the resulting range and the same launch velocity.
-Artillery tracers also receive the configured gravity used by the server.
+server and tracer use the resulting range, launch velocity and configured
+shell gravity.
 An unobstructed shell expires without an impact message. A missing or
 invalid shot definition rejects the shot before it consumes ammunition.
 The client’s
@@ -884,9 +884,9 @@ and uses the current resource definitions for their index and size. It attaches
 the gun marker component to the owner's Vehicle node, then sends changed
 marker values to that owner when the setting is enabled. The marker uses the
 same launch origin and direction as the Training shot, the Training tracer
-speed, and the configured gun's base dispersion angle. Training resolves
-hits along a straight line. The client projects the server marker using its
-own collision and trajectory logic.
+speed, and the configured gun's base dispersion angle. The client projects
+the server marker using its own collision and trajectory logic. Training
+uses the loaded shell's gravity for the server gun pose and the tracer.
 
 The Ensk recording from 22:15 Paris time on 2026-11-21 (SHA-256
 `550f08b6bc8d074798108d109bdbbeaf2adee2d9a865c844dcd467373c590691`)
@@ -913,6 +913,35 @@ aim in hull coordinates using the equipped chassis, turret and gun offsets.
 Solving the lateral gun offset directly makes a stationary target independent
 of the current turret angle. The Training simulation uses a fallback gun mount
 when the equipped resource definitions have no usable geometry.
+
+## Direct-fire ballistics in the Mines replay
+
+The [EU1 Mines recording](replay-samples/mines-2026-11-27.wotreplay) reports
+`v.2.4.2.0 #1007` and has SHA-256
+`a0088ae4d967b627ca018aea716af75d0bd740baccffd8bce5df3a9f7a3e5c74`.
+`cargo wot-replay summary` confirms the recording label. The local EU client
+reports the same XML label with executable SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+Match type-`0x08` methods 37 (`showTracer`, 50 argument bytes) and 28
+(`stopTracer`, 16 argument bytes) on the same Avatar and shot ID. Argument
+offsets 16, 28 and 40 of `showTracer` contain the launch position, initial
+velocity and downward acceleration. The `stopTracer` endpoint starts at
+argument offset 4. Both examples have the ricochet flag cleared. Their
+shooter IDs resolve through the replay metadata to the listed vehicles.
+
+| Shooter | Shell | Shot ID | Inflated launch / stop offsets | Initial speed (m/s) | Gravity (m/s²) | Inferred flight (s) | Straight / curved vertical error (m) |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| E 50 Ausf. M (9028) | HEAT | 1245765 | 1248984 / 1254306 | 1047.36 | 7.47306 | 0.351 | +0.470 / +0.0093 |
+| IS-4 (9030) | AP | 1249861 | 1272432 / 1277811 | 752.00 | 6.27840 | 0.496 | +0.773 / +0.0012 |
+
+Flight time comes from projecting horizontal displacement onto the launch
+velocity. To predict height, use the initial vertical velocity and subtract
+half the transmitted gravity times the squared flight time. The recorded
+endpoints support a curved flight for both tanks. The replay clocks measure
+message playback timing. A controlled bidirectional capture is still needed
+to compare the client's selected aim point, gun pitch and server launch on
+the same shot.
 
 ## Ramming in the Mines replay
 

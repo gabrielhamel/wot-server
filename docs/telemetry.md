@@ -486,10 +486,10 @@ or why the pending recovery was cancelled. Explosion spans include tree, vehicle
 stun and fire cleanup counts. The child
 `battles.resolve_armor` records the selected material and part index, nominal
 and effective thickness, remaining penetration, damage before capping to
-remaining HP, and the penetration outcome. The shot records cumulative flight
-time through the next contact after a ricochet or a destructible fragment. It
-also records the reflected tracer's range when a ricochet continues. Both
-armor decisions and their deliveries share the shot span. An impact that
+remaining HP, and the penetration outcome. A shot retains its span through
+flight and records cumulative simulated flight time and its terminal event,
+including range expiry. It also records the reflected tracer's range when a
+ricochet continues. Armor decisions and delivery stay under the shot span. An impact that
 adds a persistent penetration or resisted mark records the retained sticker
 count and parents a `battles.damage_stickers` span per recipient.
 Track impacts record calculated HP per side on `battles.resolve_armor` and
@@ -881,6 +881,10 @@ the impact, fire, drowning or team departure operation. `battles.remove_particip
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
 `battles.control` records spectator target IDs and selection outcomes.
+Auto-aim commands record the requested target and magnetic flag. An accepted
+lock retains a `battles.auto_aim` span until release, replacement or loss.
+The `battles.auto_aim_lost` child records the reason and the owning client's
+callback delivery.
 
 `battles.activate_consumable` records manual and automatic activation outcomes.
 The cooldown completion uses `battles.consumable_ready` as a child of activation.

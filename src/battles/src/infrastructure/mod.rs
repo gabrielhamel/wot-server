@@ -33,12 +33,14 @@ use wot_platform::{
 };
 use wot_resources::ResourceBundle;
 
+use auto_aim::AutoAimLock;
 use avatar::AvatarUpdate;
 use delivery::ArenaDelivery;
 use maps::ArenaMap;
-use projectiles::PendingImpact;
+use projectiles::Projectiles;
 use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
+mod auto_aim;
 mod avatar;
 mod bots;
 mod connectors;
@@ -202,7 +204,7 @@ struct Battle {
     round: Round,
     launch: Option<tracing::Span>,
     shot_sequence: i32,
-    projectiles: Vec<PendingImpact>,
+    projectiles: Projectiles,
     finish_span: Option<tracing::Span>,
     roster_count: usize,
 }
@@ -240,6 +242,7 @@ struct Participant {
     last_fixed_aim: Option<[f32; 2]>,
     last_gun_marker: Option<crate::domain::vehicle::GunRay>,
     server_marker: bool,
+    auto_aim: Option<AutoAimLock>,
     pending_marker: Option<tracing::Span>,
     pending_drive: Option<tracing::Span>,
     spotting_shot: Option<tracing::Span>,
@@ -616,6 +619,7 @@ impl BattleRuntime {
                         last_fixed_aim: None,
                         last_gun_marker: None,
                         server_marker: false,
+                        auto_aim: None,
                         pending_marker: None,
                         pending_drive: None,
                         spotting_shot: None,
@@ -669,7 +673,7 @@ impl BattleRuntime {
                 round: Round::new(now, launch.duration, &launch.parameters),
                 launch: Some(tracing::Span::current()),
                 shot_sequence: 0,
-                projectiles: Vec::new(),
+                projectiles: Default::default(),
                 finish_span: None,
                 roster_count: roster.len(),
             },
@@ -1007,11 +1011,17 @@ impl BattleSimulation {
         let mut ending = Vec::new();
         for (&battle_id, battle) in &mut self.active {
             if battle.round.ended(now) {
+                battle.end_projectile_flight(now);
                 ending.push(battle_id);
                 continue;
             }
+            let tick = battle.ticks(now);
+            let snapshot_due = battle.last_snapshot_tick != Some(tick);
+            let mut movement = None;
             if let Some(wire) = &self.wire {
-                battle.advance_projectiles(delivery, wire, battle_id, now);
+                if snapshot_due && battle.round.phase == RoundPhase::Battle {
+                    movement = Some(battle.advance_vehicles(delivery, wire, battle_id, now));
+                }
                 battle.expire_stuns(delivery, wire, now);
                 if battle.round.phase == RoundPhase::Battle && now < battle.round.deadline {
                     battle.advance_consumables(delivery, wire, now);
@@ -1029,19 +1039,20 @@ impl BattleSimulation {
             {
                 battle.end_round_damage(delivery, wire, battle_id);
             }
-            let tick = battle.ticks(now);
-            if battle.last_snapshot_tick == Some(tick) {
+            if !snapshot_due {
                 continue;
             }
             battle.last_snapshot_tick = Some(tick);
-            let mut movement = Vec::new();
-            if matches!(
-                battle.round.phase,
-                RoundPhase::Battle | RoundPhase::Finished
-            ) && let Some(wire) = &self.wire
-            {
-                movement = battle.advance_vehicles(delivery, wire, battle_id, now);
-            }
+            let movement = movement.unwrap_or_else(|| {
+                if matches!(
+                    battle.round.phase,
+                    RoundPhase::Battle | RoundPhase::Finished
+                ) && let Some(wire) = &self.wire
+                {
+                    return battle.advance_vehicles(delivery, wire, battle_id, now);
+                }
+                Vec::new()
+            });
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
             }
@@ -1106,6 +1117,7 @@ impl BattleSimulation {
         player.entered = false;
         player.ready = false;
         player.entry_pending = false;
+        drop(player.clear_auto_aim("participant_departed"));
         player.tank.stop_control();
         player.pending_drive = None;
         player.held_drive = None;

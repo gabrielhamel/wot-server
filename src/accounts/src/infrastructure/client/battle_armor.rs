@@ -245,6 +245,11 @@ impl ArmorMaterials {
             .map(|pair| pair.to_array())
             .or_else(|| penetration.as_float().map(|value| [value; 2]))?;
         let speed = shot(&["speed"])?.as_float()? * self.projectile_speed_factor;
+        let gravity = shot(&["gravity"])
+            .and_then(Value::as_float)
+            .filter(|value| (0.0..=10_000.0).contains(value))
+            .unwrap_or_default()
+            * self.projectile_speed_factor.powi(2);
         let caliber_mm = float(&["caliber"])?;
         if !penetration_mm
             .iter()
@@ -331,15 +336,7 @@ impl ArmorMaterials {
             caliber_mm,
             penetration_mm,
             speed,
-            gravity: if artillery {
-                shot(&["gravity"])
-                    .and_then(Value::as_float)
-                    .filter(|value| (0.0..=10_000.0).contains(value))
-                    .unwrap_or_default()
-                    * self.projectile_speed_factor.powi(2)
-            } else {
-                0.0
-            },
+            gravity,
             penetration_randomization: float(&["piercingPowerRandomization"])
                 .unwrap_or(0.25)
                 .clamp(0.0, 1.0),
@@ -409,4 +406,40 @@ pub(super) fn read_device_health(local: Option<&Element>, base: &Element) -> Opt
             .filter(|v| (0.0..=1.0).contains(v))
             .unwrap_or(0.0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
+        let materials = ArmorMaterials {
+            materials: BTreeMap::new(),
+            projectile_speed_factor: 0.5,
+            explosion_factors: [0.0; 4],
+            stun_defaults: [0.0; 5],
+        };
+        let mut shell = Element::new();
+        shell.add_children("kind", Value::String("ARMOR_PIERCING".into()));
+        shell.add_children("caliber", Value::Integer(100));
+        let mut damage = Element::new();
+        damage.add_children("armor", Value::Integer(100));
+        shell.add_children("damage", Value::Element(Box::new(damage)));
+        let mut shared_shot = Element::new();
+        shared_shot.add_children("piercingPower", Value::Integer(100));
+        shared_shot.add_children("speed", Value::Integer(800));
+        shared_shot.add_children("gravity", Value::Integer(8));
+        let mut local_shot = Element::new();
+        local_shot.add_children("gravity", Value::Integer(16));
+
+        let inherited = materials
+            .shell_ballistics(None, Some(&shared_shot), &shell, false)
+            .unwrap();
+        assert_eq!((inherited.speed, inherited.gravity), (400.0, 2.0));
+        let overridden = materials
+            .shell_ballistics(Some(&local_shot), Some(&shared_shot), &shell, false)
+            .unwrap();
+        assert_eq!((overridden.speed, overridden.gravity), (400.0, 4.0));
+    }
 }

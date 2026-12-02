@@ -21,7 +21,6 @@ impl BattleSimulation {
         };
         let request = tracing::Span::current();
         let now = Instant::now();
-        battle.advance_projectiles(delivery, wire, *id, now);
         let outcome = battle.control(delivery, wire, *id, event, now, &request);
         request.record("output.outcome", outcome);
     }
@@ -35,6 +34,7 @@ impl Battle {
         input.ammunition.shell = tracing::field::Empty, input.aim.kind = tracing::field::Empty,
         input.vehicle.setting = tracing::field::Empty, input.spectator.target_id = tracing::field::Empty,
         input.aim.server_marker = tracing::field::Empty, output.outcome = tracing::field::Empty,
+        input.target.entity_id = tracing::field::Empty, input.aim.magnetic = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ))]
     pub(super) fn control(
@@ -81,6 +81,12 @@ impl Battle {
                 player.pending_marker = enabled.then(|| operation.clone());
                 "accepted"
             }
+        } else if let VehicleCommand::AutoAim { target, magnetic } = event.command
+            && avatar_target
+        {
+            operation.record("input.target.entity_id", target);
+            operation.record("input.aim.magnetic", magnetic);
+            self.set_auto_aim(delivery, battle_id, event.participant, target, now)
         } else if !player.ready || player.observer || player.tank.health == 0 {
             "vehicle_unavailable"
         } else {
@@ -218,6 +224,7 @@ impl Battle {
         battle_id: u32,
         now: Instant,
     ) -> Vec<(u32, tracing::Span)> {
+        self.refresh_auto_aim(delivery, battle_id, now);
         let mut viewers = HashMap::<u32, Vec<ParticipantId>>::new();
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for &entity in &player.visible_vehicles {
@@ -228,10 +235,25 @@ impl Battle {
         let arena_time = now.saturating_duration_since(self.started_at);
         let time = arena_time.as_secs_f32();
         let seconds = TICK.as_secs_f32();
-        let motions = self.advance_world(seconds, arena_time.as_secs_f64());
-        self.resolve_ramming(delivery, wire, battle_id, now, &motions);
-        self.resolve_landings(delivery, wire, battle_id, now, &motions);
-        self.advance_drowning(delivery, wire, battle_id, now, &motions);
+        let motions = self.advance_world_through(
+            seconds,
+            arena_time.as_secs_f64(),
+            |battle, step| match step {
+                motion::MovementStep::Start(time) => {
+                    let at = battle.started_at + Duration::from_secs_f64(time);
+                    battle.start_projectile_interval(delivery, wire, battle_id, at);
+                }
+                motion::MovementStep::End(time) => {
+                    let at = battle.started_at + Duration::from_secs_f64(time);
+                    battle.advance_projectiles(delivery, wire, battle_id, at);
+                }
+            },
+        );
+        if now < self.round.deadline {
+            self.resolve_ramming(delivery, wire, battle_id, now, &motions);
+            self.resolve_landings(delivery, wire, battle_id, now, &motions);
+            self.advance_drowning(delivery, wire, battle_id, now, &motions);
+        }
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {
@@ -317,7 +339,9 @@ impl Battle {
                 player.pending_aim.take()
             };
             player.advance_ammunition(delivery, wire, client, now, time);
-            let parent = aim.or(drive);
+            let parent = aim
+                .or_else(|| player.auto_aim.as_ref().map(|lock| lock.span.clone()))
+                .or(drive);
             if player.last_gun_angles != gun {
                 player.last_gun_angles = gun;
                 deliver_state(parent.clone(), "gun_angles", entity_id, peers, |client| {
@@ -325,7 +349,7 @@ impl Battle {
                 });
             }
             if player.entered
-                && player.server_marker
+                && (player.server_marker || player.auto_aim.is_some())
                 && let Some(dispersion) = player.tank.base_dispersion_angle()
             {
                 let ray = player.tank.gun_ray();
@@ -446,7 +470,9 @@ impl Participant {
                 Aim::HullAngles { .. } => "hull_angles",
             },
         );
-        if self.tank.is_roof_down() {
+        if self.auto_aim.is_some() {
+            "auto_aim_active"
+        } else if self.tank.is_roof_down() {
             "vehicle_overturned"
         } else if self.tank.aim_at(aim) {
             self.pending_aim = Some(span.clone());

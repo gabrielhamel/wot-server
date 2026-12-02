@@ -22,6 +22,7 @@ pub enum VehicleCommand {
     AimRelative(Vec3),
     AimWorld(Vec3),
     AimAngles { yaw: f32, pitch: f32 },
+    AutoAim { target: u32, magnetic: bool },
     Shoot,
     Spectate { vehicle: u32, fixed_viewpoint: bool },
     ChangeSetting { setting: u8, value: i32 },

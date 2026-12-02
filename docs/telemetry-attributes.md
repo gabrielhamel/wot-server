@@ -348,9 +348,11 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.unlocked_vehicle_count`](../src/accounts/src/infrastructure/client/store.rs) | Number of gold vehicle descriptors purchasable through the native shop and projected in the Tech Tree economics unlock set during garage sync. |
 | [`output.offers.count`](../src/accounts/src/infrastructure/client/store.rs) | Number of offers included in a Store catalog response. |
 | [`output.arena_type_id`](../src/player-sessions/src/infrastructure/gateway/training/start.rs) | Arena type selected in the room when the host confirms or unlocks a team. |
+| [`input.aim.magnetic`](../src/battles/src/infrastructure/controls.rs) | Boolean magnetic flag from the native auto-aim request. The lock uses the tracked vehicle pose. |
+| [`input.aim.loss_reason`](../src/battles/src/infrastructure/auto_aim.rs) | Invalid target, unreachable target or kill attribution on the lock-loss update. |
 | [`input.shell.max_distance_metres`](../src/battles/src/infrastructure/projectiles.rs) | Equipped shell's effective travel limit in metres for the fired shell. |
 | [`input.shell.velocity_mps`](../src/battles/src/infrastructure/projectiles.rs) | Shell launch and tracer velocity magnitude in metres per second. |
-| [`input.shell.gravity_mps2`](../src/battles/src/infrastructure/projectiles.rs) | Downward projectile acceleration in metres per second squared. Zero for straight direct fire. |
+| [`input.shell.gravity_mps2`](../src/battles/src/infrastructure/projectiles.rs) | Equipped shell's downward projectile acceleration in metres per second squared, after the resource speed factor. Recorded for both direct fire and artillery. |
 | [`output.tracer.recipients`](../src/battles/src/infrastructure/projectiles.rs) | Number of peers queued a launch tracer. |
 | [`output.projectile.screens_pierced`](../src/battles/src/infrastructure/projectiles.rs) | Number of screen-only vehicle contacts through which the shell continued. |
 | [`output.devices.damaged`](../src/battles/src/infrastructure/projectiles.rs) | Number of device or crew strikes applied at the resolved projectile hit, ram or landing. |
@@ -381,7 +383,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.devices.repaired`](../src/battles/src/infrastructure/vehicle_damage.rs) | Number of devices outside the track, engine and fuel tank HUD updates restored to their passive repair threshold on `battles.repair_devices`. |
 | [`output.explosion.fires_ended`](../src/battles/src/infrastructure/explosions.rs) | Number of burning vehicles destroyed by blast damage. |
 | [`output.shot.id`](../src/battles/src/infrastructure/projectiles.rs) | Arena-local sequence number assigned after firing, omitted on rejection. |
-| [`output.projectile.flight_seconds`](../src/battles/src/infrastructure/projectiles.rs) | Seconds from launch to scheduled contact. Omitted for shots with no contact. |
+| [`output.projectile.flight_seconds`](../src/battles/src/infrastructure/projectiles/flight.rs) | Simulated seconds from launch to the last contact or terminal flight event, including continued flight after a penetration or ricochet. |
+| [`output.projectile.termination`](../src/battles/src/infrastructure/projectiles/flight.rs) | Terminal flight event. Values are `vehicle_contact`, `scene_contact`, `range_expired`, `stationary_projectile`, `flight_limit`, `round_inactive` and `armor_unavailable`. The last impact outcome remains available on the shot span. |
 | [`output.damage_stickers.count`](../src/battles/src/infrastructure/projectiles.rs) | Number of retained damage stickers on the target when the hit adds a new sticker. |
 | [`input.damage_stickers.count`](../src/battles/src/infrastructure/wire/controls.rs) | Number of stickers in the full Vehicle damage sticker property sent to one participant. |
 | [`output.hit_direction.radians`](../src/battles/src/infrastructure/projectiles.rs) | Incoming projectile's world travel yaw in radians, recorded when the victim's indicator is queued. |
@@ -389,10 +392,10 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.hit_direction.critical_flags`](../src/battles/src/infrastructure/projectiles.rs) | Raw value sent in the victim direction indicator. Track damage uses the module bit for a critical or destroyed track. Recorded when the indicator is queued. |
 | [`output.hit_direction.damage`](../src/battles/src/infrastructure/projectiles.rs) | Indicator amount in HP, recorded when the victim's indicator is queued. Uses nominal shell damage for blocked indicators and actual HP loss for other indicators. |
 | [`output.damage_log.shell_type`](../src/battles/src/infrastructure/projectiles.rs) | Client damage-log shell type ID for a vehicle hit when known. |
-| [`output.scene_impact.distance_metres`](../src/battles/src/infrastructure/projectiles.rs) | Distance in metres from the muzzle to a ground or obstacle impact. |
+| [`output.scene_impact.distance_metres`](../src/battles/src/infrastructure/projectiles/flight.rs) | Cumulative distance in metres from the muzzle to a ground or obstacle impact. |
 | [`output.obstacle.material_kind`](../src/battles/src/infrastructure/projectiles.rs) | Raw client material kind of the hit obstacle collision triangle, including 0 when the triangle carries no material. |
 | [`output.target.entity_id`](../src/battles/src/infrastructure/projectiles.rs) | Vehicle entity struck by a shot, recorded for vehicle hits. |
-| [`input.target.entity_id`](../src/battles/src/domain/armor.rs) | Arena vehicle entity ID of the candidate examined by the armor resolver. |
+| [`input.target.entity_id`](../src/battles/src/domain/armor.rs), [auto-aim](../src/battles/src/infrastructure/auto_aim.rs) | Arena vehicle entity ID examined by the armor resolver or associated with a native auto-aim request, lock or loss. |
 | [`input.shell.range_metres`](../src/battles/src/domain/armor.rs) | Remaining projectile range in metres when resolving against the selected target. |
 | [`output.part.index`](../src/battles/src/domain/armor.rs) | Client component index of the terminal contact, with chassis 0, hull 1, turret 2 and gun 3. Omitted on miss. |
 | [`output.material.kind`](../src/battles/src/domain/armor.rs) | Collision material ID of the terminal contact. Omitted on miss. |

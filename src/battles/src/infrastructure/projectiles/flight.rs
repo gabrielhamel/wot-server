@@ -1,0 +1,453 @@
+use std::{cmp::Ordering, collections::BinaryHeap};
+
+use super::{super::*, Contact, Impact};
+use crate::domain::{
+    armor::{ArmorMaterial, ArmorPath, ArmorPoses},
+    ballistics::{Flight, FlightStep},
+    vehicle::Shot,
+};
+
+const MAX_ACTIVE_PROJECTILES: usize = 256;
+const ARMOR_LOOKAHEAD_METRES: f32 = 12.0;
+
+#[derive(Default)]
+pub(in crate::infrastructure) struct Projectiles {
+    active: Vec<Projectile>,
+    poses: Option<PoseSample>,
+}
+
+impl Projectiles {
+    pub fn is_full(&self) -> bool {
+        self.active.len() >= MAX_ACTIVE_PROJECTILES
+    }
+}
+
+pub(super) struct Projectile {
+    flight: Flight,
+    at: Instant,
+    pierced_screens: Option<(ParticipantId, Vec<ArmorMaterial>)>,
+    has_impact: bool,
+    pub(super) context: ShotContext,
+}
+
+pub(super) struct ShotContext {
+    pub launched_at: Instant,
+    pub shot_id: i32,
+    pub shooter: ParticipantId,
+    pub attacker: u32,
+    pub team: u8,
+    pub obstacles_pierced: u8,
+    pub screens_pierced: u8,
+    pub tracer_peers: Vec<ParticipantId>,
+    pub span: tracing::Span,
+}
+
+impl Projectile {
+    pub(super) fn continue_with(
+        &mut self,
+        shot: Shot,
+        parameters: &BattleParameters,
+        at: Instant,
+        screen_target: Option<ParticipantId>,
+        materials: Vec<ArmorMaterial>,
+    ) {
+        if let Some(target) = screen_target {
+            let passed = self
+                .pierced_screens
+                .get_or_insert_with(|| (target, Vec::new()));
+            if passed.0 != target {
+                *passed = (target, Vec::new());
+            }
+            passed.1.extend(materials);
+        }
+        if shot.ricocheted != self.flight.ricocheted() {
+            self.pierced_screens = None;
+        }
+        self.flight = Flight::new(shot, parameters);
+        self.at = at;
+    }
+
+    fn complete(&self, at: Instant, outcome: &'static str) {
+        self.context
+            .span
+            .record("output.projectile.termination", outcome);
+        if !self.has_impact {
+            self.context.span.record("output.outcome", outcome);
+        }
+        self.context.span.record(
+            "output.projectile.flight_seconds",
+            at.saturating_duration_since(self.context.launched_at)
+                .as_secs_f32(),
+        );
+    }
+}
+
+struct PoseSample {
+    at: Instant,
+    poses: HashMap<ParticipantId, ArmorPoses>,
+}
+
+impl PoseSample {
+    fn new(at: Instant, players: &HashMap<ParticipantId, Participant>) -> Self {
+        Self {
+            at,
+            poses: players
+                .iter()
+                .filter(|(_, player)| player.has_combat_vehicle() && player.tank.health > 0)
+                .filter_map(|(&id, player)| Some((id, ArmorPoses::of(&player.tank)?)))
+                .collect(),
+        }
+    }
+}
+
+struct Motion<'a> {
+    start: &'a PoseSample,
+    end: &'a PoseSample,
+}
+
+impl Motion<'_> {
+    fn fraction(&self, now: Instant) -> f32 {
+        let elapsed = now.saturating_duration_since(self.start.at);
+        let interval = self.end.at.saturating_duration_since(self.start.at);
+        if interval.is_zero() {
+            1.0
+        } else {
+            (elapsed.div_duration_f32(interval)).min(1.0)
+        }
+    }
+}
+
+struct ContactGeometry {
+    distance: f32,
+    geometry: Geometry,
+}
+
+enum Geometry {
+    Scene(Option<obstacles::ObstacleHit>),
+    Vehicle {
+        participant: ParticipantId,
+        entity: u32,
+        path: ArmorPath,
+    },
+}
+
+struct ScheduledProjectile {
+    at: Instant,
+    projectile: Projectile,
+    step: FlightStep,
+    contact: Option<ContactGeometry>,
+    revision: usize,
+}
+
+impl PartialEq for ScheduledProjectile {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for ScheduledProjectile {}
+
+impl PartialOrd for ScheduledProjectile {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ScheduledProjectile {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.at.cmp(&self.at).then_with(|| {
+            other
+                .projectile
+                .context
+                .shot_id
+                .cmp(&self.projectile.context.shot_id)
+        })
+    }
+}
+
+impl Battle {
+    pub(in crate::infrastructure) fn start_projectile_interval(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        battle_id: u32,
+        at: Instant,
+    ) {
+        if self
+            .projectiles
+            .poses
+            .as_ref()
+            .is_some_and(|sample| sample.at > at)
+        {
+            self.projectiles.poses = None;
+        }
+        self.advance_projectiles(delivery, wire, battle_id, at);
+    }
+
+    pub(super) fn launch_projectile(&mut self, shot: Shot, context: ShotContext) {
+        let at = context.launched_at;
+        self.projectiles
+            .poses
+            .get_or_insert_with(|| PoseSample::new(at, &self.players));
+        self.projectiles.active.push(Projectile {
+            flight: Flight::new(shot, &self.parameters),
+            at,
+            pierced_screens: None,
+            has_impact: false,
+            context,
+        });
+    }
+
+    pub(in crate::infrastructure) fn advance_projectiles(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        battle_id: u32,
+        now: Instant,
+    ) {
+        if self.projectiles.active.is_empty() {
+            self.projectiles.poses = None;
+            return;
+        }
+        if self.round.phase != RoundPhase::Battle {
+            self.end_projectile_flight(now);
+            return;
+        }
+
+        let deadline = self.round.deadline;
+        let end = PoseSample::new(now.min(deadline), &self.players);
+        let previous = self.projectiles.poses.take();
+        let motion = Motion {
+            start: previous.as_ref().unwrap_or(&end),
+            end: &end,
+        };
+        let mut revision = 0;
+        let mut round_finished_at = None;
+        let mut pending = BinaryHeap::new();
+        for projectile in std::mem::take(&mut self.projectiles.active) {
+            self.schedule_projectile(projectile, &motion, revision, &mut pending);
+        }
+        while let Some(mut item) = pending.pop() {
+            if let Some(at) =
+                round_finished_at.or_else(|| (item.at >= deadline).then_some(deadline))
+            {
+                item.projectile.complete(at, "round_inactive");
+                continue;
+            }
+            if item.contact.is_some() && item.revision != revision {
+                self.schedule_projectile(item.projectile, &motion, revision, &mut pending);
+                continue;
+            }
+            if let Some(geometry) = item.contact {
+                let span = item.projectile.context.span.clone();
+                let (continues, collision_changed) = span.in_scope(|| {
+                    let shot = item.step.impact_shot(geometry.distance);
+                    let Some(impact) = geometry.resolve(shot, &self.parameters) else {
+                        item.projectile.complete(item.at, "armor_unavailable");
+                        span.record("otel.status_code", "ERROR");
+                        error!("Projectile armor contact has no resolvable surface");
+                        return (false, false);
+                    };
+                    span.record(
+                        "output.projectile.flight_seconds",
+                        item.at
+                            .saturating_duration_since(item.projectile.context.launched_at)
+                            .as_secs_f32(),
+                    );
+                    item.projectile.has_impact = true;
+                    self.resolve_impact(
+                        delivery,
+                        wire,
+                        battle_id,
+                        item.at,
+                        impact,
+                        &mut item.projectile,
+                    )
+                });
+                revision += usize::from(collision_changed);
+                if self.round.phase != RoundPhase::Battle {
+                    round_finished_at = Some(item.at);
+                }
+                if continues && round_finished_at.is_some() {
+                    item.projectile.complete(item.at, "round_inactive");
+                    continue;
+                }
+                if !continues {
+                    continue;
+                }
+            } else {
+                item.projectile.flight.advance(&item.step);
+                item.projectile.at = item.at;
+            }
+            self.schedule_projectile(item.projectile, &motion, revision, &mut pending);
+        }
+        if let Some(at) = round_finished_at.or_else(|| (now >= deadline).then_some(deadline)) {
+            self.end_projectile_flight(at);
+        } else if !self.projectiles.active.is_empty() {
+            self.projectiles.poses = Some(end);
+        }
+    }
+
+    pub(in crate::infrastructure) fn end_projectile_flight(&mut self, at: Instant) {
+        for projectile in self.projectiles.active.drain(..) {
+            projectile.complete(at, "round_inactive");
+        }
+        self.projectiles.poses = None;
+    }
+
+    fn schedule_projectile(
+        &mut self,
+        projectile: Projectile,
+        motion: &Motion<'_>,
+        revision: usize,
+        pending: &mut BinaryHeap<ScheduledProjectile>,
+    ) {
+        if projectile.flight.finished() {
+            projectile.complete(projectile.at, projectile.flight.end_reason());
+            return;
+        }
+        if projectile.at >= motion.end.at {
+            self.projectiles.active.push(projectile);
+            return;
+        }
+        let seconds = motion.end.at.duration_since(projectile.at).as_secs_f32();
+        let Some(step) = projectile.flight.step(seconds, &self.parameters) else {
+            projectile.complete(projectile.at, projectile.flight.end_reason());
+            return;
+        };
+        let mut at = advance_time(projectile.at, step.seconds).min(motion.end.at);
+        let contact = (step.distance > 0.0)
+            .then(|| self.projectile_geometry(&step, &projectile, at, motion))
+            .flatten();
+        if let Some(hit) = &contact {
+            at = advance_time(projectile.at, step.seconds_at(hit.distance)).min(at);
+        }
+        pending.push(ScheduledProjectile {
+            at,
+            projectile,
+            step,
+            contact,
+            revision,
+        });
+    }
+
+    fn projectile_geometry(
+        &self,
+        step: &FlightStep,
+        projectile: &Projectile,
+        at: Instant,
+        motion: &Motion<'_>,
+    ) -> Option<ContactGeometry> {
+        let shot = &step.shot;
+        let limit = step.distance;
+        let lookahead = (limit + ARMOR_LOOKAHEAD_METRES).min(shot.max_distance);
+        let ground = self
+            .ground
+            .shot_intersection(shot.origin, shot.direction, lookahead);
+        let obstacle =
+            self.obstacles
+                .intersect(shot.origin, shot.direction, ground.unwrap_or(lookahead));
+        let scene = obstacle
+            .map(|hit| (hit.distance, Some(hit)))
+            .or_else(|| ground.map(|distance| (distance, None)));
+        let range = scene.map_or(lookahead, |(distance, _)| distance);
+        let start = motion.fraction(projectile.at);
+        let end = motion.fraction(at);
+        let mut targets: Vec<_> = self
+            .players
+            .iter()
+            .filter(|(_, player)| player.team != projectile.context.team && player.tank.health > 0)
+            .filter_map(|(&id, player)| {
+                let &latest = motion.end.poses.get(&id)?;
+                let previous = motion.start.poses.get(&id).copied().unwrap_or(latest);
+                let mut path = shot.swept_armor_path(
+                    &player.tank,
+                    previous.at(latest, start),
+                    previous.at(latest, end),
+                    limit,
+                    range,
+                )?;
+                path.limit_external_contacts(limit);
+                if let Some((target, materials)) = &projectile.pierced_screens
+                    && *target == id
+                {
+                    path.skip_pierced_screens(materials);
+                }
+                (path.first_distance() <= limit).then_some((id, player.vehicle.entity_id, path))
+            })
+            .collect();
+        targets.sort_unstable_by(|(_, a, left), (_, b, right)| {
+            left.first_distance()
+                .total_cmp(&right.first_distance())
+                .then(a.cmp(b))
+        });
+        let mut targets = targets.into_iter();
+        if let Some((participant, entity, mut path)) = targets.next() {
+            if let Some((_, _, next)) = targets.next() {
+                path.limit_external_contacts(next.first_distance());
+            }
+            return Some(ContactGeometry {
+                distance: shot.armor_contact_distance(&path, &self.parameters)?,
+                geometry: Geometry::Vehicle {
+                    participant,
+                    entity,
+                    path,
+                },
+            });
+        }
+        scene
+            .filter(|(distance, _)| *distance <= limit)
+            .map(|(distance, obstacle)| ContactGeometry {
+                distance,
+                geometry: Geometry::Scene(obstacle),
+            })
+    }
+}
+
+impl ContactGeometry {
+    fn resolve(self, shot: Shot, parameters: &BattleParameters) -> Option<Impact> {
+        let mut pierced_screens = Vec::new();
+        let (distance, contact) = match self.geometry {
+            Geometry::Scene(obstacle) => {
+                let span = tracing::Span::current();
+                span.record(
+                    "output.scene_impact.distance_metres",
+                    shot.travelled + self.distance,
+                );
+                if let Some(hit) = obstacle {
+                    span.record("output.obstacle.material_kind", hit.material);
+                }
+                (self.distance, Contact::Scene(obstacle))
+            }
+            Geometry::Vehicle {
+                participant,
+                entity,
+                path,
+            } => {
+                let hit = shot.resolve_armor(entity, &path, parameters)?;
+                if hit.outcome == super::ArmorOutcome::ScreenPenetrated {
+                    pierced_screens.extend(path.pierced_screens(hit.distance));
+                }
+                (
+                    hit.distance,
+                    Contact::Vehicle {
+                        participant,
+                        id: entity,
+                        hit: Box::new(hit),
+                    },
+                )
+            }
+        };
+        Some(Impact {
+            distance,
+            contact,
+            shot,
+            pierced_screens,
+        })
+    }
+}
+
+fn advance_time(at: Instant, seconds: f32) -> Instant {
+    let elapsed = Duration::from_secs_f32(seconds).max(Duration::from_nanos(1));
+    at + elapsed
+}
