@@ -754,6 +754,7 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 
 | Field | Meaning |
 | --- | --- |
+| [`output.properties.count`](../src/battles/src/infrastructure/wire/controls/parked.rs) | Number of changed OwnVehicle HUD properties encoded for a spectator following a parked tank. The span identifies the vehicle and its recipient. |
 | [`input.spectator.target_id`](../src/battles/src/infrastructure/controls.rs) | Arena entity ID on a camera selection, focus operation, first-person request or dedicated observer manual camera movement. Zero on a selection requests the player's own vehicle. |
 | [`input.spectator.reason`](../src/battles/src/infrastructure/spotting.rs) | Focus trigger, one of `requested`, `observer_ready`, `target_destroyed` or `target_removed`. The focus outcome records selection, rejection or delivery failure. |
 | [`input.spectator.first_person`](../src/battles/src/infrastructure/controls.rs) | Requested first-person state on an observer camera toggle. An unavailable target camera returns `camera_unavailable`. |

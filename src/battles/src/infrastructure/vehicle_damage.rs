@@ -533,16 +533,9 @@ impl Battle {
                                 FIRE_ATTACK_REASON as i8,
                             )?;
                         }
-                        let source = delivery
-                            .observer_huds()
-                            .feedback_source(peer, player.observer);
-                        let received = source == victim;
-                        if received
-                            || (player.visible_vehicles.contains(&id)
-                                && self
-                                    .players
-                                    .get(&source)
-                                    .is_some_and(|subject| subject.vehicle.entity_id == attacker))
+                        let source = player.feedback_vehicle();
+                        let received = source == id;
+                        if received || (player.visible_vehicles.contains(&id) && source == attacker)
                         {
                             delivery.send_damage_feedback(
                                 peer,

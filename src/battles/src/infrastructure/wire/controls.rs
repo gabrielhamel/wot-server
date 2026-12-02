@@ -14,6 +14,9 @@ use wot_platform::mercury::{
 };
 use wot_shared_kernel::ShellEffects;
 
+mod parked;
+pub(in crate::infrastructure) use parked::ParkedHud;
+
 pub(super) const OWN_ENTITY_NODE: u16 = 1024;
 const GUN_MARKER_COMPONENT_NODE: u16 = 2048;
 pub(super) const OBSERVED_ENTITY_NODE: u16 = 3072;
@@ -608,13 +611,7 @@ impl ArenaWire {
         let gun = tank.performance.as_ref().map(|profile| &profile.gun);
         let (now, arena_time) = clock;
         let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
-        let [left, right] = TRACKS;
-        let [engine, fuel] = ENGINE_AND_FUEL;
-        let damage = [left, right, engine, fuel].map(|device| {
-            tank.condition
-                .damage_state(device)
-                .and_then(|state| state.change())
-        });
+        let damage = parked::device_states(tank);
         let (mut damaged, repairs) = self.device_hud_rows(component, tank, damage, 0, clock)?;
         damaged.extend(self.crew_hud_rows(component, tank.condition.injured_crew(), 0, false)?);
         fields.insert("vehicleDamageInfoList", WireValue::Seq(damaged));
@@ -830,26 +827,10 @@ impl ArenaWire {
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
         component: &EntityDispatch,
-        mut values: Fields,
+        values: Fields,
     ) -> Result<()> {
         let observers = delivery.observer_huds().following(client).to_vec();
-        let mut records = Vec::new();
-        for (index, property) in component.properties.iter().enumerate() {
-            let Some(value) = values.remove(&*property.name) else {
-                continue;
-            };
-            let offset = 2 + u16::try_from(index)?;
-            let mut record = Vec::new();
-            if property.volatile {
-                value.write(&mut record, &property.ty)?;
-            } else {
-                let mut body = Vec::new();
-                value.write(&mut body, &property.ty)?;
-                record.push(0);
-                record.write_blob_variable(&body)?;
-            }
-            records.push((offset, record));
-        }
+        let records = hud_records(component, values)?;
         let driver_result = send_hud_records(delivery, client, OWN_ENTITY_NODE, &records);
         for observer in observers {
             if let Err(error) = send_hud_records(delivery, observer, OBSERVED_ENTITY_NODE, &records)
@@ -1269,6 +1250,27 @@ fn overturn_value(
             ),
         ],
     )
+}
+
+fn hud_records(component: &EntityDispatch, mut values: Fields) -> Result<Vec<(u16, Vec<u8>)>> {
+    let mut records = Vec::new();
+    for (index, property) in component.properties.iter().enumerate() {
+        let Some(value) = values.remove(&*property.name) else {
+            continue;
+        };
+        let offset = 2 + u16::try_from(index)?;
+        let mut record = Vec::new();
+        if property.volatile {
+            value.write(&mut record, &property.ty)?;
+        } else {
+            let mut body = Vec::new();
+            value.write(&mut body, &property.ty)?;
+            record.push(0);
+            record.write_blob_variable(&body)?;
+        }
+        records.push((offset, record));
+    }
+    Ok(records)
 }
 
 fn send_hud_records(

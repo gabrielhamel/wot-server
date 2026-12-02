@@ -73,6 +73,8 @@ impl Battle {
             delivery.disconnect(peer);
             return "delivery_failed";
         }
+        let parked_hud = (target_changed && player.departed && next.is_some())
+            .then(|| wire::ParkedHud::capture(player));
         if let Some(viewer) = self.players.get_mut(&peer) {
             viewer.visible_vehicles = visible;
             viewer.minimap_positions = minimap;
@@ -80,6 +82,7 @@ impl Battle {
             viewer.spectating = next;
             viewer.detached_camera = None;
             if target_changed {
+                viewer.parked_hud = parked_hud;
                 viewer.observer_fpv = false;
             }
         }
@@ -419,9 +422,10 @@ impl Battle {
             let mut projections = Vec::new();
             for (&peer, viewer) in self.players.iter().filter(|(_, player)| player.entered) {
                 let own = viewer.vehicle.entity_id;
-                let (visible, minimap) = self.project_visibility(viewer);
+                let viewpoint = self.viewpoint(viewer);
+                let (visible, minimap) = self.project_viewpoint(viewer, viewpoint);
                 let mut fire_roots = viewer.fire_roots.clone();
-                let result = (|| -> Result<()> {
+                let result = (|| -> Result<Option<wire::ParkedHud>> {
                     self.publish_minimap(delivery, wire, peer, viewer, &visible, &minimap)?;
                     self.publish_leaving_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
                     self.publish_entering_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
@@ -447,21 +451,33 @@ impl Battle {
                         })?;
                         alerts += 1;
                     }
-                    Ok(())
+                    if viewpoint.departed && let Some(previous) = &viewer.parked_hud {
+                        let current = wire::ParkedHud::capture(viewpoint);
+                        if &current != previous {
+                            let time = now.saturating_duration_since(self.started_at).as_secs_f32();
+                            current.publish_changes(previous, wire, delivery, peer, viewpoint, (now, time))?;
+                            return Ok(Some(current));
+                        }
+                    }
+                    Ok(None)
                 })();
-                if let Err(error) = result {
-                    span.record("otel.status_code", "ERROR");
-                    error!(%error, "Could not publish spotting state");
-                    delivery.disconnect(peer);
-                } else {
-                    projections.push((peer, visible, minimap, fire_roots));
+                match result {
+                    Ok(parked) => projections.push((peer, visible, minimap, fire_roots, parked)),
+                    Err(error) => {
+                        span.record("otel.status_code", "ERROR");
+                        error!(%error, "Could not publish spotting state");
+                        delivery.disconnect(peer);
+                    }
                 }
             }
-            for (peer, visible, minimap, fire_roots) in projections {
+            for (peer, visible, minimap, fire_roots, parked) in projections {
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.visible_vehicles = visible;
                     player.minimap_positions = minimap;
                     player.fire_roots = fire_roots;
+                    if let Some(current) = parked {
+                        player.parked_hud = Some(current);
+                    }
                 }
             }
             span.record("output.vehicles.entered", entered);

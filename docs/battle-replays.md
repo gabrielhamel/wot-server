@@ -1237,14 +1237,22 @@ but continued to ride its destroyed tank.
 
 For these recordings, method records (`0x08`) and property records (`0x07`)
 start with three little-endian 32-bit words for entity ID, method/property ID
-and argument length. Method 27 has a 16-byte object ID and Vector3 argument
-pair. Property 21 contains a 22-byte camera sample. In order, the fields are
+and argument length. Method 27 carries 16 bytes total, a four-byte vehicle ID
+followed by three floats. Property 21 contains a 22-byte camera sample. In order, the fields are
 a FLOAT64 timestamp, a Vector3 shot point, a UINT8 zoom and a UINT8 control
 mode. In 1706 the sample at 6586682 decodes to 8984.211 s, (445.954, 27.645,
 164.092), zoom 12 and mode 0. In 1664 the sample at 6739735 has zoom 30 and
 mode 0. The installed bundle binds these fields by name. Its label is EU
 `v.2.4.2.1 #1011` and the selected executable's SHA-256 is
 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+The Mercury adapter sends SetVehicle (element `0x17`, four-byte passenger ID
+and four-byte parent vehicle ID) before the next Avatar pose. A zero parent
+makes the pose world-relative. An attached pose uses the vehicle’s coordinate
+system. The [Toolkit element definition](references/wg-toolkit-rs/wg-toolkit/src/app/client/element.rs)
+gives the wire layout. The [historical BigWorld connection](references/BigWorld-Engine-14.4.1/programming/bigworld/lib/connection/server_connection.cpp)
+stores the parent mapping for subsequent movement. The replays show the
+resulting parent and pose transitions at the client.
 
 The pinned client's postmortem control mode requests a target when an observer
 starts without an explicit vehicle ID. Its cycling controller considers living

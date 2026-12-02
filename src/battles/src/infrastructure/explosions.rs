@@ -301,11 +301,9 @@ impl Battle {
                 0,
             )?;
         }
-        let source = delivery
-            .observer_huds()
-            .feedback_source(peer, viewer.observer);
-        let received = source == hit.victim;
-        if received || (source == blast.shooter && visible) {
+        let source = viewer.feedback_vehicle();
+        let received = source == hit.entity;
+        if received || (source == blast.attacker && visible) {
             delivery.send_damage_feedback(
                 peer,
                 DamageFeedback {

@@ -24,21 +24,6 @@ pub(super) struct ObserverHuds {
 }
 
 impl ObserverHuds {
-    pub(super) fn feedback_source(
-        &self,
-        recipient: ParticipantId,
-        observer: bool,
-    ) -> ParticipantId {
-        if observer {
-            self.target_by_observer
-                .get(&recipient)
-                .copied()
-                .unwrap_or(recipient)
-        } else {
-            recipient
-        }
-    }
-
     pub(super) fn following(&self, driver: ParticipantId) -> &[ParticipantId] {
         self.observers_by_target
             .get(&driver)

@@ -242,6 +242,7 @@ struct Participant {
     tank: Tank,
     observer: bool,
     spectating: Option<u32>,
+    parked_hud: Option<wire::ParkedHud>,
     observer_fpv: bool,
     detached_camera: Option<Vec3>,
     remote_camera: Option<crate::application::RemoteCamera>,
@@ -277,6 +278,14 @@ struct Participant {
 }
 
 impl Participant {
+    fn feedback_vehicle(&self) -> u32 {
+        if self.observer {
+            self.spectating.unwrap_or(self.vehicle.entity_id)
+        } else {
+            self.vehicle.entity_id
+        }
+    }
+
     fn has_combat_vehicle(&self) -> bool {
         !self.observer && (self.ready || self.departed)
     }
@@ -621,6 +630,7 @@ impl BattleRuntime {
                         tank: player.configured_tank(wire),
                         observer: player.observer,
                         spectating: None,
+                        parked_hud: None,
                         observer_fpv: false,
                         detached_camera: None,
                         remote_camera: None,
@@ -1151,6 +1161,17 @@ impl BattleSimulation {
         player.visible_vehicles.clear();
         player.minimap_positions.clear();
         player.fire_roots.clear();
+        player.parked_hud = None;
+        if !observer {
+            let parked = wire::ParkedHud::capture(player);
+            for viewer in battle
+                .players
+                .values_mut()
+                .filter(|viewer| viewer.entered && viewer.spectating == Some(vehicle))
+            {
+                viewer.parked_hud = Some(parked.clone());
+            }
+        }
         let span = tracing::Span::current();
         if !observer && let Some(wire) = &self.wire {
             battle.end_driver_camera(delivery, wire, vehicle);

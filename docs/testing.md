@@ -154,6 +154,8 @@ two allies, and returning to the observer's own vehicle. The Mercury peer
 checks the detach and world pose, the viewpoint callback, and the new vehicle
 attachment and relative pose in order. The test also checks the command trace
 through the focus decision, passenger binding and callback delivery.
+In a two-player Training battle, the surviving client decodes the departing
+player’s roster updates and checks that destruction preserves their ready bit.
 
 The default suite does not require PostgreSQL or game resources. To run
 E2E locally, extract an installed client and let the tool start and clean up

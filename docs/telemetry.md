@@ -892,6 +892,8 @@ record the followed vehicle ID on `battles.control`. Detaching twice records
 `unchanged`, moving a bound camera records `camera_attached`, and an invalid
 position records `invalid_camera`. The driver's departure span counts observers
 returned to follow view and parents the camera reset and reattachment deliveries.
+While a spectator follows a parked tank, `battles.parked_vehicle_hud` records
+changes to the selected vehicle’s HUD and their delivery to the spectator.
 Auto-aim commands record the requested target and magnetic flag. An accepted
 lock retains a `battles.auto_aim` span until release, replacement or loss.
 The `battles.auto_aim_lost` child records the reason and the owning client's

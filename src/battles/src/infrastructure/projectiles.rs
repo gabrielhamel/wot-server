@@ -520,11 +520,9 @@ impl Battle {
                 };
                 let damage = previous - health;
                 let visible = participant.visible_vehicles.contains(&id);
-                let source = delivery
-                    .observer_huds()
-                    .feedback_source(peer, participant.observer);
-                let received = source == victim;
-                let feedback = received || (source == shooter && visible);
+                let source = participant.feedback_vehicle();
+                let received = source == id;
+                let feedback = received || (source == attacker && visible);
                 if peer == shooter && visible {
                     let mut flags = if shot.ricocheted {
                         RICOCHET_PROJECTILE

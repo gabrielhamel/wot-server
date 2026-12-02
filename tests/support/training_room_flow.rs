@@ -1758,7 +1758,7 @@ pub fn exercise_battle(
     );
     guest.until(script, |p| p.avatar_position_frames >= 2);
     for peer in [&*host, &*guest] {
-        assert_roster_ready(script, &peer.nrl_updates);
+        assert_roster_ready(script, &peer.nrl_updates, None);
     }
     let (first, second) = (
         host.cell.as_ref().unwrap().vehicle_id,
@@ -2243,6 +2243,7 @@ pub fn exercise_battle(
         })
     });
     assert_eq!(host.resets, 1);
+    assert_roster_ready(script, &host.nrl_updates, Some(second));
     let position_at_result = host.positions[&first];
     host.until(script, |p| {
         p.resets == 2 || p.positions[&first].distance(position_at_result) > 0.05
@@ -2566,7 +2567,8 @@ fn gun_markers(peer: &Peer, script: &ScriptDispatch) -> Vec<(glam::Vec3, glam::V
         .collect()
 }
 
-fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
+fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>], killed_vehicle: Option<u32>) {
+    use wot_platform::mercury::net::codec::Codec;
     use wot_platform::mercury::script::{Ty, TyKind};
     fn unalias(ty: &Ty) -> &TyKind {
         match ty.kind() {
@@ -2591,6 +2593,8 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
     let mut pending = None;
     let mut generation = 0;
     let mut committed = std::collections::BTreeSet::new();
+    let mut death = None;
+    let mut destroyed_vehicle = None;
     let node = (4 + property as u16).to_be_bytes();
     for record in updates.iter().filter(|data| data.starts_with(&node)) {
         assert_eq!(record[2], 2);
@@ -2609,15 +2613,41 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
         let row = read(1);
         assert_eq!(read(1), 0);
         let field = read(bits(fields.properties.len()));
-        let leaf = &path[bit.div_ceil(8)..];
+        let mut leaf = &path[bit.div_ceil(8)..];
         match &*fields.properties[field].name {
             "isAvatarReady" => {
                 assert_eq!(leaf, [1]);
                 assert!(pending.replace((row, true)).is_none());
             }
+            "deathInfo" => {
+                let Value::Dict(info) =
+                    Value::read(&mut leaf, &fields.properties[field].ty).unwrap()
+                else {
+                    panic!("expected roster death metadata");
+                };
+                let victim = u32::try_from(info["victimID"].as_i64().unwrap()).unwrap();
+                assert!(death.replace((row, victim)).is_none());
+                assert!(pending.replace((row, false)).is_none());
+            }
+            "isAlive" => {
+                assert_eq!(leaf, [0]);
+                assert_eq!(pending, Some((row, false)));
+                assert!(
+                    committed.contains(&row),
+                    "destroyed vehicle still has its ready roster bit"
+                );
+                let (victim_row, victim) =
+                    death.take().expect("destroyed vehicle has death metadata");
+                assert_eq!(victim_row, row);
+                assert!(destroyed_vehicle.replace(victim).is_none());
+            }
             "position" => {
                 assert_eq!(leaf.len(), 2 * size_of::<i16>());
-                assert!(pending.replace((row, false)).is_none());
+                assert!(
+                    pending
+                        .replace((row, false))
+                        .is_none_or(|previous| previous == (row, false))
+                );
             }
             "__generation" => {
                 let next_generation = u32::from_le_bytes(leaf.try_into().unwrap());
@@ -2634,6 +2664,8 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>]) {
     }
     assert!(pending.is_none());
     assert_eq!(committed, [0, 1].into_iter().collect());
+    assert!(death.is_none());
+    assert_eq!(destroyed_vehicle, killed_vehicle);
 }
 
 pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {

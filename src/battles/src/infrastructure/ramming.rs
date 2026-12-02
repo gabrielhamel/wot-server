@@ -402,12 +402,9 @@ impl RammedVehicle {
                 RAMMING_ATTACK_REASON as i8,
             )?;
         }
-        let source = delivery
-            .observer_huds()
-            .feedback_source(peer, viewer.observer);
-        let received = source == self.participant;
-        if received
-            || (source == attacker.participant && viewer.visible_vehicles.contains(&self.entity))
+        let source = viewer.feedback_vehicle();
+        let received = source == self.entity;
+        if received || (source == attacker.entity && viewer.visible_vehicles.contains(&self.entity))
         {
             let other = if received {
                 attacker.entity

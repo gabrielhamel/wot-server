@@ -167,7 +167,8 @@ view, the observer's camera can move in world space while the selected tank
 continues to supply visibility and HUD state. Returning to follow view
 reattaches the Avatar to the hull. When a driver disconnects, first-person
 observers return to follow view and can continue watching the living tank.
-Bots supply movement and gun direction for the follow camera. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
+The arena keeps that tank’s health, module damage and repairs current on the
+spectator’s HUD for as long as it remains selected. Bots supply movement and gun direction for the follow camera. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
 
 Readiness persists for the rest of the battle once a combatant has connected
 and reported ready. Destruction sets the roster's killed state independently.
