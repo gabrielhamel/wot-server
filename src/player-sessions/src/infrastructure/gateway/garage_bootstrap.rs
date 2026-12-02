@@ -88,6 +88,7 @@ impl Gateway {
                         "ddd.bounded_context.name" = "player_sessions",
                         "input.participant.id" = generation,
                         "user.id" = account_id,
+                        "output.account.settings_count" = tracing::field::Empty,
                         "output.outcome" = tracing::field::Empty,
                         "otel.status_code" = tracing::field::Empty,
                     );
@@ -100,6 +101,12 @@ impl Gateway {
                             training,
                             equipment_upgrades,
                         );
+                        if let wot_platform::client_formats::pickle::Value::Dict(entries) =
+                            &settings.0
+                            && let Ok(count) = i64::try_from(entries.len())
+                        {
+                            encode.record("output.account.settings_count", count);
+                        }
                         let result = PreparedBasePlayer::encode(
                             &dispatch,
                             entity_id,
