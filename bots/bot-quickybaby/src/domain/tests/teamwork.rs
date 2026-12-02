@@ -79,7 +79,7 @@ fn ground_bots_ignore_unseen_targets_and_converge_on_joint_sightings_at_equal_hp
 
 #[test]
 fn isolated_mobile_bot_regroups_with_living_allies_including_humans() {
-    let (mut state, mut poses, layout, loadout) = battlefield();
+    let (mut state, poses, layout, loadout) = battlefield();
     let settings = Options::parse_from(["bot-quickybaby", "--ally-distance-metres", "30"])
         .settings
         .into();
@@ -92,7 +92,11 @@ fn isolated_mobile_bot_regroups_with_living_allies_including_humans() {
     let mut controller = Controller::default();
     state.roster.extend([entry(20, 1), entry(21, 1)]);
     state.minimap = vec![minimap(11, 100, 20.0), minimap(20, 500, 60.0)];
-    poses.teammates.positions.insert(21, Vec2::new(-95.0, 0.0));
+    state.minimap.push(MinimapContact {
+        vehicle: 21,
+        health: 500,
+        position: Vec2::new(-95.0, 0.0),
+    });
 
     let regroup = controller.decide(&env, &state, &poses).unwrap();
     assert_eq!(regroup.outcome, "regrouping");
@@ -101,12 +105,12 @@ fn isolated_mobile_bot_regroups_with_living_allies_including_humans() {
     let regroup = controller.decide(&env, &state, &poses).unwrap();
     assert_eq!(regroup.outcome, "regrouping");
     assert_eq!(regroup.drive.steering, Steering::Left);
-    poses.teammates.positions.insert(21, Vec2::new(-25.0, 0.0));
+    state.minimap[2].position.x = -25.0;
     assert_eq!(
         controller.decide(&env, &state, &poses).unwrap().outcome,
         "regrouping"
     );
-    poses.teammates.positions.insert(21, Vec2::new(-15.0, 0.0));
+    state.minimap[2].position.x = -15.0;
     assert_eq!(
         controller.decide(&env, &state, &poses).unwrap().target,
         Some(11)
@@ -153,7 +157,6 @@ fn artillery_fires_on_current_minimap_contacts_then_holds_on_contact_loss() {
     let (mut state, mut poses, layout, mut loadout) = battlefield();
     let ground = Vec3::Y;
     poses.own.as_mut().unwrap().position = Some(ground);
-    poses.own_shot_origin = Some(ground);
     state.minimap.push(minimap(11, 100, 30.0));
     loadout.artillery = true;
     loadout.shell_ranges[0].speed_mps = 40.0;
@@ -182,7 +185,7 @@ fn artillery_fires_on_current_minimap_contacts_then_holds_on_contact_loss() {
 }
 
 #[test]
-fn artillery_inspects_visible_target_even_without_exposed_centres_then_checks_next_target() {
+fn artillery_holds_when_no_visible_target_can_be_reached() {
     let (mut state, mut poses, layout, mut loadout) = battlefield();
     loadout.artillery = true;
     let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
@@ -206,19 +209,6 @@ fn artillery_inspects_visible_target_even_without_exposed_centres_then_checks_ne
             ..Default::default()
         });
     }
-    let inspect = controller.decide(&env, &state, &poses).unwrap();
-    assert_eq!(
-        (inspect.target, inspect.outcome),
-        (Some(11), "assessing_armor")
-    );
-    poses.visible[0].shot_options_evaluated = true;
-    let inspect = controller.decide(&env, &state, &poses).unwrap();
-    assert_eq!(
-        (inspect.target, inspect.outcome),
-        (Some(12), "assessing_armor")
-    );
-    poses.visible[0].shot_options_evaluated = false;
-    poses.visible[1].shot_options_evaluated = true;
     assert_eq!(
         controller.decide(&env, &state, &poses).unwrap().outcome,
         "holding_artillery"
@@ -263,6 +253,9 @@ fn two_connector_seats_converge_on_the_same_known_enemy() {
         let (mut state, mut poses, layout, loadout) = battlefield();
         state.roster.extend([entry(20, 1), entry(12, 2)]);
         state.minimap.push(minimap(12, 100, 30.0));
+        state
+            .minimap
+            .push(minimap(if seat == 10 { 20 } else { 10 }, 500, 5.0));
         if seat == 20 {
             state.minimap.push(minimap(11, 100, 20.0));
         }

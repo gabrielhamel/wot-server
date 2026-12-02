@@ -1,31 +1,12 @@
 use glam::Vec3;
 use std::collections::BTreeMap;
-use wot_resources::ResourceBundle;
 use wot_resources::pxml::{Element, Value};
 use wot_shared_kernel::{
     ArmorMesh, Device, GunLoading, GunPerformance, Mobility, ShellEffects, TrackDamageProfile,
     Wheel, WheelDimensions,
 };
 
-pub(super) fn collision_model<'a>(
-    local: Option<&'a Element>,
-    base: &'a Element,
-) -> Option<&'a str> {
-    field(local, base, &["hitTester", "collisionModelClient"])
-        .and_then(Value::as_string)
-        .and_then(|path| path.trim().strip_suffix(".model"))
-}
-
-pub(super) fn collision_bounds(
-    fs: &ResourceBundle,
-    local: Option<&Element>,
-    base: &Element,
-) -> anyhow::Result<Option<[Vec3; 2]>> {
-    let Some(model) = collision_model(local, base) else {
-        return Ok(None);
-    };
-    Ok(fs.vehicle_collision_bounds(model)?)
-}
+pub(super) use wot_resources::catalog::collision_bounds;
 
 pub(super) fn speed_limits(vehicle: &Element) -> Option<[f32; 2]> {
     let speed = vehicle.get_child_element("speedLimits")?;
@@ -289,26 +270,6 @@ pub(super) fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> 
     (distance > 0.0 && distance <= 10_000.0).then_some(distance)
 }
 
-pub(super) fn shell_damage(
-    local_shot: Option<&Element>,
-    shared_shot: Option<&Element>,
-    shell: &Element,
-) -> Option<u16> {
-    let path = ["damage", "armor"];
-    let value = local_shot
-        .and_then(|shot| shot.get_child_value_at(&path))
-        .or_else(|| shared_shot.and_then(|shot| shot.get_child_value_at(&path)))
-        .or_else(|| shell.get_child_value_at(&path))?;
-    // The optional second value is nominal damage at range. The first is the
-    // midpoint of the ordinary random damage bounds at short range.
-    let damage = value
-        .as_vec2()
-        .map(|pair| pair.x)
-        .or_else(|| value.as_float())?;
-    let midpoint = damage.round();
-    (damage >= 0.0 && midpoint <= f32::from(u16::MAX)).then_some(midpoint as u16)
-}
-
 fn field<'a>(local: Option<&'a Element>, base: &'a Element, path: &[&str]) -> Option<&'a Value> {
     local
         .and_then(|element| element.get_child_value_at(path))
@@ -362,26 +323,6 @@ mod tests {
     use super::*;
     use std::path::Path;
     use wot_resources::ResourceBundle;
-
-    #[test]
-    fn shell_damage_prefers_gun_overrides_and_uses_nominal_short_range_damage() {
-        fn definition(armor: Value) -> Element {
-            let mut damage = Element::new();
-            damage.add_children("armor", armor);
-            let mut definition = Element::new();
-            definition.add_children("damage", Value::Element(Box::new(damage)));
-            definition
-        }
-
-        let shell = definition(Value::Integer(90));
-        let shared = definition(Value::Integer(100));
-        let local = definition(Value::String("125 80".into()));
-        assert_eq!(shell_damage(None, None, &shell), Some(90));
-        assert_eq!(shell_damage(None, Some(&shared), &shell), Some(100));
-        assert_eq!(shell_damage(Some(&local), Some(&shared), &shell), Some(125));
-        let invalid = definition(Value::Integer(-1));
-        assert_eq!(shell_damage(Some(&invalid), Some(&shared), &shell), None);
-    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]

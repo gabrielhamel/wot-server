@@ -7,10 +7,11 @@ license = "MIT"
 [features]
 maps = ["dep:anyhow", "dep:flate2", "dep:png", "dep:tracing"]
 map-test-support = ["maps"]
-catalog = ["dep:anyhow"]
+catalog = ["dep:anyhow", "dep:wot-shared-kernel"]
 script = []
 
 [dependencies]
+wot-shared-kernel = {workspace=true, optional=true}
 anyhow = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 png = { workspace = true, optional = true }

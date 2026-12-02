@@ -224,7 +224,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, bot_shell_speed, inspected_seat) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, bot_shell_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -594,6 +594,18 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let BotEvent::Snapshot(snapshot) = next_bot_event(&runtime, &mut controller).unwrap() else {
             panic!("bot snapshot must arrive first");
         };
+        let contact = snapshot.state.visible.iter().find(|contact| contact.vehicle == own)
+            .expect("visible player has a bot contact");
+        let visible_parts = wot_resources::catalog::VehicleAppearance::from_descriptor(&descriptor)
+            .expect("native creation carries the rendered vehicle parts");
+        assert_eq!(contact.appearance, Some(visible_parts));
+        let mut private_variant = descriptor.clone();
+        let modules = 2 + usize::from(descriptor[0] & 2 != 0);
+        // Same rendered model with different engine, fuel tank and radio identifiers.
+        for byte in &mut private_variant[modules + 2..modules + 8] {
+            *byte ^= 0x7f;
+        }
+        assert_eq!(contact.appearance, wot_resources::catalog::VehicleAppearance::from_descriptor(&private_variant));
         assert_eq!(snapshot.bot_id, controlled);
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
@@ -642,24 +654,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.vehicle_methods.iter().any(|(entity, name, _)| {
             *entity == controlled.0 && name == "showShooting"
         }));
-        let inspect_target = snapshot.state.roster.iter()
-            .find(|row| row.team != seats[0].team && !row.observer).unwrap().vehicle;
-        assert!(snapshot.poses.visible.iter().all(|pose| !pose.shot_options_evaluated));
-        assert_eq!(issue(&mut controller, 8, BotAction::InspectVehicle(own)), "target_unavailable");
-        assert_eq!(issue(&mut controller, 9, BotAction::InspectVehicle(inspect_target)), "accepted");
-        let BotEvent::Poses(assessment) = wait_bot_event(&runtime, &mut controller, |event| {
-            matches!(event, BotEvent::Poses(poses) if poses.visible.iter().any(|pose| pose.shot_options_evaluated))
-        }) else { unreachable!() };
-        let inspected = assessment.visible.iter().filter(|pose| pose.shot_options_evaluated).collect::<Vec<_>>();
-        assert_eq!(inspected.len(), 1);
-        assert_eq!(inspected[0].vehicle, inspect_target);
-        assert!(inspected[0].shot_options.iter().all(|option| (0.0..=1.0).contains(&option.penetration_chance)
-            && option.point.iter().all(|value| value.is_finite())
-            && snapshot.loadout.shell_ranges.iter().any(|range| range.shell == option.shell)));
-        assert_eq!(issue(&mut controller, 10, BotAction::InspectVehicle(0)), "accepted");
-        wait_bot_event(&runtime, &mut controller, |event| {
-            matches!(event, BotEvent::Poses(poses) if poses.visible.iter().all(|pose| !pose.shot_options_evaluated))
-        });
         drop(controller);
         let mut controller = runtime.block_on(bot_control.attach(arena_id, controlled)).unwrap();
         assert!(matches!(next_bot_event(&runtime, &mut controller), Some(BotEvent::Snapshot(_))));
@@ -1089,7 +1083,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, bot_shell_speed, (battle_id, controlled.0, inspect_target))
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, bot_shell_speed, (battle_id, controlled.0))
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1290,7 +1284,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         Some("200")
     );
     verify_connector_traces(&connector_spans, &spans);
-    let (battle, vehicle, target) = inspected_seat;
+    let (battle, vehicle) = controlled_seat;
     let seat_command = |request: &str, action: &str| {
         spans
             .iter()
@@ -1307,36 +1301,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     };
     let bot_command = seat_command("7", "fire");
     assert_eq!(get(bot_command, "output.outcome").as_deref(), Some("fired"));
-    let inspection_command = seat_command("9", "inspect_vehicle");
-    assert_eq!(
-        get(inspection_command, "output.outcome").as_deref(),
-        Some("accepted")
-    );
-    assert_eq!(
-        get(inspection_command, "input.target.entity_id"),
-        Some(target.to_string())
-    );
-    let inspect = spans
-        .iter()
-        .find(|span| {
-            span.name == "battles.bot.inspect_armor"
-                && span.parent_span_id == inspection_command.span_context.span_id()
-        })
-        .unwrap();
-    assert_eq!(
-        get(inspect, "input.target.entity_id"),
-        get(inspection_command, "input.target.entity_id")
-    );
-    assert!(get(inspect, "output.shot_options.count").is_some());
-    for event in ["command_result", "poses"] {
-        assert!(spans.iter().any(|span| span.name == "battles.bot.delivery"
-            && span.parent_span_id == inspection_command.span_context.span_id()
-            && get(span, "input.bot.event").as_deref() == Some(event)));
-    }
-    assert_eq!(
-        get(seat_command("8", "inspect_vehicle"), "output.outcome").as_deref(),
-        Some("target_unavailable")
-    );
     let bot_control = spans
         .iter()
         .find(|span| {

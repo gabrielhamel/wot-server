@@ -47,6 +47,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
             },
         ],
         own: Some(OwnVehicle {
+            overturn_active: false,
             health: 600,
             selected_shell: 20,
             available_shells: vec![20],
@@ -62,7 +63,7 @@ fn battlefield() -> (State, Poses, Layout, Loadout) {
             position: Some(origin),
             ..Default::default()
         }),
-        own_shot_origin: Some(origin),
+        motion: Some(ObservedMotion::default()),
         ..Default::default()
     };
     let layout = Layout {
@@ -124,23 +125,22 @@ fn aims_and_fires_only_after_the_vehicle_settles() {
     state.visible.push(Contact {
         vehicle: 11,
         health: 600,
-        immobilized: false,
+        ..Default::default()
     });
     poses.visible.push(Pose {
         vehicle: 11,
         position: Some(target),
         aim_points: vec![target],
-        shot_options_evaluated: true,
         ..Default::default()
     });
-    poses.own_speed_mps = 3.0;
+    poses.motion.as_mut().unwrap().speed_mps = 3.0;
     let mut bot = Controller::default();
     let moving = bot.decide(&environment, &state, &poses).unwrap();
     assert_eq!(moving.target, Some(11));
     assert_eq!(moving.aim, Some(target));
     assert!(moving.drive.brake);
     assert!(!moving.fire);
-    poses.own_speed_mps = 0.0;
+    poses.motion.as_mut().unwrap().speed_mps = 0.0;
     assert!(bot.decide(&environment, &state, &poses).unwrap().fire);
     state.own.as_mut().unwrap().loaded_shells.clear();
     assert!(!bot.decide(&environment, &state, &poses).unwrap().fire);
@@ -180,3 +180,25 @@ mod teamwork;
 mod firing;
 
 mod steering;
+
+#[test]
+fn observed_muzzle_uses_the_rendered_hull_turret_and_own_gun_mount() {
+    let own = Pose {
+        position: Some(Vec3::new(4.0, 1.0, 2.0)),
+        yaw: std::f32::consts::FRAC_PI_2,
+        gun_yaw: std::f32::consts::FRAC_PI_2,
+        ..Default::default()
+    };
+    let pivot = Vec3::new(0.0, 2.0, 1.0);
+    let offset = Vec3::Z * 3.0;
+    assert!(
+        own.muzzle(pivot, offset, own.gun_yaw)
+            .unwrap()
+            .abs_diff_eq(Vec3::new(5.0, 3.0, -1.0), 0.0001)
+    );
+    assert!(
+        own.muzzle(pivot, offset, 0.0)
+            .unwrap()
+            .abs_diff_eq(Vec3::new(8.0, 3.0, 2.0), 0.0001)
+    );
+}

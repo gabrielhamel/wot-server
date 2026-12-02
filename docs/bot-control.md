@@ -44,11 +44,12 @@ battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, the artillery class flag, ammunition families and penetration values, gun limits and initial observations. |
-| Connector → Server | `Command` | Submit driving, world, strategic or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, visible enemy armor inspection, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
+| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, available ammunition, shell range/speed/gravity, gun mount and limits, initial observations and visible native scenery destruction. |
+| Connector → Server | `Command` | Submit driving, world, strategic or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
 | Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
-| Server → Connector | `Poses` | Latest authoritative own and visible vehicle poses and enabled server gun marker. Intermediate poses may be coalesced. |
+| Server → Connector | `Poses` | Player-visible own and contact poses, plus the enabled server gun marker. Intermediate poses may be coalesced. |
+| Server → Connector | `SceneryChanged` | Adds native object/part pairs whose destruction this seat can observe. |
 | Server → Connector | `Combat` | Recipient-visible shots, tracers, hit direction, damage, own device changes and Sixth Sense. |
 | Server → Connector | `BattleEnded` | Includes the winner and reason. If the last human departs early, connected bots receive a technical draw. The connector can continue serving its other seats. |
 | Server → Connector | `SeatClosed` | A seat ended independently, for example after a successful leave command. |
@@ -83,59 +84,52 @@ to identify the gameplay variant. Positions are metres in `[x, y, z]`, with
 `y` up. Angles are radians. Hull yaw is zero facing positive `z` and
 increases toward positive `x`. Use Y-X-Z hull rotation order for yaw, pitch and
 roll. Gun angles are relative to the hull. Minimap coordinates are rounded to
-metres.
+metres. The connector estimates speed and turn rate from successive own poses.
+It derives the muzzle from its local mount and pose and checks its own visible
+overturn status and hull orientation before firing.
 
-The roster follows the native player's current roster rules. Contact poses,
-health, minimap updates and combat events use the existing per-viewer spotting
-and combat projections. A disappeared contact's last pose and health are
-stale. A connector controlling several tanks receives each tank's own view.
-The stream identifies the map and its bounds. QuickyBaby uses the corresponding
-terrain and collision meshes. Each seat receives reliable `SceneryChanged`
-messages containing the remaining HP of damaged map fragments. Match a fragment
-by its native destructible ID or placement ID and its part number. Zero HP
-means broken, including modules removed by a destruction cascade. The two
-ID namespaces can contain the same number.
+An assigned seat receives its own vehicle descriptor and inventory. Its shell ranges and speeds come from the equipped gun’s catalog data. Private arena speed multipliers and fallback mount coordinates stay in Battles. The roster follows
+the native player's roster rules. A visible contact adds HP, fire status, broken
+tracks and an optional `VehicleAppearance`. Its five identifiers select the nation,
+vehicle type, chassis, turret and gun model. Battles extracts this projection from
+the native vehicle's `publicInfo.compDescr` when the arena starts. Private fittings
+stay on the owner's loadout. A minimap contact carries only entity ID, rounded
+position and reported HP. A previous sighting becomes stale when the contact disappears.
 
-A newly attached seat receives the current damaged parts in batches of up to
-128 per observation. Later updates contain only parts that changed. Seats in
-one arena can share this information, taking the lowest reported HP for each
-part. Reset the damage history for each new battle. Scenery updates describe
-the map and carry no enemy positions.
+Hull position and orientation have the precision of the native `VehiclePosition`
+frame. Turret yaw and gun pitch are decoded from native `gunAnglesPacked` (10
+and 6 bits). The disabled left/right tracks correspond to the same
+`publicStateModifiers` the visible native vehicle receives.
+[Native vehicle creation](../src/battles/src/infrastructure/wire.rs) ·
+[Spotting projection](../src/battles/src/infrastructure/wire/spotting.rs)
 
-### Armor inspection and strategic aiming
+A seat receives an exact tracer launch only when it can identify the shooter
+from its own visible contacts or its own vehicle. Health, device and hit-direction
+feedback leave an unseen attacker's optional ID empty. A received damage event
+uses zero for an unknown vehicle. [Combat projection](../src/battles/src/infrastructure/bots/observations.rs)
 
-Send `inspect_vehicle` with a visible living enemy's entity ID to request aim
-options for that seat. Zero clears the request. The server acknowledges the
-selection through `CommandResult`. Inspecting an unavailable target returns
-`target_unavailable`. Check the target pose's `shot_options_evaluated` flag
-before treating an empty option list as an assessment. Each option identifies a
-world-space point, an equipped shell, its estimated chance of penetrating the
-vehicle's damageable armor, and whether the shot can damage a track, vehicle
-HP, or both. The chance is conditional on the shot following that path.
-Dispersion, target movement and intervening map objects can change the outcome.
+Each seat remembers the native scenery changes it can see. The snapshot's
+`destroyed_fragments` and reliable `SceneryChanged.fragments` contain native
+object IDs and part numbers from the arena's rendered `AreaDestructibles`
+records. The seat must be alive and ready, within draw range, and have a
+clear sightline to the part. Terrain, surviving solid geometry and foliage can obscure it. On attachment or approach, bounded scans discover
+previously broken parts as they come into view. A break another seat witnessed
+does not change this seat's map. An unconfirmed part keeps its catalog durability
+in local estimates. [Scenery projection](../src/battles/src/infrastructure/scenery/bot_view.rs)
 
-The server samples up to twelve face and component points per equipped shell
-for a single inspected enemy. It traces the shell's arrival direction against
-mounted armor, including intervening screens. It evaluates the same plate and
-device rules as a live hit without drawing combat RNG. Penetration probability
-uses the configured uniform or truncated normal roll. The track flag represents
-a possible device strike at nominal penetration. The hull flag represents a
-possible loss of vehicle HP. Unchanged muzzle and target geometry reuse the
-seat's previous assessment.
+### Local armor estimates and strategic aiming
 
-Each equipped shell also reports obstacle damage in HP, whether it can pass
-through a destroyed fragment and the penetration loss in millimetres per
-fragment. For a shell with positive loss, entry zero in a shot option's
-`covered_penetration_chance` gives the estimate after one fragment, entry one
-after two, up to the projectile limit of eight. Omitted trailing entries
-represent zero probability. With zero loss the unobstructed estimate applies.
-Actual continuation also requires destroying each fragment hit.
+QuickyBaby resolves a visible appearance against its packaged client catalog.
+It transforms the mounted chassis, hull, turret and gun using the observed pose,
+checks candidate track and HP-bearing plates, and estimates what the available
+rounds can do at that distance. Movement, dispersion and intervening scenery
+still affect the outcome. The controller estimates shot geometry, penetration
+and cover damage locally. Battles resolves the eventual shot with the actual
+combat state. [Local estimator](../bots/bot-quickybaby/src/domain/armor.rs)
 
-The loadout's `artillery` flag comes from the game's SPG vehicle tag. QuickyBaby
-sends `aim_strategic` for strategic shots, including current enemy minimap contacts
-outside draw distance. It obtains the map height for a minimap contact locally.
-Only a visible vehicle can supply track condition and armor samples. The pose
-also carries the vehicle’s track half-width in metres for clearance checks.
+The controller derives its artillery role from the equipped vehicle's stock
+client tag. An SPG can aim at a visible enemy or a current minimap contact's
+position, using local terrain height for the latter.
 
 `aim_strategic` takes a world point and a zoom byte (0–255). For an active
 SPG seat the server uses the ordinary world-point gun aim and sends the same

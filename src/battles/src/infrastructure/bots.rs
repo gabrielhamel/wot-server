@@ -137,7 +137,6 @@ impl BotCommands {
             input.entity_id = self.bot.0,
             input.request_id = command.request_id,
             input.bot.action = command.action.name(),
-            input.target.entity_id = tracing::field::Empty,
             output.outcome = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
@@ -244,8 +243,7 @@ pub(super) struct BotPeer {
     sequence: u64,
     last_request: Option<u64>,
     state: Option<BotState>,
-    inspection: observations::Inspection,
-    scenery_revision: u64,
+    pub(super) scenery: scenery::SceneryView,
     stopped: bool,
     battle: u32,
     bot: BotId,
@@ -266,8 +264,7 @@ impl BotPeer {
                 sequence: 0,
                 last_request: None,
                 state: None,
-                inspection: Default::default(),
-                scenery_revision: 0,
+                scenery: Default::default(),
                 stopped: false,
                 battle,
                 bot,
@@ -436,12 +433,14 @@ impl BattleSimulation {
         let (mut peer, connection) = BotPeer::new(battle_id, bot, battle.started_at);
         let state = battle.bot_state(viewer);
         peer.state = Some(state.clone());
-        let poses = battle.bot_poses(viewer, battle.ticks(now), &mut peer.inspection);
+        let poses = battle.bot_poses(viewer, battle.ticks(now));
+        let destroyed_fragments = battle.visible_scenery(viewer, &mut peer.scenery, None);
         peer.send(BotEvent::Snapshot(Box::new(BotSnapshot {
             battle_id,
             bot_id: bot,
             map_id: battle.arena_type,
             map_resource: battle.map.geometry.clone(),
+            destroyed_fragments,
             state,
             poses,
             loadout,
@@ -485,20 +484,7 @@ impl BattleSimulation {
                 request.record("output.outcome", "bot_unavailable");
                 return;
             };
-            if let BotAction::InspectVehicle(target) = input.command.action {
-                request.record("input.target.entity_id", target);
-                let visible = player.visible_vehicles.contains(&target)
-                    && player.tank.health > 0
-                    && battle.players.values().any(|other| {
-                        other.vehicle.entity_id == target
-                            && other.team != player.team
-                            && !other.observer
-                            && !other.departed
-                            && other.tank.health > 0
-                    });
-                peer.inspection.select(target, visible, &request)
-            } else if let Some(command) = input.command.action.vehicle_control(id, player.avatar_id)
-            {
+            if let Some(command) = input.command.action.vehicle_control(id, player.avatar_id) {
                 battle.control(delivery, wire, input.battle, command, now, &request)
             } else {
                 leave = true;
@@ -596,7 +582,6 @@ impl BotAction {
             Self::Reload => "reload",
             Self::SetServerGunMarker(_) => "set_server_gun_marker",
             Self::LeaveBattle => "leave_battle",
-            Self::InspectVehicle(_) => "inspect_vehicle",
         }
     }
 
@@ -650,7 +635,7 @@ impl BotAction {
                 2,
             ),
             Self::SetServerGunMarker(enabled) => (VehicleCommand::SetServerMarker(enabled), 1),
-            Self::LeaveBattle | Self::InspectVehicle(_) => return None,
+            Self::LeaveBattle => return None,
         };
         Some(VehicleControl {
             participant,
@@ -723,7 +708,7 @@ mod tests {
             assert_eq!(
                 event,
                 BotCombatEvent::Damage {
-                    vehicle: 57,
+                    vehicle: if received { 0 } else { 57 },
                     damage: 319,
                     received,
                     reason
@@ -791,7 +776,6 @@ mod tests {
             peer.send(BotEvent::Poses(BotPoses {
                 tick,
                 own: BotPose {
-                    track_half_width: 0.0,
                     vehicle: 34,
                     position: [tick as f32, 0.0, 0.0],
                     roll: 0.0,
@@ -799,18 +783,11 @@ mod tests {
                     yaw: 0.0,
                     gun_yaw: 0.0,
                     gun_pitch: 0.0,
-                    aim_points: [None; 2],
-                    shot_options: vec![],
-                    shot_options_evaluated: false,
                 },
                 own_track_speeds_mps: [0.0; 2],
                 own_engine_gear: 0,
                 own_engine_relative_rpm: 0.0,
                 own_fixed_aim: None,
-                own_speed_mps: 0.0,
-                own_turn_radians_per_second: 0.0,
-                own_tipped: false,
-                own_shot_origin: [0.0; 3],
                 visible: Vec::new(),
                 gun_marker: None,
             }));

@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
-use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 use wot_resources::maps::{VehiclePath, collision::Fragment};
+pub(crate) mod armor;
 mod artillery;
 mod cover;
 pub(crate) use wot_resources::maps::ShotPath;
@@ -249,21 +250,11 @@ impl Controller {
                     "pursuing",
                 ));
             }
-            if let Some((pose, _)) = visible
+            if visible.is_some()
                 && env.loadout.shell_ranges.iter().any(|round| {
                     vehicle.available_shells.contains(&round.shell) && distance <= round.metres
                 })
             {
-                if !pose.shot_options_evaluated {
-                    self.focus = Some(focus);
-                    self.stop_navigation();
-                    return Some(Decision::drive(
-                        stop(),
-                        Some(target.entity),
-                        "assessing_armor",
-                    ));
-                }
-                // Rotate inspections after an obstructed assessment. A new viewpoint can expose the target again.
                 const OBSTRUCTED_RECHECK_TICKS: u32 = 10;
                 self.deferred
                     .insert(target.entity, tick.saturating_add(OBSTRUCTED_RECHECK_TICKS));
@@ -360,13 +351,7 @@ impl Controller {
         if stalled_ticks < settings.stuck_ticks {
             return drive;
         }
-        if let (Some(start), Some(current)) = (self.pushing, crush) {
-            // Finish a push when at least half the fragment's starting durability was removed.
-            if current.health <= start.health / 2
-                && stalled_ticks < settings.stuck_ticks.saturating_mul(2)
-            {
-                return drive;
-            }
+        if let Some(current) = crush {
             const MAX_FAILED_FRAGMENTS: usize = 16;
             if self.failed_fragments.len() == MAX_FAILED_FRAGMENTS {
                 self.failed_fragments.pop_front();

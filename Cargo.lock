@@ -4327,6 +4327,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "wot-shared-kernel",
 ]
 
 [[package]]

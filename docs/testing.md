@@ -95,17 +95,23 @@ each sends drive commands after a single map load. The decision traces verify
 that the two allied seats see each other and the opposing seat has no connector
 teammate. A local OTLP collector verifies the registration log, command metrics
 and request-to-response traces, including a server-side rejection.
+The admin E2E compares a spotted vehicle’s rendered appearance with its native
+creation record and checks a second seat whose enemy is outside visibility.
+Resource-backed projectile tests verify that an unspotted shooter’s exact tracer
+origin and identity stay hidden while the victim still receives damage feedback.
+The Game Resources appearance tests vary private engine, fuel tank, radio and
+equipment and verify that the five public model identifiers stay identical.
+
 A separate gRPC fixture gives two allied seats a nearby full-health enemy and
-a more distant low-health enemy. The tank sends an ordinary aim command and
-the SPG sends a strategic aim command. Both must inspect the wounded enemy,
-select the qualifying HE round, wait through its reload and fire using the
-bundled map geometry. Resource-backed observer tests check native strategic
-camera delivery and the return to the follow camera when the connector detaches.
-A cover fixture exercises a clearing shot and a follow-up against the enemy
-after a reliable scenery update. Server projectile tests also exercise a round
-that destroys the fragment and hits the enemy during the same flight. Map
-tests distinguish a breakable fence from solid collision behind it and check
-the Munich replay approach to crushable scenery.
+a more distant low-health enemy. It checks ordinary and strategic aim at the
+wounded enemy and waits for loaded ammunition before firing. Resource-backed
+observer tests check native strategic camera delivery and the return to the
+follow camera on detach. The cover fixture checks that a permanent wall behind a
+breakable blocks fire, then exercises a clearing shot and a follow-up against
+the exposed enemy after the seat observes a native break. Server projectile
+tests also cover a round that destroys the fragment and hits the enemy during
+the same flight. Map tests exercise solid geometry behind destructibles and
+the Munich replay approach to crushable scenery. [Packaged connector fixtures](../tests/support/quickybaby_firing.rs)
 
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.

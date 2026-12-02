@@ -81,7 +81,8 @@ Tagged releases build the ARM64 bot with
 [`bots/bot-quickybaby/Dockerfile`](../bots/bot-quickybaby/Dockerfile) and the
 repository root as the build context. The release workflow checks that the
 image includes the tested resource bundle and registers QuickyBaby with the
-packaged server before pushing. Deploy it from
+packaged server before pushing. The executable loads its terrain, scenery,
+vehicle models and ammunition from that bundle at runtime. Deploy it from
 `ghcr.io/gabrielhamel/wot-bot-quickybaby`.
 
 GitHub creates a new personal container package with private visibility.

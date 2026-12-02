@@ -6,7 +6,7 @@ use super::{Contact, Pose, Poses, State, Vec2};
 
 #[derive(Default)]
 pub(crate) struct TeamView {
-    pub positions: HashMap<u32, Vec2>,
+    pub members: usize,
     pub sightings: HashMap<u32, usize>,
     pub targets: HashMap<u32, usize>,
 }
@@ -34,6 +34,16 @@ impl State {
                 .minimap
                 .iter()
                 .any(|c| c.vehicle == vehicle && c.health <= 0)
+    }
+
+    pub(crate) fn has_live_contact(&self, vehicle: u32) -> bool {
+        self.visible
+            .iter()
+            .any(|c| c.vehicle == vehicle && c.health > 0)
+            || self
+                .minimap
+                .iter()
+                .any(|c| c.vehicle == vehicle && c.health > 0)
     }
 
     fn known_vehicle<'a>(&'a self, poses: &'a Poses, entity: u32) -> Option<KnownVehicle<'a>> {
@@ -110,15 +120,7 @@ impl State {
             .filter(|row| row.vehicle != own && row.team == team && row.ready && !row.observer)
             .filter(|row| !self.destroyed(row.vehicle))
             .filter_map(|row| {
-                let point = poses
-                    .teammates
-                    .positions
-                    .get(&row.vehicle)
-                    .copied()
-                    .or_else(|| {
-                        self.known_vehicle(poses, row.vehicle)
-                            .map(|contact| contact.position)
-                    })?;
+                let point = self.known_vehicle(poses, row.vehicle)?.position;
                 Some((position.distance_squared(point), row.vehicle, point))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

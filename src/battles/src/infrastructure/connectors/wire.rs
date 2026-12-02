@@ -40,7 +40,6 @@ pub(super) fn command(request: api::Command) -> Option<bot::BotCommand> {
         Action::QueueShell(shell) => bot::BotAction::QueueShell(shell),
         Action::Reload(_) => bot::BotAction::Reload,
         Action::ServerGunMarker(enabled) => bot::BotAction::SetServerGunMarker(enabled),
-        Action::InspectVehicle(target) => bot::BotAction::InspectVehicle(target),
         Action::LeaveBattle(_) => bot::BotAction::LeaveBattle,
     };
     Some(bot::BotCommand {
@@ -61,6 +60,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             let bot::BotSnapshot {
                 map_id,
                 map_resource,
+                destroyed_fragments,
                 state,
                 poses,
                 loadout,
@@ -78,10 +78,13 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             Message::BattleStarted(api::BattleStarted {
                 map_id,
                 map_resource,
+                destroyed_fragments: destroyed_fragments
+                    .into_iter()
+                    .map(destroyed_fragment)
+                    .collect(),
                 state: Some(state_message(state)),
                 poses: Some(poses_message(poses)),
                 loadout: Some(api::Loadout {
-                    artillery: loadout.artillery,
                     vehicle_type_id: loadout.vehicle_type_id,
                     vehicle_descriptor: loadout.descriptor,
                     outfit: loadout.outfit,
@@ -96,18 +99,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                             metres: shell.metres,
                             speed_mps: shell.speed_mps,
                             gravity_mps2: shell.gravity_mps2,
-                            family: match shell.family {
-                                bot::BotShellFamily::Unspecified => api::ShellFamily::Unspecified,
-                                bot::BotShellFamily::Ap => api::ShellFamily::Ap,
-                                bot::BotShellFamily::He => api::ShellFamily::He,
-                                bot::BotShellFamily::Heat => api::ShellFamily::Heat,
-                            }
-                            .into(),
-                            penetration_near_mm: shell.penetration_mm[0],
-                            penetration_far_mm: shell.penetration_mm[1],
-                            obstacle_damage_hp: shell.obstacle_damage_hp,
-                            obstacle_penetration: shell.obstacle_penetration,
-                            obstacle_penetration_loss_mm: shell.obstacle_penetration_loss_mm,
                         })
                         .collect(),
                     fittings: Some(api::InstalledFittings {
@@ -123,7 +114,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                     }),
                     gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch).collect(),
                     gun_max_pitch: loadout.gun_max_pitch.into_iter().map(pitch).collect(),
-                    gun_pivot: Some(vector(loadout.gun_pivot)),
+                    gun_pivot: loadout.gun_pivot.map(vector),
                     shot_position: Some(vector(loadout.shot_position)),
                     track_half_width: loadout.track_half_width,
                 }),
@@ -151,21 +142,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
         bot::BotEvent::SceneryChanged { tick, fragments } => {
             Message::SceneryChanged(api::SceneryChanged {
                 tick,
-                fragments: fragments
-                    .into_iter()
-                    .map(|part| api::FragmentHealth {
-                        object: Some(match part.object {
-                            bot::BotSceneryObject::Placement(id) => {
-                                api::fragment_health::Object::Placement(id)
-                            }
-                            bot::BotSceneryObject::Native(id) => {
-                                api::fragment_health::Object::Native(id)
-                            }
-                        }),
-                        part: part.part,
-                        health: part.health,
-                    })
-                    .collect(),
+                fragments: fragments.into_iter().map(destroyed_fragment).collect(),
                 traceparent: None,
             })
         }
@@ -217,6 +194,13 @@ fn state_message(value: bot::BotState) -> api::State {
             .visible
             .into_iter()
             .map(|contact| api::VehicleContact {
+                appearance: contact.appearance.map(|appearance| api::VehicleAppearance {
+                    nation: appearance.nation.into(),
+                    type_id: appearance.type_id.into(),
+                    chassis: appearance.chassis.into(),
+                    turret: appearance.turret.into(),
+                    gun: appearance.gun.into(),
+                }),
                 vehicle: contact.vehicle,
                 health: contact.health.into(),
                 broken_tracks: contact.broken_tracks.into(),
@@ -273,7 +257,6 @@ fn own_vehicle(value: bot::BotOwnVehicle) -> api::OwnVehicle {
 
 fn pose(value: bot::BotPose) -> api::Pose {
     api::Pose {
-        track_half_width: value.track_half_width,
         vehicle: value.vehicle,
         position: Some(vector(value.position)),
         roll: value.roll,
@@ -281,20 +264,6 @@ fn pose(value: bot::BotPose) -> api::Pose {
         yaw: value.yaw,
         gun_yaw: value.gun_yaw,
         gun_pitch: value.gun_pitch,
-        aim_points: value.aim_points.into_iter().flatten().map(vector).collect(),
-        shot_options_evaluated: value.shot_options_evaluated,
-        shot_options: value
-            .shot_options
-            .into_iter()
-            .map(|option| api::ShotOption {
-                point: Some(vector(option.point)),
-                shell: option.shell,
-                penetration_chance: option.penetration_chance,
-                covered_penetration_chance: option.covered_penetration_chance,
-                track: option.track,
-                hull: option.hull,
-            })
-            .collect(),
     }
 }
 
@@ -308,10 +277,6 @@ fn poses_message(value: bot::BotPoses) -> api::Poses {
         own_fixed_aim: value
             .own_fixed_aim
             .map(|[yaw, pitch]| api::Angles { yaw, pitch }),
-        own_speed_mps: value.own_speed_mps,
-        own_turn_radians_per_second: value.own_turn_radians_per_second,
-        own_tipped: value.own_tipped,
-        own_shot_origin: Some(vector(value.own_shot_origin)),
         visible: value.visible.into_iter().map(pose).collect(),
         gun_marker: value.gun_marker.map(|marker| api::GunMarker {
             origin: Some(vector(marker.origin)),
@@ -427,6 +392,13 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             received,
             reason: reason.into(),
         }),
+    }
+}
+
+fn destroyed_fragment(part: bot::BotDestroyedFragment) -> api::DestroyedFragment {
+    api::DestroyedFragment {
+        native: part.native,
+        part: part.part,
     }
 }
 

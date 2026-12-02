@@ -1,5 +1,4 @@
 use super::{
-    battle_armor::{ArmorMaterials, read_device_health},
     battle_performance,
     item_defs::{self, VehicleDef},
     item_prices::ItemPrices,
@@ -19,7 +18,7 @@ use std::{
 use wot_resources::pxml::Element;
 use wot_resources::{
     ResourceBundle,
-    catalog::{VehicleModuleIndex, VehicleSection},
+    catalog::{CombatModels, VehicleModuleIndex, VehicleSection, read_device_health},
 };
 use wot_shared_kernel::{
     ArmorMesh, Device, DeviceHealth, GunPerformance, Mobility, MountedArmor, VehiclePerformance,
@@ -221,7 +220,7 @@ impl VehicleModules {
         prices: &ItemPrices,
         shell_prices: &BTreeMap<i32, ShellPrice>,
         effects: &super::shell_effects::ShellEffectCatalog,
-        armor: &ArmorMaterials,
+        armor: &CombatModels,
     ) -> Result<Self> {
         let source = fs
             .vehicle_catalog_by_name(nation, name)
@@ -591,7 +590,7 @@ impl VehicleModules {
                             let local = local_shots.and_then(|s| s.get_child_element(name));
                             let shared = shared_shots.and_then(|s| s.get_child_element(name));
                             if let Some(damage) =
-                                battle_performance::shell_damage(local, shared, shell)
+                                wot_resources::catalog::shell_damage(local, shared, shell)
                             {
                                 shell_damage.insert(shell_id, damage);
                             }

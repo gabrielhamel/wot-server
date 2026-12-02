@@ -962,10 +962,10 @@ The server approximates blast exposure and stun falloff. It still needs a
 native comparison for timers and the full stun effects on vehicle stats. A modern HE shell can
 continue after breaking a destructible fragment when its shell definition
 permits it. The resolver honors an explicit shell power reduction and currently
-has no material-specific default. QuickyBaby evaluates the same fragment damage
-and penetration loss when choosing a shot through cover. Rounds that stop at
-the scenery can clear a path for a follow-up. Bots receive remaining fragment
-durability after shell impacts and vehicle contact. [Bot control](bot-control.md#map-alignment-and-visibility)
+has no material-specific default. QuickyBaby reads stock shell and fragment definitions to estimate
+whether one shot can reach an enemy behind destructible cover. A round can
+also clear cover for a follow-up. Each seat observes native destruction within
+its own draw range and sightline. [Bot control](bot-control.md#map-alignment-and-visibility)
 
 The 2026-11-23 production WGUS lookup reported EU SD build `2.4.1.5514`.
 The registered EU client matched that build in Game Center metadata and

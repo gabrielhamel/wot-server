@@ -203,14 +203,20 @@ submission to delivery. Registration uses its own trace across
 `bot.register` and `battles.bot.register`. See [Bot control](bot-control.md#trace-propagation)
 for the wire contract.
 
-The decision span records the artillery role and, when a shot is chosen, its shell, intended effect and available penetration estimate. Inspecting armor and switching ammunition use the same command trace as driving and firing. A strategic aim command carries the SPG’s world-point aim through the observer camera property delivery. A fresh `battles.bot.inspect_armor` span records the target and number of point and shell combinations. The first pose carrying the assessment retains the inspection request as its parent.
+The decision span records the vehicle role and, when a shot is chosen, its
+shell and intended effect. A qualifying local armor estimate adds its conditional
+penetration probability. `bot.load_visible_model` identifies the public
+parts used for a model lookup. `bot.load_ammunition` records the first local
+lookup for an equipped gun. Both report `loaded` or `unavailable`. Switching
+ammunition and aiming in strategic view follow the ordinary command trace.
 
-Breaking or damaging a map fragment leads to `battles.bot.scenery`, then
-`battles.bot.delivery` and the connector’s `bot.observe_scenery` through the
-message’s W3C parent. The update span links additional causes in a batch.
-Late seats catch up from the arena’s stored damage. A decision reports whether
-it is pushing through a destructible and how many fragments the chosen shell
-meets. A shot spent removing cover carries the intent `clear_cover`.
+When a seat witnesses a native destruction, `battles.bot.scenery` parents
+`battles.bot.delivery`. The W3C parent in the message continues that trace
+through the connector's `bot.observe_scenery`. A break observed at the time
+of destruction retains the native `battles.scenery` cause. Later observations
+follow the seat’s current projection. A decision reports whether the bot is
+driving through a destructible and how many fragments the chosen shell meets.
+A shot spent removing cover carries the intent `clear_cover`.
 
 The connector and server initialize OTLP and propagate W3C parents through the
 shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry

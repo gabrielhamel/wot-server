@@ -1,8 +1,5 @@
 use super::*;
-use crate::application::bots::{BotFragmentHealth, BotSceneryObject};
 use glam::Affine3A;
-use opentelemetry::trace::{SpanContext, TraceContextExt};
-use tracing_opentelemetry::OpenTelemetrySpanExt;
 pub(super) use wot_resources::maps::collision::Fragment;
 use wot_resources::maps::collision::{
     Bounds, Mesh, Object, ObstacleGeometry, RETAIN_VEHICLE_WALL, VEHICLES_PASS,
@@ -19,12 +16,23 @@ pub(super) use physics::SceneryColliders;
 #[derive(Default)]
 pub(super) struct Obstacles {
     geometry: ObstacleGeometry,
+    native_instances: HashMap<u32, Option<usize>>,
     physics: std::sync::OnceLock<Result<Arc<physics::PhysicsGeometry>, String>>,
 }
 impl Obstacles {
     fn new(geometry: ObstacleGeometry) -> Self {
+        let mut native_instances = HashMap::new();
+        for (index, instance) in geometry.instances().iter().enumerate() {
+            if let Some(native) = instance.native {
+                native_instances
+                    .entry(native)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(index));
+            }
+        }
         Self {
             geometry,
+            native_instances,
             physics: Default::default(),
         }
     }
@@ -60,37 +68,16 @@ type PartKey = (Object, u32);
 
 #[derive(Default)]
 struct Damage {
-    parts: HashMap<PartKey, (u32, u64)>,
-    by_revision: BTreeMap<u64, PartKey>,
-    recent_causes: HashMap<u64, SpanContext>,
-    revision: u64,
+    parts: HashMap<PartKey, u32>,
 }
 
 impl Damage {
     fn destroyed(&self, fragment: Fragment) -> bool {
-        self.parts
-            .get(&(fragment.object, fragment.part))
-            .is_some_and(|(health, _)| *health == 0)
+        self.parts.get(&(fragment.object, fragment.part)) == Some(&0)
     }
 
     fn set(&mut self, key: PartKey, health: u32) -> bool {
-        if let Some(&(previous, old_revision)) = self.parts.get(&key) {
-            if health == previous {
-                return false;
-            }
-            self.by_revision.remove(&old_revision);
-            self.recent_causes.remove(&old_revision);
-        }
-        self.revision = self.revision.saturating_add(1);
-        self.parts.insert(key, (health, self.revision));
-        self.by_revision.insert(self.revision, key);
-        let context = tracing::Span::current().context();
-        let cause = context.span();
-        if cause.span_context().is_valid() {
-            self.recent_causes
-                .insert(self.revision, cause.span_context().clone());
-        }
-        true
+        self.parts.insert(key, health) != Some(health)
     }
 }
 
@@ -135,42 +122,27 @@ impl Scenery {
         })
     }
 
-    pub(super) fn changed_fragments(
-        &self,
-        after: u64,
-    ) -> impl Iterator<Item = (u64, BotFragmentHealth, Option<&SpanContext>)> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        self.damage
-            .by_revision
-            .range((Excluded(after), Unbounded))
-            .filter_map(|(&revision, &key)| {
-                let &(health, _) = self.damage.parts.get(&key)?;
-                let (object, part) = key;
-                let object = match object {
-                    Object::Native(id) => BotSceneryObject::Native(id),
-                    Object::Placement(id) => BotSceneryObject::Placement(id),
-                };
-                Some((
-                    revision,
-                    BotFragmentHealth {
-                        object,
-                        part,
-                        health,
-                    },
-                    self.damage.recent_causes.get(&revision),
-                ))
-            })
-    }
-
-    pub(super) fn finish_observations(&mut self) {
-        self.damage.recent_causes.clear();
+    pub(super) fn fragment_point(&self, native: u32, part: u32) -> Option<Vec3> {
+        let index = (*self.geometry.native_instances.get(&native)?)?;
+        let instance = self.geometry.instances().get(index)?;
+        let mesh = self.geometry.meshes().get(instance.mesh)?;
+        let face = mesh
+            .triangles
+            .iter()
+            .find(|triangle| triangle.fragment.is_some_and(|(id, _, _)| id == part))?;
+        let [a, b, c] = face.vertices;
+        let point = instance
+            .world_to_model
+            .inverse()
+            .transform_point3((a + b + c) / 3.0);
+        point.is_finite().then_some(point)
     }
 
     pub fn remaining_health(&self, fragment: Fragment) -> u32 {
         self.damage
             .parts
             .get(&(fragment.object, fragment.part))
-            .map(|&(health, _)| health)
+            .copied()
             .unwrap_or(fragment.health)
     }
 

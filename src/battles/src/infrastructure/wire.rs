@@ -26,7 +26,9 @@ mod spotting;
 pub(super) use round::{round_outcome_fields, send_round_period};
 
 pub(super) use controls::ParkedHud;
-pub(super) use controls::{DamageStickers, ShotImpact, pack_wheel_speed, pack_wheel_steering};
+pub(super) use controls::{
+    DamageStickers, ShotImpact, pack_wheel_speed, pack_wheel_steering, public_track_speeds_and_rpm,
+};
 
 pub(super) struct ArenaWire {
     pub(super) dispatch: Arc<ScriptDispatch>,

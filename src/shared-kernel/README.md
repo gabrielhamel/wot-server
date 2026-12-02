@@ -7,11 +7,12 @@ Player Sessions and Social. Accounts owns the lifecycle of player accounts
 and assigns their identifiers. Shared Kernel also defines the equipped vehicle
 fittings, performance and seasonal outfits that Accounts projects and Player Sessions
 passes to Battles at launch.
-Battles and QuickyBaby use the same low-trajectory elevation solver for aiming.
+Battles and QuickyBaby share the game’s trajectory solver, ray intersections with vehicle collision geometry and angle-dependent plate thickness calculation. QuickyBaby uses those operations on stock client models and the poses its seat can see.
 
 | Layer | Responsibility |
 | --- | --- |
 | `domain/` | Defines `AccountId` and validates it independently of transport or storage. Defines installed fittings, equipped performance, shell-distance curves and encoded outfits by arena season. |
+| [`collision`](src/domain/collision.rs) | Intersects game rays with component bounds and individual armor triangles. |
 | [`ballistics`](src/domain/ballistics.rs) | Computes projectile elevation in radians from horizontal distance, height, speed and gravity. |
 
 | Term | Meaning |

@@ -50,7 +50,6 @@ pub enum BotAction {
     Reload,
     SetServerGunMarker(bool),
     LeaveBattle,
-    InspectVehicle(u32),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -106,6 +105,7 @@ pub struct BotSnapshot {
     pub bot_id: BotId,
     pub map_id: i32,
     pub map_resource: String,
+    pub destroyed_fragments: Vec<BotDestroyedFragment>,
     pub state: BotState,
     pub poses: BotPoses,
     pub loadout: BotLoadout,
@@ -115,7 +115,6 @@ pub struct BotSnapshot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotLoadout {
-    pub artillery: bool,
     pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
     pub fittings: wot_shared_kernel::BattleFittings,
@@ -125,7 +124,7 @@ pub struct BotLoadout {
     pub shell_ranges: Vec<BotShellRange>,
     pub gun_min_pitch: Vec<(f32, f32)>,
     pub gun_max_pitch: Vec<(f32, f32)>,
-    pub gun_pivot: [f32; 3],
+    pub gun_pivot: Option<[f32; 3]>,
     pub shot_position: [f32; 3],
     pub track_half_width: f32,
 }
@@ -136,19 +135,6 @@ pub struct BotShellRange {
     pub metres: f32,
     pub speed_mps: f32,
     pub gravity_mps2: f32,
-    pub family: BotShellFamily,
-    pub penetration_mm: [f32; 2],
-    pub obstacle_damage_hp: u32,
-    pub obstacle_penetration: bool,
-    pub obstacle_penetration_loss_mm: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotShellFamily {
-    Unspecified,
-    Ap,
-    He,
-    Heat,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +156,7 @@ pub struct BotShells {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BotVehicleContact {
+    pub appearance: Option<wot_resources::catalog::VehicleAppearance>,
     pub vehicle: u32,
     pub health: i16,
     pub broken_tracks: [bool; 2],
@@ -218,19 +205,8 @@ pub enum BotOverturnStatus {
     Blocked,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BotShotOption {
-    pub point: [f32; 3],
-    pub shell: i32,
-    pub penetration_chance: f32,
-    pub covered_penetration_chance: Vec<f32>,
-    pub track: bool,
-    pub hull: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BotPose {
-    pub track_half_width: f32,
     pub vehicle: u32,
     pub position: [f32; 3],
     pub roll: f32,
@@ -238,9 +214,6 @@ pub struct BotPose {
     pub yaw: f32,
     pub gun_yaw: f32,
     pub gun_pitch: f32,
-    pub aim_points: [Option<[f32; 3]>; 2],
-    pub shot_options: Vec<BotShotOption>,
-    pub shot_options_evaluated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,10 +232,6 @@ pub struct BotPoses {
     pub own_engine_gear: u8,
     pub own_engine_relative_rpm: f32,
     pub own_fixed_aim: Option<[f32; 2]>,
-    pub own_speed_mps: f32,
-    pub own_turn_radians_per_second: f32,
-    pub own_tipped: bool,
-    pub own_shot_origin: [f32; 3],
     pub visible: Vec<BotPose>,
     pub gun_marker: Option<BotGunMarker>,
 }
@@ -338,17 +307,10 @@ pub enum BotCombatEvent {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BotSceneryObject {
-    Placement(u32),
-    Native(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BotFragmentHealth {
-    pub object: BotSceneryObject,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BotDestroyedFragment {
+    pub native: u32,
     pub part: u32,
-    pub health: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -366,7 +328,7 @@ pub enum BotEvent {
     },
     SceneryChanged {
         tick: u32,
-        fragments: Vec<BotFragmentHealth>,
+        fragments: Vec<BotDestroyedFragment>,
     },
     /// Superseded pose frames may be coalesced.
     Poses(BotPoses),

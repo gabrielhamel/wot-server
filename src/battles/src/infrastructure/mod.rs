@@ -127,11 +127,9 @@ impl Entrant {
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
-        use crate::application::bots::{BotShellFamily, BotShellRange};
-        use wot_shared_kernel::ShellKind;
+        use crate::application::bots::BotShellRange;
         let performance = self.vehicle.performance.as_ref();
         crate::application::bots::BotLoadout {
-            artillery: performance.is_some_and(|profile| profile.artillery),
             vehicle_type_id: self.vehicle.vehicle_type_id,
             descriptor: self.vehicle.descriptor.clone(),
             fittings: self.vehicle.fittings.clone(),
@@ -142,8 +140,7 @@ impl Entrant {
             gun_max_pitch: performance.map_or_else(Vec::new, |value| value.gun.max_pitch.clone()),
             gun_pivot: performance
                 .and_then(|value| value.turret_pivot)
-                .unwrap_or(Vec3::Y * self.parameters.fallback_turret_height_metres)
-                .to_array(),
+                .map(|pivot| pivot.to_array()),
             shot_position: performance
                 .and_then(|value| value.gun.shot_position)
                 .unwrap_or_default()
@@ -160,20 +157,8 @@ impl Entrant {
                         Some(BotShellRange {
                             shell: *id,
                             metres: range,
-                            speed_mps: self.parameters.shell_velocity_mps(shell.speed),
+                            speed_mps: shell.speed,
                             gravity_mps2: shell.gravity,
-                            family: match shell.kind {
-                                ShellKind::ArmorPiercing => BotShellFamily::Ap,
-                                ShellKind::HighExplosive { .. } => BotShellFamily::He,
-                                ShellKind::HollowCharge { .. } => BotShellFamily::Heat,
-                                ShellKind::Other => BotShellFamily::Unspecified,
-                            },
-                            penetration_mm: shell.penetration_mm,
-                            obstacle_penetration: shell.penetrates_obstacles(),
-                            obstacle_damage_hp: shell.obstacle_damage_hp(
-                                gun.shell_damage.get(id).copied().unwrap_or_default(),
-                            ),
-                            obstacle_penetration_loss_mm: shell.obstacle_penetration_loss,
                         })
                     })
                     .collect()
@@ -244,6 +229,7 @@ struct Participant {
     avatar_id: u32,
     name: String,
     vehicle_type_id: Option<i64>,
+    appearance: Option<wot_resources::catalog::VehicleAppearance>,
     roster_row: usize,
     team: u8,
     entry: Option<Arc<ArenaEntry>>,
@@ -627,6 +613,9 @@ impl BattleRuntime {
                         avatar_id: player.avatar_id,
                         name: player.name.clone(),
                         vehicle_type_id: player.vehicle.vehicle_type_id,
+                        appearance: wot_resources::catalog::VehicleAppearance::from_descriptor(
+                            &player.vehicle.descriptor,
+                        ),
                         roster_row,
                         team: player.team,
                         entry: player

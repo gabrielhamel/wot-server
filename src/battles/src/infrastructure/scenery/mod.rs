@@ -4,10 +4,16 @@ use super::obstacles::{Breakage, FIRST_MODULE, FRAGILE_PART, TREE_PART};
 use super::*;
 use std::f32::consts::{PI, TAU};
 
+mod bot_view;
 mod wire;
+use bot_view::RenderedFragment;
+pub(super) use bot_view::SceneryView;
 
 #[derive(Default)]
-pub(super) struct SceneryAreas(BTreeMap<u16, Area>);
+pub(super) struct SceneryAreas {
+    chunks: BTreeMap<u16, Area>,
+    rendered: Vec<RenderedFragment>,
+}
 
 #[derive(Default)]
 struct Area {
@@ -94,7 +100,7 @@ impl SceneryAreas {
         mut allocate: impl FnMut() -> u32,
     ) {
         for chunk in scenery.chunks() {
-            self.0.entry(chunk).or_insert_with(|| Area {
+            self.chunks.entry(chunk).or_insert_with(|| Area {
                 entity_id: allocate(),
                 ..Area::default()
             });
@@ -108,7 +114,11 @@ impl SceneryAreas {
         client: ParticipantId,
     ) -> Result<usize> {
         let mut delivered = 0;
-        for (&chunk, area) in self.0.iter().filter(|(_, area)| !area.broken.is_empty()) {
+        for (&chunk, area) in self
+            .chunks
+            .iter()
+            .filter(|(_, area)| !area.broken.is_empty())
+        {
             wire.create_scenery_area(delivery, client, chunk, area.entity_id, &area.broken)?;
             delivered += 1;
         }
@@ -139,10 +149,11 @@ impl Battle {
         let mut changed = BTreeMap::new();
         let mut replicated = 0_usize;
         let mut trees = 0_usize;
+        let first = self.areas.rendered.len();
         for &Breakage { native, part } in breaks {
             let Some(native) = native else { continue };
             let chunk = (native >> 16) as u16;
-            let Some(area) = self.areas.0.get_mut(&chunk) else {
+            let Some(area) = self.areas.chunks.get_mut(&chunk) else {
                 continue;
             };
             let first_break = area.broken.is_empty();
@@ -160,6 +171,11 @@ impl Battle {
                 area.broken.record(native as u16, part, cause)
             };
             if let Some(reference) = record {
+                if let Some(point) = self.obstacles.fragment_point(native, part) {
+                    self.areas
+                        .rendered
+                        .push(RenderedFragment::new(native, part, point));
+                }
                 changed.entry(chunk).or_insert(first_break);
                 replicated += 1;
                 if let Some(reference) = reference {
@@ -170,9 +186,14 @@ impl Battle {
         let span = tracing::Span::current();
         let mut delivered = 0_usize;
         let mut failed = false;
-        for (&peer, _) in self.players.iter().filter(|(_, player)| player.entered) {
+        let tick = self.ticks(Instant::now());
+        for (&peer, viewer) in self.players.iter().filter(|(_, player)| player.entered) {
+            if let Some(bot) = delivery.bot(peer) {
+                self.publish_visible_scenery(viewer, bot, tick, Some(first));
+                continue;
+            }
             for (&chunk, &create) in &changed {
-                let Some(area) = self.areas.0.get(&chunk) else {
+                let Some(area) = self.areas.chunks.get(&chunk) else {
                     continue;
                 };
                 let result = (|| -> Result<()> {

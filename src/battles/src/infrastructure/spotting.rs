@@ -1,6 +1,8 @@
 use super::*;
 use crate::domain::parameters::SpottingSystem;
 
+pub(super) const MAX_SIGHT_RAY_METRES: f32 = 500.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct MinimapContact {
     row: usize,
@@ -377,7 +379,7 @@ impl Battle {
                 |observer, target, origin, end| {
                     let ray = end - origin;
                     let distance = ray.length();
-                    if !distance.is_finite() || distance > 500.0 {
+                    if !distance.is_finite() || distance > MAX_SIGHT_RAY_METRES {
                         return None;
                     }
                     if distance <= f32::EPSILON {
@@ -394,8 +396,8 @@ impl Battle {
                     } else {
                         Some(self.obstacles.foliage_cover(
                             &self.parameters,
-                            observer,
-                            target,
+                            observer.position,
+                            target.firing.then_some(target.position),
                             origin,
                             direction,
                             distance,

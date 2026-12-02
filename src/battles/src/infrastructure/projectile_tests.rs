@@ -143,7 +143,7 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
         .unwrap();
 }
 
-fn prepare_projectile_battle(
+pub(super) fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
     last_bot: Option<crate::contract::BotBehavior>,

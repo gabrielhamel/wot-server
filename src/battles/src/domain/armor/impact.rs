@@ -3,11 +3,10 @@ use glam::Quat;
 use std::collections::BTreeMap;
 use wot_shared_kernel::{Device, MountedArmor, VehiclePerformance};
 
-pub(super) const TRIANGLES_PER_GROUP: usize = 32;
+const TRIANGLES_PER_GROUP: usize = 32;
 
 pub(crate) struct ImpactArmor {
-    part_bounds: [Vec<[Vec3; 2]>; 4],
-    pub(super) aim_samples: super::inspection::AimSamples,
+    part_bounds: [Vec<[Vec3; 2]>; 3],
     crew_centers: [BTreeMap<Device, (Vec3, u32)>; 3],
 }
 
@@ -51,22 +50,8 @@ impl ImpactArmor {
         });
         Self {
             part_bounds,
-            aim_samples: super::inspection::AimSamples::prepare(profile),
             crew_centers,
         }
-    }
-
-    pub(super) fn group_intersects(
-        &self,
-        part: usize,
-        group: usize,
-        origin: Vec3,
-        direction: Vec3,
-    ) -> bool {
-        self.part_bounds
-            .get(part)
-            .and_then(|bounds| bounds.get(group))
-            .is_none_or(|bounds| clip_ray(*bounds, origin, direction).is_some())
     }
 
     pub(crate) fn nearest_crew(&self, tank: &Tank, point: Vec3, turret_yaw: f32) -> Option<Device> {

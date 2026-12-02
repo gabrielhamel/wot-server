@@ -68,6 +68,22 @@ impl ResourceBundle {
             .collect()
     }
 
+    pub fn vehicle_catalog_by_id(
+        &self,
+        nation: &str,
+        id: u16,
+    ) -> Option<(VehicleCatalog<'_>, String)> {
+        self.vehicle_catalogs(nation)
+            .into_iter()
+            .find_map(|catalog| {
+                let list = catalog.section(VehicleSection::Vehicles).ok()?;
+                let (name, _) = list
+                    .iter_child_elements()
+                    .find(|(_, entry)| entry.get_child_integer("id") == Some(i64::from(id)))?;
+                Some((catalog, name.to_owned()))
+            })
+    }
+
     pub fn vehicle_catalog_by_name(&self, nation: &str, name: &str) -> Option<VehicleCatalog<'_>> {
         self.vehicle_catalogs(nation).into_iter().find(|catalog| {
             catalog

@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use anyhow::Result;
 use glam::{Vec2, Vec3};
@@ -27,7 +30,7 @@ use crate::{
     domain::{Geometry, Poses, Settings},
 };
 
-use super::{pending::PendingCommands, wire};
+use super::{ammunition::EquippedGun, pending::PendingCommands, wire};
 
 type SeatKey = (u32, u32);
 type MapKey = (i32, String);
@@ -39,6 +42,16 @@ pub(crate) async fn run(
     settings: Settings,
     metrics: Metrics,
 ) -> Result<()> {
+    let files = resources.clone();
+    let stock_models =
+        tokio::task::spawn_blocking(move || wot_resources::catalog::CombatModels::load(&files))
+            .await?
+            .map(std::sync::Arc::new)
+            .map_err(|error| {
+                tracing::warn!(%error, "Stock combat models unavailable");
+            })
+            .ok();
+    let mut visible_models = super::armor::VisibleModels::default();
     let (mut input, outbound) = register(endpoint, name, &metrics).await?;
     metrics.connection(1, "registered");
     let mut connection = Connection {
@@ -53,8 +66,8 @@ pub(crate) async fn run(
         metrics: &metrics,
     };
     let mut maps = HashMap::<MapKey, LoadedMap>::new();
-    let mut scenery =
-        HashMap::<u32, HashMap<(wot_resources::maps::collision::Object, u32), u32>>::new();
+    let mut ammunition = HashMap::new();
+    let mut scenery = HashMap::<SeatKey, HashSet<(u32, u32)>>::new();
     let mut loaders = JoinSet::new();
     loop {
         tokio::select! {
@@ -74,18 +87,46 @@ pub(crate) async fn run(
                 let Some(seat) = message.seat else { continue };
                 let key = (seat.battle_id, seat.bot_id);
                 match event {
-                    Message::BattleStarted(started) => {
+                    Message::BattleStarted(mut started) => {
                         if seats.bots.len() >= MAX_SEATS_PER_CONNECTOR && !seats.bots.contains_key(&key) {
                             tracing::error!(battle = seat.battle_id, bot = seat.bot_id, "Bot seat capacity reached");
                             continue;
                         }
-                        let assignment = match wire::assignment(started) {
+                        let destroyed = std::mem::take(&mut started.destroyed_fragments);
+                        let initial_poses = started.poses.take();
+                        let gun = started.loadout.as_ref().and_then(EquippedGun::from_loadout);
+                        let mut assignment = match wire::assignment(started) {
                             Ok(assignment) => assignment,
                             Err(_) => {
                                 tracing::error!(battle = seat.battle_id, bot = seat.bot_id, "Invalid battle assignment");
                                 continue;
                             }
                         };
+                        if let (Some(gun), Some(models)) = (gun, stock_models.as_ref()) {
+                            if !ammunition.contains_key(&gun) {
+                                if ammunition.len() >= MAX_SEATS_PER_CONNECTOR {
+                                    ammunition.clear();
+                                }
+                                let files = resources.clone();
+                                let models = models.clone();
+                                let span = tracing::debug_span!("bot.load_ammunition",
+                                    ddd.bounded_context.name = "bot_controller",
+                                    input.battle.id = key.0, input.entity_id = key.1,
+                                    output.outcome = tracing::field::Empty);
+                                let stock = tokio::task::spawn_blocking(move || span.in_scope(|| {
+                                    let result = gun.read(&files, &models);
+                                    span.record("output.outcome", if result.is_ok() { "loaded" } else { "unavailable" });
+                                    result.ok()
+                                })).await.unwrap_or_else(|error| {
+                                    tracing::error!(%error, "Ammunition catalog loader failed");
+                                    None
+                                });
+                                ammunition.insert(gun, stock);
+                            }
+                            if let Some(Some(stock)) = ammunition.get(&gun) {
+                                stock.apply(&mut assignment.loadout);
+                            }
+                        }
                         if !maps.contains_key(&assignment.map) {
                             if maps.len() >= MAX_SEATS_PER_CONNECTOR {
                                 tracing::error!(battle = seat.battle_id, bot = seat.bot_id, "Bot map capacity reached");
@@ -105,8 +146,12 @@ pub(crate) async fn run(
                             }));
                             maps.insert(assignment.map.clone(), LoadedMap::Loading);
                         }
-                        scenery.entry(key.0).or_default();
-                        if seats.bots.insert(key, Bot::new(assignment)).is_none() {
+                        scenery.insert(key, destroyed.into_iter().map(|part| (part.native, part.part)).collect());
+                        let mut bot = Bot::new(assignment);
+                        if let Some(frame) = initial_poses {
+                            bot.observe_hull(key.1, &mut Poses::from(frame));
+                        }
+                        if seats.bots.insert(key, bot).is_none() {
                             metrics.seat_changed(1);
                         }
                         tracing::info!(battle = seat.battle_id, bot = seat.bot_id, "Received battle assignment");
@@ -117,7 +162,7 @@ pub(crate) async fn run(
                         }
                     }
                     Message::SceneryChanged(update) => {
-                        if seats.bots.contains_key(&key) && let Some(parts) = scenery.get_mut(&key.0) {
+                        if let Some(parts) = scenery.get_mut(&key) {
                             apply_scenery(seat, update, parts);
                         }
                     }
@@ -127,8 +172,9 @@ pub(crate) async fn run(
                         if let Some(bot) = seats.bots.get_mut(&key)
                             && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map)
                         {
-                            let Some(parts) = scenery.get(&key.0) else { continue };
+                            let Some(parts) = scenery.get(&key) else { continue };
                             let geometry = BattleGeometry { map: map.as_ref(), scenery: parts };
+                            visible_models.attach(&resources, stock_models.as_ref(), &bot.assignment.state, &mut poses.visible);
                             bot.update(key, &geometry, poses, &settings, &metrics, |command| {
                                 queue_command(command, &outbound, &metrics, &mut pending)
                             });
@@ -139,9 +185,7 @@ pub(crate) async fn run(
                         if seats.bots.remove(&key).is_some() {
                             metrics.seat_changed(-1);
                         }
-                        if !seats.bots.keys().any(|&(battle, _)| battle == key.0) {
-                            scenery.remove(&key.0);
-                        }
+                        scenery.remove(&key);
                         maps.retain(|map, loaded| matches!(loaded, LoadedMap::Loading) || seats.bots.values().any(|bot| &bot.assignment.map == map));
                     }
                     Message::CommandResult(result) => {
@@ -171,19 +215,12 @@ pub(crate) async fn run(
 
 struct BattleGeometry<'a> {
     map: &'a MapGeometry,
-    scenery: &'a HashMap<(Object, u32), u32>,
+    scenery: &'a HashSet<(u32, u32)>,
 }
 
 impl BattleGeometry<'_> {
-    fn remaining(&self, fragment: Fragment) -> u32 {
-        self.scenery
-            .get(&(fragment.object, fragment.part))
-            .copied()
-            .unwrap_or(fragment.health)
-    }
-
     fn destroyed(&self, fragment: Fragment) -> bool {
-        self.remaining(fragment) == 0
+        matches!(fragment.object, Object::Native(native) if self.scenery.contains(&(native, fragment.part)))
     }
 }
 
@@ -199,39 +236,23 @@ impl Geometry for BattleGeometry<'_> {
         max_grade: f32,
         half_width: f32,
     ) -> wot_resources::maps::VehiclePath {
-        use wot_resources::maps::VehiclePath;
-        let mut path = self
-            .map
+        self.map
             .vehicle_path(start, end, max_grade, half_width, |fragment| {
                 self.destroyed(fragment)
-            });
-        if let VehiclePath::Breakable(hit) = &mut path {
-            hit.fragment.health = self.remaining(hit.fragment);
-        }
-        path
+            })
     }
 
     fn shot_path(&self, start: Vec3, end: Vec3) -> ShotPath {
-        let mut path = self
-            .map
-            .shot_path(start, end, |fragment| self.destroyed(fragment));
-        if let ShotPath::Breakable(hits) = &mut path {
-            for hit in hits {
-                hit.fragment.health = self.remaining(hit.fragment);
-            }
-        }
-        path
+        self.map
+            .shot_path(start, end, |fragment| self.destroyed(fragment))
     }
 }
 
 fn apply_scenery(
     seat: Seat,
     update: wot_bot_protocol::SceneryChanged,
-    parts: &mut HashMap<(wot_resources::maps::collision::Object, u32), u32>,
+    parts: &mut HashSet<(u32, u32)>,
 ) {
-    use wot_bot_protocol::fragment_health::Object as WireObject;
-    use wot_resources::maps::collision::Object;
-
     let span = tracing::info_span!(
         "bot.observe_scenery",
         ddd.bounded_context.name = "bot_controller",
@@ -246,27 +267,11 @@ fn apply_scenery(
         set_remote_trace_parent(&span, parent);
     }
     span.in_scope(|| {
-        let mut changed = 0;
-        for fragment in update.fragments {
-            let object = match fragment.object {
-                Some(WireObject::Placement(id)) => Object::Placement(id),
-                Some(WireObject::Native(id)) => Object::Native(id),
-                None => continue,
-            };
-            // Multiple seats can report the same arena update. Fragment HP only falls.
-            use std::collections::hash_map::Entry;
-            match parts.entry((object, fragment.part)) {
-                Entry::Vacant(slot) => {
-                    slot.insert(fragment.health);
-                    changed += 1;
-                }
-                Entry::Occupied(mut slot) if fragment.health < *slot.get() => {
-                    slot.insert(fragment.health);
-                    changed += 1;
-                }
-                _ => {}
-            }
-        }
+        let changed = update
+            .fragments
+            .into_iter()
+            .filter(|part| parts.insert((part.native, part.part)))
+            .count();
         span.record("output.scenery.fragments.count", changed);
     });
 }

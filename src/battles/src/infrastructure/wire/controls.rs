@@ -1297,6 +1297,17 @@ pub(super) fn pack_hull_aim(direction: Vec3, tracks: [f32; 2], rpm: f32) -> u64 
         | pack_angle(direction.z, 15)
 }
 
+pub(in super::super) fn public_track_speeds_and_rpm(
+    direction: Vec3,
+    tracks: [f32; 2],
+    rpm: f32,
+) -> ([f32; 2], f32) {
+    let bytes = pack_hull_aim(direction, tracks, rpm).to_le_bytes();
+    let tracks = [bytes[5], bytes[6]].map(|code| f32::from(code) * (45.0 / 255.0) - 15.0);
+    let rpm = f32::from(bytes[7]) * (crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM / 255.0);
+    (tracks, rpm)
+}
+
 pub(in super::super) fn pack_wheel_speed(speed: f32) -> u8 {
     (speed * 127.5 / 25.0 + 127.0).round().clamp(0.0, 255.0) as u8
 }
@@ -1625,6 +1636,24 @@ fn own_health(
 #[cfg(test)]
 mod impact_tests {
     use super::*;
+
+    #[test]
+    fn bot_hull_motion_has_only_the_resolution_of_native_aux_physics_data() {
+        let tracks = [1.761, -2.467];
+        let rpm = 0.743;
+        let direction = Vec3::new(0.1, 0.2, 0.3);
+        let packed = pack_hull_aim(direction, tracks, rpm);
+        let (decoded_tracks, decoded_rpm) = public_track_speeds_and_rpm(direction, tracks, rpm);
+        assert_ne!(tracks, decoded_tracks);
+        assert_ne!(rpm, decoded_rpm);
+        assert_eq!(
+            packed,
+            pack_hull_aim(direction, decoded_tracks, decoded_rpm)
+        );
+        let (tracks, rpm) = public_track_speeds_and_rpm(direction, [-100., 100.], 100.);
+        assert_eq!(tracks, [-15., 30.]);
+        assert_eq!(rpm, crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM);
+    }
 
     fn penetration(x: u8, damage: i16, effects: ShellEffects) -> ShotImpact {
         ShotImpact::new(

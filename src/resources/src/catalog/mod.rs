@@ -1,5 +1,7 @@
 //! Readers for vehicle, crew, item and customization definitions in an extracted bundle.
 
+mod appearance;
+mod combat_models;
 mod crew;
 mod customization;
 mod effects;
@@ -11,6 +13,10 @@ mod prices;
 mod stock;
 mod vehicles;
 
+pub use appearance::VehicleAppearance;
+pub use combat_models::{
+    CombatModels, collision_bounds, collision_model, read_device_health, shell_damage,
+};
 pub use crew::{
     CrewBookDefinition, CrewPassports, CrewSkinDefinition, PassportGroup, SpecialRecruitDefinition,
 };

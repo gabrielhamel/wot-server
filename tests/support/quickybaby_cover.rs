@@ -21,6 +21,16 @@ fn cover_bundle() -> tempfile::TempDir {
     fs::create_dir_all(map.join("terrain")).unwrap();
     fs::create_dir_all(&models).unwrap();
     let source = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+    let public = Path::new(&source).join("res");
+    for relative in [
+        "scripts/item_defs/vehicles/usa",
+        "scripts/item_defs/vehicles/common",
+        "system/data/material_kinds.xml",
+    ] {
+        let destination = bundle.join("res").join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        super::super::stage_package_file(&public.join(relative), &destination);
+    }
     fs::copy(
         Path::new(&source)
             .join("res")
@@ -108,7 +118,7 @@ impl BotConnector for CoverRange {
                     bot_id: 10,
                 },
                 tick: 0,
-                poses: lane(TARGET_BEHIND_WALL, 10.0, false),
+                poses: lane(TARGET_BEHIND_WALL, 10.0),
             })
             .await
             .map_err(|_| Status::cancelled("range closed"))?;
@@ -116,40 +126,22 @@ impl BotConnector for CoverRange {
     }
 }
 
-fn lane(target: u32, x: f32, inspected: bool) -> api::Poses {
+fn lane(target: u32, x: f32) -> api::Poses {
     let start = api::Vector3 {
         x,
         y: 1000.0,
         z: 4.0,
     };
     let enemy = api::Vector3 { z: 34.0, ..start };
-    let options = if inspected {
-        [1, 2]
-            .into_iter()
-            .map(|shell| api::ShotOption {
-                point: Some(enemy),
-                shell,
-                penetration_chance: 0.95,
-                hull: true,
-                ..Default::default()
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
     api::Poses {
         own: Some(api::Pose {
             vehicle: 10,
             position: Some(start),
             ..Default::default()
         }),
-        own_shot_origin: Some(start),
         visible: vec![api::Pose {
             vehicle: target,
             position: Some(enemy),
-            aim_points: vec![enemy],
-            shot_options: options,
-            shot_options_evaluated: inspected,
             ..Default::default()
         }],
         ..Default::default()
@@ -185,6 +177,10 @@ impl Connection {
                         assert_eq!(command.seat, Some(self.seat));
                         let action = command.action.unwrap();
                         let outcome = match action {
+                            Action::AimWorld(point) => {
+                                follow_aim(self.poses.own.as_mut().unwrap(), point);
+                                "accepted"
+                            }
                             Action::Fire(_) => "fired",
                             Action::SelectShell(_) => "shell_change_started",
                             _ => "accepted",
@@ -241,30 +237,38 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
     let mut assignment = assignment(10);
     assignment.map_id = 7;
     assignment.map_resource = MAP.into();
-    for round in &mut assignment.loadout.as_mut().unwrap().shell_ranges {
-        round.obstacle_damage_hp = 25;
-        round.penetration_near_mm = 120.0;
-        round.penetration_far_mm = 90.0;
-    }
     let mut state = assignment.state.take().unwrap();
     state.roster.retain(|row| row.vehicle != 12);
     state
         .visible
         .retain(|row| row.vehicle == TARGET_BEHIND_WALL);
     let ap = &mut state.own.as_mut().unwrap().shells[0];
-    ap.remaining = 3;
+    ap.loaded = 1;
+    let shell_id = u32::try_from(ap.shell).unwrap();
+    // Exercise the conservative fallback when the target's model is unavailable.
+    state.visible[0].appearance = None;
     assignment.state = Some(state.clone());
     assignment.poses = Some(connection.poses.clone());
     connection.send(Message::BattleStarted(assignment)).await;
-    assert_eq!(
-        connection.next_gun_action().await,
-        Action::InspectVehicle(TARGET_BEHIND_WALL)
-    );
-    connection.poses = lane(TARGET_BEHIND_WALL, 10.0, true);
-    let blocked_tick = connection.pose().await;
+    let blocked_tick = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            connection.pose().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if let Some(tick) = exported.lock().unwrap().spans.iter().find_map(|span| {
+                (span.name == "bot.decide"
+                    && unsigned_attribute(span, "output.target.entity_id")
+                        == Some(TARGET_BEHIND_WALL)
+                    && string_attribute(span, "output.bot.shot_intent").is_none())
+                .then(|| unsigned_attribute(span, "input.arena.tick"))
+                .flatten()
+            }) {
+                break tick;
+            }
+        }
+    })
+    .await
+    .expect("the packaged bot must process the solid wall before changing lanes");
 
-    // Change the visible target. Receipt of its inspection proves the previous
-    // pose was processed, and any fire against the blocked lane would arrive first.
     state.visible[0].health = 0;
     state.visible.push(api::VehicleContact {
         vehicle: TARGET_BEHIND_GATE,
@@ -272,13 +276,7 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
         ..Default::default()
     });
     connection.state(&state).await;
-    connection.poses = lane(TARGET_BEHIND_GATE, 50.0, false);
-    connection.pose().await;
-    assert_eq!(
-        connection.next_gun_action().await,
-        Action::InspectVehicle(TARGET_BEHIND_GATE)
-    );
-    connection.poses = lane(TARGET_BEHIND_GATE, 50.0, true);
+    connection.poses = lane(TARGET_BEHIND_GATE, 50.0);
     connection.pose().await;
     assert!(
         matches!(connection.next_gun_action().await, Action::Fire(_)),
@@ -289,26 +287,17 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
     connection
         .send(Message::SceneryChanged(api::SceneryChanged {
             tick,
-            fragments: vec![api::FragmentHealth {
-                object: Some(api::fragment_health::Object::Native(GATE)),
+            fragments: vec![api::DestroyedFragment {
+                native: GATE,
                 part: 1,
-                health: 0,
             }],
             traceparent: Some(TRACEPARENT.into()),
         }))
         .await;
     connection.pose().await;
-    assert_eq!(connection.next_gun_action().await, Action::SelectShell(2));
-    let vehicle = state.own.as_mut().unwrap();
-    vehicle.selected_shell = 2;
-    for shell in &mut vehicle.shells {
-        shell.loaded = u32::from(shell.shell == 2);
-    }
-    connection.state(&state).await;
-    connection.pose().await;
     assert!(
         matches!(connection.next_gun_action().await, Action::Fire(_)),
-        "HE should now hit the exposed target"
+        "the bot should fire again at the exposed target"
     );
 
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -341,7 +330,10 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
                                 == Some(covers)
                     })
                 };
-                if observed && blocked && decision("clear_cover", 1, 1) && decision("damage", 2, 0)
+                if observed
+                    && blocked
+                    && decision("clear_cover", shell_id, 1)
+                    && decision("area", shell_id, 0)
                 {
                     break;
                 }

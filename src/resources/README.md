@@ -41,7 +41,10 @@ encodes those IDs as compact descriptors and applies its research and pricing
 rules.
 
 Resources resolves crew price groups, vehicle components, shell effect indices,
-armor face data and translation catalogs. Accounts uses these facts to choose
+armor face data and translation catalogs. Its stock combat model reader joins extracted
+collision faces to client material definitions and reads shell ballistics from
+the mounted gun and national shell catalog. Accounts and QuickyBaby use the
+same reader. Accounts uses these facts to choose
 available offers, grant limits, garage defaults and equipped battle profiles.
 
 ## Glossary

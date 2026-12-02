@@ -17,8 +17,11 @@ ContextMap Server {
   SharedKernel [U] -> [D] Battles {
     implementationTechnology = "VehiclePerformance supplies the effective mobility profile including 3D wheel positions and dimensions, shell ballistics, explosive and stun definitions, equipped turret bounds, armor meshes with optional engine compartment anchors, device health, loadout ramming modifiers, reload rules and base spotting inputs used by the simulation. The shared gun-angle solver uses the equipped shell and current hull pose for ballistic aiming. ArenaSeason and BattleOutfits determine the outfit replicated to each client."
   }
+  SharedKernel [U] -> [D] GameResources {
+    implementationTechnology = "The catalog reader decodes mounted armor meshes and stock shell definitions into shared domain types."
+  }
   SharedKernel [U] -> [D] BotController {
-    implementationTechnology = "QuickyBaby uses the same ballistic gun-angle solver as Battles for the equipped shell and current hull pose."
+    implementationTechnology = "QuickyBaby and Battles share game ballistic trajectories, ray intersections, shell distance curves and plate geometry."
   }
   Platform [U] -> [D] Accounts {
     implementationTechnology = "Common client-format codecs and PostgreSQL span adapter"
@@ -54,7 +57,7 @@ ContextMap Server {
     implementationTechnology = "Ordered script definitions, extension-aware parent resolution and component client class presence supply the Mercury ABI builder."
   }
   GameResources [U] -> [D] BotController {
-    implementationTechnology = "The local map reader supplies terrain and static collision queries for QuickyBaby from its packaged copy of the full resource bundle."
+    implementationTechnology = "QuickyBaby queries local map collision and resolves public vehicle appearance, mounted armor and equipped ammunition from the stock client catalog."
   }
   GameClient [U] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Mercury UDP login, handoff, session replacement notices, garage, shared Training Room RPCs, invitations, BW_CHAT2 room messages and garage-to-arena handoff; native Store token and configured host in the browser allowlist"
@@ -66,7 +69,7 @@ ContextMap Server {
     implementationTechnology = "Native Avatar and Vehicle control methods, owner-only auto-aim loss feedback, arena lifecycle events and replication of vehicle state, projectile tracers, impacts and scenery destruction over Mercury"
   }
   Battles [U,OHS,PL] -> [D,ACL] BotController {
-    implementationTechnology = "Bidirectional gRPC and Protobuf registration, own loadout and player-scoped observations, visible-target armor inspection, arena scenery durability updates, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
+    implementationTechnology = "Bidirectional gRPC and Protobuf registration, own loadout and player-scoped observations, rendered vehicle appearance and witnessed native scenery destruction, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved through typed connector IDs, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
@@ -150,5 +153,5 @@ BoundedContext Platform {
 }
 
 BoundedContext BotController {
-  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client. It coordinates teammates, selects targets and ammunition, checks local map geometry and traces per-seat commands."
+  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client. It coordinates teammates, selects targets from its own contacts, estimates armor and ammunition effects from local client data, checks map geometry and traces per-seat commands."
 }

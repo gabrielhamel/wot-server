@@ -1,3 +1,5 @@
+mod ammunition;
+mod armor;
 pub(crate) mod configuration;
 mod pending;
 pub(crate) mod session;

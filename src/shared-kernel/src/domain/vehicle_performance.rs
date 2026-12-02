@@ -200,6 +200,14 @@ pub struct ArmorPlate {
     pub device: Option<ArmorDevice>,
 }
 
+impl ArmorPlate {
+    pub fn effective_thickness_mm(self, incidence_cos: f32, normalization: f32) -> f32 {
+        let cosine = if self.angled { incidence_cos } else { 1.0 };
+        let angle = (cosine.clamp(0.0, 1.0).acos() - normalization).max(0.0);
+        self.thickness_mm / angle.cos().max(0.00001)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum ShellKind {
     ArmorPiercing,

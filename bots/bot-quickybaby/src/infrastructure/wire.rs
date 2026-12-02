@@ -47,6 +47,13 @@ impl From<api::State> for domain::State {
                 })
                 .collect(),
             own: state.own.map(|own| domain::OwnVehicle {
+                overturn_active: matches!(
+                    own.overturn,
+                    Some(
+                        api::own_vehicle::Overturn::OverturnEndsAtMs(_)
+                            | api::own_vehicle::Overturn::Blocked(_)
+                    )
+                ),
                 health: own.health,
                 selected_shell: own.selected_shell,
                 available_shells: own
@@ -69,6 +76,7 @@ impl From<api::State> for domain::State {
                 .map(|contact| domain::Contact {
                     vehicle: contact.vehicle,
                     health: contact.health,
+                    appearance: contact.appearance.and_then(appearance),
                     immobilized: contact.broken_tracks.into_iter().any(|broken| broken),
                 })
                 .collect(),
@@ -92,10 +100,7 @@ impl From<api::Poses> for domain::Poses {
             tick: poses.tick,
             own: poses.own.map(pose),
             visible: poses.visible.into_iter().map(pose).collect(),
-            own_speed_mps: poses.own_speed_mps,
-            own_turn_radians_per_second: poses.own_turn_radians_per_second,
-            own_tipped: poses.own_tipped,
-            own_shot_origin: poses.own_shot_origin.map(vector),
+            motion: None,
         }
     }
 }
@@ -108,25 +113,16 @@ impl From<api::Loadout> for domain::Loadout {
         };
         Self {
             gun_yaw_limits: loadout.gun_yaw_min.zip(loadout.gun_yaw_max),
-            artillery: loadout.artillery,
+            artillery: false,
             shell_ranges: loadout
                 .shell_ranges
                 .into_iter()
                 .map(|shell| domain::ShellRange {
                     shell: shell.shell,
-                    family: match shell.family() {
-                        api::ShellFamily::Ap => domain::ShellFamily::Ap,
-                        api::ShellFamily::Heat => domain::ShellFamily::Heat,
-                        api::ShellFamily::He => domain::ShellFamily::He,
-                        _ => domain::ShellFamily::Unknown,
-                    },
-                    penetration_mm: [shell.penetration_near_mm, shell.penetration_far_mm],
-                    obstacle_damage_hp: shell.obstacle_damage_hp,
-                    obstacle_penetration: shell.obstacle_penetration,
-                    obstacle_penetration_loss_mm: shell.obstacle_penetration_loss_mm,
                     metres: shell.metres,
                     speed_mps: shell.speed_mps,
                     gravity_mps2: shell.gravity_mps2,
+                    ..Default::default()
                 })
                 .collect(),
             gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch_limit).collect(),
@@ -142,7 +138,6 @@ impl From<crate::application::Command> for api::Command {
     fn from(command: crate::application::Command) -> Self {
         use api::command::Action;
         let action = match command.action {
-            crate::application::Action::InspectVehicle(id) => Action::InspectVehicle(id),
             crate::application::Action::SelectShell(shell) => Action::SelectShell(shell),
             crate::application::Action::Drive(drive) => Action::Drive(drive_command(drive)),
             crate::application::Action::Aim(point) => Action::AimWorld(world_point(point)),
@@ -166,9 +161,20 @@ impl From<crate::application::Command> for api::Command {
     }
 }
 
+fn appearance(value: api::VehicleAppearance) -> Option<wot_resources::catalog::VehicleAppearance> {
+    let nation = u8::try_from(value.nation).ok()?;
+    wot_resources::NATIONS.get(usize::from(nation))?;
+    Some(wot_resources::catalog::VehicleAppearance {
+        nation,
+        type_id: u16::try_from(value.type_id).ok()?,
+        chassis: u16::try_from(value.chassis).ok()?,
+        turret: u16::try_from(value.turret).ok()?,
+        gun: u16::try_from(value.gun).ok()?,
+    })
+}
+
 fn pose(value: api::Pose) -> domain::Pose {
     domain::Pose {
-        track_half_width: value.track_half_width,
         vehicle: value.vehicle,
         position: value.position.map(vector),
         roll: value.roll,
@@ -176,30 +182,7 @@ fn pose(value: api::Pose) -> domain::Pose {
         yaw: value.yaw,
         gun_yaw: value.gun_yaw,
         gun_pitch: value.gun_pitch,
-        aim_points: value.aim_points.into_iter().map(vector).collect(),
-        shot_options_evaluated: value.shot_options_evaluated,
-        shot_options: value
-            .shot_options
-            .into_iter()
-            .filter_map(|option| {
-                let point = vector(option.point?);
-                (point.is_finite() && (0.0..=1.0).contains(&option.penetration_chance)).then_some(
-                    domain::ShotOption {
-                        point,
-                        shell: option.shell,
-                        penetration_chance: option.penetration_chance,
-                        covered_penetration_chance: option
-                            .covered_penetration_chance
-                            .into_iter()
-                            .take(usize::from(wot_shared_kernel::MAX_OBSTACLES_PIERCED))
-                            .map(|p| if (0.0..=1.0).contains(&p) { p } else { 0.0 })
-                            .collect(),
-                        track: option.track,
-                        hull: option.hull,
-                    },
-                )
-            })
-            .collect(),
+        ..Default::default()
     }
 }
 
@@ -235,5 +218,39 @@ fn drive_command(drive: DriveInput) -> api::Drive {
         steering: steering.into(),
         speed: speed.into(),
         brake: drive.brake,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unknown_or_out_of_range_appearance_falls_back_without_truncating_the_ids() {
+        let wire = api::VehicleAppearance {
+            nation: 2,
+            type_id: 258,
+            chassis: 5,
+            turret: 400,
+            gun: 1024,
+        };
+        let model = appearance(wire).unwrap();
+        assert_eq!(
+            (
+                model.nation,
+                model.type_id,
+                model.chassis,
+                model.turret,
+                model.gun
+            ),
+            (2, 258, 5, 400, 1024)
+        );
+        assert!(appearance(api::VehicleAppearance { nation: 31, ..wire }).is_none());
+        assert!(
+            appearance(api::VehicleAppearance {
+                turret: 65_536,
+                ..wire
+            })
+            .is_none()
+        );
     }
 }

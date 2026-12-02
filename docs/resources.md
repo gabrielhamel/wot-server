@@ -21,7 +21,7 @@ templates, so keep its files available for the lifetime of the process.
 
 The server and QuickyBaby use the same complete output. Both use the
 [Game Resources crate](../src/resources/README.md) to discover and decode
-its contents. The connector image installs the bundle beside its executable.
+its contents. QuickyBaby loads local terrain and scenery, mounted vehicle models, armor materials and stock shell definitions. The connector image installs the bundle beside its executable.
 
 ## Bundle contract
 

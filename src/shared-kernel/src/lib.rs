@@ -2,7 +2,6 @@
 
 mod domain;
 
-pub use domain::ballistics;
 pub use domain::vehicle_performance::{
     ArmorDevice, ArmorMesh, ArmorPlate, ArmorTriangle, Device, DeviceHealth, EngineCompartment,
     ExplosiveShell, GunLoading, GunPerformance, MAX_OBSTACLES_PIERCED, Mobility, MountedArmor,
@@ -15,3 +14,4 @@ pub use domain::{
     battle_fittings::BattleFittings,
     battle_outfits::{ArenaSeason, BattleOutfits},
 };
+pub use domain::{ballistics, collision};

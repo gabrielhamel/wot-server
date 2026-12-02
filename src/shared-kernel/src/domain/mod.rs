@@ -1,6 +1,7 @@
 pub mod ballistics;
 pub(super) mod battle_fittings;
 pub(super) mod battle_outfits;
+pub mod collision;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccountId(i64);
 

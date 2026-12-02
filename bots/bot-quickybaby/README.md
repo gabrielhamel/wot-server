@@ -2,8 +2,7 @@
 
 QuickyBaby is a standalone gRPC bot connector. It registers one display name
 and coordinates its seats by battle and team. Each tank steers, aims and
-fires from its own observations. It loads terrain and static scenery from the same extracted
-resource bundle used by the server, through the [Game Resources map reader](../../src/resources/README.md).
+fires from its own observations. It reads map geometry, rendered vehicle models and shell definitions from the packaged client resource bundle through [Game Resources](../../src/resources/README.md).
 
 The published image includes the full bundle. For a native installation, place the
 complete extracted `resources/` directory beside `bot-quickybaby`. It can then
@@ -42,7 +41,7 @@ for publication.
 
 The domain owns pursuit, steering and firing decisions. The application
 keeps one controller per seat, applies the chosen settings and schedules
-commands. The infrastructure adapters load local map geometry, open the gRPC
+commands. The infrastructure adapters load local geometry, mounted armor and ammunition, open the gRPC
 stream and export telemetry. The shared [bot protocol](../../src/bot-protocol/README.md)
 defines the connector boundary.
 
@@ -98,8 +97,10 @@ through the startup flags.
 
 Mobile bots regroup with the nearest living ally, including human teammates.
 Once separated, they close to half the regroup distance before resuming pursuit
-or patrol. Seats on the same team in the same battle share their positions,
-sightings and current targets. Each seat ranks known enemies by their current
+or patrol. Living seats on the same team and in the same battle contribute
+focus votes when their teammate can see them or has them on the minimap.
+Only enemies already reported to the deciding seat can receive a vote.
+Each seat ranks known enemies by their reported
 HP. On equal HP it prefers the enemy visible to more friendly seats, then the
 enemy already targeted by more seats, then the lower vehicle ID. A bot can
 turn and fire from its current position or close on a target within its
@@ -108,42 +109,39 @@ change. A mobile bot can pursue a last known position until it arrives or
 stops making progress. Without a contact it searches toward the opposing
 spawn and then patrols.
 
-When a visible target's centre is behind cover, the connector can still
-inspect it for exposed armor within shell range. If it finds no usable shot
-and cannot pursue the target, it checks other enemies and can inspect it
-again after one second.
+When cover hides a visible target's centre, the connector checks sampled points
+on the rendered model for an exposed plate within range.
 
 Steering probes local scenery, visible vehicles, arena boundaries and terrain
 grade. A mobile bot drives straight through crushable scenery on its route.
 If it pushes against a fragment without making enough progress, it reverses
 and looks for a detour. Solid foundations and nearby vehicles still block the
-route. The connector tracks damage separately for each battle. It can stall
+route. Each seat tracks the native scenery destruction it has observed. It can stall
 in enclosed terrain or on routes that require a long detour. The bot waits for
 its selected shell to load and for the gun and hull to settle before firing.
 It also checks its shot path against visible teammates, using each ally’s
-track spacing and observed hull and turret centres for clearance.
+locally estimated dimensions and hull and turret centres for clearance.
 
 For a known enemy behind destructible cover, the bot checks the full game
-trajectory. It prefers a round that can break the cover and still damage the
+trajectory against local map geometry. Unconfirmed fragments use full catalog durability. It prefers a round that can break the cover and still damage the
 enemy. The HE threshold accounts for penetration lost crossing the cover.
 When a round will stop in the cover, the bot can fire to remove it and
 reassess on the next shot. Solid scenery or terrain behind the destructible
 blocks that shot.
 
-For a visible target, the bot requests an armor assessment and waits for the
-result before firing. On a mobile target it prefers a point where the same
-round can damage both the suspension and vehicle HP. If the track is the only
-part it can hit on that path, the bot will spend one round trying to break it.
-After the server confirms that shot, or when either track is visibly broken, it
-prioritizes HP damage. It ranks the sampled points for penetration and checks
-that the gun can reach each point through the map geometry.
+For a visible target, QuickyBaby loads the public chassis, hull, turret and gun
+meshes. When both tracks are intact, it prefers a path that can damage both
+a track and vehicle HP. It can spend one round on a track-only opportunity,
+then prioritizes HP damage after the shot acknowledgement or a visible track break.
 
-A qualifying HE round takes priority for the chosen shot. Otherwise the bot
-prefers AP or APCR, using estimated penetration chance and then rated
-penetration at the engagement distance. A gun with only HE in stock can still
-fire the available round. When armor information is unavailable it uses the visible
-aim points, or the minimap position for a strategic shot, and selects from its
-available ammunition without assuming HE will penetrate.
+The bot prefers HE when the estimated chance of penetrating an exposed HP-bearing
+plate exceeds its threshold, 80% by default. It requires the complete mounted
+model and accounts for penetration lost through cover. Stock roll bounds can
+establish a definite result. For a threshold inside those bounds, an explicit
+uniform stock roll gives an estimate. With insufficient evidence, the bot
+prioritizes available AP or APCR by estimated penetration and rated penetration
+at range. An HE-only gun can still use its ammunition. The estimate describes
+an aimed path through the game model and excludes gun dispersion.
 
 SPGs hold position even when separated from their team. They can turn the hull
 to bring a target into the gun's traverse limits. They use the equipped shell’s

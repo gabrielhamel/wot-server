@@ -58,6 +58,68 @@ fn move_target(battle: &mut Battle, x: f32) {
     player.vehicle.direction = direction;
 }
 
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_to_a_bot() {
+    for (bot, visible, receives_tracer) in [
+        (false, false, true),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let (id, mut battle, wire) = flight_battle(0.0);
+        let shooter = &battle.players[&SHOOTER];
+        let entity = shooter.vehicle.entity_id;
+        let position = shooter.tank.gun_ray().origin - Vec3::Z * 10.0;
+        let viewer = battle.players.get_mut(&VICTIM).unwrap();
+        viewer
+            .tank
+            .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
+        viewer.vehicle.position = position;
+        viewer.vehicle.direction = Vec3::ZERO;
+        if bot {
+            viewer.entry = None;
+        }
+        if visible {
+            viewer.visible_vehicles.insert(entity);
+        } else {
+            viewer.visible_vehicles.remove(&entity);
+        }
+        let mut delivery = ImpactDelivery::default();
+        assert_eq!(
+            battle
+                .fire(&mut delivery, &wire, id, SHOOTER, battle.started_at)
+                .unwrap(),
+            "launched"
+        );
+        assert_eq!(
+            delivery.tracer_recipients.contains(&VICTIM),
+            receives_tracer
+        );
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn connector_loadout_only_advertises_public_gun_data_with_custom_arena_parameters() {
+    let (_, battle, _) = flight_battle(0.0);
+    let mut entrant = Entrant::sample();
+    entrant.parameters.shell_velocity_multiplier = 9.0;
+    entrant.parameters.fallback_turret_height_metres = 42.0;
+    assert_eq!(entrant.bot_loadout().gun_pivot, None);
+    entrant.vehicle.performance = battle.players[&SHOOTER].tank.performance.clone();
+    let loadout = entrant.bot_loadout();
+    assert_eq!(
+        loadout
+            .shell_ranges
+            .iter()
+            .find(|r| r.shell == 10)
+            .unwrap()
+            .speed_mps,
+        100.0
+    );
+    assert_ne!(loadout.gun_pivot, Some([0.0, 42.0, 0.0]));
+}
+
 fn record_flight(run: impl FnOnce()) -> Vec<SpanData> {
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()

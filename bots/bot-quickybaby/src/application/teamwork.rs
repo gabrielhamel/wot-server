@@ -7,33 +7,55 @@ const MAX_TEAM_POSE_AGE_TICKS: u32 = 10;
 
 pub(crate) fn team_view(bots: &HashMap<(u32, u32), Bot>, key: (u32, u32), tick: u32) -> TeamView {
     let mut view = TeamView::default();
-    let Some(team) = bots
-        .get(&key)
-        .and_then(|bot| bot.assignment.state.active_team(key.1))
-    else {
+    let Some(viewer) = bots.get(&key).map(|bot| &bot.assignment.state) else {
         return view;
+    };
+    let Some(team) = viewer.active_team(key.1) else {
+        return view;
+    };
+    if !viewer.active || viewer.own.as_ref().is_none_or(|own| own.health <= 0) {
+        return view;
+    }
+    let known_enemy = |entity| {
+        viewer
+            .active_team(entity)
+            .is_some_and(|other| other != team)
+            && viewer.has_live_contact(entity)
     };
     for (&(battle, entity), ally) in bots {
         let state = &ally.assignment.state;
         if battle != key.0
             || entity == key.1
+            || viewer.active_team(entity) != Some(team)
+            || !viewer.has_live_contact(entity)
             || !state.active
             || state.active_team(entity) != Some(team)
             || state.own.as_ref().is_none_or(|own| own.health <= 0)
         {
             continue;
         }
-        let Some((observed, position)) = ally.last_pose else {
+        let Some(observed) = ally.last_hull.map(|pose| pose.tick) else {
             continue;
         };
-        if observed.abs_diff(tick) > MAX_TEAM_POSE_AGE_TICKS {
+        if tick
+            .checked_sub(observed)
+            .is_none_or(|age| age > MAX_TEAM_POSE_AGE_TICKS)
+        {
             continue;
         }
-        view.positions.insert(entity, position);
-        if let Some(target) = ally.controller.target() {
+        view.members += 1;
+        if let Some(target) = ally
+            .controller
+            .target()
+            .filter(|&entity| known_enemy(entity))
+        {
             *view.targets.entry(target).or_default() += 1;
         }
-        for contact in state.visible.iter().filter(|contact| contact.health > 0) {
+        for contact in state
+            .visible
+            .iter()
+            .filter(|contact| contact.health > 0 && known_enemy(contact.vehicle))
+        {
             *view.sightings.entry(contact.vehicle).or_default() += 1;
         }
     }
@@ -79,7 +101,11 @@ mod tests {
             },
             loadout: Loadout::default(),
         });
-        bot.last_pose = Some((tick, Vec2::splat(entity as f32)));
+        bot.last_hull = Some(super::super::HullSample {
+            tick,
+            position: glam::Vec3::ZERO,
+            rotation: glam::Quat::IDENTITY,
+        });
         bot
     }
 
@@ -92,8 +118,47 @@ mod tests {
             ((2, 11), assigned(11, 1, 50, 93)),
             ((1, 13), assigned(13, 1, 20, 94)),
         ]);
+        let viewer = &mut bots.get_mut(&(1, 10)).unwrap().assignment.state;
+        for (vehicle, team, observer) in [
+            (11, 1, false),
+            (12, 2, false),
+            (13, 1, false),
+            (14, 1, true),
+            (15, 1, false),
+            (91, 2, false),
+            (92, 2, false),
+            (93, 2, false),
+            (94, 2, false),
+        ] {
+            viewer.roster.push(crate::domain::RosterEntry {
+                vehicle,
+                team,
+                observer,
+                ready: true,
+            });
+            if vehicle != 15 {
+                viewer.visible.push(crate::domain::Contact {
+                    vehicle,
+                    health: 1,
+                    ..Default::default()
+                });
+            }
+        }
+        bots.insert((1, 14), assigned(14, 1, 50, 93));
+        bots.insert((1, 15), assigned(15, 1, 50, 92));
+        // A forwarded sighting cannot introduce an enemy missing from this seat's contacts.
+        bots.get_mut(&(1, 11))
+            .unwrap()
+            .assignment
+            .state
+            .visible
+            .push(crate::domain::Contact {
+                vehicle: 95,
+                health: 1,
+                ..Default::default()
+            });
         let view = team_view(&bots, (1, 10), 50);
-        assert_eq!(view.positions, HashMap::from([(11, Vec2::splat(11.0))]));
+        assert_eq!(view.members, 1);
         assert_eq!(view.sightings, HashMap::from([(91, 1)]));
         bots.get_mut(&(1, 11))
             .unwrap()
@@ -105,6 +170,6 @@ mod tests {
             .health = 0;
         assert!(team_view(&bots, (1, 10), 50).sightings.is_empty());
         bots.remove(&(1, 11));
-        assert!(team_view(&bots, (1, 10), 50).positions.is_empty());
+        assert_eq!(team_view(&bots, (1, 10), 50).members, 0);
     }
 }

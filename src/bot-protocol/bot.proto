@@ -14,6 +14,7 @@ message ClientMessage {
 message Register { string display_name = 1; }
 message Seat { uint32 battle_id = 1; uint32 bot_id = 2; }
 message Command {
+  reserved 14;
   Seat seat = 1;
   uint64 request_id = 2;
   optional string traceparent = 13;
@@ -28,7 +29,6 @@ message Command {
     Empty reload = 10;
     bool server_gun_marker = 11;
     Empty leave_battle = 12;
-    uint32 inspect_vehicle = 14;
     StrategicAim aim_strategic = 15;
   }
 }
@@ -61,13 +61,13 @@ message ServerMessage {
 }
 message SceneryChanged {
   uint32 tick = 1;
-  repeated FragmentHealth fragments = 2;
+  repeated DestroyedFragment fragments = 2;
   optional string traceparent = 3;
 }
-message FragmentHealth {
-  oneof object { uint32 placement = 1; uint32 native = 2; }
-  uint32 part = 3;
-  uint32 health = 4;
+// A rendered AreaDestructibles record for a native object and part.
+message DestroyedFragment {
+  uint32 native = 1;
+  uint32 part = 2;
 }
 message Registered { string session_id = 1; }
 message BattleStarted {
@@ -77,6 +77,7 @@ message BattleStarted {
   Poses poses = 4;
   Loadout loadout = 5;
   MapLayout layout = 6;
+  repeated DestroyedFragment destroyed_fragments = 7;
 }
 message MapLayout {
   Vector3 min = 1;
@@ -97,7 +98,7 @@ message Loadout {
   Vector3 gun_pivot = 11;
   Vector3 shot_position = 12;
   float track_half_width = 13;
-  bool artillery = 14;
+  reserved 14;
 }
 message InstalledFittings {
   optional sint32 chassis = 1;
@@ -110,18 +111,12 @@ message InstalledFittings {
   repeated sint32 consumables = 8;
   optional sint32 directive = 9;
 }
-enum ShellFamily { UNSPECIFIED = 0; AP = 1; HE = 2; HEAT = 3; }
 message ShellRange {
   sint32 shell = 1;
   float metres = 2;
   float speed_mps = 3;
   float gravity_mps2 = 4;
-  ShellFamily family = 5;
-  float penetration_near_mm = 6;
-  float penetration_far_mm = 7;
-  uint32 obstacle_damage_hp = 8;
-  bool obstacle_penetration = 9;
-  float obstacle_penetration_loss_mm = 10;
+  reserved 5 to 10;
 }
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {
@@ -150,7 +145,21 @@ message RosterEntry {
   bool ready = 5;
   bool observer = 6;
 }
-message VehicleContact { uint32 vehicle = 1; sint32 health = 2; repeated bool broken_tracks = 3; bool on_fire = 4; }
+message VehicleContact {
+  uint32 vehicle = 1;
+  sint32 health = 2;
+  repeated bool broken_tracks = 3;
+  bool on_fire = 4;
+  reserved 5;
+  VehicleAppearance appearance = 6;
+}
+message VehicleAppearance {
+  uint32 nation = 1;
+  uint32 type_id = 2;
+  uint32 chassis = 3;
+  uint32 turret = 4;
+  uint32 gun = 5;
+}
 message MinimapContact { uint32 vehicle = 1; sint32 x_metres = 2; sint32 z_metres = 3; sint32 health = 4; }
 message Shells { sint32 shell = 1; uint32 remaining = 2; uint32 loaded = 3; }
 message Timer { optional uint64 ends_at_ms = 1; }
@@ -179,18 +188,7 @@ message Pose {
   float yaw = 5;
   float gun_yaw = 6;
   float gun_pitch = 7;
-  repeated Vector3 aim_points = 8;
-  repeated ShotOption shot_options = 9;
-  bool shot_options_evaluated = 10;
-  float track_half_width = 11;
-}
-message ShotOption {
-  Vector3 point = 1;
-  sint32 shell = 2;
-  float penetration_chance = 3;
-  bool track = 4;
-  bool hull = 5;
-  repeated float covered_penetration_chance = 6;
+  reserved 8 to 11;
 }
 message GunMarker {
   Vector3 origin = 1;
@@ -207,10 +205,7 @@ message Poses {
   Angles own_fixed_aim = 6;
   repeated Pose visible = 7;
   GunMarker gun_marker = 8;
-  float own_speed_mps = 9;
-  float own_turn_radians_per_second = 10;
-  bool own_tipped = 11;
-  Vector3 own_shot_origin = 12;
+  reserved 9 to 12;
 }
 message Combat {
   uint32 tick = 1;

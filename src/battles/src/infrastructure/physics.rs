@@ -149,11 +149,6 @@ fn game_direction(body: &RigidBody) -> Vec3 {
 }
 
 impl ArenaPhysics {
-    pub(in crate::infrastructure) fn bot_motion(&self, id: ParticipantId) -> Option<(f32, f32)> {
-        let body = self.world.bodies.get(self.chassis.get(&id.0)?.body)?;
-        Some((body.linvel().length(), body.angvel().length()))
-    }
-
     pub(super) fn body_supported_by_world(&self, id: ParticipantId) -> bool {
         self.chassis
             .get(&id.0)

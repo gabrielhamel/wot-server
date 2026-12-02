@@ -19,10 +19,17 @@ fn option(shell: i32, point: Vec3, chance: f32, track: bool, hull: bool) -> Shot
     ShotOption {
         shell,
         point,
-        penetration_chance: chance,
+        penetration_chance: Some(chance),
+        effective_armor_mm: 0.0,
         covered_penetration_chance: Vec::new(),
         track,
         hull,
+    }
+}
+
+impl armor::EstimateArmor for Vec<ShotOption> {
+    fn estimate(&self, _: &Pose, _: Vec3, _: &[ShellRange], _: &[i32]) -> Vec<ShotOption> {
+        self.clone()
     }
 }
 
@@ -34,7 +41,7 @@ impl Range {
         state.visible.push(Contact {
             vehicle: 11,
             health: 600,
-            immobilized: false,
+            ..Default::default()
         });
         loadout.shell_ranges = [
             (STRONG_AP, ShellFamily::Ap, 200.0),
@@ -56,7 +63,6 @@ impl Range {
             vehicle: 11,
             position: Some(HULL),
             aim_points: vec![HULL],
-            shot_options_evaluated: true,
             ..Default::default()
         });
         Self {
@@ -93,11 +99,11 @@ impl Range {
 fn he_requires_strictly_more_than_the_threshold_and_available_stock() {
     let mut battle = Range::new();
     for (p, expected) in [(0.8, STRONG_AP), (0.7999, STRONG_AP), (0.8001, HE)] {
-        battle.poses.visible[0].shot_options = vec![
+        battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![
             option(WEAK_AP, HULL, 1.0, false, true),
             option(HE, HULL, p, false, true),
             option(STRONG_AP, HULL, 1.0, false, true),
-        ];
+        ]));
         let decision = battle.decide();
         assert_eq!(decision.shot.unwrap().shell, expected);
         assert_eq!(
@@ -120,12 +126,29 @@ fn he_requires_strictly_more_than_the_threshold_and_available_stock() {
 }
 
 #[test]
+fn selects_the_highest_penetrating_ap_then_its_weakest_exposed_plate() {
+    let mut battle = Range::new();
+    let mut weak_spot = option(STRONG_AP, SUSPENSION, 0.7, false, true);
+    weak_spot.effective_armor_mm = 35.0;
+    let mut thick_spot = option(STRONG_AP, HULL, 0.7, false, true);
+    thick_spot.effective_armor_mm = 130.0;
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![
+        option(WEAK_AP, HULL, 0.9, false, true),
+        thick_spot,
+        weak_spot,
+    ]));
+    let decision = battle.decide();
+    assert_eq!(decision.shot.unwrap().shell, STRONG_AP);
+    assert_eq!(decision.aim, Some(SUSPENSION));
+}
+
+#[test]
 fn hits_suspension_and_hull_together_then_aims_for_the_best_damage_point_when_immobilized() {
     let mut battle = Range::new();
-    battle.poses.visible[0].shot_options = vec![
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![
         option(STRONG_AP, HULL, 1.0, false, true),
         option(STRONG_AP, SUSPENSION, 0.7, true, true),
-    ];
+    ]));
     let moving_target = battle.decide();
     assert_eq!(moving_target.aim, Some(SUSPENSION));
     assert_eq!(
@@ -142,7 +165,9 @@ fn hits_suspension_and_hull_together_then_aims_for_the_best_damage_point_when_im
 fn he_only_vehicle_recognizes_combined_hp_and_track_damage_without_penetration() {
     let mut battle = Range::new();
     battle.state.own.as_mut().unwrap().available_shells = vec![HE];
-    battle.poses.visible[0].shot_options = vec![option(HE, SUSPENSION, 0.0, true, true)];
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![option(
+        HE, SUSPENSION, 0.0, true, true,
+    )]));
     let shot = battle.decide().shot.unwrap();
     assert_eq!(shot.intent, ShotIntent::TrackAndDamage);
     assert_eq!(shot.penetration_chance, Some(0.0));
@@ -151,10 +176,10 @@ fn he_only_vehicle_recognizes_combined_hp_and_track_damage_without_penetration()
 #[test]
 fn expends_only_one_confirmed_track_only_round_per_target() {
     let mut battle = Range::new();
-    battle.poses.visible[0].shot_options = vec![
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![
         option(STRONG_AP, HULL, 1.0, false, true),
         option(STRONG_AP, SUSPENSION, 0.0, true, false),
-    ];
+    ]));
     let first = battle.decide();
     assert_eq!(first.shot.unwrap().intent, ShotIntent::Track);
     assert!(!first.fire);
@@ -166,14 +191,8 @@ fn expends_only_one_confirmed_track_only_round_per_target() {
 }
 
 #[test]
-fn waits_for_a_visible_targets_assessment_and_uses_a_stocked_fallback_if_it_is_empty() {
+fn absent_model_uses_the_strongest_stocked_ap_or_splash_immediately() {
     let mut battle = Range::new();
-    battle.poses.visible[0].shot_options_evaluated = false;
-    let waiting = battle.decide();
-    assert_eq!(waiting.target, Some(11));
-    assert!(!waiting.fire);
-    assert!(waiting.select_shell.is_none());
-    battle.poses.visible[0].shot_options_evaluated = true;
     let fallback = battle.decide();
     assert_eq!(fallback.shot.unwrap().shell, STRONG_AP);
     assert!(fallback.fire);
@@ -186,7 +205,9 @@ fn waits_for_a_visible_targets_assessment_and_uses_a_stocked_fallback_if_it_is_e
 #[test]
 fn holds_fire_when_a_teammate_crosses_the_shot_and_resumes_when_clear() {
     let mut battle = Range::new();
-    battle.poses.visible[0].shot_options = vec![option(STRONG_AP, HULL, 1.0, false, true)];
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![option(
+        STRONG_AP, HULL, 1.0, false, true,
+    )]));
     battle.state.roster.push(RosterEntry {
         vehicle: 12,
         team: 1,
@@ -261,8 +282,11 @@ fn against_cover() -> Range {
         }
     }
     let mut he = option(HE, HULL, 1.0, false, true);
-    he.covered_penetration_chance = vec![0.9, 0.81, 0.8];
-    battle.poses.visible[0].shot_options = vec![he, option(STRONG_AP, HULL, 1.0, false, true)];
+    he.covered_penetration_chance = vec![Some(0.9), Some(0.81), Some(0.8)];
+    battle.poses.visible[0].armor = Some(std::sync::Arc::new(vec![
+        he,
+        option(STRONG_AP, HULL, 1.0, false, true),
+    ]));
     battle
 }
 
