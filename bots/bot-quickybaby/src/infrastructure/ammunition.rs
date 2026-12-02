@@ -89,6 +89,13 @@ pub(super) struct StockAmmunition {
 }
 
 impl StockAmmunition {
+    pub(super) fn stocked_count(&self, available: &[i32]) -> usize {
+        self.rounds
+            .keys()
+            .filter(|id| available.contains(id))
+            .count()
+    }
+
     pub(super) fn apply(&self, loadout: &mut Loadout) {
         loadout.artillery = self.artillery;
         for round in &mut loadout.shell_ranges {

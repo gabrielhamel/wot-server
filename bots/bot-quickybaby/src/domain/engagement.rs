@@ -228,6 +228,27 @@ fn candidates<'a>(
     plans
 }
 
+fn observed_angle_tolerances(loadout: &Loadout, alignment: f32) -> (f32, f32) {
+    let min = loadout
+        .gun_min_pitch
+        .iter()
+        .map(|limit| limit.radians)
+        .reduce(f32::min)
+        .unwrap_or(0.0);
+    let max = loadout
+        .gun_max_pitch
+        .iter()
+        .map(|limit| limit.radians)
+        .reduce(f32::max)
+        .unwrap_or(0.0);
+    // Native gunAngles rounds yaw into 1024 periodic bins and pitch to 64 values including both limits.
+    let rounding_error = f32::EPSILON * TAU;
+    (
+        alignment.max(TAU / (2.0 * 1024.0)) + rounding_error,
+        alignment.max((max - min) / (2.0 * 63.0)) + rounding_error,
+    )
+}
+
 pub(super) fn engage(
     scene: &Scene<'_>,
     own: &Pose,
@@ -241,6 +262,7 @@ pub(super) fn engage(
     }
     let loadout = scene.env.loadout;
     let settings = scene.env.settings;
+    let (yaw_tolerance, pitch_tolerance) = observed_angle_tolerances(loadout, settings.alignment);
     let own_position = own.position?;
     let hull = own.hull_rotation();
     let pivot = loadout.gun_pivot?;
@@ -318,8 +340,8 @@ pub(super) fn engage(
         if pitch < low - settings.alignment || pitch > high + settings.alignment {
             continue;
         }
-        let aligned = angle(own.gun_yaw - yaw).abs() <= settings.alignment
-            && (own.gun_pitch - pitch).abs() <= settings.alignment;
+        let aligned = angle(own.gun_yaw - yaw).abs() <= yaw_tolerance
+            && (own.gun_pitch - pitch).abs() <= pitch_tolerance;
         let stopped = scene.poses.motion.as_ref().is_some_and(|motion| {
             motion.speed_mps <= settings.fire_speed
                 && motion.turn_radians_per_second <= settings.fire_turn

@@ -102,6 +102,10 @@ origin and identity stay hidden while the victim still receives damage feedback.
 The Game Resources appearance tests vary private engine, fuel tank, radio and
 equipment and verify that the five public model identifiers stay identical.
 
+The E2E suite also loads the stock T1 Cunningham armor model in QuickyBaby and
+checks exposed hull and track shots. A per-seat scenery regression verifies which
+breaks the bot can see on entry, behind cover and after moving into range.
+
 A separate gRPC fixture gives two allied seats a nearby full-health enemy and
 a more distant low-health enemy. It checks ordinary and strategic aim at the
 wounded enemy and waits for loaded ammunition before firing. Resource-backed

@@ -96,6 +96,47 @@ impl Range {
 }
 
 #[test]
+fn native_gun_angle_rounding_allows_a_settled_shot_within_the_physical_arc() {
+    let mut battle = Range::new();
+    let limits = |extreme, local| {
+        [(0.0, extreme), (0.25, local), (0.75, local), (1.0, extreme)]
+            .map(|(yaw_fraction, radians)| PitchLimit {
+                yaw_fraction,
+                radians,
+            })
+            .into()
+    };
+    battle.loadout.gun_min_pitch = limits(-1.0, -0.05);
+    battle.loadout.gun_max_pitch = limits(1.0, 0.05);
+    let yaw_bin = TAU / 1024.0;
+    let yaw = PI - yaw_bin * 0.5;
+    let target_at =
+        |pitch: f32| Quat::from_rotation_y(yaw) * Vec3::new(0.0, -30.0 * pitch.tan(), 30.0);
+    let aim_at = |battle: &mut Range, pitch| {
+        let target = target_at(pitch);
+        battle.poses.visible[0].position = Some(target);
+        battle.poses.visible[0].aim_points = vec![target];
+    };
+    aim_at(&mut battle, 0.0);
+    let own = battle.poses.own.as_mut().unwrap();
+    own.gun_yaw = -PI;
+    own.gun_pitch = -1.0 + 32.0 / 63.0 * 2.0;
+    assert!(battle.decide().fire);
+
+    battle.settings.alignment = 0.0;
+    assert!(battle.decide().fire);
+    battle.poses.own.as_mut().unwrap().gun_yaw += yaw_bin;
+    assert!(!battle.decide().fire);
+    let own = battle.poses.own.as_mut().unwrap();
+    own.gun_yaw = -PI;
+    own.gun_pitch = -1.0 + 33.0 / 63.0 * 2.0;
+    assert!(!battle.decide().fire);
+
+    aim_at(&mut battle, 0.06);
+    assert!(!battle.decide().fire);
+}
+
+#[test]
 fn he_requires_strictly_more_than_the_threshold_and_available_stock() {
     let mut battle = Range::new();
     for (p, expected) in [(0.8, STRONG_AP), (0.7999, STRONG_AP), (0.8001, HE)] {

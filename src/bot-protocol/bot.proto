@@ -46,6 +46,7 @@ message Drive {
   bool brake = 4;
 }
 message ServerMessage {
+  reserved 10;
   Seat seat = 1;
   oneof message {
     Registered registered = 2;
@@ -56,7 +57,7 @@ message ServerMessage {
     Combat combat = 7;
     BattleEnded battle_ended = 8;
     SeatClosed seat_closed = 9;
-    SceneryChanged scenery_changed = 10;
+    SceneryChanged scenery_changed = 11;
   }
 }
 message SceneryChanged {

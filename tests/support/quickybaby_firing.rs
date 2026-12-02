@@ -235,6 +235,14 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
                 gun: Some(compact(stock.gun, 4)),
                 ..Default::default()
             }),
+            gun_min_pitch: vec![api::PitchLimit {
+                yaw_fraction: 0.0,
+                radians: -0.5,
+            }],
+            gun_max_pitch: vec![api::PitchLimit {
+                yaw_fraction: 0.0,
+                radians: 0.5,
+            }],
             gun_pivot: Some(api::Vector3::default()),
             shot_position: Some(api::Vector3::default()),
             shell_ranges: vec![api::ShellRange {
@@ -282,7 +290,7 @@ fn aligned_poses(bot_id: u32) -> api::Poses {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires WOT_QUICKYBABY_BIN and WOT_RESOURCE_DIR with Lakeville geometry"]
 async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_reload() {
-    use super::{Exported, collect, string_attribute, unsigned_attribute};
+    use super::{Exported, Value, attribute, collect, string_attribute, unsigned_attribute};
     use std::sync::{Arc, Mutex};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -377,6 +385,12 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
             Some("loaded")
         );
 
+        assert_eq!(
+            unsigned_attribute(ammunition, "output.shells.count"),
+            Some(1),
+            "the fixture stocks exactly one supported shell type per seat"
+        );
+
         let fire = spans
             .iter()
             .find(|s| {
@@ -391,6 +405,10 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
             .unwrap();
         assert_eq!(decision.name, "bot.decide");
         assert_eq!(decision.trace_id, fire.trace_id);
+        assert_eq!(
+            attribute(&decision.attributes, "input.bot.artillery"),
+            Some(&Value::BoolValue(seat.bot_id == 12))
+        );
         assert_eq!(
             unsigned_attribute(decision, "output.target.entity_id"),
             Some(11)

@@ -112,15 +112,15 @@ pub(crate) async fn run(
                                 let span = tracing::debug_span!("bot.load_ammunition",
                                     ddd.bounded_context.name = "bot_controller",
                                     input.battle.id = key.0, input.entity_id = key.1,
-                                    output.outcome = tracing::field::Empty);
-                                let stock = tokio::task::spawn_blocking(move || span.in_scope(|| {
-                                    let result = gun.read(&files, &models);
-                                    span.record("output.outcome", if result.is_ok() { "loaded" } else { "unavailable" });
-                                    result.ok()
-                                })).await.unwrap_or_else(|error| {
-                                    tracing::error!(%error, "Ammunition catalog loader failed");
+                                    output.shells.count = tracing::field::Empty, output.outcome = tracing::field::Empty);
+                                let worker = span.clone();
+                                let stock = tokio::task::spawn_blocking(move || worker.in_scope(|| gun.read(&files, &models).ok())).await.unwrap_or_else(|error| {
+                                    tracing::error!(parent: &span, %error, "Ammunition catalog loader failed");
                                     None
                                 });
+                                let stocked = assignment.state.own.as_ref().map_or(&[][..], |own| own.available_shells.as_slice());
+                                span.record("output.shells.count", stock.as_ref().map_or(0, |catalog| catalog.stocked_count(stocked)));
+                                span.record("output.outcome", if stock.is_some() { "loaded" } else { "unavailable" });
                                 ammunition.insert(gun, stock);
                             }
                             if let Some(Some(stock)) = ammunition.get(&gun) {

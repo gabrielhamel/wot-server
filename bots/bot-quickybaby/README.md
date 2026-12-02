@@ -83,7 +83,7 @@ Run with `--help` to see the full list of flags and defaults.
 | `--focus-ticks` | 200 | Time without pursuit progress before switching targets, in 100 ms ticks |
 | `--progress-metres` | 1 | Distance in metres that counts as progress |
 | `--steering-radians` | 0.16 | Steering alignment tolerance in radians |
-| `--fire-alignment-radians` | 0.004 | Gun alignment tolerance before firing, in radians |
+| `--fire-alignment-radians` | 0.004 | Gun alignment tolerance before firing, in radians. The comparison allows at least half the native gun-angle step on each axis |
 | `--fire-speed-mps` | 0.35 | Maximum hull speed before firing, in metres per second |
 | `--fire-turn-radians-per-second` | 0.08 | Maximum hull turn rate before firing, in radians per second |
 

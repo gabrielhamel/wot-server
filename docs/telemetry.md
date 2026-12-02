@@ -207,7 +207,8 @@ The decision span records the vehicle role and, when a shot is chosen, its
 shell and intended effect. A qualifying local armor estimate adds its conditional
 penetration probability. `bot.load_visible_model` identifies the public
 parts used for a model lookup. `bot.load_ammunition` records the first local
-lookup for an equipped gun. Both report `loaded` or `unavailable`. Switching
+lookup for an equipped gun and counts the stocked shell types it resolved.
+Both report `loaded` or `unavailable`. Switching
 ammunition and aiming in strategic view follow the ordinary command trace.
 
 When a seat witnesses a native destruction, `battles.bot.scenery` parents
