@@ -47,6 +47,7 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
         .build();
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("departure")));
+    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     tracing::subscriber::with_default(subscriber, || {
         tracing::info_span!("game.leave").in_scope(|| {
             assert!(matches!(
@@ -180,7 +181,7 @@ fn ready_roster_row_survives_death_and_departure_for_late_arrivals() {
     delivery.track_updates.clear();
     let active = simulation.active.get_mut(&id).unwrap();
     active.players.get_mut(&VICTIM).unwrap().tank.health = 0;
-    active.publish_death(&mut delivery, &wire, VICTIM, 12, 0);
+    active.publish_death(&mut delivery, &wire, VICTIM, 12, 100, 0);
     simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
     simulation.remove_participant_with_delivery(&mut delivery, unready);
     let active = &simulation.active[&id];
@@ -365,7 +366,14 @@ fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
             .get_mut(&victim)
             .unwrap()
             .apply_damage(100, now, &tracing::Span::none());
-        battle.publish_death(&mut delivery, &wire, victim, 42, avatar::SHOT_ATTACK_REASON);
+        battle.publish_death(
+            &mut delivery,
+            &wire,
+            victim,
+            42,
+            100,
+            avatar::SHOT_ATTACK_REASON,
+        );
         assert_eq!(delivery.viewpoints.last(), Some(&(SHOOTER, next)));
         assert_eq!(battle.players[&SHOOTER].spectating, Some(next));
         let destroyed = battle.players[&victim].vehicle.entity_id;
@@ -641,6 +649,206 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
             .iter()
             .any(|attr| attr.key.as_str() == "input.equipment.id"
                 && attr.value.to_string() == repair.id.to_string())
+    );
+}
+
+fn assert_destroyed_weapon_hud(
+    delivery: &ImpactDelivery,
+    wire: &ArenaWire,
+    owner: ParticipantId,
+    descriptor: i32,
+    quantity: u16,
+) {
+    for property in ["vehicleGunReloadTime", "vehicleClipReloadTime"] {
+        let updates = owner_hud_updates(delivery, wire, owner, property);
+        let [ScriptValue::Dict(fields)] = updates.as_slice() else {
+            panic!("Expected a single {property} update")
+        };
+        for name in ["endTime", "timeLeft", "baseTime", "clipTime"] {
+            assert_eq!(fields[name], ScriptValue::Float32(0.0), "{property}.{name}");
+        }
+    }
+    let ammo = owner_device_updates(delivery, wire, owner, "vehicleAmmoList");
+    let [rows] = ammo.as_slice() else {
+        panic!("Expected one ammunition and equipment update")
+    };
+    let equipment = rows
+        .iter()
+        .find(|row| row["compactDescr"] == ScriptValue::Int32(descriptor))
+        .unwrap();
+    assert_eq!(equipment["quantity"], ScriptValue::UInt16(quantity));
+    assert_eq!(equipment["quantityInClip"], ScriptValue::UInt16(2));
+    assert_eq!(equipment["endTime"], ScriptValue::Float32(0.0));
+    assert_eq!(equipment["totalTime"], ScriptValue::Int16(0));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn completing_entry_after_destruction_corrects_the_owners_health_and_weapon_hud() {
+    let mut runtime = battle_runtime();
+    let wire = runtime.wire.clone().unwrap();
+    let equipment = wire
+        .consumables
+        .values()
+        .find(|item| item.quantity > 0)
+        .unwrap();
+    let descriptor = (i32::from(equipment.id) << 8) | 11;
+    let (mut launch, ids) = battle_launch(&[1, 2, 2], Default::default(), None);
+    launch.participants[0].vehicle.fittings.consumables = vec![descriptor];
+    let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
+        panic!("Expected a prepared arena")
+    };
+    let crate::contract::PreparedBattle { id, mut battle } = *prepared;
+    battle.round.phase = RoundPhase::Battle;
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    player.entry_pending = true;
+    let bootstrap = player
+        .entry
+        .as_ref()
+        .unwrap()
+        .encode(
+            &wire.dispatch,
+            battle.map.geometry.clone(),
+            std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+        )
+        .unwrap();
+    let (previous, health) =
+        player.apply_damage(u16::MAX, battle.started_at, &tracing::Span::none());
+    assert_eq!(health, 0);
+    let mut delivery = ImpactDelivery::default();
+    battle.publish_death(
+        &mut delivery,
+        &wire,
+        SHOOTER,
+        22,
+        previous,
+        avatar::FIRE_ATTACK_REASON,
+    );
+    assert!(delivery.track_updates.is_empty());
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(SHOOTER, id)].into(),
+        wire: Some(wire.clone()),
+    };
+    simulation
+        .complete_entry(&mut delivery, SHOOTER, id, Ok(bootstrap))
+        .unwrap();
+    assert!(simulation.active[&id].players[&SHOOTER].entered);
+    let updates = owner_hud_updates(&delivery, &wire, SHOOTER, "vehicleHealthInfo");
+    let [ScriptValue::Dict(row)] = updates.as_slice() else {
+        panic!("Expected one corrected health update")
+    };
+    assert_eq!(row["health"], ScriptValue::Int16(0));
+    assert_eq!(row["isCrewActive"], ScriptValue::UInt8(0));
+    assert_eq!(
+        row["deathReasonID"],
+        ScriptValue::Int8(avatar::FIRE_ATTACK_REASON as i8)
+    );
+    assert_destroyed_weapon_hud(&delivery, &wire, SHOOTER, descriptor, equipment.quantity);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn destruction_cancels_both_reload_timers_and_equipment_cooldown_without_restocking() {
+    use crate::domain::{consumables::ConsumableKind, vehicle::AmmunitionCommand};
+
+    let (id, mut battle, wire) = engine_fire_battle();
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_opentelemetry::layer().with_tracer(provider.tracer("destroyed-weapon-state")),
+    );
+    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let now = battle.started_at;
+    let medical = wire
+        .consumables
+        .values()
+        .find(|item| {
+            item.kind == ConsumableKind::Medical
+                && item.cooldown > 0
+                && (item.reusable || item.quantity > 1)
+        })
+        .unwrap();
+    let descriptor = (i32::from(medical.id) << 8) | 11;
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    let loading = &mut player.tank.performance.as_mut().unwrap().gun.loading;
+    loading.capacity = 3;
+    loading.intra_clip_time = 2.0;
+    loading.autoreload_times = vec![3.0, 4.0, 5.0];
+    player
+        .tank
+        .ammunition_command(now, AmmunitionCommand::SelectInitial(10));
+    player.tank.consumables = wire.installed_consumables(&[descriptor]);
+    player.pending_stun = Some((now + Duration::from_secs(5), tracing::Span::none()));
+    let mut delivery = ImpactDelivery::default();
+    assert_eq!(
+        battle.activate_consumable(&mut delivery, &wire, SHOOTER, medical.id, now, false),
+        "consumable_activated"
+    );
+    assert_eq!(
+        battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
+        "launched"
+    );
+    let player = &battle.players[&SHOOTER];
+    assert!(player.tank.reload_timers().iter().all(Option::is_some));
+    assert!(player.pending_reload.is_some());
+    assert!(player.tank.consumables[0].ready_at.is_some());
+    assert!(player.consumable_activations.contains_key(&medical.id));
+    let quantity = player.tank.consumables[0].quantity;
+    let shells: Vec<_> = player.tank.rounds().collect();
+
+    delivery.track_updates.clear();
+    battle.abandon_team(&mut delivery, &wire, id, 1, now);
+    let player = &battle.players[&SHOOTER];
+    assert_eq!(player.tank.health, 0);
+    assert!(player.tank.reload_timers().iter().all(Option::is_none));
+    assert!(player.pending_reload.is_none());
+    assert!(player.tank.consumables[0].ready_at.is_none());
+    assert!(player.consumable_activations.is_empty());
+    assert_destroyed_weapon_hud(&delivery, &wire, SHOOTER, descriptor, quantity);
+
+    delivery.track_updates.clear();
+    let later = now + Duration::from_secs(u64::from(medical.cooldown) + 10);
+    battle.advance_consumables(&mut delivery, &wire, later);
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    player.advance_ammunition(&mut delivery, &wire, SHOOTER, later, 1000.0);
+    assert_eq!(
+        player
+            .tank
+            .ammunition_command(later, AmmunitionCommand::ReloadMagazine),
+        "vehicle_unavailable"
+    );
+    assert_eq!(
+        player.tank.fire(later, false).err(),
+        Some("vehicle_unavailable")
+    );
+    assert_eq!(player.tank.rounds().collect::<Vec<_>>(), shells);
+    assert_eq!(player.tank.consumables[0].quantity, quantity);
+    assert_eq!(
+        battle.activate_consumable(&mut delivery, &wire, SHOOTER, medical.id, later, false),
+        "vehicle_unavailable"
+    );
+    assert!(delivery.track_updates.is_empty());
+    drop(battle);
+    let spans = exporter.get_finished_spans().unwrap();
+    let abandoned = spans
+        .iter()
+        .find(|span| span.name == "battles.abandon_team")
+        .unwrap();
+    let death = spans
+        .iter()
+        .find(|span| span.name == "battles.vehicle_death")
+        .unwrap();
+    assert_eq!(death.parent_span_id, abandoned.span_context.span_id());
+    assert!(spans.iter().any(|span| span.name == "test.track_delivery"
+        && span.parent_span_id == death.span_context.span_id()));
+    assert!(
+        !spans
+            .iter()
+            .any(|span| span.name == "battles.consumable_ready")
     );
 }
 

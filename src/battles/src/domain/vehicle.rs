@@ -163,6 +163,9 @@ impl Tank {
         active: ActiveVehicleEffects,
         now: Instant,
     ) -> Result<ConsumableActivation, ConsumableRejection> {
+        if self.health <= 0 {
+            return Err(ConsumableRejection::VehicleUnavailable);
+        }
         let item = self
             .consumables
             .iter_mut()
@@ -571,6 +574,9 @@ impl Tank {
     }
 
     pub fn fire(&mut self, now: Instant, body_supported: bool) -> Result<Shot, &'static str> {
+        if self.health <= 0 {
+            return Err("vehicle_unavailable");
+        }
         if self.condition.disabled(wot_shared_kernel::Device::Gun) {
             return Err("gun_disabled");
         }
@@ -720,12 +726,17 @@ impl Tank {
     }
 
     pub fn advance_ammunition(&mut self, now: Instant) -> bool {
-        self.performance
-            .as_ref()
-            .is_some_and(|vehicle| self.ammunition.advance(&vehicle.gun.loading, now))
+        self.health > 0
+            && self
+                .performance
+                .as_ref()
+                .is_some_and(|vehicle| self.ammunition.advance(&vehicle.gun.loading, now))
     }
 
     pub fn ammunition_command(&mut self, now: Instant, command: AmmunitionCommand) -> &'static str {
+        if self.health <= 0 {
+            return "vehicle_unavailable";
+        }
         let Some(vehicle) = &self.performance else {
             return "vehicle_unavailable";
         };
@@ -781,6 +792,12 @@ impl Tank {
         self.health = previous.saturating_sub_unsigned(damage).max(0);
         if self.health == 0 {
             self.last_hp_loss = None;
+            self.last_shot = None;
+            self.aim = None;
+            self.ammunition.cancel_reload();
+            for item in &mut self.consumables {
+                item.ready_at = None;
+            }
             self.condition.extinguish();
             self.drive.set_flags(0);
         } else if self.health < previous && self.parameters.regeneration {

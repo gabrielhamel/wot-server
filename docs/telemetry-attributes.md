@@ -776,5 +776,9 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | [`input.drowning.seconds`](../src/battles/src/infrastructure/drowning.rs) | Configured seconds of continuous submersion required to destroy the vehicle. `output.outcome` records `surfaced`, `destroyed`, `vehicle_destroyed` or `round_finished`. |
 | [`input.attacker.entity_id`](../src/battles/src/infrastructure/vehicle_damage.rs) | Arena entity credited by the roster death update. Self-attributed environmental and abandonment deaths use the victim entity. |
 | [`input.damage.reason`](../src/battles/src/infrastructure/vehicle_damage.rs) | Native attack-reason index in the roster death update. |
+| [`input.entity_id`, `output.repair_countdowns.cancelled`](../src/battles/src/infrastructure/vehicle_damage.rs) | Destroyed vehicle’s arena entity ID and number of active native repair timers cancelled at death, from zero to four across both tracks, engine and fuel tank. |
+| [`input.drowning.active`, `input.fire.active`, `input.stun.active`](../src/battles/src/infrastructure/hazards.rs) | Boolean flags on `battles.clear_vehicle_hazards` indicating which effects were active immediately before cleanup. |
+| [`input.recovery.state`](../src/battles/src/infrastructure/hazards.rs) | Previous overturn or recovery state when the vehicle was destroyed. |
+| [`output.recipients.count`, `output.delivered.count`](../src/battles/src/infrastructure/hazards.rs) | Entered clients requiring hazard updates and number for which all direct updates were successfully queued. The counts exclude additional mirrored or parked HUD deliveries. |
 | [`output.vehicles.count`](../src/battles/src/infrastructure/vehicle_damage.rs) | Living combat vehicles destroyed after the last human combatant leaves the team. |
 | [`output.players.count`](../src/battles/src/infrastructure/mod.rs) | During human departure, the count of human sessions still engaged in the arena. |

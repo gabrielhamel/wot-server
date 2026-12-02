@@ -4,6 +4,7 @@ mod auto_aim;
 mod engine_audio;
 mod falling;
 mod flight;
+mod hazards;
 mod lifecycle;
 mod observer_camera;
 mod overturn;
@@ -1038,12 +1039,34 @@ pub(super) fn profile() -> VehiclePerformance {
     }
 }
 
-fn owner_device_updates(
+fn break_device(
+    device: wot_shared_kernel::Device,
+    repair_seconds: f32,
+) -> crate::domain::devices::DeviceStrike {
+    crate::domain::devices::DeviceStrike {
+        device,
+        can_ignite_engine: false,
+        damage: 10,
+        health: Some(wot_shared_kernel::DeviceHealth {
+            maximum: 10,
+            repaired: 5,
+            repair_seconds,
+            fire_chance: 0.0,
+        }),
+        impact: crate::domain::armor::ImpactSegment {
+            part: 0,
+            start: [0; 3],
+            end: [0; 3],
+        },
+    }
+}
+
+fn owner_hud_updates(
     delivery: &ImpactDelivery,
     wire: &ArenaWire,
     owner: ParticipantId,
     name: &str,
-) -> Vec<Vec<BTreeMap<Arc<str>, ScriptValue>>> {
+) -> Vec<ScriptValue> {
     let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
     let (index, property) = own
         .properties
@@ -1062,21 +1085,33 @@ fn owner_device_updates(
             assert_eq!(*recipient, owner);
             let mut body = &bytes[4..];
             assert_eq!(usize::from(bytes[3]), body.len());
-            let ScriptValue::Seq(rows) = ScriptValue::read(&mut body, &property.ty).unwrap() else {
-                panic!("Expected a device property array");
-            };
-            Some(
-                rows.into_iter()
-                    .map(|row| {
-                        let ScriptValue::Dict(fields) = row else {
-                            panic!("Expected a device row")
-                        };
-                        fields
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            Some(ScriptValue::read(&mut body, &property.ty).unwrap())
         })
-        .collect::<Vec<_>>()
+        .collect()
+}
+
+fn owner_device_updates(
+    delivery: &ImpactDelivery,
+    wire: &ArenaWire,
+    owner: ParticipantId,
+    name: &str,
+) -> Vec<Vec<BTreeMap<Arc<str>, ScriptValue>>> {
+    owner_hud_updates(delivery, wire, owner, name)
+        .into_iter()
+        .map(|value| {
+            let ScriptValue::Seq(rows) = value else {
+                panic!("Expected device property rows")
+            };
+            rows.into_iter()
+                .map(|row| {
+                    let ScriptValue::Dict(fields) = row else {
+                        panic!("Expected a device row")
+                    };
+                    fields
+                })
+                .collect()
+        })
+        .collect()
 }
 
 #[test]

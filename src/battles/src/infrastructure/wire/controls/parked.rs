@@ -70,7 +70,8 @@ impl ParkedHud {
         let vehicle = target.vehicle.entity_id;
         let tank = &target.tank;
         let (now, time) = clock;
-        let mut fields = if previous.rounds != self.rounds
+        let mut fields = if (previous.health > 0 && self.health <= 0)
+            || previous.rounds != self.rounds
             || previous.shells != self.shells
             || previous.reload != self.reload
             || previous.equipment != self.equipment
@@ -82,7 +83,12 @@ impl ParkedHud {
         if previous.health != self.health {
             fields.insert(
                 "vehicleHealthInfo",
-                own_health(component, vehicle, self.health, 0)?,
+                own_health(
+                    component,
+                    vehicle,
+                    self.health,
+                    target.death.map_or(0, |death| death.reason as i8),
+                )?,
             );
         }
         let events = std::array::from_fn(|i| match (previous.devices[i], self.devices[i]) {
@@ -93,8 +99,14 @@ impl ParkedHud {
             (before, after) if before != after => after,
             _ => None,
         });
-        let (mut damage, repairs) = wire.device_hud_rows(component, tank, events, 0, clock)?;
+        let (mut damage, mut repairs) = wire.device_hud_rows(component, tank, events, 0, clock)?;
         if previous.repairs != self.repairs {
+            if self.health <= 0 {
+                repairs.extend(wire.cancelled_repair_rows(
+                    component,
+                    previous.repairs.map(|repair| repair.is_some()),
+                )?);
+            }
             fields.insert("destroyedDevicesIsRepairing", WireValue::Seq(repairs));
         }
         damage.extend(
@@ -139,13 +151,16 @@ impl ParkedHud {
             fields.insert("fixAngles", fixed_aim_value(component, self.fixed_aim)?);
         }
         tracing::Span::current().record("output.properties.count", fields.len());
-        send_hud_records(
-            delivery,
-            viewer,
-            OBSERVED_ENTITY_NODE,
-            &hud_records(component, fields)?,
-        )
-        .inspect_err(|_| {
+        let fatal_health = if self.health <= 0 {
+            fields.remove_entry("vehicleHealthInfo")
+        } else {
+            None
+        };
+        let mut records = hud_records(component, fields)?;
+        if let Some(health) = fatal_health {
+            records.extend(hud_records(component, Fields::from([health]))?);
+        }
+        send_hud_records(delivery, viewer, OBSERVED_ENTITY_NODE, &records).inspect_err(|_| {
             tracing::Span::current().record("otel.status_code", "ERROR");
         })
     }

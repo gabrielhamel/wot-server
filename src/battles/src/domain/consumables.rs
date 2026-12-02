@@ -33,6 +33,7 @@ impl ConsumableEffect {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ConsumableRejection {
+    VehicleUnavailable,
     NotInstalled,
     NotReady,
     NoEffect,

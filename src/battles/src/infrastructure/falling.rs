@@ -29,7 +29,6 @@ impl Battle {
                 continue;
             };
             let entity = player.vehicle.entity_id;
-            let row = player.roster_row;
             let max_hp = player.tank.max_health;
             let parent = motion.landing_parent.as_ref().or(self.launch.as_ref());
             let module = falling::contact_module(landing.point, landing.outward, landing.turret);
@@ -51,19 +50,31 @@ impl Battle {
             }
             let (previous, health) = player.apply_damage(damage, now, &span);
             player.impact_death_reason = (health == 0).then_some(WORLD_COLLISION_ATTACK_REASON);
-            let fire_stopped = health == 0 && player.active_fire.take().is_some();
-            let visible_health = player.visible_health();
+            if health == 0 {
+                span.record("output.damage", previous);
+                span.record("output.devices.damaged", 0);
+                span.record("output.devices.destroyed", 0);
+                span.record("output.crew.injured", 0);
+                span.record("output.delivered.count", 0);
+                span.record("output.outcome", "destroyed");
+                self.publish_death(
+                    delivery,
+                    wire,
+                    motion.client,
+                    entity,
+                    previous,
+                    WORLD_COLLISION_ATTACK_REASON,
+                );
+                lethal.push(span.clone());
+                continue;
+            }
             let strikes =
                 falling::critical_strikes(damage, max_hp, module, &self.parameters, || {
-                    (health > 0)
-                        .then(|| {
-                            player.impact_armor.nearest_crew(
-                                &player.tank,
-                                landing.point,
-                                player.tank.turret_yaw(),
-                            )
-                        })
-                        .flatten()
+                    player.impact_armor.nearest_crew(
+                        &player.tank,
+                        landing.point,
+                        player.tank.turret_yaw(),
+                    )
                 });
             let criticals = player.apply_impact_criticals(
                 &strikes,
@@ -84,7 +95,7 @@ impl Battle {
                 now.saturating_duration_since(self.started_at).as_secs_f32(),
             );
             let mut delivered = 0;
-            let mut outcome = if health == 0 { "destroyed" } else { "damaged" };
+            let mut outcome = "damaged";
             for (&peer, viewer) in self.players.iter().filter(|(_, p)| p.entered) {
                 let visible = viewer.visible_vehicles.contains(&entity);
                 if !visible && peer != motion.client {
@@ -96,15 +107,12 @@ impl Battle {
                             delivery,
                             peer,
                             entity,
-                            (previous, visible_health),
+                            (previous, health),
                             entity,
                             WORLD_COLLISION_ATTACK_REASON,
                         )?;
                         if broke_track {
                             wire.publish_broken_tracks(delivery, peer, entity, &player.tank)?;
-                        }
-                        if fire_stopped {
-                            wire.publish_fire_stop(delivery, peer, row)?;
                         }
                     }
                     if peer == motion.client {
@@ -112,7 +120,7 @@ impl Battle {
                             delivery,
                             peer,
                             entity,
-                            visible_health,
+                            health,
                             WORLD_COLLISION_ATTACK_REASON as i8,
                         )?;
                         if !criticals.injured_crew.is_empty() {
@@ -150,18 +158,6 @@ impl Battle {
             span.record("output.damage", previous - health);
             span.record("output.delivered.count", delivered);
             span.record("output.outcome", outcome);
-            if health == 0 {
-                span.in_scope(|| {
-                    self.publish_death(
-                        delivery,
-                        wire,
-                        motion.client,
-                        entity,
-                        WORLD_COLLISION_ATTACK_REASON,
-                    )
-                });
-                lethal.push(span.clone());
-            }
         }
         if let Some(cause) = lethal.pop() {
             cause.in_scope(|| {

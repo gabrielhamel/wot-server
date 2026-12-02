@@ -803,6 +803,35 @@ impl ArenaWire {
         Ok(())
     }
 
+    pub(in super::super) fn clear_observed_hazards(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        peer: ParticipantId,
+        drowning: bool,
+        overturn: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        let mut fields = Fields::new();
+        if drowning {
+            fields.insert("drownLevel", drown_level(component, 0, [0.0; 2])?);
+        }
+        if overturn {
+            fields.insert(
+                "overturnLevel",
+                overturn_value(component, OverturnStatus::Safe, 0.0)?,
+            );
+        }
+        send_hud_records(
+            delivery,
+            peer,
+            OBSERVED_ENTITY_NODE,
+            &hud_records(component, fields)?,
+        )
+    }
+
     pub(in super::super) fn publish_drowning(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -831,11 +860,23 @@ impl ArenaWire {
         health: i16,
         reason: i8,
     ) -> Result<()> {
+        self.publish_vehicle_hud_health(delivery, client, vehicle, health, reason, true)
+    }
+
+    pub(in super::super) fn publish_vehicle_hud_health(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        vehicle: u32,
+        health: i16,
+        reason: i8,
+        driver_entered: bool,
+    ) -> Result<()> {
         let component = self
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        self.publish_own_properties(
+        self.publish_vehicle_hud_properties(
             delivery,
             client,
             component,
@@ -843,6 +884,7 @@ impl ArenaWire {
                 "vehicleHealthInfo",
                 own_health(component, vehicle, health, reason)?,
             )]),
+            driver_entered,
         )
     }
 
@@ -863,6 +905,26 @@ impl ArenaWire {
         self.publish_own_properties(delivery, client, component, values)
     }
 
+    pub(in super::super) fn publish_destroyed_vehicle_hud(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        target: &Participant,
+        cancelled_repairs: [bool; 4],
+        driver_entered: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        let mut fields = weapon_state(component, target.vehicle.entity_id, &target.tank, None)?;
+        if cancelled_repairs.contains(&true) {
+            let repairs = self.cancelled_repair_rows(component, cancelled_repairs)?;
+            fields.insert("destroyedDevicesIsRepairing", WireValue::Seq(repairs));
+        }
+        self.publish_vehicle_hud_properties(delivery, client, component, fields, driver_entered)
+    }
+
     fn publish_own_properties(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -870,9 +932,24 @@ impl ArenaWire {
         component: &EntityDispatch,
         values: Fields,
     ) -> Result<()> {
+        self.publish_vehicle_hud_properties(delivery, client, component, values, true)
+    }
+
+    fn publish_vehicle_hud_properties(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        component: &EntityDispatch,
+        values: Fields,
+        driver_entered: bool,
+    ) -> Result<()> {
         let observers = delivery.observer_huds().following(client).to_vec();
         let records = hud_records(component, values)?;
-        let driver_result = send_hud_records(delivery, client, OWN_ENTITY_NODE, &records);
+        let driver_result = if driver_entered {
+            send_hud_records(delivery, client, OWN_ENTITY_NODE, &records)
+        } else {
+            Ok(())
+        };
         for observer in observers {
             if let Err(error) = send_hud_records(delivery, observer, OBSERVED_ENTITY_NODE, &records)
             {
@@ -1021,6 +1098,21 @@ impl ArenaWire {
         )
     }
 
+    fn cancelled_repair_rows(
+        &self,
+        component: &EntityDispatch,
+        cancelled: [bool; 4],
+    ) -> Result<Vec<WireValue>> {
+        let repairs = rows(property_type(component, "destroyedDevicesIsRepairing")?)?;
+        self.track_extras
+            .into_iter()
+            .chain(self.engine_and_fuel_extras())
+            .zip(cancelled)
+            .filter(|(_, stopped)| *stopped)
+            .map(|(extra, _)| repair_row(repairs, extra, 0, 0.0, 0.0))
+            .collect()
+    }
+
     fn device_hud_rows(
         &self,
         component: &EntityDispatch,
@@ -1063,16 +1155,7 @@ impl ArenaWire {
                 let left = ends.saturating_duration_since(now).as_secs_f32();
                 let total = ends.saturating_duration_since(started).as_secs_f32();
                 let progress = ((1.0 - left / total.max(f32::EPSILON)) * 100.0) as u8;
-                repair_rows.push(dict(
-                    repairs,
-                    [
-                        ("extraIndex", WireValue::UInt8(extra)),
-                        ("progress", WireValue::UInt8(progress)),
-                        ("endTime", WireValue::Float32(time + left)),
-                        ("timeLeft", WireValue::Float32(left)),
-                        ("repairMode", WireValue::UInt8(0)),
-                    ],
-                )?);
+                repair_rows.push(repair_row(repairs, extra, progress, time + left, left)?);
             }
         }
         Ok((damage_rows, repair_rows))
@@ -1244,6 +1327,19 @@ fn property_type<'a>(component: &'a EntityDispatch, name: &str) -> Result<&'a Ty
         .with_context(|| format!("Missing property {name}"))
 }
 
+fn repair_row(ty: &Ty, extra: u8, progress: u8, end: f32, left: f32) -> Result<WireValue> {
+    dict(
+        ty,
+        [
+            ("extraIndex", WireValue::UInt8(extra)),
+            ("progress", WireValue::UInt8(progress)),
+            ("endTime", WireValue::Float32(end)),
+            ("timeLeft", WireValue::Float32(left)),
+            ("repairMode", WireValue::UInt8(0)),
+        ],
+    )
+}
+
 fn rows(ty: &Ty) -> Result<&Ty> {
     match unalias(ty) {
         TyKind::Array(array) => Ok(&array.ty),
@@ -1339,6 +1435,25 @@ fn own_state(
     now: Instant,
     time: f32,
 ) -> Result<Fields> {
+    let mut fields = weapon_state(
+        component,
+        vehicle_id,
+        tank,
+        (tank.health > 0).then_some((now, time)),
+    )?;
+    fields.insert(
+        "vehicleHealthInfo",
+        own_health(component, vehicle_id, tank.health, 0)?,
+    );
+    Ok(fields)
+}
+
+fn weapon_state(
+    component: &EntityDispatch,
+    vehicle_id: u32,
+    tank: &Tank,
+    clock: Option<(Instant, f32)>,
+) -> Result<Fields> {
     let ammunition = rows(property_type(component, "vehicleAmmoList")?)?;
     let gun = tank
         .performance
@@ -1362,16 +1477,18 @@ fn own_state(
         })
         .collect::<Result<Vec<_>>>()?;
     for item in &tank.consumables {
+        const UNAVAILABLE: u16 = 2;
         const READY: u16 = 3;
         const COOLDOWN: u16 = 6;
         const EXHAUSTED: u16 = 255;
-        let (stage, end_time) = match item.ready_at {
-            Some(deadline) => (
+        let (stage, end_time) = match (clock, item.ready_at) {
+            _ if item.quantity == 0 => (EXHAUSTED, 0.0),
+            (None, _) => (UNAVAILABLE, 0.0),
+            (Some((now, time)), Some(deadline)) => (
                 COOLDOWN,
                 time + deadline.saturating_duration_since(now).as_secs_f32(),
             ),
-            None if item.quantity == 0 => (EXHAUSTED, 0.0),
-            None => (READY, 0.0),
+            (Some(_), None) => (READY, 0.0),
         };
         let previous_stage = if stage == COOLDOWN || stage == EXHAUSTED {
             READY
@@ -1388,7 +1505,11 @@ fn own_state(
                 ("endTime", WireValue::Float32(end_time)),
                 (
                     "totalTime",
-                    WireValue::Int16(i16::try_from(item.definition.cooldown)?),
+                    WireValue::Int16(if clock.is_some() {
+                        i16::try_from(item.definition.cooldown)?
+                    } else {
+                        0
+                    }),
                 ),
                 ("index", WireValue::UInt8(item.slot)),
             ],
@@ -1409,9 +1530,27 @@ fn own_state(
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let [gun_reload, clip_reload] = tank.reload_timers();
+    let (reload_time, clip_time_value) = reload_state(component, tank, gun, clock)?;
+    Ok(BTreeMap::from([
+        ("vehicleAmmoList", WireValue::Seq(ammo)),
+        ("vehicleSettings", WireValue::Seq(settings)),
+        ("vehicleGunReloadTime", reload_time),
+        ("vehicleClipReloadTime", clip_time_value),
+    ]))
+}
+
+fn reload_state(
+    component: &EntityDispatch,
+    tank: &Tank,
+    gun: Option<&wot_shared_kernel::GunLoading>,
+    clock: Option<(Instant, f32)>,
+) -> Result<(WireValue, WireValue)> {
     let reload_ty = property_type(component, "vehicleGunReloadTime")?;
     let clip_reload_ty = property_type(component, "vehicleClipReloadTime")?;
+    let Some((now, time)) = clock else {
+        return Ok((dict(reload_ty, [])?, dict(clip_reload_ty, [])?));
+    };
+    let [gun_reload, clip_reload] = tank.reload_timers();
     let clip_time = gun.map_or(0.0, |gun| gun.intra_clip_time);
     let reload_left = gun_reload.map_or(0.0, |timer| timer.remaining(now));
     let base_time = gun_reload.map_or_else(
@@ -1445,14 +1584,7 @@ fn own_state(
             ("clipTime", WireValue::Float32(clip_time)),
         ],
     )?;
-    let health = own_health(component, vehicle_id, tank.health, 0)?;
-    Ok(BTreeMap::from([
-        ("vehicleAmmoList", WireValue::Seq(ammo)),
-        ("vehicleSettings", WireValue::Seq(settings)),
-        ("vehicleGunReloadTime", reload_time),
-        ("vehicleClipReloadTime", clip_time_value),
-        ("vehicleHealthInfo", health),
-    ]))
+    Ok((reload_time, clip_time_value))
 }
 
 fn drown_level(component: &EntityDispatch, level: u8, times: [f64; 2]) -> Result<WireValue> {

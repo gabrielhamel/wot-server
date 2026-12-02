@@ -10,11 +10,9 @@ use tracing::Span;
 struct RammedVehicle {
     participant: ParticipantId,
     entity: u32,
-    row: usize,
     previous: i16,
     visible_health: i16,
     lost: u16,
-    fire_stopped: bool,
     criticals: Criticals,
 }
 
@@ -46,12 +44,10 @@ impl Participant {
         RammedVehicle {
             participant,
             entity: self.vehicle.entity_id,
-            row: self.roster_row,
             previous,
             visible_health: self.visible_health(),
             criticals,
             lost: (previous - health) as u16,
-            fire_stopped: health == 0 && previous > 0 && self.active_fire.take().is_some(),
         }
     }
 }
@@ -215,6 +211,7 @@ impl Battle {
                         wire,
                         victim.participant,
                         attacker.entity,
+                        victim.previous,
                         RAMMING_ATTACK_REASON,
                     )
                 });
@@ -381,7 +378,7 @@ impl RammedVehicle {
         if self.lost == 0 {
             return Ok(());
         }
-        if viewer.visible_vehicles.contains(&self.entity) {
+        if self.visible_health > 0 && viewer.visible_vehicles.contains(&self.entity) {
             wire.publish_vehicle_health(
                 delivery,
                 peer,
@@ -390,12 +387,8 @@ impl RammedVehicle {
                 attacker.entity,
                 RAMMING_ATTACK_REASON,
             )?;
-            if self.fire_stopped {
-                wire.publish_fire_stop(delivery, peer, self.row)?;
-            }
         }
-        let own = peer == self.participant;
-        if own {
+        if self.visible_health > 0 && peer == self.participant {
             wire.publish_own_health(
                 delivery,
                 peer,

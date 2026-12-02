@@ -149,12 +149,24 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
         spans.iter().any(|s| s.name == "test.drive_request"
             && s.span_context.span_id() == control.parent_span_id)
     );
-    for name in [
-        "test.health_delivery",
-        "test.track_delivery",
-        "test.ramming_effect_delivery",
-        "battles.period",
-    ] {
+    let deaths: Vec<_> = spans
+        .iter()
+        .filter(|s| {
+            s.name == "battles.vehicle_death" && s.parent_span_id == ram.span_context.span_id()
+        })
+        .collect();
+    assert_eq!(deaths.len(), 2);
+    for death in deaths {
+        for name in ["test.health_delivery", "test.track_delivery"] {
+            assert!(
+                spans
+                    .iter()
+                    .any(|s| s.name == name && s.parent_span_id == death.span_context.span_id()),
+                "{name}"
+            );
+        }
+    }
+    for name in ["test.ramming_effect_delivery", "battles.period"] {
         assert!(
             spans
                 .iter()

@@ -1,6 +1,33 @@
 use super::*;
 use wot_platform::mercury::app::client::element::arena::{AvatarPosition, SetVehicle};
 
+fn observed_values(
+    wire: &ArenaWire,
+    delivery: &ImpactDelivery,
+    root: u16,
+    name: &str,
+) -> Vec<ScriptValue> {
+    let component = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
+    let (index, property) = component
+        .properties
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.name.as_ref() == name)
+        .unwrap();
+    let node = (root + 2 + index as u16).to_be_bytes();
+    delivery
+        .track_updates
+        .iter()
+        .filter(|(peer, kind, data)| {
+            *peer == SHOOTER && *kind == NrlData::ID && data.starts_with(&node)
+        })
+        .map(|(_, _, data)| {
+            let start = if property.volatile { 2 } else { 4 };
+            ScriptValue::read(&mut &data[start..], &property.ty).unwrap()
+        })
+        .collect::<Vec<_>>()
+}
+
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn postmortem_attachment_and_hud_follow_only_the_selected_tank() {
@@ -103,27 +130,8 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         })
         .unwrap();
     let root = u16::from_be_bytes(hud.2[..2].try_into().unwrap());
-    let component = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
-    let observed = |delivery: &ImpactDelivery, name: &str| {
-        let (index, property) = component
-            .properties
-            .iter()
-            .enumerate()
-            .find(|(_, p)| p.name.as_ref() == name)
-            .unwrap();
-        let node = (root + 2 + index as u16).to_be_bytes();
-        delivery
-            .track_updates
-            .iter()
-            .filter(|(peer, kind, data)| {
-                *peer == SHOOTER && *kind == NrlData::ID && data.starts_with(&node)
-            })
-            .map(|(_, _, data)| {
-                let start = if property.volatile { 2 } else { 4 };
-                ScriptValue::read(&mut &data[start..], &property.ty).unwrap()
-            })
-            .collect::<Vec<_>>()
-    };
+    let observed =
+        |delivery: &ImpactDelivery, name: &str| observed_values(&wire, delivery, root, name);
     let damage_codes = |delivery: &ImpactDelivery| {
         let mut codes = Vec::new();
         for update in observed(delivery, "vehicleDamageInfoList") {
@@ -245,4 +253,122 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn parked_vehicle_death_cancels_the_watched_repair_before_switching_to_a_living_ally() {
+    use wot_shared_kernel::Device;
+
+    let (id, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
+    let now = battle.started_at;
+    battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
+    for (peer, device) in [
+        (VICTIM, Device::TrackLeft),
+        (NEARBY_VICTIM, Device::TrackRight),
+    ] {
+        battle
+            .players
+            .get_mut(&peer)
+            .unwrap()
+            .apply_impact_criticals(
+                &[Some(break_device(device, 10.0))],
+                1.0,
+                now,
+                &tracing::Span::none(),
+            );
+    }
+    let mut delivery = ImpactDelivery::default();
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(VICTIM, id)].into(),
+        wire: Some(wire.clone()),
+    };
+    simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
+    let battle = simulation.active.get_mut(&id).unwrap();
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, SHOOTER, 22, "requested"),
+        "spectating"
+    );
+    assert!(battle.players[&SHOOTER].parked_hud.is_some());
+    let root = delivery
+        .track_updates
+        .iter()
+        .find_map(|(peer, kind, data)| {
+            (*peer == SHOOTER
+                && *kind == NrlCreateNode::ID
+                && data.get(5..9) == Some(&22u32.to_le_bytes()))
+            .then(|| u16::from_be_bytes(data[..2].try_into().unwrap()))
+        })
+        .unwrap();
+    let round_deadline = battle.round.deadline;
+    delivery.track_updates.clear();
+
+    let (previous, health) =
+        battle
+            .players
+            .get_mut(&VICTIM)
+            .unwrap()
+            .apply_damage(100, now, &tracing::Span::none());
+    assert_eq!(health, 0);
+    battle.publish_death(
+        &mut delivery,
+        &wire,
+        VICTIM,
+        22,
+        previous,
+        avatar::DROWNING_ATTACK_REASON,
+    );
+    assert_eq!(battle.players[&SHOOTER].spectating, Some(32));
+    let switch = delivery
+        .track_updates
+        .iter()
+        .position(|(peer, kind, data)| {
+            *peer == SHOOTER && *kind == NrlData::ID && data == &root.to_be_bytes()
+        })
+        .unwrap();
+    delivery.track_updates.truncate(switch);
+    let rows = observed_values(&wire, &delivery, root, "destroyedDevicesIsRepairing");
+    let [ScriptValue::Seq(rows)] = rows.as_slice() else {
+        panic!("expected repair cancellation")
+    };
+    let [ScriptValue::Dict(row)] = rows.as_slice() else {
+        panic!("expected one device")
+    };
+    assert_eq!(row["extraIndex"], ScriptValue::UInt8(wire.track_extras[0]));
+    assert_eq!(row["timeLeft"], ScriptValue::Float32(0.0));
+    let health = observed_values(&wire, &delivery, root, "vehicleHealthInfo");
+    let [ScriptValue::Dict(state)] = health.as_slice() else {
+        panic!("expected fatal health")
+    };
+    assert_eq!(
+        state["deathReasonID"],
+        ScriptValue::Int8(avatar::DROWNING_ATTACK_REASON as i8)
+    );
+    assert!(
+        battle.players[&NEARBY_VICTIM]
+            .tank
+            .condition
+            .repair(Device::TrackRight)
+            .is_some()
+    );
+    assert_eq!(battle.round.deadline, round_deadline);
+    delivery.track_updates.clear();
+    battle.publish_death(
+        &mut delivery,
+        &wire,
+        VICTIM,
+        22,
+        previous,
+        avatar::DROWNING_ATTACK_REASON,
+    );
+    assert!(delivery.track_updates.is_empty());
+    battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(11));
+    assert!(
+        battle.players[&NEARBY_VICTIM]
+            .tank
+            .condition
+            .repair(Device::TrackRight)
+            .is_none()
+    );
 }

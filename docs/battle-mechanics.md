@@ -181,6 +181,24 @@ status. A departing player's vehicle brakes and stays in the simulation. When
 the last human combatant from a team leaves, its living tanks are destroyed
 and the client shows its localized lost-in-battle message.
 
+### Vehicle countdowns at destruction
+
+When a vehicle reaches zero HP, its module repairs, gun and magazine reloads,
+consumable cooldowns, HP regeneration, stun, fire, drowning and overturn
+recovery stop. A lethal fire tick takes precedence over a module repair due
+on the same simulation tick. The wreck retains its broken modules, remaining
+shells and consumable quantities. Other vehicles continue their own countdowns.
+
+The server sends the driver and anyone following the vehicle an explicit
+zero-duration row for each active track, engine or fuel-tank repair. The
+client applies these rows individually. The server queues them before the
+fatal health update because the destroyed damage panel ignores subsequent
+repair events. A spectator watching a disconnected driver receives the final
+HUD update before the camera switches to a surviving tank.
+[OwnVehicleBase](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L91),
+[ModulesCtrl](references/wot-src/sources-as3/gui_battle/scripts/net/wg/gui/battle/views/damagePanel/components/modules/ModulesCtrl.as#L175) and
+[ModuleRepairAnim](references/wot-src/sources-as3/gui_battle/scripts/net/wg/gui/battle/views/damagePanel/components/modules/ModuleRepairAnim.as#L185).
+
 ### Drowning
 
 The server compares the estimated engine-compartment point against the water

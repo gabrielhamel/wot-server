@@ -86,13 +86,20 @@ impl Participant {
                 ));
             }
         }
-        if health == 0 {
+        if previous > 0 && health == 0 {
+            self.cancelled_repairs = self.tank.condition.cancel_repairs();
             self.device_repair_parent = None;
-            self.consumable_activations.clear();
-            if let Some(state) = self.drowning.take() {
-                state.span.record("output.outcome", "vehicle_destroyed");
-            }
             self.device_hud_repair_parents = Default::default();
+            self.consumable_activations.clear();
+            self.pending_reload = None;
+            self.pending_aim = None;
+            self.pending_marker = None;
+            self.server_marker = false;
+            self.last_gun_marker = None;
+            self.spotting_shot = None;
+            self.pending_drive = None;
+            self.held_drive = None;
+            self.fall_parent = None;
         }
         (previous, health)
     }
@@ -101,7 +108,8 @@ impl Participant {
 impl Battle {
     #[tracing::instrument(name = "battles.vehicle_death", skip_all, fields(
         ddd.bounded_context.name = "battles", input.participant.id = victim.0,
-        input.attacker.entity_id = attacker, input.damage.reason = reason,
+        input.entity_id = tracing::field::Empty, input.attacker.entity_id = attacker, input.damage.reason = reason,
+        output.repair_countdowns.cancelled = tracing::field::Empty,
         output.recipients.count = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ))]
     pub(super) fn publish_death(
@@ -110,6 +118,7 @@ impl Battle {
         wire: &ArenaWire,
         victim: ParticipantId,
         attacker: u32,
+        previous: i16,
         reason: u8,
     ) {
         let Some(player) = self.players.get_mut(&victim).filter(|p| p.death.is_none()) else {
@@ -121,17 +130,94 @@ impl Battle {
             reason,
         };
         player.death = Some(death);
+        let health = player.visible_health();
         let row = player.roster_row;
         let span = tracing::Span::current();
+        span.record("input.entity_id", death.victim);
+        let cancelled = std::mem::take(&mut player.cancelled_repairs);
+        span.record(
+            "output.repair_countdowns.cancelled",
+            cancelled.iter().filter(|&&active| active).count(),
+        );
+        let has_driver_hud =
+            player.entered || !delivery.observer_huds().following(victim).is_empty();
+        if has_driver_hud
+            && let Err(error) = wire.publish_destroyed_vehicle_hud(
+                delivery,
+                victim,
+                player,
+                cancelled,
+                player.entered,
+            )
+        {
+            span.record("otel.status_code", "ERROR");
+            error!(%error, "Destroyed vehicle HUD delivery failed");
+            if player.entered {
+                delivery.disconnect(victim);
+            }
+        }
+        self.stop_destroyed_vehicle_hazards(delivery, wire, victim, reason);
+        self.pending_spotting_alerts.remove(&death.victim);
+        if let Some(target) = self.players.get(&victim).filter(|target| target.departed) {
+            let parked = wire::ParkedHud::capture(target);
+            let now = Instant::now();
+            let clock = (
+                now,
+                now.saturating_duration_since(self.started_at).as_secs_f32(),
+            );
+            for (&peer, viewer) in self
+                .players
+                .iter()
+                .filter(|(_, viewer)| viewer.entered && viewer.spectating == Some(death.victim))
+            {
+                if let Some(previous) = &viewer.parked_hud
+                    && let Err(error) =
+                        parked.publish_changes(previous, wire, delivery, peer, target, clock)
+                {
+                    span.record("otel.status_code", "ERROR");
+                    error!(%error, "Destroyed parked vehicle HUD delivery failed");
+                    delivery.disconnect(peer);
+                }
+            }
+        }
         let mut delivered = 0;
         for (&peer, player) in &mut self.players {
             player.minimap_positions.remove(&death.victim);
-            if player.entered {
-                match wire.roster_death(delivery, peer, self.roster_count, row, death) {
-                    Ok(()) => delivered += 1,
-                    Err(error) => {
-                        span.record("otel.status_code", "ERROR");
-                        error!(%error, "Vehicle death delivery failed");
+            if !player.entered && !(peer == victim && has_driver_hud) {
+                continue;
+            }
+            let result = (|| -> Result<()> {
+                if player.entered && player.visible_vehicles.contains(&death.victim) {
+                    wire.publish_vehicle_health(
+                        delivery,
+                        peer,
+                        death.victim,
+                        (previous, health),
+                        attacker,
+                        reason,
+                    )?;
+                }
+                if peer == victim && has_driver_hud {
+                    wire.publish_vehicle_hud_health(
+                        delivery,
+                        peer,
+                        death.victim,
+                        health,
+                        i8::try_from(reason)?,
+                        player.entered,
+                    )?;
+                }
+                if player.entered {
+                    wire.roster_death(delivery, peer, self.roster_count, row, death)?;
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(()) => delivered += usize::from(player.entered),
+                Err(error) => {
+                    span.record("otel.status_code", "ERROR");
+                    error!(%error, "Vehicle death delivery failed");
+                    if player.entered {
                         delivery.disconnect(peer);
                     }
                 }
@@ -164,7 +250,7 @@ impl Battle {
         abandoned.sort_unstable_by_key(|(_, entity, _)| *entity);
         span.record("output.vehicles.count", abandoned.len());
         for (victim, entity, previous) in abandoned {
-            self.publish_unattributed_death(
+            self.publish_death(
                 delivery,
                 wire,
                 victim,
@@ -174,54 +260,6 @@ impl Battle {
             );
         }
         self.check_round_result(delivery, battle_id, now, RoundEvent::ParticipantDeparted);
-    }
-
-    pub(super) fn publish_unattributed_death(
-        &mut self,
-        delivery: &mut impl ArenaDelivery,
-        wire: &ArenaWire,
-        victim: ParticipantId,
-        entity: u32,
-        previous: i16,
-        reason: u8,
-    ) {
-        let fire_row = self.players.get_mut(&victim).and_then(|player| {
-            player.tank.condition.extinguish();
-            player.active_fire.take().map(|_| player.roster_row)
-        });
-        for (&peer, player) in &self.players {
-            if !player.entered {
-                continue;
-            }
-            let result = (|| -> Result<()> {
-                if player.visible_vehicles.contains(&entity) {
-                    wire.publish_vehicle_health(
-                        delivery,
-                        peer,
-                        entity,
-                        (previous, 0),
-                        entity,
-                        reason,
-                    )?;
-                }
-                if let Some(row) = fire_row
-                    && (peer == victim || player.fire_roots.contains(&row))
-                    && player.visible_vehicles.contains(&entity)
-                {
-                    wire.publish_fire_stop(delivery, peer, row)?;
-                }
-                if peer == victim {
-                    wire.publish_own_health(delivery, peer, entity, 0, i8::try_from(reason)?)?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                tracing::Span::current().record("otel.status_code", "ERROR");
-                error!(%error, "Vehicle health delivery failed");
-                delivery.disconnect(peer);
-            }
-        }
-        self.publish_death(delivery, wire, victim, entity, reason);
     }
 
     pub(super) fn publish_fire_ignition(
@@ -397,7 +435,37 @@ impl Battle {
         for (&peer, participant) in self.players.iter_mut().filter(|(_, participant)| {
             participant.tank.health > 0 && participant.tank.condition.active()
         }) {
-            let (repairs, burn, events) = participant.tank.condition.tick(now, &self.parameters);
+            let burn = participant.tank.condition.tick_fire(now, &self.parameters);
+            if let (Some(ticks), Some(source)) = (burn, participant.active_fire.as_ref()) {
+                let attacker = source.attacker;
+                let id = participant.vehicle.entity_id;
+                let span = tracing::info_span!(parent: &source.span, "battles.vehicle_damage_tick",
+                    ddd.bounded_context.name = "battles", input.battle.id = battle,
+                    input.entity_id = id, input.fire.attacker_id = attacker,
+                    input.fire.origin = source.origin.name(), input.fire.ticks_remaining = ticks,
+                    output.damage = tracing::field::Empty, output.fire.ended = tracing::field::Empty,
+                    output.recipients = tracing::field::Empty, otel.status_code = tracing::field::Empty);
+                let damage = participant.tank.fire_tick_damage(ticks);
+                let (previous, health) = participant.apply_damage(damage, now, &span);
+                let ended = !participant.tank.condition.burning();
+                if ended && health > 0 {
+                    participant.active_fire = None;
+                }
+                updates.push((
+                    peer,
+                    id,
+                    participant.roster_row,
+                    attacker,
+                    previous,
+                    health,
+                    ended,
+                    span,
+                ));
+                if health == 0 {
+                    continue;
+                }
+            }
+            let (repairs, events) = participant.tank.condition.repair_devices(now);
             let device_repairs = repairs - events.iter().flatten().count() as u8;
             if device_repairs > 0
                 && let Some(parent) = &participant.device_repair_parent
@@ -417,32 +485,6 @@ impl Battle {
                 {
                     repaired_devices.push((peer, index, event, parent));
                 }
-            }
-            if let (Some(ticks), Some(source)) = (burn, participant.active_fire.as_ref()) {
-                let attacker = source.attacker;
-                let id = participant.vehicle.entity_id;
-                let span = tracing::info_span!(parent: &source.span, "battles.vehicle_damage_tick",
-                    ddd.bounded_context.name = "battles", input.battle.id = battle,
-                    input.entity_id = id, input.fire.attacker_id = attacker,
-                    input.fire.origin = source.origin.name(), input.fire.ticks_remaining = ticks,
-                    output.damage = tracing::field::Empty, output.fire.ended = tracing::field::Empty,
-                    output.recipients = tracing::field::Empty, otel.status_code = tracing::field::Empty);
-                let damage = participant.tank.fire_tick_damage(ticks);
-                let (previous, health) = participant.apply_damage(damage, now, &span);
-                let ended = !participant.tank.condition.burning();
-                if ended {
-                    participant.active_fire = None;
-                }
-                updates.push((
-                    peer,
-                    id,
-                    participant.roster_row,
-                    attacker,
-                    previous,
-                    health,
-                    ended,
-                    span,
-                ));
             }
         }
         repaired_devices.sort_unstable_by_key(|(peer, index, ..)| (peer.0, *index));
@@ -513,7 +555,7 @@ impl Battle {
                 let mut recipients = 0;
                 for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
                     let result = (|| -> Result<()> {
-                        if player.visible_vehicles.contains(&id) {
+                        if health > 0 && player.visible_vehicles.contains(&id) {
                             wire.publish_vehicle_health(
                                 delivery,
                                 peer,
@@ -523,8 +565,7 @@ impl Battle {
                                 FIRE_ATTACK_REASON,
                             )?;
                         }
-                        let own = peer == victim;
-                        if own {
+                        if health > 0 && peer == victim {
                             wire.publish_own_health(
                                 delivery,
                                 peer,
@@ -547,7 +588,7 @@ impl Battle {
                                 },
                             )?;
                         }
-                        if ended && player.visible_vehicles.contains(&id) {
+                        if ended && health > 0 && player.visible_vehicles.contains(&id) {
                             wire.publish_fire_stop(delivery, peer, row)?;
                         }
                         Ok(())
@@ -563,7 +604,14 @@ impl Battle {
                 }
                 span.record("output.recipients", recipients);
                 if health == 0 {
-                    self.publish_death(delivery, wire, victim, attacker, FIRE_ATTACK_REASON);
+                    self.publish_death(
+                        delivery,
+                        wire,
+                        victim,
+                        attacker,
+                        previous,
+                        FIRE_ATTACK_REASON,
+                    );
                     self.check_round_result(delivery, battle, now, RoundEvent::VehicleDestroyed);
                 }
             });

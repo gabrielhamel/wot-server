@@ -406,6 +406,220 @@ fn launch_from_control(
 }
 
 #[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn lethal_shot_stops_track_and_engine_countdowns_for_the_driver_and_observer() {
+    use wot_shared_kernel::Device;
+
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 2]);
+        let now = battle.started_at;
+        let mut delivery = ImpactDelivery::default();
+        battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank.health = 0;
+        assert_eq!(
+            battle.spectate(&mut delivery, &wire, NEARBY_VICTIM, 22, "requested"),
+            "spectating"
+        );
+        let target = battle.players.get_mut(&VICTIM).unwrap();
+        let devices = [Device::TrackLeft, Device::Engine, Device::Gun];
+        let strikes = devices.map(|device| Some(break_device(device, 10.0)));
+        target.tank.health = 5;
+        let critical = target.apply_impact_criticals(&strikes, 1.0, now, &tracing::Span::none());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| target.tank.condition.repair(device).is_some())
+        );
+        wire.publish_device_damage(
+            &mut delivery,
+            VICTIM,
+            &target.tank,
+            critical.hud_events(),
+            12,
+            (now, 0.0),
+        )
+        .unwrap();
+        let repairs = |delivery: &ImpactDelivery| {
+            owner_device_updates(delivery, &wire, VICTIM, "destroyedDevicesIsRepairing")
+        };
+        let started = repairs(&delivery);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].len(), 2);
+        assert!(
+            started[0]
+                .iter()
+                .all(|row| row["timeLeft"] == ScriptValue::Float32(10.0))
+        );
+        delivery.track_updates.clear();
+
+        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(1));
+        let stopped = repairs(&delivery);
+        let [rows] = stopped.as_slice() else {
+            panic!("expected one repair cancellation update")
+        };
+        let extras = [wire.track_extras[0], wire.engine_and_fuel_extras()[0]];
+        assert_eq!(rows.len(), extras.len());
+        for (row, extra) in rows.iter().zip(extras) {
+            assert_eq!(row["extraIndex"], ScriptValue::UInt8(extra));
+            assert_eq!(row["timeLeft"], ScriptValue::Float32(0.0));
+            assert_eq!(row["endTime"], ScriptValue::Float32(0.0));
+        }
+        let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
+        let index = own
+            .properties
+            .iter()
+            .position(|p| p.name.as_ref() == "destroyedDevicesIsRepairing")
+            .unwrap() as u16;
+        let property_bytes = |recipient, root: u16| {
+            delivery
+                .track_updates
+                .iter()
+                .filter(|(peer, kind, data)| {
+                    *peer == recipient
+                        && *kind == NrlData::ID
+                        && data.starts_with(&(root + 2u16 + index).to_be_bytes())
+                })
+                .map(|(_, _, data)| &data[2..])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            property_bytes(VICTIM, 1024),
+            property_bytes(NEARBY_VICTIM, 3072)
+        );
+        let vehicle = wire.dispatch.entity_from_name("Vehicle").unwrap().1;
+        let health_property = vehicle
+            .properties
+            .iter()
+            .position(|p| p.name.as_ref() == "health")
+            .unwrap() as u8;
+        for (recipient, root) in [(VICTIM, 1024u16), (NEARBY_VICTIM, 3072)] {
+            let node = (root + 2 + index).to_be_bytes();
+            let stopped = delivery
+                .track_updates
+                .iter()
+                .position(|(peer, kind, bytes)| {
+                    *peer == recipient && *kind == NrlData::ID && bytes.starts_with(&node)
+                })
+                .unwrap();
+            let destroyed = delivery
+                .track_updates
+                .iter()
+                .position(|(peer, kind, bytes)| {
+                    *peer == recipient
+                        && *kind == ArenaEntityProperties::ID
+                        && bytes.as_slice() == [1, health_property, 0, 0]
+                })
+                .unwrap();
+            assert!(
+                stopped < destroyed,
+                "repair animation must stop before the native damage panel closes"
+            );
+        }
+        let victim = &battle.players[&VICTIM];
+        assert_eq!(victim.tank.health, 0);
+        assert!(!victim.tank.condition.active());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| victim.tank.condition.repair(device).is_none())
+        );
+        delivery.track_updates.clear();
+        battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(11));
+        assert!(repairs(&delivery).is_empty());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| battle.players[&VICTIM].tank.condition.disabled(device))
+        );
+    });
+    let death = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_death")
+        .unwrap();
+    let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
+    assert_eq!(field(death, "output.repair_countdowns.cancelled"), "2");
+    assert_eq!(death.parent_span_id, shot.span_context.span_id());
+    assert!(spans.iter().any(
+        |s| s.name == "test.track_delivery" && s.parent_span_id == death.span_context.span_id()
+    ));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn lethal_burn_stops_a_track_repair_due_on_the_same_tick() {
+    use crate::domain::devices::FireOrigin;
+    use wot_shared_kernel::Device;
+
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle(0.0);
+        let now = battle.started_at;
+        let interval = battle.parameters.fire_tick_seconds;
+        let target = battle.players.get_mut(&VICTIM).unwrap();
+        let strikes = [
+            Some(break_device(Device::TrackLeft, interval)),
+            Some(break_device(Device::Fuel, 10.0)),
+        ];
+        let cause = tracing::info_span!("test.ignite_vehicle");
+        let critical = target.apply_impact_criticals(&strikes, 1.0, now, &cause);
+        target.tank.health = 1;
+        target.active_fire = Some(vehicle_damage::ActiveFire {
+            attacker: 12,
+            origin: critical.fire_started.unwrap(),
+            started_at: 0.0,
+            span: cause,
+        });
+        assert_eq!(critical.fire_started, Some(FireOrigin::Fuel));
+        let mut delivery = ImpactDelivery::default();
+        wire.publish_device_damage(
+            &mut delivery,
+            VICTIM,
+            &target.tank,
+            critical.hud_events(),
+            12,
+            (now, 0.0),
+        )
+        .unwrap();
+        delivery.track_updates.clear();
+        battle.advance_damage(
+            &mut delivery,
+            &wire,
+            id,
+            now + Duration::from_secs_f32(interval),
+        );
+        assert_eq!(battle.players[&VICTIM].tank.health, 0);
+        assert!(
+            battle.players[&VICTIM]
+                .tank
+                .condition
+                .disabled(Device::TrackLeft)
+        );
+        let updates = owner_device_updates(&delivery, &wire, VICTIM, "destroyedDevicesIsRepairing");
+        let [rows] = updates.as_slice() else {
+            panic!("expected one final repair update")
+        };
+        assert_eq!(rows.len(), 2);
+        for (row, extra) in rows
+            .iter()
+            .zip([wire.track_extras[0], wire.engine_and_fuel_extras()[1]])
+        {
+            assert_eq!(row["extraIndex"], ScriptValue::UInt8(extra));
+            assert_eq!(row["timeLeft"], ScriptValue::Float32(0.0));
+        }
+        assert!(owner_device_updates(&delivery, &wire, VICTIM, "vehicleDamageInfoList").is_empty());
+    });
+    let death = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_death")
+        .unwrap();
+    assert_eq!(field(death, "output.repair_countdowns.cancelled"), "2");
+    let burn = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_damage_tick")
+        .unwrap();
+    assert_eq!(death.parent_span_id, burn.span_context.span_id());
+}
+
+#[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
     for (team, wreck, friendly_fire, outcome) in [

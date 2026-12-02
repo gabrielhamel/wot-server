@@ -26,7 +26,6 @@ struct BlastHit {
     max_health: i16,
     stunned: Option<Instant>,
     fire_stopped: bool,
-    roster_row: usize,
 }
 
 impl BlastHit {
@@ -170,7 +169,7 @@ impl Battle {
                 continue;
             };
             let (previous, health) = target.apply_damage(damage, now, &span);
-            let fire_stopped = health == 0 && target.active_fire.take().is_some();
+            let fire_stopped = health == 0 && target.active_fire.is_some();
             let stunned = (health > 0 && stun > 0.0)
                 .then(|| now + Duration::from_secs_f32(stun))
                 .filter(|end| {
@@ -194,7 +193,6 @@ impl Battle {
                     max_health: target.tank.max_health,
                     stunned,
                     fire_stopped,
-                    roster_row: target.roster_row,
                 });
             }
         }
@@ -217,14 +215,8 @@ impl Battle {
                 if !player.visible_vehicles.contains(&hit.entity) && peer != hit.victim {
                     continue;
                 }
-                if let Err(error) = self
-                    .publish_blast_hit(delivery, wire, peer, center, &blast, hit)
-                    .and_then(|()| {
-                        if hit.fire_stopped {
-                            wire.publish_fire_stop(delivery, peer, hit.roster_row)?;
-                        }
-                        Ok(())
-                    })
+                if let Err(error) =
+                    self.publish_blast_hit(delivery, wire, peer, center, &blast, hit)
                 {
                     span.record("otel.status_code", "ERROR");
                     error!(%error, "Explosion delivery failed");
@@ -244,6 +236,7 @@ impl Battle {
                 wire,
                 hit.victim,
                 blast.attacker,
+                hit.previous,
                 super::avatar::SHOT_ATTACK_REASON,
             );
         }
@@ -311,6 +304,8 @@ impl Battle {
                     WireValue::UInt8(0),
                 ],
             )?;
+        }
+        if visible && hit.health > 0 {
             wire.publish_vehicle_health(
                 delivery,
                 peer,
@@ -320,7 +315,7 @@ impl Battle {
                 0,
             )?;
         }
-        if peer == hit.victim {
+        if hit.health > 0 && peer == hit.victim {
             wire.publish_own_health(
                 delivery,
                 peer,

@@ -903,7 +903,13 @@ tree catalog, the same span records zero loaded trunks and
 
 Projectile and explosion spans retain their cause through health, private damage
 feedback and roster delivery. A lethal event opens `battles.vehicle_death` under
-the impact, fire, drowning or team departure operation. `battles.remove_participant`
+the shot, explosion, ram, fall, fire, drowning or team departure operation. It records how many
+native module-repair timers were cancelled. Its `battles.clear_vehicle_hazards`
+child records the vehicle’s previous drowning, overturn, fire and stun state
+and counts the clients needing and receiving hazard updates. Fatal health
+delivery follows the countdown clears under the death span. A parked
+spectator’s final HUD update and automatic refocus share the death trace.
+`battles.remove_participant`
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
 `battles.spectator_focus` traces a manual selection under `battles.control`,

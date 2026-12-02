@@ -80,7 +80,6 @@ struct VehicleHit {
     device_events: [Option<DeviceEvent>; 4],
     track_hits: u8,
     fire_started: bool,
-    fire_stopped: bool,
     detonated: bool,
 }
 
@@ -451,7 +450,7 @@ impl Battle {
                         hit.damage
                     };
                     let (previous, health) = victim.apply_damage(damage, now, &span);
-                    let fire_stopped = health == 0 && victim.active_fire.take().is_some();
+                    let fire_stopped = health == 0 && victim.active_fire.is_some();
                     let ignition = critical.fire_started.filter(|_| health > 0);
                     if let Some(origin) = ignition {
                         victim.active_fire = Some(ActiveFire {
@@ -526,7 +525,6 @@ impl Battle {
                         device_events,
                         track_hits: critical.track_hits,
                         fire_started: ignition.is_some(),
-                        fire_stopped,
                         detonated: critical.detonated,
                     });
                     if protected {
@@ -605,7 +603,6 @@ impl Battle {
                     device_events,
                     track_hits,
                     fire_started,
-                    fire_stopped,
                     detonated,
                 }) = vehicle_hit
                 else {
@@ -766,7 +763,7 @@ impl Battle {
                         ],
                     )?;
                 }
-                if visible && damage > 0 {
+                if visible && damage > 0 && health > 0 {
                     wire.publish_vehicle_health(
                         delivery,
                         peer,
@@ -775,12 +772,6 @@ impl Battle {
                         attacker,
                         0,
                     )?;
-                }
-                if visible
-                    && fire_stopped
-                    && let Some(target) = self.players.get(&victim)
-                {
-                    wire.publish_fire_stop(delivery, peer, target.roster_row)?;
                 }
                 if feedback && criticals > 0 {
                     delivery.send_avatar(
@@ -814,7 +805,7 @@ impl Battle {
                         },
                     )?;
                 }
-                if peer == victim && damage > 0 {
+                if peer == victim && damage > 0 && health > 0 {
                     let time = now.saturating_duration_since(self.started_at).as_secs_f32();
                     wire.publish_own_state(delivery, peer, id, &participant.tank, now, time)?;
                 }
@@ -833,7 +824,14 @@ impl Battle {
             .as_ref()
             .filter(|hit| hit.previous_health > 0 && hit.health == 0)
         {
-            self.publish_death(delivery, wire, hit.victim, attacker, SHOT_ATTACK_REASON);
+            self.publish_death(
+                delivery,
+                wire,
+                hit.victim,
+                attacker,
+                hit.previous_health,
+                SHOT_ATTACK_REASON,
+            );
         }
         if let Some(hit) = vehicle_hit.as_ref().filter(|hit| hit.fire_started) {
             self.publish_fire_ignition(delivery, wire, hit.victim);
