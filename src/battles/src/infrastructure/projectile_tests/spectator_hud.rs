@@ -79,6 +79,13 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
     use wot_shared_kernel::{Device, DeviceHealth};
 
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("parked-hud")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
     let (id, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
     let mut delivery = ImpactDelivery::default();
@@ -220,4 +227,22 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         .apply_damage(10, now, &tracing::Span::none());
     tick(battle, &mut delivery, 6);
     assert!(observed(&delivery, "vehicleHealthInfo").is_empty());
+    let spans = exporter.get_finished_spans().unwrap();
+    let updates: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "battles.parked_vehicle_hud")
+        .collect();
+    assert_eq!(updates.len(), 2);
+    for update in updates {
+        assert!(spans.iter().any(|span| span.name == "battles.spotting"
+            && update.parent_span_id == span.span_context.span_id()));
+        for (key, value) in [("input.entity_id", "22"), ("input.participant.id", "1")] {
+            assert!(
+                update
+                    .attributes
+                    .iter()
+                    .any(|field| field.key.as_str() == key && field.value.to_string() == value)
+            );
+        }
+    }
 }
