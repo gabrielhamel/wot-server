@@ -60,7 +60,7 @@ entity relationships raw until a controlled capture establishes their meaning.
 | Offset | Field | Encoding |
 | ---: | --- | --- |
 | 0 | Entity ID, which may match a roster entry | `u32` |
-| 4 | Secondary ID, zero on most records and equal to the recorder vehicle ID when nonzero in the sample corpus | `u32` |
+| 4 | Parent vehicle ID. Most entities are unparented. The Avatar normally rides the recorder’s vehicle and can attach to a followed tank after death. See the [spectator recordings](#postmortem-target-switches-on-munich-glacier-and-pilsen) | `u32` |
 | 8 | Position X, Y, Z. X/Z are the map plane and Y is vertical on the sampled roster trajectories | Three `f32` values |
 | 20 | Position error X, Y, Z, inferred from the small values and the historical [BigWorld movement filter](references/BigWorld-Engine-14.4.1/programming/bigworld/lib/connection/movement_filter.hpp) | Three `f32` values |
 | 32 | Yaw, pitch, roll in radians | Three `f32` values |
@@ -1201,3 +1201,84 @@ establishes the section name. The current installed package establishes the layo
 These recordings show single-recipient playback, including damage and roster
 inputs. Blind-hit behavior, equipment activation ordering, spectator commands
 and drowning timing still need a matching bidirectional capture.
+
+## Postmortem target switches on Munich, Glacier and Pilsen
+
+The [Munich Training recording](replay-samples/munich-spectator-2026-12-02.wotreplay)
+comes from the installed client's last battle on WoT Server Public at 13:21 on
+2026-12-02. Its roster matches the screenshot, including the Char Mle. 75 and
+the two allied bots. Two EU2 Random Battle recordings show successful switches
+after the recorder's death. All offsets below point to record headers in the
+inflated stream. `cargo wot-replay summary` inventories the samples and
+`cargo wot-replay positions FILE --entity AVATAR_ID` reproduces the parent
+changes.
+
+| Recording | Map resource | Client label | Records | SHA-256 |
+| --- | --- | --- | ---: | --- |
+| [Munich Training](replay-samples/munich-spectator-2026-12-02.wotreplay) | `17_munchen` | EU `v.2.4.2.1 #1011` | 12,090 | `056b2e157fcb761dbe3e92b30768861d40bc4586bfc9cd1112db12c27d026348` |
+| [1706](https://wotlytics.com/api/v1/replays/1706/download/) | `115_sweden` | EU `v.2.4.2.0 #1007` | 157,128 | `0b5c112906979daa020ced84829821055ec6a4ad8087ffb529446d1030abd79a` |
+| [1664](https://wotlytics.com/api/v1/replays/1664/download/) | `114_czech` | EU `v.2.4.2.0 #1007` | 164,807 | `fb95b070dd2663cf58d2f192774873f9ebb8daf6ca314c540918be5545b19086` |
+
+On Munich, Vehicle method 4 drops the recorder from 310 to 0 HP at 62.510 s
+(offset 287817). Avatar method 27 sends sixteen viewpoint changes between
+74.910 and 96.320 s. The first names the allied 40TP (offset 320297), another
+names the allied AMX 13 90 (offset 339392), and four name the recorder's wreck.
+All 1,512 type `0x0A` positions of Avatar `1165926788` still have the wreck
+`1165926789` as their parent. The client received a selection acknowledgement
+but continued to ride its destroyed tank.
+
+| Replay / clock | Record offsets in order | Decoded playback |
+| --- | --- | --- |
+| 1706 / 760.360 s | 6448266 | The recorder's SU-100M1 drops from 68 to 0 HP. |
+| 1706 / 784.055 s | 6586528, 6586585, 6586642, 6586682, 6586728 | Avatar `539000461` briefly has parent 0 and the allied Steyr's world position. Avatar method 27 names the Steyr `539000422` with a zero vector. Avatar property 21 supplies remote camera data. The next Avatar pose names the Steyr as parent with a local position within 0.00004 m of zero and zero rotation. |
+| 1706 / 784.055 s | 6587372 | NRL creates component type `0x33` (OwnVehicle) on the Steyr's entity node `0x0727`, which was associated with that tank at offset 6484. |
+| 1706 / 784.855 and 789.555 s | 6591789, 6591829 and 6621723, 6621763 | Matching method and parent changes return to the wreck and then reattach to the Steyr. |
+| 1664 / 676.495 s | 6739581, 6739695, 6739735, 6739781, 6740402 | Avatar `557107920` moves to the allied IS-7 `557107917`, receives the same camera property and attaches there. OwnVehicle is created on the IS-7's entity node `0x0b5b`. |
+
+For these recordings, method records (`0x08`) and property records (`0x07`)
+start with three little-endian 32-bit words for entity ID, method/property ID
+and argument length. Method 27 carries 16 bytes total, a four-byte vehicle ID
+followed by three floats. Property 21 contains a 22-byte camera sample. In order, the fields are
+a FLOAT64 timestamp, a Vector3 shot point, a UINT8 zoom and a UINT8 control
+mode. In 1706 the sample at 6586682 decodes to 8984.211 s, (445.954, 27.645,
+164.092), zoom 12 and mode 0. In 1664 the sample at 6739735 has zoom 30 and
+mode 0. The installed bundle binds these fields by name. Its label is EU
+`v.2.4.2.1 #1011` and the selected executable's SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+The Mercury adapter sends SetVehicle (element `0x17`, four-byte passenger ID
+and four-byte parent vehicle ID) before the next Avatar pose. A zero parent
+makes the pose world-relative. An attached pose uses the vehicle’s coordinate
+system. The [Toolkit element definition](references/wg-toolkit-rs/wg-toolkit/src/app/client/element.rs)
+gives the wire layout. The [historical BigWorld connection](references/BigWorld-Engine-14.4.1/programming/bigworld/lib/connection/server_connection.cpp)
+stores the parent mapping for subsequent movement. The replays show the
+resulting parent and pose transitions at the client.
+
+The pinned client's postmortem control mode requests a target when an observer
+starts without an explicit vehicle ID. Its cycling controller considers living
+observable vehicles on either team for an observer seat and living allies for a
+destroyed combatant. The server's preference for an ally on observer entry is a
+Training rule. A dead player's follow camera accepts local rotation and zoom.
+A dedicated observer can also use Space to request the driver's first-person
+view. Its strategic and artillery modes detach the Avatar with
+`bindToVehicle(-1)`, move the camera with `moveTo(VECTOR3)` and rebind by
+vehicle ID on return. Drivers send the active camera mode, shot point, zoom and time when the
+arena has observers. These source paths describe the client decisions; the
+recordings show the receiving Avatar's state. In the installed `scripts.pkg`,
+`scripts/client/AvatarInputHandler/control_modes.pyc` confirms the observer
+entry branch. Bytecode offsets 699–720 call `__switch()` when the supplied
+vehicle ID is None. The packaged `aih_constants.pyc` and
+`avatar_components/AvatarObserver.pyc` confirm the first-person mode indices. Observer entry and actual button
+presses still need a matching bidirectional capture.
+[PostmortemControlMode](references/wot-src/sources/res/scripts/client/AvatarInputHandler/control_modes.py),
+[viewpoint selection](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/view_points_ctrl.py),
+[camera sender](references/wot-src/sources/res/scripts/client/AvatarInputHandler/remote_camera_sender.py),
+[observer input](references/wot-src/sources/res/scripts/client/AvatarInputHandler/__init__.py),
+[observer state](references/wot-src/sources/res/scripts/client/avatar_components/AvatarObserver.py).
+
+The roster client dispatches `isAlive` and `isAvatarReady` independently.
+Its row combines the two into separate status bits. The samples above
+establish death and camera changes; historical readiness across a network
+disconnect is the server's display rule.
+[Roster dispatch](references/wot-src/sources/res/scripts/client_common/AvatarVehiclesInfoBase.py),
+[vehicle status](references/wot-src/sources/res/scripts/client/gui/battle_control/arena_info/arena_vos.py).

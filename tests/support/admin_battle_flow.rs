@@ -1029,6 +1029,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": null}],
             "bots": [
                 {"team": 1, "loadout": {"vehicle": bot}},
+                {"team": 1, "loadout": {"vehicle": bot}},
                 {"team": 2, "loadout": {"vehicle": bot}}
             ],
             "parameters": {"countdown_seconds": 0}
@@ -1037,11 +1038,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.until(&script, |p| p.resets == 1);
         recovered.enable_entities();
         recovered.until(&script, |p| p.arena_roster.is_some());
-        recovered.command(&script, "setClientReady", vec![]);
         let arena_id = u32::try_from(observer_battle["battle_id"].as_u64().unwrap()).unwrap();
         let seats = runtime.block_on(bot_control.list(arena_id)).unwrap();
-        let target = seats.iter().find(|seat| seat.team == 1).unwrap().id.0;
-        exercise_spectator_viewpoints(&mut recovered, &script, target);
+        let allies: Vec<_> = seats.iter().filter(|seat| seat.team == 1).map(|seat| seat.id.0).collect();
+        exercise_spectator_viewpoints(&mut recovered, &script, &allies);
         recovered.command(&script, "leaveArena", vec![]);
         recovered.until(&script, |p| p.resets == 2);
         recovered.enable_entities();
@@ -1104,10 +1104,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     && get(span, "output.outcome").as_deref() == Some("spectating")
             })
             .unwrap();
+        let focus = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.spectator_focus"
+                    && span.parent_span_id == control.span_context.span_id()
+                    && get(span, "output.outcome").as_deref() == Some("spectating")
+            })
+            .unwrap();
         assert!(spans.iter().any(|span| span.name == "mercury.response"
-            && span.parent_span_id == control.span_context.span_id()
+            && span.parent_span_id == focus.span_context.span_id()
             && get(span, "rpc.method").as_deref() == Some("onSwitchViewpoint")
             && get(span, "output.delivery").as_deref() == Some("sent")));
+        assert!(
+            spans
+                .iter()
+                .any(|span| span.name == "mercury.arena_delivery"
+                    && span.parent_span_id == focus.span_context.span_id()
+                    && get(span, "input.element_id").as_deref() == Some("23")
+                    && get(span, "output.delivery").as_deref() == Some("sent"))
+        );
     }
     let partial = spans
         .iter()
@@ -1890,12 +1906,32 @@ fn connect_bot(
     (outbox, grpc, registered)
 }
 
-fn exercise_spectator_viewpoints(peer: &mut Peer, script: &ScriptDispatch, target: u32) {
+fn exercise_spectator_viewpoints(peer: &mut Peer, script: &ScriptDispatch, allies: &[u32]) {
     use wot_platform::mercury::app::entity::{EntityId, ScriptType};
+    let assert_parked_position = |peer: &Peer, target| {
+        let vehicle = peer
+            .arena_entities
+            .iter()
+            .find(|entity| entity.entity_id == target)
+            .unwrap();
+        let position = peer.positions.get(&target).unwrap_or(&vehicle.position);
+        assert!(
+            peer.spectator_world_position.distance(*position) < 2.0,
+            "detached Avatar at {:?} should be near parked vehicle {target} at {position:?}",
+            peer.spectator_world_position
+        );
+    };
     let own = peer.cell.as_ref().unwrap().vehicle_id;
     let avatar = script.entity_from_name("Avatar").unwrap().1;
+    peer.command(script, "setClientReady", vec![]);
+    peer.until(script, |peer| !peer.spectator_bindings.is_empty());
+    let initial = peer.spectator_bindings[0];
+    assert!(allies.contains(&initial));
+    assert_parked_position(peer, initial);
+    let target = *allies.iter().find(|&&id| id != initial).unwrap();
     for (name, requested, expected) in [
         ("switchViewPointOrBindToVehicle", target, target),
+        ("bindToVehicle", initial, initial),
         ("bindToVehicle", 0, own),
     ] {
         let method = avatar
@@ -1909,11 +1945,13 @@ fn exercise_spectator_viewpoints(peer: &mut Peer, script: &ScriptDispatch, targe
         } else {
             vec![Value::UInt8(0), id]
         };
-        let start = peer.methods.len();
+        let start = peer.spectator_bindings.len();
         peer.cell_command(script, name, args);
-        peer.until_with_diagnostics(script, |peer| {
-            peer.methods[start..].iter().any(|(method, args)| method == "onSwitchViewpoint"
-                && matches!(args.as_slice(), [vehicle, Value::Vector3(_)] if vehicle.as_i64() == Some(i64::from(expected))))
-        }, |_| format!(" (waiting for {name} to switch camera to vehicle {expected})"));
+        peer.until_with_diagnostics(
+            script,
+            |peer| peer.spectator_bindings.get(start) == Some(&expected),
+            |_| format!(" (waiting for {name} to switch camera to vehicle {expected})"),
+        );
+        assert_parked_position(peer, expected);
     }
 }

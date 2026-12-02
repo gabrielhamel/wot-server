@@ -57,6 +57,7 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
             let disconnected = &active.players[&VICTIM];
             assert_eq!(disconnected.tank.health, 100);
             assert!(disconnected.departed && !disconnected.entered);
+            assert!(disconnected.ready);
             assert!(active.players[&SHOOTER].visible_vehicles.contains(&22));
             assert_ne!(disconnected.tank.drive_readback().0, 1);
             assert!(active.round.phase == RoundPhase::Battle);
@@ -89,6 +90,14 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
     });
     let spans = exporter.get_finished_spans().unwrap();
     let request = spans.iter().find(|span| span.name == "game.leave").unwrap();
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.remove_participant"
+            && span.parent_span_id == request.span_context.span_id()
+            && span.attributes.iter().any(|attr| {
+                attr.key.as_str() == "output.roster.ready" && attr.value.as_str() == "true"
+            })
+    }));
+    assert!(!spans.iter().any(|span| span.name == "battles.roster_ready"));
     let abandoned = spans
         .iter()
         .find(|span| span.name == "battles.abandon_team")
@@ -130,6 +139,67 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
                 .any(|attr| attr.key.as_str() == key && attr.value.to_string() == value)
         );
     }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn ready_roster_row_survives_death_and_departure_for_late_arrivals() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2, 1]);
+    for participant in battle.players.values_mut() {
+        participant.ready = false;
+    }
+    let late = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
+    late.entered = false;
+    late.entry_pending = true;
+    let bootstrap = late
+        .entry
+        .as_ref()
+        .unwrap()
+        .encode(
+            &wire.dispatch,
+            battle.map.geometry.clone(),
+            std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+        )
+        .unwrap();
+    let unready = ParticipantId(4);
+    let mut simulation = BattleSimulation {
+        engagements: battle.players.keys().map(|peer| (*peer, id)).collect(),
+        active: [(id, battle)].into(),
+        wire: Some(wire.clone()),
+    };
+    let mut delivery = ImpactDelivery::default();
+    simulation.avatar_command_with_delivery(&mut delivery, VICTIM, 21, AvatarCommand::Ready);
+    let (_, _, ready_payload) = delivery
+        .track_updates
+        .iter()
+        .find(|(peer, kind, _)| *peer == SHOOTER && *kind == NrlData::ID)
+        .unwrap();
+    let (&ready, ready_path) = ready_payload.split_last().unwrap();
+    assert_eq!(ready, 1);
+    let ready_path = ready_path.to_vec();
+    delivery.track_updates.clear();
+    let active = simulation.active.get_mut(&id).unwrap();
+    active.players.get_mut(&VICTIM).unwrap().tank.health = 0;
+    active.publish_death(&mut delivery, &wire, VICTIM, 12, 0);
+    simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
+    simulation.remove_participant_with_delivery(&mut delivery, unready);
+    let active = &simulation.active[&id];
+    assert!(active.players[&VICTIM].ready);
+    assert!(!active.players[&unready].ready);
+    simulation
+        .complete_entry(&mut delivery, NEARBY_VICTIM, id, Ok(bootstrap))
+        .unwrap();
+    let readiness: Vec<_> = delivery
+        .track_updates
+        .iter()
+        .filter_map(|(peer, kind, payload)| {
+            (*kind == NrlData::ID)
+                .then(|| payload.strip_prefix(ready_path.as_slice()))
+                .flatten()
+                .map(|value| (*peer, value))
+        })
+        .collect();
+    assert_eq!(readiness, [(NEARBY_VICTIM, &[1][..])]);
 }
 
 #[test]
@@ -182,16 +252,39 @@ fn postmortem_switch_only_follows_eligible_teammates() {
             let viewer = &battle.players[&SHOOTER];
             assert!(viewer.visible_vehicles.contains(&22));
             assert_eq!(viewer.spectating, Some(22));
+            delivery.reject_viewpoint = Some(SHOOTER);
+            assert_eq!(switch(&mut battle, &mut delivery, 0), "delivery_failed");
+            assert_eq!(delivery.disconnected, [SHOOTER]);
+            assert_eq!(battle.players[&SHOOTER].spectating, Some(22));
         });
     });
     let spans = exporter.get_finished_spans().unwrap();
-    let delivery = spans
+    let focus = spans
         .iter()
-        .find(|span| span.name == "test.viewpoint_delivery")
+        .find(|span| {
+            span.name == "battles.spectator_focus"
+                && span.attributes.iter().any(|attr| {
+                    attr.key.as_str() == "output.outcome" && attr.value.to_string() == "spectating"
+                })
+        })
         .unwrap();
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.name == "test.viewpoint_delivery"
+                && span.parent_span_id == focus.span_context.span_id())
+    );
+    assert!(spans.iter().any(|span| {
+        span.name == "battles.spectator_focus"
+            && matches!(span.status, opentelemetry::trace::Status::Error { .. })
+            && span.attributes.iter().any(|field| {
+                field.key.as_str() == "output.outcome"
+                    && field.value.to_string() == "delivery_failed"
+            })
+    }));
     let control = spans
         .iter()
-        .find(|span| span.span_context.span_id() == delivery.parent_span_id)
+        .find(|span| span.span_context.span_id() == focus.parent_span_id)
         .unwrap();
     assert_eq!(control.name, "battles.control");
     assert!(
@@ -201,6 +294,202 @@ fn postmortem_switch_only_follows_eligible_teammates() {
             .any(|attr| attr.key.as_str() == "input.spectator.target_id"
                 && attr.value.to_string() == "22")
     );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
+    let mut runtime = battle_runtime();
+    let wire = runtime.wire.clone().unwrap();
+    let (mut launch, ids) = battle_launch(
+        &[2, 1, 2, 1, 2],
+        Default::default(),
+        Some(crate::contract::BotBehavior::Stationary),
+    );
+    let seat = &mut launch.participants[0];
+    seat.observer = true;
+    seat.vehicle.health = 1;
+    seat.vehicle.performance = None;
+    let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
+        panic!("expected prepared arena");
+    };
+    let PreparedBattle { id, mut battle } = *prepared;
+    let observer = &battle.players[&SHOOTER];
+    assert_eq!((observer.tank.health, observer.tank.max_health), (0, 1));
+    assert!(observer.death.is_none());
+    for (&peer, player) in &mut battle.players {
+        player.entered = true;
+        player.ready = peer != SHOOTER;
+        player.tank.position = Vec3::ZERO;
+        player.vehicle.position = Vec3::ZERO;
+        player.visible_vehicles.insert(player.vehicle.entity_id);
+    }
+    battle.parameters.spotting_max_metres = 100.0;
+    battle.players.get_mut(&VICTIM).unwrap().tank.position = Vec3::X * 350.0;
+    let now = battle.started_at;
+    let mut delivery = ImpactDelivery::default();
+    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+    let ally = &battle.players[&NEARBY_VICTIM];
+    assert!(!ally.visible_vehicles.contains(&22));
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, SHOOTER, 22, "requested"),
+        "spectating"
+    );
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(SHOOTER, id)].into(),
+        wire: Some(wire.clone()),
+    };
+    for _ in 0..2 {
+        simulation.avatar_command_with_delivery(&mut delivery, SHOOTER, 11, AvatarCommand::Ready);
+    }
+    let battle = simulation.active.get_mut(&id).unwrap();
+    assert_eq!(delivery.viewpoints, [(SHOOTER, 22), (SHOOTER, 32)]);
+    for (peer, subject) in [(NEARBY_VICTIM, 32), (VICTIM, 22)] {
+        if subject == 22 {
+            assert_eq!(
+                battle.spectate(&mut delivery, &wire, SHOOTER, subject, "requested"),
+                "spectating"
+            );
+        }
+        let viewer = &battle.players[&SHOOTER];
+        let followed = &battle.players[&peer];
+        let mut visible = followed.visible_vehicles.clone();
+        visible.insert(12);
+        assert_eq!(viewer.visible_vehicles, visible);
+        assert!(viewer.minimap_positions == followed.minimap_positions);
+    }
+    for (victim, next) in [(VICTIM, 32), (NEARBY_VICTIM, 52)] {
+        battle
+            .players
+            .get_mut(&victim)
+            .unwrap()
+            .apply_damage(100, now, &tracing::Span::none());
+        battle.publish_death(&mut delivery, &wire, victim, 42, avatar::SHOT_ATTACK_REASON);
+        assert_eq!(delivery.viewpoints.last(), Some(&(SHOOTER, next)));
+        assert_eq!(battle.players[&SHOOTER].spectating, Some(next));
+        let destroyed = battle.players[&victim].vehicle.entity_id;
+        assert_eq!(
+            battle.spectate(&mut delivery, &wire, SHOOTER, destroyed, "requested"),
+            "spectator_target_unavailable"
+        );
+    }
+    simulation.remove_battle_participant(&mut delivery, id, ParticipantId::bot(52));
+    assert_eq!(delivery.viewpoints.last(), Some(&(SHOOTER, 12)));
+    assert_eq!(simulation.active[&id].players[&SHOOTER].spectating, None);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn postmortem_tracers_use_the_followed_tanks_position() {
+    let (id, mut battle, wire) = engine_fire_battle();
+    let viewer = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
+    viewer.tank.health = 0;
+    viewer.tank.position = Vec3::X * 1000.0;
+    let mut delivery = ImpactDelivery::default();
+    let now = battle.started_at;
+    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, NEARBY_VICTIM, 22, "requested"),
+        "spectating"
+    );
+    assert_eq!(
+        battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
+        "launched"
+    );
+    assert!(delivery.tracer_recipients.contains(&VICTIM));
+    assert!(delivery.tracer_recipients.contains(&NEARBY_VICTIM));
+    battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(100));
+    assert!(delivery.indicators.iter().any(|(peer, _)| *peer == VICTIM));
+    assert!(
+        delivery
+            .indicators
+            .iter()
+            .all(|(peer, _)| *peer != NEARBY_VICTIM)
+    );
+    assert!(delivery.damage_event_recipients.contains(&(VICTIM, 10)));
+    assert!(
+        !delivery
+            .damage_event_recipients
+            .contains(&(NEARBY_VICTIM, 10))
+    );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn observer_receives_the_followed_tanks_combat_feedback_and_detection_alert() {
+    let (id, mut battle, wire) = engine_fire_battle();
+    let now = battle.started_at;
+    let watcher = NEARBY_VICTIM;
+    battle.players.get_mut(&watcher).unwrap().observer = true;
+    let mut delivery = ImpactDelivery::default();
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, watcher, 22, "requested"),
+        "spectating"
+    );
+    let root = delivery
+        .track_updates
+        .iter()
+        .find_map(|(peer, kind, body)| {
+            (*peer == watcher
+                && *kind == NrlCreateNode::ID
+                && body.get(5..9) == Some(&22u32.to_le_bytes()))
+            .then(|| u16::from_be_bytes(body[..2].try_into().unwrap()))
+        })
+        .unwrap();
+    let component = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
+    let method = component
+        .client_methods
+        .iter()
+        .position(|m| m.name.as_ref() == "onObservedByEnemy")
+        .unwrap();
+    let node = root + 2 + u16::try_from(component.properties.len() + method).unwrap();
+    let [high, low] = node.to_be_bytes();
+    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+    let first = now + Duration::from_secs(3);
+    battle.advance_spotting(&mut delivery, &wire, id, first, &[]);
+    assert!(delivery.track_updates.iter().any(|(peer, kind, body)| {
+        *peer == watcher && *kind == NrlData::ID && body == &[high, low, 0, 0]
+    }));
+
+    assert_eq!(
+        battle
+            .fire(&mut delivery, &wire, id, SHOOTER, first)
+            .unwrap(),
+        "launched"
+    );
+    battle.advance_projectiles(&mut delivery, &wire, id, first + Duration::from_millis(100));
+    assert!(delivery.indicators.iter().any(|(peer, _)| *peer == watcher));
+    assert!(delivery.damage_event_recipients.contains(&(watcher, 10)));
+    assert!(
+        !delivery
+            .shot_results
+            .iter()
+            .any(|(peer, _)| *peer == watcher)
+    );
+
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, watcher, 12, "requested"),
+        "spectating"
+    );
+    delivery.indicators.clear();
+    delivery.damage_event_recipients.clear();
+    let second = first + Duration::from_secs(2);
+    assert_eq!(
+        battle
+            .fire(&mut delivery, &wire, id, SHOOTER, second)
+            .unwrap(),
+        "launched"
+    );
+    battle.advance_projectiles(
+        &mut delivery,
+        &wire,
+        id,
+        second + Duration::from_millis(100),
+    );
+    assert!(delivery.indicators.iter().all(|(peer, _)| *peer != watcher));
+    assert!(delivery.damage_event_recipients.contains(&(watcher, 7)));
+    assert!(!delivery.damage_event_recipients.contains(&(watcher, 10)));
 }
 
 #[test]

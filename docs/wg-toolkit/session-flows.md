@@ -522,12 +522,25 @@ two-peer protocol test models the compiled client's pose gate. In a native
 multiplayer session, players reported the lag indicator staying green when
 the battle started, even though the displayed ping dropped to 1 ms.
 
-Each roster row starts as loading. `Avatar.setClientReady` publishes a
+Human roster rows start as loading. Bot rows start ready. `Avatar.setClientReady` publishes a
 nested `AvatarVehiclesInfo.vehiclesInfo` update of `isAvatarReady`, followed by
 the row's `__generation` commit. Both are required by the
 [native roster component](../references/wot-src/sources/res/scripts/client_common/AvatarVehiclesInfoBase.py#L22).
-Late arrivals receive current readiness after their roster is created.
-Departure clears the ready flag for remaining players.
+After a human first becomes ready, their row stays ready for that arena, including
+after vehicle destruction, return to garage or loss of the connection. A client
+that leaves before becoming ready keeps its loading row. Late arrivals receive
+each human's attained readiness followed by any recorded vehicle death.
+
+The [native scoreboard](../references/wot-src/sources-as3/gui_battle/scripts/net/wg/gui/battle/views/stats/fullStats/StatsTableItemHolderBase.as#L122)
+reads the alive and ready bits independently. The [status renderer](../references/wot-src/sources-as3/gui_battle/scripts/net/wg/gui/battle/views/stats/fullStats/StatsTableItemCommon.as#L126)
+gives offline status precedence over the killed indicator. On the EU client
+`v.2.4.2.1 #1011` (discovered executable SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`),
+`gui/flash/atlases/battleAtlas.xml` in `gui-part1.pkg` locates the three
+status sprites in `battleAtlas.dds` in `gui-part3.pkg`. Their
+`fullStatsPlayerStatus_` entries show crossed swords for `inBattle`, a dark
+tank crossed out in red for `killed`, and a gray ring for `offline`. The client
+also dims destroyed tanks' rows.
 
 The bundle used for the two-peer protocol check was extracted from the installed
 EU client reporting `v.2.4.1.1 #993`. The launcher executable SHA-256 was

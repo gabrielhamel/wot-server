@@ -3,8 +3,8 @@
 pub use crate::application::bots::BotBehavior;
 pub use crate::application::{
     AvatarCommand, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
-    BattleParticipant, BattlePreparationId, ParticipantId, VehicleCommand, VehicleControl,
-    VehicleLoadout,
+    BattleParticipant, BattlePreparationId, ParticipantId, RemoteCamera, VehicleCommand,
+    VehicleControl, VehicleLoadout,
 };
 pub use crate::domain::parameters::{
     BattleParameterDefinition, BattleParameters, InvalidBattleParameters,

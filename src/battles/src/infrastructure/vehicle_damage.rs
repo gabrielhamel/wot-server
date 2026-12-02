@@ -138,6 +138,7 @@ impl Battle {
             }
         }
         span.record("output.recipients.count", delivered);
+        self.refocus_followers(delivery, wire, death.victim, "target_destroyed");
     }
 
     #[tracing::instrument(name = "battles.abandon_team", skip_all, fields(
@@ -532,16 +533,16 @@ impl Battle {
                                 FIRE_ATTACK_REASON as i8,
                             )?;
                         }
-                        if own
-                            || (player.vehicle.entity_id == attacker
-                                && player.visible_vehicles.contains(&id))
+                        let source = player.feedback_vehicle();
+                        let received = source == id;
+                        if received || (player.visible_vehicles.contains(&id) && source == attacker)
                         {
                             delivery.send_damage_feedback(
                                 peer,
                                 DamageFeedback {
-                                    other_vehicle: if own { attacker } else { id },
+                                    other_vehicle: if received { attacker } else { id },
                                     amount: (previous - health) as u16,
-                                    received: own,
+                                    received,
                                     source: DamageSource::Fire,
                                 },
                             )?;

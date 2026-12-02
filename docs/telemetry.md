@@ -514,7 +514,8 @@ outcomes.
 Battle preparation traces the map geometry and the number of height tiles,
 driving surface tiles and obstacle instances loaded from the extracted resource bundle. A native `setClientReady`
 command parents the nested roster update and generation commit for both
-peers. Departure sends the corresponding disconnected state. Arena transport
+peers. Departure records the retained roster readiness on
+`battles.remove_participant`. Arena transport
 acknowledgements record socket delivery and the transport sequence number,
 with no game payload.
 Each arena entry records the viewer’s customization display preference and the
@@ -880,7 +881,19 @@ feedback and roster delivery. A lethal event opens `battles.vehicle_death` under
 the impact, fire, drowning or team departure operation. `battles.remove_participant`
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
-`battles.control` records spectator target IDs and selection outcomes.
+`battles.spectator_focus` traces a manual selection under `battles.control`,
+initial observer focus under Avatar readiness, and replacement under the death
+or removal that displaced the target. It records the target, trigger and
+outcome. Queued entity creation, Avatar attachment, viewpoint and HUD delivery
+retain that parent. First-person requests record the requested state and target.
+Driver camera input records mode, zoom and the number of followers queued for
+a sample. A dedicated observer’s manual detach and world-space camera movements
+record the followed vehicle ID on `battles.control`. Detaching twice records
+`unchanged`, moving a bound camera records `camera_attached`, and an invalid
+position records `invalid_camera`. The driver's departure span counts observers
+returned to follow view and parents the camera reset and reattachment deliveries.
+While a spectator follows a parked tank, `battles.parked_vehicle_hud` records
+changes to the selected vehicle’s HUD and their delivery to the spectator.
 Auto-aim commands record the requested target and magnetic flag. An accepted
 lock retains a `battles.auto_aim` span until release, replacement or loss.
 The `battles.auto_aim_lost` child records the reason and the owning client's

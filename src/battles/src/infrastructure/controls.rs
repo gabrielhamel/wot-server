@@ -33,6 +33,8 @@ impl Battle {
         input.drive.flags = tracing::field::Empty, input.ammunition.setting = tracing::field::Empty,
         input.ammunition.shell = tracing::field::Empty, input.aim.kind = tracing::field::Empty,
         input.vehicle.setting = tracing::field::Empty, input.spectator.target_id = tracing::field::Empty,
+        input.spectator.first_person = tracing::field::Empty, input.camera.mode = tracing::field::Empty,
+        input.camera.zoom = tracing::field::Empty, output.recipients.count = tracing::field::Empty,
         input.aim.server_marker = tracing::field::Empty, output.outcome = tracing::field::Empty,
         input.target.entity_id = tracing::field::Empty, input.aim.magnetic = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
@@ -67,7 +69,34 @@ impl Battle {
                 error!("Fixed arena viewpoints are not implemented");
                 "unimplemented"
             } else {
-                self.spectate(delivery, wire, event.participant, vehicle)
+                self.spectate(delivery, wire, event.participant, vehicle, "requested")
+            }
+        } else if let VehicleCommand::ObserverFirstPerson { enabled, vehicle } = event.command {
+            operation.record("input.spectator.target_id", vehicle);
+            operation.record("input.spectator.first_person", enabled);
+            if avatar_target {
+                self.set_observer_fpv(delivery, wire, event.participant, vehicle, enabled)
+            } else {
+                "spectator_unavailable"
+            }
+        } else if avatar_target && matches!(event.command, VehicleCommand::DetachObserverCamera) {
+            self.position_observer_camera(delivery, event.participant, None)
+        } else if let VehicleCommand::MoveObserverCamera(position) = event.command
+            && avatar_target
+        {
+            self.position_observer_camera(delivery, event.participant, Some(position))
+        } else if let VehicleCommand::RemoteCamera(sample) = event.command {
+            operation.record("input.camera.mode", sample.mode);
+            operation.record("input.camera.zoom", sample.zoom);
+            if vehicle_target
+                && player.entered
+                && player.ready
+                && !player.observer
+                && player.tank.health > 0
+            {
+                self.relay_remote_camera(delivery, wire, event.participant, sample)
+            } else {
+                "vehicle_unavailable"
             }
         } else if let VehicleCommand::SetServerMarker(enabled) = event.command
             && avatar_target

@@ -148,11 +148,34 @@ impact. The victim keeps damage, critical and blocked-damage feedback.
 The arena publishes roster death metadata to all players so the kill feed and
 minimap can update even when the destroyed vehicle is out of draw range.
 
-Players who have died can select living teammates. The server validates the
-selection and projects Arcade visibility from the followed vehicle. An arena
-observer can follow either team. A departing player's vehicle brakes and stays
-in the simulation. When the last human combatant from a team leaves, its living
-tanks are destroyed and the client shows its localized lost-in-battle message.
+A destroyed player can cycle through living teammates or return to their wreck.
+On a switch the server creates the visible tanks, moves the Avatar to the
+selected tank, and attaches it there. The native postmortem camera follows the
+moving hull and lets the spectator rotate the view. Entity visibility, tracer
+visibility and minimap contacts follow the selected vehicle. The target's
+`OwnVehicle` component supplies its HUD state, including health, ammunition
+and reload updates. Sixth Sense is delivered through the followed vehicle. A
+dedicated observer also receives its incoming hit directions and battle damage
+feedback. The client reserves shot-result voice cues for the firing player.
+
+A dedicated observer starts on a living ally, preferring a ready tank in roster
+order. It can subsequently follow either team. If a followed vehicle dies or is
+removed, the server selects a surviving ally or returns the viewer to their own
+vehicle. A dedicated observer can press Space to use a human driver's camera
+when the client supplies its mode, aim point and zoom. In strategic or artillery
+view, the observer's camera can move in world space while the selected tank
+continues to supply visibility and HUD state. Returning to follow view
+reattaches the Avatar to the hull. When a driver disconnects, first-person
+observers return to follow view and can continue watching the living tank.
+The arena keeps that tank’s health, module damage and repairs current on the
+spectator’s HUD for as long as it remains selected. Bots supply movement and gun direction for the follow camera. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
+
+Readiness persists for the rest of the battle once a combatant has connected
+and reported ready. Destruction sets the roster's killed state independently.
+The native scoreboard dims a destroyed tank and uses a red cross for its
+status. A departing player's vehicle brakes and stays in the simulation. When
+the last human combatant from a team leaves, its living tanks are destroyed
+and the client shows its localized lost-in-battle message.
 
 ### Drowning
 

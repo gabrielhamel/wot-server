@@ -53,6 +53,7 @@ mod falling;
 mod maps;
 pub(crate) mod mercury;
 mod motion;
+mod observer_camera;
 mod obstacles;
 mod physics;
 mod preparation;
@@ -97,15 +98,25 @@ struct Entrant {
 }
 
 impl Entrant {
+    fn initial_health(&self) -> i16 {
+        if self.observer {
+            0
+        } else {
+            self.vehicle.health
+        }
+    }
+
     fn tank(&self) -> Tank {
-        Tank::new(
+        let mut tank = Tank::new(
             self.parameters,
             self.position,
             self.direction,
             self.vehicle.health,
             self.vehicle.ammunition.clone(),
             self.vehicle.performance.clone(),
-        )
+        );
+        tank.health = self.initial_health();
+        tank
     }
 
     fn configured_tank(&self, wire: &ArenaWire) -> Tank {
@@ -231,6 +242,10 @@ struct Participant {
     tank: Tank,
     observer: bool,
     spectating: Option<u32>,
+    parked_hud: Option<wire::ParkedHud>,
+    observer_fpv: bool,
+    detached_camera: Option<Vec3>,
+    remote_camera: Option<crate::application::RemoteCamera>,
     customization_display_type: u8,
     last_overturn_status: OverturnStatus,
     overturn_parent: Option<tracing::Span>,
@@ -263,6 +278,14 @@ struct Participant {
 }
 
 impl Participant {
+    fn feedback_vehicle(&self) -> u32 {
+        if self.observer {
+            self.spectating.unwrap_or(self.vehicle.entity_id)
+        } else {
+            self.vehicle.entity_id
+        }
+    }
+
     fn has_combat_vehicle(&self) -> bool {
         !self.observer && (self.ready || self.departed)
     }
@@ -271,7 +294,7 @@ impl Participant {
 impl Battle {
     #[tracing::instrument(name = "battles.roster_ready", skip_all, fields(
         ddd.bounded_context.name = "battles", input.battle.id = battle_id, input.roster.row = row,
-        input.ready = ready, output.recipients.count = tracing::field::Empty, otel.status_code = tracing::field::Empty,
+        input.ready = true, output.recipients.count = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ))]
     fn publish_roster_ready(
         &self,
@@ -279,12 +302,11 @@ impl Battle {
         wire: &ArenaWire,
         battle_id: u32,
         row: usize,
-        ready: bool,
     ) {
         let span = tracing::Span::current();
         let mut delivered = 0;
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
-            match wire.roster_ready(delivery, peer, self.roster_count, row, ready) {
+            match wire.roster_ready(delivery, peer, self.roster_count, row) {
                 Ok(()) => delivered += 1,
                 Err(error) => {
                     span.record("otel.status_code", "ERROR");
@@ -608,6 +630,10 @@ impl BattleRuntime {
                         tank: player.configured_tank(wire),
                         observer: player.observer,
                         spectating: None,
+                        parked_hud: None,
+                        observer_fpv: false,
+                        detached_camera: None,
+                        remote_camera: None,
                         customization_display_type: player.customization_display_type,
                         last_overturn_status: OverturnStatus::Safe,
                         overturn_parent: None,
@@ -896,6 +922,9 @@ impl BattleSimulation {
                     }
                 }
                 for other in battle.players.values() {
+                    if other.ready && other.entry.is_some() {
+                        wire.roster_ready(delivery, client, battle.roster_count, other.roster_row)?;
+                    }
                     if let Some(death) = other.death {
                         wire.roster_death(
                             delivery,
@@ -905,16 +934,6 @@ impl BattleSimulation {
                             death,
                         )?;
                     }
-                    if !other.ready {
-                        continue;
-                    }
-                    wire.roster_ready(
-                        delivery,
-                        client,
-                        battle.roster_count,
-                        other.roster_row,
-                        true,
-                    )?;
                 }
             }
             let now = Instant::now();
@@ -981,8 +1000,18 @@ impl BattleSimulation {
                 let was_ready = player.ready;
                 player.ready = true;
                 let row = player.roster_row;
+                let observer = player.observer;
+                let team = player.team;
+                let spectating = player.spectating;
                 if !was_ready && let Some(wire) = &self.wire {
-                    battle.publish_roster_ready(delivery, wire, battle_id, row, true);
+                    battle.publish_roster_ready(delivery, wire, battle_id, row);
+                    if observer
+                        && !battle.players.values().any(|target| {
+                            spectating == Some(target.vehicle.entity_id) && target.team == team
+                        })
+                    {
+                        battle.focus_living_ally(delivery, wire, participant, "observer_ready");
+                    }
                 }
                 span.record(
                     "output.outcome",
@@ -1078,7 +1107,7 @@ impl BattleSimulation {
                     direction: player.vehicle.direction,
                 });
                 if player.entered && player.entry.is_some() {
-                    recipients.push((id, player.visible_vehicles.clone()));
+                    recipients.push((id, player.visible_vehicles.clone(), player.detached_camera));
                 } else if player.entry.is_some()
                     && !player.departed
                     && now >= battle.started_at + battle.round.load_timeout
@@ -1099,23 +1128,26 @@ impl BattleSimulation {
         ending
     }
 
-    #[tracing::instrument(name = "battles.remove_participant", skip_all, fields(ddd.bounded_context.name = "battles", input.participant.id = client.0, output.battle.id = tracing::field::Empty, output.players.count = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
+    #[tracing::instrument(name = "battles.remove_participant", skip_all, fields(ddd.bounded_context.name = "battles", input.participant.id = client.0, output.battle.id = tracing::field::Empty, output.players.count = tracing::field::Empty, output.roster.ready = tracing::field::Empty, output.camera_resets.count = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
     fn remove_participant_with_delivery(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
     ) -> Option<ParticipantDeparture> {
         let id = self.engagements.remove(&client)?;
+        delivery.observer_huds().remove(client);
         let battle = self.active.get_mut(&id)?;
         let player = battle.players.get_mut(&client)?;
         let entered = player.entered;
-        let ready = player.ready;
-        let row = player.roster_row;
+        tracing::Span::current().record("output.roster.ready", player.ready);
         let team = player.team;
         let observer = player.observer;
+        let vehicle = player.vehicle.entity_id;
+        player.remote_camera = None;
+        player.detached_camera = None;
+        player.observer_fpv = false;
         player.departed = true;
         player.entered = false;
-        player.ready = false;
         player.entry_pending = false;
         drop(player.clear_auto_aim("participant_departed"));
         player.tank.stop_control();
@@ -1129,7 +1161,21 @@ impl BattleSimulation {
         player.visible_vehicles.clear();
         player.minimap_positions.clear();
         player.fire_roots.clear();
+        player.parked_hud = None;
+        if !observer {
+            let parked = wire::ParkedHud::capture(player);
+            for viewer in battle
+                .players
+                .values_mut()
+                .filter(|viewer| viewer.entered && viewer.spectating == Some(vehicle))
+            {
+                viewer.parked_hud = Some(parked.clone());
+            }
+        }
         let span = tracing::Span::current();
+        if !observer && let Some(wire) = &self.wire {
+            battle.end_driver_camera(delivery, wire, vehicle);
+        }
         let connected = battle
             .players
             .values()
@@ -1138,19 +1184,15 @@ impl BattleSimulation {
         span.record("output.battle.id", id);
         span.record("output.players.count", connected);
         let now = Instant::now();
-        if let Some(wire) = &self.wire {
-            if ready {
-                battle.publish_roster_ready(delivery, wire, id, row, false);
-            }
-            if !observer
-                && battle.round.phase != RoundPhase::Finished
-                && !battle
-                    .players
-                    .values()
-                    .any(|p| p.team == team && !p.observer && p.entry.is_some() && !p.departed)
-            {
-                battle.abandon_team(delivery, wire, id, team, now);
-            }
+        if let Some(wire) = &self.wire
+            && !observer
+            && battle.round.phase != RoundPhase::Finished
+            && !battle
+                .players
+                .values()
+                .any(|p| p.team == team && !p.observer && p.entry.is_some() && !p.departed)
+        {
+            battle.abandon_team(delivery, wire, id, team, now);
         }
         if connected == 0 {
             let outcome = battle.round.outcome_on_last_departure();
@@ -1178,6 +1220,7 @@ impl BattleSimulation {
     ) -> Option<ParticipantDeparture> {
         let battle = self.active.get_mut(&id)?;
         let removed = battle.players.remove(&client)?;
+        delivery.observer_huds().remove(client);
         let span = tracing::Span::current();
         span.record("output.battle.id", id);
         span.record("output.players.count", battle.players.len());
@@ -1190,10 +1233,13 @@ impl BattleSimulation {
             battle.finish_bots(delivery, Instant::now(), outcome);
             self.active.remove(&id);
         } else {
-            if removed.ready
-                && let Some(wire) = &self.wire
-            {
-                battle.publish_roster_ready(delivery, wire, id, removed.roster_row, false);
+            if let Some(wire) = &self.wire {
+                battle.refocus_followers(
+                    delivery,
+                    wire,
+                    removed.vehicle.entity_id,
+                    "target_removed",
+                );
             }
             for (&peer, player) in &mut battle.players {
                 if player.entered

@@ -4,7 +4,7 @@ use super::{
     AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, BotAssignment, BotConnectors,
     ParticipantDeparture, ParticipantId, PreparedBattle, TICK,
     bots::{BotConnection, BotInput},
-    delivery::{BattleDelivery, BattlePositions, QueuedDelivery},
+    delivery::{ArenaDelivery, BattleDelivery, BattlePositions, QueuedDelivery},
     preparation::{BattlePrepared, PreparationWorker},
     wire::{ArenaWire, EntryBootstrap},
 };
@@ -445,6 +445,7 @@ impl BattleSimulation {
                 .filter(|(_, player)| player.entry.is_some() && !player.departed)
                 .map(|(participant, player)| {
                     self.engagements.remove(&participant);
+                    delivery.observer_huds().remove(participant);
                     let departure = if player.entered {
                         ParticipantDeparture::Entered
                     } else {

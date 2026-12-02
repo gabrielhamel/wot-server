@@ -245,10 +245,10 @@ impl Battle {
         blast: &Explosion<'_>,
         hit: &BlastHit,
     ) -> Result<()> {
-        let visible = self
-            .players
-            .get(&peer)
-            .is_some_and(|player| player.visible_vehicles.contains(&hit.entity));
+        let Some(viewer) = self.players.get(&peer) else {
+            return Ok(());
+        };
+        let visible = viewer.visible_vehicles.contains(&hit.entity);
         if visible && let Some(end) = hit.stunned {
             let end = end.saturating_duration_since(self.started_at).as_secs_f64();
             wire.vehicle_properties(
@@ -301,8 +301,9 @@ impl Battle {
                 0,
             )?;
         }
-        if peer == hit.victim || (peer == blast.shooter && visible) {
-            let received = peer == hit.victim;
+        let source = viewer.feedback_vehicle();
+        let received = source == hit.entity;
+        if received || (source == blast.attacker && visible) {
             delivery.send_damage_feedback(
                 peer,
                 DamageFeedback {

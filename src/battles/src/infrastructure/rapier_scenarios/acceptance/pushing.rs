@@ -92,7 +92,7 @@ fn powered_push_replicates_the_parked_hull(bot: bool) {
                     && snapshot
                         .recipients
                         .iter()
-                        .any(|(peer, visible)| *peer == pusher && visible.contains(&22))
+                        .any(|(peer, visible, _)| *peer == pusher && visible.contains(&22))
                     && let Some(vehicle) = snapshot.vehicles.iter().find(|v| v.entity_id == 22)
                 {
                     pushed_replica = Some(vehicle.position);

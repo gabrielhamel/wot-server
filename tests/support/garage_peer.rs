@@ -56,6 +56,16 @@ impl Element<()> for Method<'_> {
     }
 }
 
+#[derive(Debug, Default, PartialEq)]
+enum SpectatorAttachment {
+    #[default]
+    Attached,
+    Detached,
+    AtTarget,
+    Viewpoint(u32),
+    WaitingForRelativePose(u32),
+}
+
 pub struct Peer {
     socket: PacketSocket,
     protocol: Protocol,
@@ -85,6 +95,9 @@ pub struct Peer {
     arena_tick_gaps: usize,
     pub avatar_position_frames: usize,
     avatar_locally_controlled: Option<bool>,
+    spectator_attachment: SpectatorAttachment,
+    pub spectator_world_position: glam::Vec3,
+    pub spectator_bindings: Vec<u32>,
     pub nrl_updates: Vec<Vec<u8>>,
     pub last_sent_reliable: Seq,
     pub snapshot_ack_through: Option<Seq>,
@@ -146,6 +159,9 @@ impl Peer {
             arena_tick_gaps: 0,
             avatar_position_frames: 0,
             avatar_locally_controlled: None,
+            spectator_attachment: SpectatorAttachment::Attached,
+            spectator_world_position: glam::Vec3::ZERO,
+            spectator_bindings: Vec::new(),
             nrl_updates: Vec::new(),
             last_sent_reliable: Seq::ZERO,
             snapshot_ack_through: None,
@@ -635,6 +651,8 @@ impl Peer {
                             self.snapshot_ack_through = None;
                             self.avatar_locally_controlled = None;
                             self.avatar_position_frames = 0;
+                            self.spectator_attachment = SpectatorAttachment::Attached;
+                            self.spectator_bindings.clear();
                             self.geometry = None;
                             self.arena_entities.clear();
                             self.arena_roster = None;
@@ -731,16 +749,60 @@ impl Peer {
                                     .0,
                             );
                         }
+                        client::arena::SetVehicle::ID => {
+                            let update = element
+                                .read_simple::<client::arena::SetVehicle>()
+                                .unwrap()
+                                .element;
+                            assert_eq!(update.passenger_id, self.player_entity_id);
+                            if update.vehicle_id == 0 {
+                                assert_eq!(
+                                    self.spectator_attachment,
+                                    SpectatorAttachment::Attached
+                                );
+                                self.spectator_attachment = SpectatorAttachment::Detached;
+                            } else {
+                                assert_eq!(
+                                    self.spectator_attachment,
+                                    SpectatorAttachment::Viewpoint(update.vehicle_id)
+                                );
+                                self.spectator_attachment =
+                                    SpectatorAttachment::WaitingForRelativePose(update.vehicle_id);
+                            }
+                        }
                         client::arena::AvatarPosition::ID => {
-                            assert!(has_tick, "Avatar pose must share its bundle with TickSync");
                             let frame = element
                                 .read_simple::<client::arena::AvatarPosition>()
                                 .unwrap()
                                 .element;
-                            assert_eq!(frame.position, glam::Vec3::ZERO);
-                            if self.avatar_locally_controlled == Some(false) {
-                                self.avatar_position_frames += 1;
+                            if has_tick {
+                                assert_eq!(frame.position, glam::Vec3::ZERO);
+                                if self.avatar_locally_controlled == Some(false) {
+                                    self.avatar_position_frames += 1;
+                                }
+                            } else {
+                                assert_eq!(frame.reference, 0);
+                                assert_eq!(frame.direction, glam::Vec3::ZERO);
+                                match self.spectator_attachment {
+                                    SpectatorAttachment::Detached => {
+                                        self.spectator_world_position = frame.position;
+                                        self.spectator_attachment = SpectatorAttachment::AtTarget;
+                                    }
+                                    SpectatorAttachment::WaitingForRelativePose(vehicle) => {
+                                        assert_eq!(frame.position, glam::Vec3::ZERO);
+                                        self.spectator_bindings.push(vehicle);
+                                        self.spectator_attachment = SpectatorAttachment::Attached;
+                                    }
+                                    ref state => {
+                                        panic!("unexpected standalone Avatar pose during {state:?}")
+                                    }
+                                }
                             }
+                        }
+                        client::arena::ApplyNrlUnlink::ID => {
+                            element
+                                .read_simple::<client::arena::ApplyNrlUnlink>()
+                                .unwrap();
                         }
                         client::arena::ApplyNrlUpdate::ID => {
                             element
@@ -876,6 +938,30 @@ impl Peer {
                                 if let Some(target) = self.selected_entity {
                                     self.vehicle_methods.push((target, name.to_string(), args));
                                     continue;
+                                }
+                                if name.as_ref() == "onSwitchViewpoint" {
+                                    let [target, Value::Vector3(offset)] = args.as_slice() else {
+                                        panic!("expected vehicle ID and relative viewpoint offset");
+                                    };
+                                    assert_eq!(*offset, glam::Vec3::ZERO);
+                                    let vehicle = u32::try_from(target.as_i64().unwrap()).unwrap();
+                                    let previous =
+                                        self.spectator_bindings.last().copied().unwrap_or_else(
+                                            || self.cell.as_ref().unwrap().vehicle_id,
+                                        );
+                                    assert_eq!(
+                                        self.spectator_attachment,
+                                        if previous == vehicle {
+                                            SpectatorAttachment::Attached
+                                        } else {
+                                            SpectatorAttachment::AtTarget
+                                        }
+                                    );
+                                    assert!(
+                                        self.arena_entities.iter().any(|e| e.entity_id == vehicle)
+                                    );
+                                    self.spectator_attachment =
+                                        SpectatorAttachment::Viewpoint(vehicle);
                                 }
                                 self.methods.push((name.to_string(), args.clone()));
                                 if name.ends_with("showGUI") {

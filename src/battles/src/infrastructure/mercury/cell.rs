@@ -1,9 +1,10 @@
 use crate::contract::VehicleCommand;
+use crate::infrastructure::observer_camera::CameraData;
 use glam::Vec3;
 use wot_platform::mercury::{
     app::{
         base,
-        entity::{BindError, EntityId, MethodDecl, ScriptArgs, TypeDecl},
+        entity::{BindError, EntityId, MethodDecl, ScriptArgs, ScriptType, TypeDecl},
     },
     script::Value,
 };
@@ -18,7 +19,10 @@ enum Control {
     AutoAim,
     Shoot,
     Spectate,
-    ReturnViewpoint,
+    BindVehicle,
+    MoveCamera,
+    ObserverFirstPerson,
+    RemoteCamera,
     ChangeSetting,
 }
 
@@ -31,11 +35,14 @@ const AVATAR: &[(&str, Control)] = &[
     ("autoAim", Control::AutoAim),
     ("vehicle_shoot", Control::Shoot),
     ("switchViewPointOrBindToVehicle", Control::Spectate),
-    ("bindToVehicle", Control::ReturnViewpoint),
+    ("bindToVehicle", Control::BindVehicle),
+    ("moveTo", Control::MoveCamera),
+    ("switchObserverFPV", Control::ObserverFirstPerson),
     ("vehicle_changeSetting", Control::ChangeSetting),
 ];
 
 const VEHICLE: &[(&str, Control)] = &[
+    ("setRemoteCamera", Control::RemoteCamera),
     ("trackRelativePointWithGun", Control::AimRelative),
     ("stopTrackingWithGun", Control::AimAngles),
 ];
@@ -44,12 +51,13 @@ impl Control {
     fn arguments(self) -> &'static [TypeDecl] {
         match self {
             Self::ServerMarker | Self::Drive => <(u8,)>::TYPES,
-            Self::AimRelative | Self::AimWorld => <(Vec3,)>::TYPES,
+            Self::AimRelative | Self::AimWorld | Self::MoveCamera => <(Vec3,)>::TYPES,
             Self::AimAngles => <(f32, f32)>::TYPES,
             Self::AutoAim => <(EntityId, bool)>::TYPES,
             Self::Shoot => <()>::TYPES,
-            Self::Spectate => <(u8, EntityId)>::TYPES,
-            Self::ReturnViewpoint => <(EntityId,)>::TYPES,
+            Self::Spectate | Self::ObserverFirstPerson => <(u8, EntityId)>::TYPES,
+            Self::RemoteCamera => <(CameraData,)>::TYPES,
+            Self::BindVehicle => <(EntityId,)>::TYPES,
             Self::ChangeSetting => <(u8, i32)>::TYPES,
         }
     }
@@ -113,12 +121,30 @@ pub(super) fn decode(name: &str, args: &[Value]) -> VehicleCommand {
             },
             _ => VehicleCommand::Unsupported,
         },
-        (Control::ReturnViewpoint, [Value::UInt32(0) | Value::Int32(0)]) => {
-            VehicleCommand::Spectate {
-                vehicle: 0,
-                fixed_viewpoint: false,
-            }
+        (Control::BindVehicle, [value]) => match value {
+            Value::Int32(-1) | Value::UInt32(u32::MAX) => VehicleCommand::DetachObserverCamera,
+            _ => EntityId::from_value(value.clone()).map_or(VehicleCommand::Unsupported, |id| {
+                VehicleCommand::Spectate {
+                    vehicle: id.0,
+                    fixed_viewpoint: false,
+                }
+            }),
+        },
+        (Control::ObserverFirstPerson, [Value::UInt8(enabled @ (0 | 1)), vehicle]) => {
+            EntityId::from_value(vehicle.clone()).map_or(VehicleCommand::Unsupported, |id| {
+                VehicleCommand::ObserverFirstPerson {
+                    enabled: *enabled != 0,
+                    vehicle: id.0,
+                }
+            })
         }
+        (Control::MoveCamera, [Value::Vector3(position)]) => {
+            VehicleCommand::MoveObserverCamera(*position)
+        }
+        (Control::RemoteCamera, [value]) => CameraData::from_value(value.clone())
+            .map_or(VehicleCommand::Unsupported, |sample| {
+                VehicleCommand::RemoteCamera(sample.into())
+            }),
         (Control::ChangeSetting, [Value::UInt8(setting), Value::Int32(value)]) => {
             VehicleCommand::ChangeSetting {
                 setting: *setting,
@@ -132,6 +158,46 @@ pub(super) fn decode(name: &str, args: &[Value]) -> VehicleCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_bind_and_first_person_requests_keep_their_target() {
+        assert!(matches!(
+            decode("bindToVehicle", &[Value::Int32(-1)]),
+            VehicleCommand::DetachObserverCamera
+        ));
+        for (value, target) in [(Value::Int32(0), 0), (Value::Int32(23), 23)] {
+            assert!(
+                matches!(decode("bindToVehicle", &[value]), VehicleCommand::Spectate {
+                vehicle, fixed_viewpoint: false,
+            } if vehicle == target)
+            );
+        }
+        assert!(matches!(
+            decode("switchObserverFPV", &[Value::UInt8(1), Value::Int32(42)]),
+            VehicleCommand::ObserverFirstPerson {
+                enabled: true,
+                vehicle: 42
+            }
+        ));
+        assert!(matches!(
+            decode("switchObserverFPV", &[Value::UInt8(2), Value::Int32(42)]),
+            VehicleCommand::Unsupported
+        ));
+
+        let sample = Value::Dict(
+            [
+                ("time".into(), Value::Float64(4.5)),
+                ("shotPoint".into(), Value::Vector3(Vec3::Y)),
+                ("zoom".into(), Value::UInt8(4)),
+                ("mode".into(), Value::UInt8(3)),
+            ]
+            .into(),
+        );
+        assert!(matches!(
+            decode("setRemoteCamera", &[sample]),
+            VehicleCommand::RemoteCamera(sample) if sample.time == 4.5 && sample.shot_point == Vec3::Y && sample.zoom == 4 && sample.mode == 3
+        ));
+    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
