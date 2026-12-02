@@ -19,6 +19,7 @@ pub(crate) enum ArmorOutcome {
     ScreenPenetrated,
     ScreenBlocked,
     Spall,
+    DirectBlast,
 }
 
 impl ArmorOutcome {
@@ -30,6 +31,7 @@ impl ArmorOutcome {
             Self::ScreenPenetrated => "screen_penetrated",
             Self::ScreenBlocked => "screen_blocked",
             Self::Spall => "spall",
+            Self::DirectBlast => "direct_blast",
         }
     }
 }
@@ -47,6 +49,8 @@ pub(crate) struct ArmorHit {
     pub segment: ImpactSegment,
     pub material: u32,
     pub outcome: ArmorOutcome,
+    pub first_pierced_screen: Option<ImpactSegment>,
+    pub device_pierced: bool,
     pub damage: u16,
     reflected: Option<Vec3>,
     pub devices: [Option<DeviceStrike>; DEVICE_STRIKE_CAPACITY],
@@ -77,6 +81,12 @@ impl ArmorPath {
 
     pub fn limit_external_contacts(&mut self, step: f32) {
         self.external_limit = self.external_limit.min(step);
+    }
+
+    pub fn skip_gun(&mut self) {
+        const GUN_PART: u8 = 3;
+        self.surfaces
+            .retain(|surface| surface.segment.part != GUN_PART);
     }
 
     pub fn skip_pierced_screens(&mut self, materials: &[ArmorMaterial]) {
@@ -534,6 +544,8 @@ impl Shot {
         let first = surfaces.first()?;
         let mut penetration = self.penetration_at(first.distance);
         let mut last_hit = None;
+        let mut first_pierced_screen = None;
+        let mut device_pierced = false;
         let mut jet_exit: Option<f32> = None;
         let mut seen = Vec::new();
         let mut devices = [None; DEVICE_STRIKE_CAPACITY];
@@ -572,6 +584,8 @@ impl Shot {
                 effective_mm: thickness,
                 remaining_mm: penetration,
                 outcome: ArmorOutcome::Blocked,
+                first_pierced_screen,
+                device_pierced,
                 damage: 0,
                 reflected: None,
                 devices,
@@ -651,6 +665,13 @@ impl Shot {
                             plate.damage_factor,
                         )
                         .max(1);
+                    } else if he.artillery_radius > 0.0 {
+                        let damage = self.damage_at(distance) * he.splash_factor
+                            - thickness * he.armor_absorption;
+                        hit.damage = damage.round() as u16;
+                        if hit.damage > 0 {
+                            hit.outcome = ArmorOutcome::DirectBlast;
+                        }
                     }
                 }
                 if roll_devices
@@ -697,6 +718,10 @@ impl Shot {
             penetration = (penetration - effective * loss_factor).max(0.0);
             hit.remaining_mm = penetration;
             hit.outcome = ArmorOutcome::ScreenPenetrated;
+            device_pierced |= plate.device.is_some();
+            hit.device_pierced = device_pierced;
+            first_pierced_screen.get_or_insert(segment);
+            hit.first_pierced_screen = first_pierced_screen;
             last_hit = Some(hit);
             if plate.once {
                 seen.push(material_key);

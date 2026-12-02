@@ -327,7 +327,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     assert_eq!(
         avatar["arenaExtraData"],
         ScriptValue::Python(wot_platform::mercury::script::PythonValue::Decoded(
-            wot_platform::pickle!({"bonusCapsOverrides": {2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE"}}}, "battleLevel": 1})
+            wot_platform::pickle!({"bonusCapsOverrides": {2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}}, "battleLevel": 1})
         ))
     );
     player.tank.recovery.status = OverturnStatus::Countdown {

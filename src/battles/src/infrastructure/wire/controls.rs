@@ -87,6 +87,7 @@ pub(in super::super) struct ShotImpact {
     segment: u64,
     params: u32,
     track_impact: Option<ImpactSegment>,
+    pierced_screen: Option<ImpactSegment>,
     effects: ShellEffects,
     outcome: ArmorOutcome,
     speed: f32,
@@ -103,12 +104,20 @@ impl ShotImpact {
         speed: f32,
     ) -> Self {
         let effect = match outcome {
-            ArmorOutcome::Penetrated if damage > 0 => 4,
+            ArmorOutcome::Penetrated => 4,
             ArmorOutcome::Ricochet => 2,
-            ArmorOutcome::Blocked | ArmorOutcome::ScreenBlocked | ArmorOutcome::Spall => 3,
-            _ => 0,
+            ArmorOutcome::Blocked
+            | ArmorOutcome::ScreenBlocked
+            | ArmorOutcome::Spall
+            | ArmorOutcome::DirectBlast => 3,
+            ArmorOutcome::ScreenPenetrated => 0,
         };
-        let segment = encode_impact_segment(contact, effect);
+        let visual = if outcome == ArmorOutcome::Penetrated && damage == 0 {
+            3
+        } else {
+            effect
+        };
+        let segment = encode_impact_segment(contact, visual);
         Self {
             attacker,
             damage,
@@ -119,6 +128,7 @@ impl ShotImpact {
                 | (u32::from(effects.kind) << 4)
                 | u32::from(effect),
             track_impact: None,
+            pierced_screen: None,
             effects,
             outcome,
             speed,
@@ -128,9 +138,10 @@ impl ShotImpact {
     fn sticker(self) -> Option<DamageSticker> {
         let id = match self.outcome {
             ArmorOutcome::Penetrated if self.damage > 0 => self.effects.pierced_sticker,
-            ArmorOutcome::Ricochet | ArmorOutcome::Blocked | ArmorOutcome::ScreenBlocked => {
-                self.effects.resisted_sticker
-            }
+            ArmorOutcome::Ricochet
+            | ArmorOutcome::Blocked
+            | ArmorOutcome::ScreenBlocked
+            | ArmorOutcome::DirectBlast => self.effects.resisted_sticker,
             _ => None,
         }?;
         Some(DamageSticker {
@@ -147,17 +158,47 @@ impl ShotImpact {
         self
     }
 
+    pub(in super::super) fn with_pierced_screen(mut self, screen: Option<ImpactSegment>) -> Self {
+        self.pierced_screen = screen;
+        self
+    }
+
     fn args(self) -> Vec<WireValue> {
         const CRITICAL_HIT: u8 = 5;
         let point = if let Some(contact) = self.track_impact {
             let segment = encode_impact_segment(contact, CRITICAL_HIT);
             hit_point(segment, (self.params & !0xf) | u32::from(CRITICAL_HIT))
+        } else if self.pierced_screen.is_some() && self.outcome == ArmorOutcome::Ricochet {
+            const INTERMEDIATE_RICOCHET: u8 = 1;
+            hit_point(
+                (self.segment & !0xff) | u64::from(INTERMEDIATE_RICOCHET),
+                self.params,
+            )
         } else {
             hit_point(self.segment, self.params)
         };
+        let mut points = Vec::new();
+        if let Some(screen) = self.pierced_screen {
+            points.push(hit_point(
+                encode_impact_segment(screen, 0),
+                self.params & !0xf,
+            ));
+        }
+        points.push(point);
+        if matches!(
+            self.outcome,
+            ArmorOutcome::Spall | ArmorOutcome::DirectBlast
+        ) && self.damage > 0
+        {
+            const ARMOR_PIERCED: u8 = 4;
+            points.push(hit_point(
+                (self.segment & !0xff) | u64::from(ARMOR_PIERCED),
+                self.params,
+            ));
+        }
         vec![
             WireValue::Int32(self.attacker as i32),
-            WireValue::Seq(vec![point]),
+            WireValue::Seq(points),
             WireValue::UInt8(self.effects.legacy_index),
             WireValue::UInt8(self.effects.prefab_index),
             WireValue::Int32(i32::from(self.damage)),

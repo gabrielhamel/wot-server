@@ -445,6 +445,11 @@ mod tests {
                     .is_some_and(|he| he.artillery_radius > 0.0 && he.stun.is_some())
         }));
 
+        assert!(artillery.gun.shell_ballistics.values().any(|shell| {
+            shell
+                .explosive
+                .is_some_and(|he| he.artillery_radius > 0.0 && he.stun.is_none())
+        }));
         assert_eq!(t1.gun.shell_ballistics.len(), t1.gun.shell_damage.len());
 
         let su85 = performance("ussr:R02_SU-85");

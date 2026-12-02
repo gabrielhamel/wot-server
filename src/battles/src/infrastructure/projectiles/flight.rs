@@ -389,12 +389,22 @@ impl Battle {
                 }
                 let entity = player.vehicle.entity_id;
                 let wreck = player.tank.health <= 0;
-                let hit = if wreck
-                    || !player.allows_shell_damage(
-                        projectile.context.attacker,
-                        projectile.context.team,
-                        &self.parameters,
-                    ) {
+                let protected = !player.allows_shell_damage(
+                    projectile.context.attacker,
+                    projectile.context.team,
+                    &self.parameters,
+                );
+                if protected
+                    && !wreck
+                    && matches!(
+                        shot.ballistics.kind,
+                        wot_shared_kernel::ShellKind::HighExplosive { .. }
+                    )
+                    && let Some(path) = &mut path
+                {
+                    path.skip_gun();
+                }
+                let solid_contact = if wreck || protected {
                     let mesh = path.as_ref().and_then(ArmorPath::first_contact);
                     let hull = shot.fallback_hull_contact(
                         &player.tank,
@@ -403,10 +413,12 @@ impl Battle {
                         limit,
                         range,
                     );
-                    let (distance, segment) = mesh
-                        .into_iter()
-                        .chain(hull)
-                        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                    hull.filter(|(distance, _)| mesh.is_none_or(|(first, _)| *distance < first))
+                        .or(mesh.filter(|_| wreck))
+                } else {
+                    None
+                };
+                let hit = if let Some((distance, segment)) = solid_contact {
                     ContactGeometry {
                         distance,
                         geometry: Geometry::VehicleObstacle(VehicleObstacle {

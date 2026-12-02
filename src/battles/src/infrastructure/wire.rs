@@ -172,9 +172,9 @@ impl ArenaWire {
             BattleMode::Training => (2, 2),
         };
         let caps = if player.parameters.friendly_fire {
-            wot_platform::pickle!({"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE"}})
+            wot_platform::pickle!({"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}})
         } else {
-            wot_platform::pickle!({"add": {"LIFT_OVER", "NO_ALLY_DAMAGE"}})
+            wot_platform::pickle!({"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}})
         };
         let base_properties = dict(
             &avatar.data_ty,

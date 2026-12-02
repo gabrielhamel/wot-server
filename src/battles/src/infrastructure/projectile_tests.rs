@@ -335,6 +335,7 @@ impl ArenaDelivery for ImpactDelivery {
                 self.auto_aim_losses.push((recipient, reason));
             }
             AvatarUpdate::ShotResults(result) => {
+                let _delivery = tracing::info_span!("test.shot_result_delivery").entered();
                 self.shot_results.push((recipient, result));
             }
             AvatarUpdate::Tracer {

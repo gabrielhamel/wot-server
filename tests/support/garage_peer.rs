@@ -503,8 +503,8 @@ impl Peer {
                                     panic!("Avatar arena extra data");
                                 };
                                 let caps = &extra[&"bonusCapsOverrides".into()];
-                                let enabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE"}}});
-                                let disabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE"}}});
+                                let enabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}});
+                                let disabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}});
                                 assert!(
                                     caps == &enabled || caps == &disabled,
                                     "unexpected Training capabilities {caps}"

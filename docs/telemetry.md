@@ -485,7 +485,16 @@ Shots retain their parent through target selection, ground and obstacle
 intersection, the wait for the tracer's flight, and the impact and health
 deliveries. The same span parents the immediate muzzle and tracer deliveries
 and records the shell kind, caliber, launch velocity, gravity, tracer recipient
-count, effective range and scheduled flight time. Explosion resolution and
+count, effective range and scheduled flight time. The explosion span records
+the direct blast target, when present, and whether the shell carries stun.
+A nonpenetrating HE hit that causes hull HP loss records `spall` for direct
+spall or fragments and `direct_blast` for artillery blast against the struck
+plate. The shot span reports that HP loss once and records the visible target's
+final direct-result flags, including any stun that began or extended. The shot
+span parents that result's delivery. Nearby blast victims and their separate
+shooter result deliveries belong to the explosion span.
+An extended stun deadline keeps the explosion span as its parent through
+the stun property update and expiry. Explosion resolution and
 vehicle fire and track repair ticks retain the shot parent. The impact records
 ignition, the source module and successful replication enqueues. Each fire
 tick records the attacker, remaining ticks, HP lost and whether the fire
@@ -517,7 +526,11 @@ Scene impacts record distance along the ray and parent the `explodeProjectile`
 deliveries. Obstacle impacts include the raw collision material kind. The same shot parents
 the shooter-only result, the victim-only direction and the private damage
 feedback for each. When the direction update is queued for the victim, the
-shot records its yaw, blocked flag, critical flags and displayed damage amount. The reload
+shot records its yaw, blocked flag, critical flags and displayed damage amount.
+A protected ally's AP block can produce a blocked direction with the shell's
+nominal damage and zero applied HP. The same impact emits no blocked-damage
+event. An HE armor or screen stop with zero HP and no critical damage produces
+only the impact effect and shooter result. The reload
 initiator parents the simulation tick deliveries as the gun cooldown and
 magazine refill complete. Unsupported methods emit an error span.
 Target ownership, invalid input, inactive rounds, and reloading are distinct

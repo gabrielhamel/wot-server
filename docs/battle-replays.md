@@ -72,6 +72,116 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Friendly hits and artillery stun in EU Random Battles
+
+The four official-client recordings in the table identify both vehicles'
+teams in the roster. They report battle type 1, gameplay `ctf`, XML label `v.2.4.2.0 #1007` and executable label `2.4.2.0`. The registered
+research installation currently reports `v.2.4.2.1 #1011` and executable SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+Wargaming documents team-damage protection for Random Battles. A recording carries
+no per-battle admin switch value. [EU release notes](https://worldoftanks.eu/en/content/docs/release_notes/Release-Notes-1-6/)
+
+| Download | Map and viewpoint | Replay SHA-256 |
+| --- | --- | --- |
+| [1674](https://wotlytics.com/api/v1/replays/1674/download/) | Siegfried Line, O-I receiving a teammate’s shot | `41ee68c93ff605a558c27a4be1ab2da33119c4b5a39b847d4e599da9bae27f38` |
+| [1664](https://wotlytics.com/api/v1/replays/1664/download/) | Pilsen, Jagdpanzer E 100 observing one enemy hit another enemy | `fb95b070dd2663cf58d2f192774873f9ebb8daf6ca314c540918be5545b19086` |
+| [1684](https://wotlytics.com/api/v1/replays/1684/download/) ([retained sample](replay-samples/wotlytics-1684.wotreplay)) | Glacier, M12 firing a stunning HE shell | `dce4903efedf270dde1c4363ee6c6ac1c2fdcb1fe27647925175352cb052311e` |
+| [1707](https://wotlytics.com/api/v1/replays/1707/download/) | Cliff, Manticore shooting a living teammate | `a52e2d151bee725f274351cc646c7cdaec4df9188f87c0248a4e407f70f47219` |
+
+`cargo wot-replay summary` inventories each recording. The following
+offsets refer to headers in the inflated stream. Type `0x08` contains
+the receiving entity, method index and argument length as three
+little-endian `u32` values. Type `0x07` uses that layout for properties.
+Each Vehicle method 10 hit point carries a network ID, packed segment and
+packed parameters. The segment's low byte selects the visual effect and
+the next byte selects the vehicle part. [Hit-point decoder](references/wot-src/sources/res/scripts/client/VehicleEffects.py)
+
+- **Friendly direct hit from the shooter’s seat.** In 1707 (EU1,
+  188,554 records), the recording team 1 Manticore `4618946` fires
+  105 mm AP at the team 1 BZT-70 `4618921`. At 138.940 s Avatar
+  `4618951` gets method 37 at 2228005 (shot `0x00b088bc`, kind 2,
+  ricochet byte 0), method 28 at 2228079 (stop for the same shot), and
+  method 54 at 2228119. Its ten argument bytes
+  `01 a9 7a 46 00 60 01 10 00 00` identify the ally, flags
+  `0x00100160` and gun 0. The flags record a direct projectile, a
+  pierced screen, a pierced device and resisted main armor. The
+  ricochet and kill bits are clear. At 2228597 the ally's method 10
+  reports no HP damage. It carries a chassis segment (effect 0, params
+  `0x00041a20`) and a hull segment (effect 1, params `0x00041a22`).
+  No reflected tracer with this shot ID appears in the recording.
+  At 162.945 s the BZT-70 takes enemy fire, falling from 2,420 to
+  1,857 HP. These observed flags describe this combination of parts.
+  The replay does not establish a universal mask for friendly contact.
+- **Friendly direct hit from the victim’s seat.** In 1674, team 2 T20
+  `544474118` fires 76 mm AP (tracer kind 2, shot `0x0658b130`) at
+  378.120 s, offset 6339571. Its tracer stops beside the team 2 O-I
+  `544474124` at 378.225 s, offset 6341165. Vehicle method 10 at
+  6341547 reports two static segments, `0x0d50330842000000` and
+  `0x171bc11110850101`. The chassis and hull have segment effects
+  0 and 1 (intermediate ricochet), and parameters `0x0002f820` and
+  `0x0002f822`. Hull hit type 2 denotes final ricochet. The callback
+  reports 0 damage and damage factor 0. No reflected tracer follows within 0.475 s.
+  Component record `0x37` at 6341294 gives the O-I a blocked hit
+  indicator with yaw −0.667677 rad, attacker `544474118`, nominal
+  damage 160, critical mask 0, HE false and reason 0. No blocked-damage
+  event 5 names this attacker from 376–380 s. HP callbacks at 6341698
+  and 6341821 name a different tank and reason 2 (ramming). The
+  victim's POV supplies no shooter-side shot-result flags.
+- **Friendly direct hits from a third viewpoint.** In 1664, team 2 Ares
+  `557107902` fires 90 mm AP into live team 2 Ashigaru `557107918`.
+  Tracers `0x098bc184` and `0x098bd184` end at offsets 4321589
+  and 4325248. The respective impact callbacks at 4323501 (372.310 s)
+  and 4326495 (372.510 s) both report 0 damage. The first targets
+  turret part 2 with segment `0x8668f63e81fd0203` (effect 3) and
+  parameters `0x00038424`. The second targets hull part 1 with
+  `0x9ecae474eaff0102` (effect 2) and `0x00038422`. The first
+  segment's effect and the parameters' low nibble differ. The recorder
+  received neither player's private HUD.
+- **Friendly SPG splash from the shooter's seat.** In 1684, team 1 M12
+  `560188862` launches 155 mm HE (tracer kind 1, shot `0x0c7b9a31`)
+  at 404.400 s, offset 4710326. At 405.800 s Avatar method 67
+  explodes that shot at (−68.52, 1.79, 445.52), offset 4722061.
+  The last recorded position of allied Vz. 44-1 `560188861` is 8.33 m
+  from that point. Shooter method 54 at 4722018 contains
+  `0x00600000` for the ally (external explosion and stun started) and
+  `0x0063e000` for enemy `560188869`, both gun 0. Allied Vehicle
+  property 23 at 4722750 sets `stunInfo` to server time 321406.325.
+  The enemy loses 151 HP at 4722453. The ally has no HP loss
+  attributed to the M12. A subsequent health callback at 406.100 s
+  identifies the ally itself with reason 3. That death cuts short the
+  observed stun. [Hit flags](references/wot-src/sources/res/scripts/common/constants.py)
+- **Direct SPG impact and stun in the same recording.** In 1684 at
+  187.620 s, the M12 fires shot `0x0c775a31` at enemy `560188871`
+  (Avatar method 37, offset 2455238). At 188.820 s, method 28 stops
+  the tracer at 2470192. Method 54 at 2470232 returns one entry for the
+  victim, flags `0x0050a020`, gun 0. This sets direct projectile
+  (`0x00100000`), stun started (`0x00400000`) and armor/device flags
+  (`0x0000a020`). The external-explosion bit `0x00200000` is clear.
+  Vehicle method 10 at 2470415 reports 17 damage with hull segment effects
+  3 and 4. Property 23 at 2470489 sets the stun deadline and method 4
+  at 2470547 reports 2000 → 1983 HP, attributed to the M12. The
+  405.800 s ally splash above instead has external explosion and stun
+  in one result, `0x00600000`.
+
+A separate recording distinguishes a friendly wreck. At 490.33 s in EU
+[Redshire 1701](https://wotlytics.com/api/v1/replays/1701/download/)
+(`v.2.4.2.0 #1007`, SHA-256
+`9b6b405e70f2f8253a6be601b659cb94c2947f74007a549cd5552dcc5e0efe0c`),
+the recorder’s shot `0x09783b11` reaches its own team’s destroyed AMX 67
+Imbattable. Vehicle method 10 at offset 5259456 reports zero damage.
+Shooter method 54 at 5259832 includes `0x00100112`, with both the
+direct-projectile and already-dead bits set. The client skips the ally-hit
+message for results with the already-dead bit.
+[Client result handler](references/wot-src/sources/res/scripts/client/Avatar.py#L1476)
+
+These captures establish zero-damage vehicle feedback on a protected ally
+and an incoming blocked indicator for one AP hit. The Cliff shooter
+received an ordinary direct shot result identifying its living teammate. The M12 capture
+establishes that team HP protection permits a stunning shell's blast to
+stun a teammate. Wargaming also documents an exception for HE shells
+striking an allied gun barrel. The four recordings do not isolate that
+geometry. [Wargaming’s description of allied shell interactions](https://worldoftanks.eu/fr/news/general-news/1-6-team-damage/)
+
 ## Munich obstacle stalls from 2026-11-29
 
 The Mac LAN client recorded the Char Mle. 75 on `17_munchen` at 21:06:03.
@@ -659,7 +769,8 @@ field order, the yaw is about −1.04 radians, the amount is 11 HP, and
 [TKS 20 mm AP shell definitions](references/wot-src/sources/res/scripts/item_defs/vehicles/poland/components/shells.xml)
 list 11 nominal armor damage.
 
-For armor blocks, ricochets and screen stops with zero HP loss, Battles sends
+For AP, APCR and HEAT armor blocks, ricochets and screen stops with zero
+HP or track damage, Battles sends
 the same Avatar method with the incoming projectile's travel yaw and
 `isBlocked=true`. The [client Avatar](references/wot-src/sources/res/scripts/client/Avatar.py)
 forwards the flag to the battle HUD, whose [marker builder](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/shared/indicators.py)
@@ -1282,3 +1393,59 @@ establish death and camera changes; historical readiness across a network
 disconnect is the server's display rule.
 [Roster dispatch](references/wot-src/sources/res/scripts/client_common/AvatarVehiclesInfoBase.py),
 [vehicle status](references/wot-src/sources/res/scripts/client/gui/battle_control/arena_info/arena_vos.py).
+
+## HE non-penetration and ricochet feedback
+
+Three EU recordings of `v.2.4.2.0 #1007` show different views of HE
+strikes. The registered EU installation reports the later XML label
+`v.2.4.2.1 #1011` and executable SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+Record counts below come from `cargo wot-replay summary`.
+
+| Replay | Map | Records | SHA-256 |
+| --- | --- | ---: | --- |
+| [1664](https://wotlytics.com/api/v1/replays/1664/download/) | Pilsen | 164,807 | `fb95b070dd2663cf58d2f192774873f9ebb8daf6ca314c540918be5545b19086` |
+| [1665](https://wotlytics.com/api/v1/replays/1665/download/) | Lakeville | 145,037 | `226b6418c16f0bd2c9a6cf3a9d9221e1cb7996a21630ed9e1277e2b07fe1f48a` |
+| [1706](https://wotlytics.com/api/v1/replays/1706/download/) | Glacier | 157,128 | `0b5c112906979daa020ced84829821055ec6a4ad8087ffb529446d1030abd79a` |
+
+| Recorder's view | Shot and target | Evidence in the inflated playback stream |
+| --- | --- | --- |
+| Pilsen, third vehicle | At 734.795 s a Manticore (557107913, team 2) struck a living IS-7 (557107917, team 1) with 105 mm HE. | Tracer 160256388 at 7093025 has kind 1 and ricochet byte 0. Method 28 at 7093700 stops it. Method 10 at 7094279 has one gun point, segment `0x3531d85729ca0303` (effect 3), params `0x00041a13`, damage 0, and `lastMaterialIsShield=1`. The IS-7 fires again at 754.495 s. The Jagdpanzer E 100 recorder had neither participant's private feedback for this shot. |
+| Lakeville, shooter | At 475.595 s the Vz. 44-1 (19834813, team 2) fired 105 mm HE at the Super Hellcat (19834824, team 1). | Avatar method 37 at 5668758 gives shot 178219577, shell kind 1, legacy/prefab 31/1 and ricochet byte 0. Method 28 at 5668832 stops that shot. Method 54 at 5668872 returns flags `0x00102020` for the target. Vehicle method 10 at 5669486 carries two hull points with the same coordinates, segment effect codes 3 and 4, and params `0x00041a13` on both. Method 4 at 5669586 reports 800 → 564 HP. |
+| Lakeville, shooter | At 179.005 s the same tank fired 105 mm APCR at King Tiger (Captured) (19834835, team 1). | Tracer 177893945 at 2593187 has shell kind 4 and ricochet byte 0. The turret impact at 2594056 has segment effect 1, params `0x00041a42` and zero damage. At 179.105 s, method 37 at 2594847 reuses the shot ID with ricochet byte 1 and a new velocity. The shooter's method 54 at 2594961 returns `0x00100028`. |
+| Glacier, victim | At 678.165 s the SU-100M1 (539000431, team 2) took a 149.1 mm HE hit from an O-I (539000413, team 1). | Shot 4178164 launches at 5945246 and stops at 5948350. Vehicle method 10 at 5948610 has hull segment effects 3 and 4 with params `0x0005d313`. Method 4 at 5948722 reports 737 → 624 HP. At 5948479 the victim's type-`0x37` payload contains `VEHICLE_HIT_DIRECTION` at byte 7 with damage 113, critical mask 0, `isBlocked=false` and `isShellHE=true`. Event 10 in the same record gives received damage 113, shell class 5 and shot reason 0. |
+| Glacier, victim | At 693.765 s a separate 155 mm HE shell exploded on scenery and affected the same SU-100M1. | Avatar method 67 at 6044664 explodes shot 4190452. The victim's type-`0x37` record at 6044822 carries 0 HP, critical mask `0x10`, `isBlocked=false` and `isShellHE=true`, followed by received-critical event 9. There is no tanking event 5 for this attacker at the impact. This example measures splash. |
+
+For the Lakeville HE shell, `0x00102020` combines direct projectile,
+positive-damage-factor armor resisted the projectile, and positive-damage-factor
+armor pierced by explosion. The ricochet bit (`0x8`) is clear. The paired
+resisted and damaging hit points, received HP loss and shooter's event 7 agree.
+The APCR comparison has both the ricochet bit and a recorded reflected tracer.
+In these type-`0x08` records the header carries entity, method and argument size
+as little-endian `u32` values. Each method-10 hit point carries network ID
+(`u32`), segment (`u64`) and params (`u32`). The segment low byte is the
+client's effect code. Params also carry a hit-effect code, so recording both
+fields matters when multiple points share a contact.
+[Client effect and flag definitions](references/wot-src/sources/res/scripts/common/constants.py#L1331),
+[hit-point decoding](references/wot-src/sources/res/scripts/client/VehicleEffects.py),
+[direction fields](references/wot-src/sources/res/scripts/entity_defs/alias.xml#L2209),
+[feedback packing](references/wot-src/sources/res/scripts/common/BattleFeedbackCommon.py)
+
+The retained Prokhorovka sample records a separate compound HE hit. At
+690.840 s, LT-432 entity 553323838 fires 85 mm HE shot 195334571, hits
+enemy 553323833 and deals 89 HP. The method-54 result at 5431542 is
+`0x0010a120`, which also sets device-pierced bits for the projectile
+(`0x100`) and explosion (`0x8000`). Method 10 at 5431994 carries a gun
+point with segment effect 0 and a hull point with segment effect 4.
+The result describes the whole incident. It does not identify a device by
+name. [Retained replay 1344](replay-samples/wotlytics-1344.wotreplay)
+
+The shooter and victim samples show that HE can damage a tank after
+failing to penetrate its main armor. The IS-7’s screen stopped an HE
+round for zero damage. Its owner’s directional indicator is outside that
+recorder’s viewpoint. Wargaming defines damage blocked by armor for AP,
+APCR and HEAT rounds and documents that HE cannot ricochet.
+[Vehicle statistics](https://developers.wargaming.net/reference/eu/wot/tanks/stats/?r_realm=eu)
+and [HE shell behavior](https://wargaming.net/support/en/products/wot/article/15053/).
+Matching outgoing commands and both recipients' private
+feedback to a single impact requires a bidirectional capture.

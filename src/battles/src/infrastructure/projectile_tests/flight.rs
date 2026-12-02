@@ -1,3 +1,5 @@
+mod hit_feedback;
+
 use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
 use opentelemetry_sdk::trace::SpanData;
@@ -450,6 +452,34 @@ fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
                 delivery.damage_logs,
                 if !wreck && friendly_fire { 2 } else { 0 }
             );
+            if wreck {
+                let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
+                    panic!("expected one result for the visible wreck");
+                };
+                assert_eq!(result.vehicleID, 22);
+                assert_eq!(result.hitFlags & 0x0010_0003, 0x0010_0002);
+                assert!(delivery.indicators.is_empty());
+            }
+            if !wreck && !friendly_fire {
+                let (_, args) = delivery
+                    .impacts
+                    .iter()
+                    .find(|(peer, _)| *peer == VICTIM)
+                    .unwrap();
+                let ScriptValue::Seq(points) = &args[1] else {
+                    panic!("expected hit points")
+                };
+                let [ScriptValue::Dict(hit)] = points.as_slice() else {
+                    panic!("expected a hull impact")
+                };
+                let ScriptValue::UInt64(segment) = hit["segment"] else {
+                    panic!("expected impact segment")
+                };
+                let ScriptValue::UInt32(params) = hit["params"] else {
+                    panic!("expected impact parameters")
+                };
+                assert_eq!((segment as u8, params & 0xf), (3, 4));
+            }
             assert!(battle.players[&VICTIM].death.is_none());
         });
         let shot = spans
