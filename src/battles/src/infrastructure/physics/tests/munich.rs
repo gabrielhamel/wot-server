@@ -170,7 +170,6 @@ fn munich_fixture(
         ParticipantId(1),
         &tank,
         direction,
-        RigidBodyType::Dynamic,
     );
     assert_eq!(
         physics.world.colliders[chassis.collider]

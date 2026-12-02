@@ -1,6 +1,6 @@
 use std::{cmp::Ordering, collections::BinaryHeap};
 
-use super::{super::*, Contact, Impact};
+use super::{super::*, Contact, Impact, VehicleObstacle};
 use crate::domain::{
     armor::{ArmorMaterial, ArmorPath, ArmorPoses},
     ballistics::{Flight, FlightStep},
@@ -26,6 +26,7 @@ pub(super) struct Projectile {
     flight: Flight,
     at: Instant,
     pierced_screens: Option<(ParticipantId, Vec<ArmorMaterial>)>,
+    launch_clearance: Option<f32>,
     has_impact: bool,
     pub(super) context: ShotContext,
 }
@@ -93,8 +94,8 @@ impl PoseSample {
             at,
             poses: players
                 .iter()
-                .filter(|(_, player)| player.has_combat_vehicle() && player.tank.health > 0)
-                .filter_map(|(&id, player)| Some((id, ArmorPoses::of(&player.tank)?)))
+                .filter(|(_, player)| player.has_combat_vehicle())
+                .map(|(&id, player)| (id, ArmorPoses::of(&player.tank)))
                 .collect(),
         }
     }
@@ -124,6 +125,7 @@ struct ContactGeometry {
 
 enum Geometry {
     Scene(Option<obstacles::ObstacleHit>),
+    VehicleObstacle(VehicleObstacle),
     Vehicle {
         participant: ParticipantId,
         entity: u32,
@@ -186,6 +188,10 @@ impl Battle {
 
     pub(super) fn launch_projectile(&mut self, shot: Shot, context: ShotContext) {
         let at = context.launched_at;
+        let launch_clearance = self
+            .players
+            .get(&context.shooter)
+            .map_or(0.0, |player| shot.launch_clearance(&player.tank));
         self.projectiles
             .poses
             .get_or_insert_with(|| PoseSample::new(at, &self.players));
@@ -193,6 +199,7 @@ impl Battle {
             flight: Flight::new(shot, &self.parameters),
             at,
             pierced_screens: None,
+            launch_clearance: Some(launch_clearance),
             has_impact: false,
             context,
         });
@@ -297,7 +304,7 @@ impl Battle {
 
     fn schedule_projectile(
         &mut self,
-        projectile: Projectile,
+        mut projectile: Projectile,
         motion: &Motion<'_>,
         revision: usize,
         pending: &mut BinaryHeap<ScheduledProjectile>,
@@ -317,7 +324,7 @@ impl Battle {
         };
         let mut at = advance_time(projectile.at, step.seconds).min(motion.end.at);
         let contact = (step.distance > 0.0)
-            .then(|| self.projectile_geometry(&step, &projectile, at, motion))
+            .then(|| self.projectile_geometry(&step, &mut projectile, at, motion))
             .flatten();
         if let Some(hit) = &contact {
             at = advance_time(projectile.at, step.seconds_at(hit.distance)).min(at);
@@ -334,7 +341,7 @@ impl Battle {
     fn projectile_geometry(
         &self,
         step: &FlightStep,
-        projectile: &Projectile,
+        projectile: &mut Projectile,
         at: Instant,
         motion: &Motion<'_>,
     ) -> Option<ContactGeometry> {
@@ -356,44 +363,98 @@ impl Battle {
         let mut targets: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, player)| player.team != projectile.context.team && player.tank.health > 0)
             .filter_map(|(&id, player)| {
                 let &latest = motion.end.poses.get(&id)?;
                 let previous = motion.start.poses.get(&id).copied().unwrap_or(latest);
-                let mut path = shot.swept_armor_path(
-                    &player.tank,
-                    previous.at(latest, start),
-                    previous.at(latest, end),
-                    limit,
-                    range,
-                )?;
-                path.limit_external_contacts(limit);
-                if let Some((target, materials)) = &projectile.pierced_screens
+                let start_pose = previous.at(latest, start);
+                let end_pose = previous.at(latest, end);
+                if id == projectile.context.shooter
+                    && let Some(clearance) = projectile.launch_clearance
+                {
+                    if !shot.ricocheted
+                        && (shot.travelled <= clearance
+                            || start_pose.contains(&player.tank, shot.origin))
+                    {
+                        return None;
+                    }
+                    projectile.launch_clearance = None;
+                }
+                let mut path =
+                    shot.swept_armor_path(&player.tank, start_pose, end_pose, limit, range);
+                if let Some(path) = &mut path
+                    && let Some((target, materials)) = &projectile.pierced_screens
                     && *target == id
                 {
                     path.skip_pierced_screens(materials);
                 }
-                (path.first_distance() <= limit).then_some((id, player.vehicle.entity_id, path))
+                let entity = player.vehicle.entity_id;
+                let wreck = player.tank.health <= 0;
+                let protected = !player.allows_shell_damage(
+                    projectile.context.attacker,
+                    projectile.context.team,
+                    &self.parameters,
+                );
+                if protected
+                    && !wreck
+                    && matches!(
+                        shot.ballistics.kind,
+                        wot_shared_kernel::ShellKind::HighExplosive { .. }
+                    )
+                    && let Some(path) = &mut path
+                {
+                    path.skip_gun();
+                }
+                let solid_contact = if wreck || protected {
+                    let mesh = path.as_ref().and_then(ArmorPath::first_contact);
+                    let hull = shot.fallback_hull_contact(
+                        &player.tank,
+                        start_pose,
+                        end_pose,
+                        limit,
+                        range,
+                    );
+                    hull.filter(|(distance, _)| mesh.is_none_or(|(first, _)| *distance < first))
+                        .or(mesh.filter(|_| wreck))
+                } else {
+                    None
+                };
+                let hit = if let Some((distance, segment)) = solid_contact {
+                    ContactGeometry {
+                        distance,
+                        geometry: Geometry::VehicleObstacle(VehicleObstacle {
+                            entity,
+                            wreck,
+                            segment,
+                            max_health: player.tank.max_health,
+                        }),
+                    }
+                } else {
+                    let mut path = path?;
+                    path.limit_external_contacts(limit);
+                    ContactGeometry {
+                        distance: path.first_distance(),
+                        geometry: Geometry::Vehicle {
+                            participant: id,
+                            entity,
+                            path,
+                        },
+                    }
+                };
+                (hit.distance <= limit).then_some((entity, hit))
             })
             .collect();
-        targets.sort_unstable_by(|(_, a, left), (_, b, right)| {
-            left.first_distance()
-                .total_cmp(&right.first_distance())
-                .then(a.cmp(b))
+        targets.sort_unstable_by(|(a, left), (b, right)| {
+            left.distance.total_cmp(&right.distance).then(a.cmp(b))
         });
         let mut targets = targets.into_iter();
-        if let Some((participant, entity, mut path)) = targets.next() {
-            if let Some((_, _, next)) = targets.next() {
-                path.limit_external_contacts(next.first_distance());
+        if let Some((_, mut hit)) = targets.next() {
+            if let Geometry::Vehicle { path, .. } = &mut hit.geometry {
+                if let Some((_, next)) = targets.next() {
+                    path.limit_external_contacts(next.distance);
+                }
+                hit.distance = shot.armor_contact_distance(path, &self.parameters)?;
             }
-            return Some(ContactGeometry {
-                distance: shot.armor_contact_distance(&path, &self.parameters)?,
-                geometry: Geometry::Vehicle {
-                    participant,
-                    entity,
-                    path,
-                },
-            });
+            return Some(hit);
         }
         scene
             .filter(|(distance, _)| *distance <= limit)
@@ -408,6 +469,7 @@ impl ContactGeometry {
     fn resolve(self, shot: Shot, parameters: &BattleParameters) -> Option<Impact> {
         let mut pierced_screens = Vec::new();
         let (distance, contact) = match self.geometry {
+            Geometry::VehicleObstacle(hit) => (self.distance, Contact::VehicleObstacle(hit)),
             Geometry::Scene(obstacle) => {
                 let span = tracing::Span::current();
                 span.record(

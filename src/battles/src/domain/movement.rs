@@ -383,13 +383,6 @@ impl Drive {
     pub fn is_active(&self) -> bool {
         self.flags != 0 || self.speed != 0.0 || self.yaw_rate != 0.0 || self.curvature != 0.0
     }
-
-    pub fn stop(&mut self) {
-        self.speed = 0.0;
-        self.yaw_rate = 0.0;
-        self.curvature = 0.0;
-        self.released_speed = 0.0;
-    }
 }
 
 fn axis(flags: u8, positive: u8, negative: u8) -> f32 {

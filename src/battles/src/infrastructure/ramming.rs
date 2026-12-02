@@ -10,11 +10,9 @@ use tracing::Span;
 struct RammedVehicle {
     participant: ParticipantId,
     entity: u32,
-    row: usize,
     previous: i16,
     visible_health: i16,
     lost: u16,
-    fire_stopped: bool,
     criticals: Criticals,
 }
 
@@ -46,12 +44,10 @@ impl Participant {
         RammedVehicle {
             participant,
             entity: self.vehicle.entity_id,
-            row: self.roster_row,
             previous,
             visible_health: self.visible_health(),
             criticals,
             lost: (previous - health) as u16,
-            fire_stopped: health == 0 && previous > 0 && self.active_fire.take().is_some(),
         }
     }
 }
@@ -88,7 +84,7 @@ impl Battle {
             let mut lethal_impacts = Vec::new();
             for &impact in substep {
                 let ids = impact.participants;
-                if ids[0] == ids[1] || !ids.iter().all(|id| live.contains(id)) {
+                if ids[0] == ids[1] || !ids.iter().any(|id| live.contains(id)) {
                     continue;
                 }
                 let [lead, other] = impact.initiator_order();
@@ -133,6 +129,8 @@ impl Battle {
             ddd.bounded_context.name = "battles", input.battle.id = battle_id,
             input.ramming.first_vehicle = a.vehicle.entity_id, input.ramming.second_vehicle = b.vehicle.entity_id,
             input.ramming.closing_speed_mps = impact.closing_speed_mps, input.ramming.allied = allied,
+            input.ramming.first_wreck = a.tank.health <= 0, input.ramming.second_wreck = b.tank.health <= 0,
+            input.battle.friendly_fire = self.parameters.friendly_fire,
             input.ramming.first_armor_mm = tracing::field::Empty, input.ramming.second_armor_mm = tracing::field::Empty,
             input.ramming.first_dealt_multiplier = a.tank.performance.as_ref().map(|p| p.ramming.damage_dealt_factor),
             input.ramming.first_received_multiplier = a.tank.performance.as_ref().map(|p| p.ramming.damage_received_factor),
@@ -213,6 +211,7 @@ impl Battle {
                         wire,
                         victim.participant,
                         attacker.entity,
+                        victim.previous,
                         RAMMING_ATTACK_REASON,
                     )
                 });
@@ -224,10 +223,10 @@ impl Battle {
             "output.outcome",
             if delivered < recipients {
                 "delivery_failed"
-            } else if allied {
-                "allied_contact"
             } else if hits.iter().any(|hit| hit.lost > 0) {
                 "damaged"
+            } else if allied {
+                "allied_contact"
             } else {
                 "no_damage"
             },
@@ -265,7 +264,7 @@ impl VehicleImpact {
                 .unwrap_or_default(),
         });
         let mut potential = ramming::resolve(self.closing_speed_mps, vehicles, parameters);
-        if allied {
+        if allied && !parameters.friendly_fire {
             potential.hp = [0; 2];
             return potential;
         }
@@ -379,7 +378,7 @@ impl RammedVehicle {
         if self.lost == 0 {
             return Ok(());
         }
-        if viewer.visible_vehicles.contains(&self.entity) {
+        if self.visible_health > 0 && viewer.visible_vehicles.contains(&self.entity) {
             wire.publish_vehicle_health(
                 delivery,
                 peer,
@@ -388,12 +387,8 @@ impl RammedVehicle {
                 attacker.entity,
                 RAMMING_ATTACK_REASON,
             )?;
-            if self.fire_stopped {
-                wire.publish_fire_stop(delivery, peer, self.row)?;
-            }
         }
-        let own = peer == self.participant;
-        if own {
+        if self.visible_health > 0 && peer == self.participant {
             wire.publish_own_health(
                 delivery,
                 peer,

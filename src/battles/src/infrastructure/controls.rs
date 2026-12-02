@@ -102,7 +102,11 @@ impl Battle {
             && avatar_target
         {
             operation.record("input.aim.server_marker", enabled);
-            if enabled && (player.observer || player.tank.base_dispersion_angle().is_none()) {
+            if enabled
+                && (player.observer
+                    || player.tank.health <= 0
+                    || player.tank.base_dispersion_angle().is_none())
+            {
                 "vehicle_unavailable"
             } else {
                 player.server_marker = enabled;

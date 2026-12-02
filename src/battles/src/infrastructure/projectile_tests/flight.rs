@@ -1,9 +1,15 @@
+mod hit_feedback;
+
 use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
 use opentelemetry_sdk::trace::SpanData;
 
 fn flight_battle(target_x: f32) -> (u32, Battle, Arc<ArenaWire>) {
-    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    flight_battle_with_teams(target_x, &[1, 2])
+}
+
+fn flight_battle_with_teams(target_x: f32, teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
+    let (id, mut battle, wire) = projectile_battle(teams);
     let gun = &mut battle
         .players
         .get_mut(&SHOOTER)
@@ -70,6 +76,95 @@ fn field(span: &SpanData, key: &str) -> String {
         .unwrap()
         .value
         .to_string()
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn roof_down_shooter_can_fire_in_midair_until_terrain_supports_it() {
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle(10.0);
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            [Vec2::splat(-50.0), Vec2::splat(50.0)],
+            battle.parameters,
+        )
+        .unwrap();
+        let shooter = battle.players.get_mut(&SHOOTER).unwrap();
+        let position = Vec3::Y * 6.0;
+        let roof_down = Vec3::X * std::f32::consts::PI;
+        shooter
+            .tank
+            .sync_physics(position, roof_down, 0.0, 0.0, false);
+        shooter.vehicle.position = position;
+        shooter.vehicle.direction = roof_down;
+        let avatar_id = shooter.avatar_id;
+        let mut delivery = ImpactDelivery::default();
+        for tick in 1..=25 {
+            let time = f64::from(tick) * TICK.as_secs_f64();
+            battle.physics.advance(
+                TICK.as_secs_f32(),
+                time,
+                &battle.ground,
+                &mut battle.obstacles,
+                &mut battle.players,
+                RoundPhase::Battle,
+            );
+            if tick == 1 || tick == 25 {
+                assert!(battle.players[&SHOOTER].tank.is_roof_down());
+                let contact = battle.physics.body_supported_by_world(SHOOTER);
+                assert_eq!(contact, tick == 25);
+                let request = tracing::info_span!("test.roof_down_shoot");
+                let now = battle.started_at + TICK * tick;
+                let outcome = request.in_scope(|| {
+                    battle.control(
+                        &mut delivery,
+                        &wire,
+                        id,
+                        VehicleControl {
+                            participant: SHOOTER,
+                            entity_id: avatar_id,
+                            method: "vehicle_shoot".into(),
+                            argument_count: 0,
+                            command: VehicleCommand::Shoot,
+                        },
+                        now,
+                        &request,
+                    )
+                });
+                assert_eq!(
+                    outcome,
+                    if contact {
+                        "vehicle_overturned"
+                    } else {
+                        "launched"
+                    }
+                );
+            }
+        }
+        assert_eq!(delivery.tracers.len(), 1);
+    });
+    for (outcome, contact) in [("launched", "false"), ("vehicle_overturned", "true")] {
+        let control = spans
+            .iter()
+            .find(|span| span.name == "battles.control" && field(span, "output.outcome") == outcome)
+            .unwrap();
+        let shot = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.shot" && span.parent_span_id == control.span_context.span_id()
+            })
+            .unwrap();
+        assert!(spans.iter().any(|span| span.name == "test.roof_down_shoot"
+            && span.span_context.span_id() == control.parent_span_id));
+        let tracer_delivered = spans.iter().any(|span| {
+            span.name == "test.tracer_delivery"
+                && span.parent_span_id == shot.span_context.span_id()
+        });
+        assert_eq!(tracer_delivered, outcome == "launched");
+        assert_eq!(field(shot, "input.vehicle.roof_ground_contact"), contact);
+        assert_eq!(field(shot, "output.outcome"), outcome);
+    }
 }
 
 #[test]
@@ -279,5 +374,544 @@ fn shell_checks_whether_cover_is_intact_when_it_arrives() {
             if cover_destroyed { 90 } else { 100 }
         );
         assert_eq!(delivery.stops.len(), usize::from(cover_destroyed));
+    }
+}
+
+fn launch_from_control(
+    battle: &mut Battle,
+    wire: &ArenaWire,
+    battle_id: u32,
+    delivery: &mut ImpactDelivery,
+) {
+    let request = tracing::info_span!("test.shoot_command");
+    request.in_scope(|| {
+        assert_eq!(
+            battle.control(
+                delivery,
+                wire,
+                battle_id,
+                VehicleControl {
+                    participant: SHOOTER,
+                    entity_id: 11,
+                    method: "vehicle_shoot".into(),
+                    argument_count: 0,
+                    command: VehicleCommand::Shoot,
+                },
+                battle.started_at,
+                &request
+            ),
+            "launched"
+        );
+    });
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn lethal_shot_stops_track_and_engine_countdowns_for_the_driver_and_observer() {
+    use wot_shared_kernel::Device;
+
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 2]);
+        let now = battle.started_at;
+        let mut delivery = ImpactDelivery::default();
+        battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank.health = 0;
+        assert_eq!(
+            battle.spectate(&mut delivery, &wire, NEARBY_VICTIM, 22, "requested"),
+            "spectating"
+        );
+        let target = battle.players.get_mut(&VICTIM).unwrap();
+        let devices = [Device::TrackLeft, Device::Engine, Device::Gun];
+        let strikes = devices.map(|device| Some(break_device(device, 10.0)));
+        target.tank.health = 5;
+        let critical = target.apply_impact_criticals(&strikes, 1.0, now, &tracing::Span::none());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| target.tank.condition.repair(device).is_some())
+        );
+        wire.publish_device_damage(
+            &mut delivery,
+            VICTIM,
+            &target.tank,
+            critical.hud_events(),
+            12,
+            (now, 0.0),
+        )
+        .unwrap();
+        let repairs = |delivery: &ImpactDelivery| {
+            owner_device_updates(delivery, &wire, VICTIM, "destroyedDevicesIsRepairing")
+        };
+        let started = repairs(&delivery);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].len(), 2);
+        assert!(
+            started[0]
+                .iter()
+                .all(|row| row["timeLeft"] == ScriptValue::Float32(10.0))
+        );
+        delivery.track_updates.clear();
+
+        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(1));
+        let stopped = repairs(&delivery);
+        let [rows] = stopped.as_slice() else {
+            panic!("expected one repair cancellation update")
+        };
+        let extras = [wire.track_extras[0], wire.engine_and_fuel_extras()[0]];
+        assert_eq!(rows.len(), extras.len());
+        for (row, extra) in rows.iter().zip(extras) {
+            assert_eq!(row["extraIndex"], ScriptValue::UInt8(extra));
+            assert_eq!(row["timeLeft"], ScriptValue::Float32(0.0));
+            assert_eq!(row["endTime"], ScriptValue::Float32(0.0));
+        }
+        let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
+        let index = own
+            .properties
+            .iter()
+            .position(|p| p.name.as_ref() == "destroyedDevicesIsRepairing")
+            .unwrap() as u16;
+        let property_bytes = |recipient, root: u16| {
+            delivery
+                .track_updates
+                .iter()
+                .filter(|(peer, kind, data)| {
+                    *peer == recipient
+                        && *kind == NrlData::ID
+                        && data.starts_with(&(root + 2u16 + index).to_be_bytes())
+                })
+                .map(|(_, _, data)| &data[2..])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            property_bytes(VICTIM, 1024),
+            property_bytes(NEARBY_VICTIM, 3072)
+        );
+        let vehicle = wire.dispatch.entity_from_name("Vehicle").unwrap().1;
+        let health_property = vehicle
+            .properties
+            .iter()
+            .position(|p| p.name.as_ref() == "health")
+            .unwrap() as u8;
+        for (recipient, root) in [(VICTIM, 1024u16), (NEARBY_VICTIM, 3072)] {
+            let node = (root + 2 + index).to_be_bytes();
+            let stopped = delivery
+                .track_updates
+                .iter()
+                .position(|(peer, kind, bytes)| {
+                    *peer == recipient && *kind == NrlData::ID && bytes.starts_with(&node)
+                })
+                .unwrap();
+            let destroyed = delivery
+                .track_updates
+                .iter()
+                .position(|(peer, kind, bytes)| {
+                    *peer == recipient
+                        && *kind == ArenaEntityProperties::ID
+                        && bytes.as_slice() == [1, health_property, 0, 0]
+                })
+                .unwrap();
+            assert!(
+                stopped < destroyed,
+                "repair animation must stop before the native damage panel closes"
+            );
+        }
+        let victim = &battle.players[&VICTIM];
+        assert_eq!(victim.tank.health, 0);
+        assert!(!victim.tank.condition.active());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| victim.tank.condition.repair(device).is_none())
+        );
+        delivery.track_updates.clear();
+        battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(11));
+        assert!(repairs(&delivery).is_empty());
+        assert!(
+            devices
+                .iter()
+                .all(|&device| battle.players[&VICTIM].tank.condition.disabled(device))
+        );
+    });
+    let death = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_death")
+        .unwrap();
+    let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
+    assert_eq!(field(death, "output.repair_countdowns.cancelled"), "2");
+    assert_eq!(death.parent_span_id, shot.span_context.span_id());
+    assert!(spans.iter().any(
+        |s| s.name == "test.track_delivery" && s.parent_span_id == death.span_context.span_id()
+    ));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn lethal_burn_stops_a_track_repair_due_on_the_same_tick() {
+    use crate::domain::devices::FireOrigin;
+    use wot_shared_kernel::Device;
+
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle(0.0);
+        let now = battle.started_at;
+        let interval = battle.parameters.fire_tick_seconds;
+        let target = battle.players.get_mut(&VICTIM).unwrap();
+        let strikes = [
+            Some(break_device(Device::TrackLeft, interval)),
+            Some(break_device(Device::Fuel, 10.0)),
+        ];
+        let cause = tracing::info_span!("test.ignite_vehicle");
+        let critical = target.apply_impact_criticals(&strikes, 1.0, now, &cause);
+        target.tank.health = 1;
+        target.active_fire = Some(vehicle_damage::ActiveFire {
+            attacker: 12,
+            origin: critical.fire_started.unwrap(),
+            started_at: 0.0,
+            span: cause,
+        });
+        assert_eq!(critical.fire_started, Some(FireOrigin::Fuel));
+        let mut delivery = ImpactDelivery::default();
+        wire.publish_device_damage(
+            &mut delivery,
+            VICTIM,
+            &target.tank,
+            critical.hud_events(),
+            12,
+            (now, 0.0),
+        )
+        .unwrap();
+        delivery.track_updates.clear();
+        battle.advance_damage(
+            &mut delivery,
+            &wire,
+            id,
+            now + Duration::from_secs_f32(interval),
+        );
+        assert_eq!(battle.players[&VICTIM].tank.health, 0);
+        assert!(
+            battle.players[&VICTIM]
+                .tank
+                .condition
+                .disabled(Device::TrackLeft)
+        );
+        let updates = owner_device_updates(&delivery, &wire, VICTIM, "destroyedDevicesIsRepairing");
+        let [rows] = updates.as_slice() else {
+            panic!("expected one final repair update")
+        };
+        assert_eq!(rows.len(), 2);
+        for (row, extra) in rows
+            .iter()
+            .zip([wire.track_extras[0], wire.engine_and_fuel_extras()[1]])
+        {
+            assert_eq!(row["extraIndex"], ScriptValue::UInt8(extra));
+            assert_eq!(row["timeLeft"], ScriptValue::Float32(0.0));
+        }
+        assert!(owner_device_updates(&delivery, &wire, VICTIM, "vehicleDamageInfoList").is_empty());
+    });
+    let death = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_death")
+        .unwrap();
+    assert_eq!(field(death, "output.repair_countdowns.cancelled"), "2");
+    let burn = spans
+        .iter()
+        .find(|s| s.name == "battles.vehicle_damage_tick")
+        .unwrap();
+    assert_eq!(death.parent_span_id, burn.span_context.span_id());
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
+    for (team, wreck, friendly_fire, outcome) in [
+        (2, true, true, "wreck_impact"),
+        (1, true, false, "wreck_impact"),
+        (1, false, false, "friendly_fire_disabled"),
+        (1, false, true, "penetrated"),
+    ] {
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, team, 2]);
+            battle.parameters.friendly_fire = friendly_fire;
+            battle.players.get_mut(&VICTIM).unwrap().tank.health = if wreck { 0 } else { 100 };
+            let ray = battle.players[&SHOOTER].tank.gun_ray();
+            mount_test_plate(
+                &mut battle,
+                NEARBY_VICTIM,
+                1,
+                ray.origin + Vec3::Z * 40.0,
+                Vec3::NEG_Z,
+                false,
+            );
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            assert_eq!(battle.players[&NEARBY_VICTIM].tank.health, 100);
+            assert_eq!(
+                battle.players[&VICTIM].tank.health,
+                if wreck {
+                    0
+                } else if friendly_fire {
+                    90
+                } else {
+                    100
+                }
+            );
+            assert_eq!(delivery.stops.len(), 1);
+            assert!(!delivery.impacts.is_empty());
+            assert_eq!(
+                delivery.damage_logs,
+                if !wreck && friendly_fire { 2 } else { 0 }
+            );
+            if wreck {
+                let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
+                    panic!("expected one result for the visible wreck");
+                };
+                assert_eq!(result.vehicleID, 22);
+                assert_eq!(result.hitFlags & 0x0010_0003, 0x0010_0002);
+                assert!(delivery.indicators.is_empty());
+            }
+            if !wreck && !friendly_fire {
+                let (_, args) = delivery
+                    .impacts
+                    .iter()
+                    .find(|(peer, _)| *peer == VICTIM)
+                    .unwrap();
+                let ScriptValue::Seq(points) = &args[1] else {
+                    panic!("expected hit points")
+                };
+                let [ScriptValue::Dict(hit)] = points.as_slice() else {
+                    panic!("expected a hull impact")
+                };
+                let ScriptValue::UInt64(segment) = hit["segment"] else {
+                    panic!("expected impact segment")
+                };
+                let ScriptValue::UInt32(params) = hit["params"] else {
+                    panic!("expected impact parameters")
+                };
+                assert_eq!((segment as u8, params & 0xf), (3, 4));
+            }
+            assert!(battle.players[&VICTIM].death.is_none());
+        });
+        let shot = spans
+            .iter()
+            .find(|span| span.name == "battles.shot")
+            .unwrap();
+        assert_eq!(
+            field(shot, "input.battle.friendly_fire"),
+            friendly_fire.to_string()
+        );
+        assert_eq!(field(shot, "output.target.entity_id"), "22");
+        assert_eq!(
+            field(shot, "output.projectile.termination"),
+            "vehicle_contact"
+        );
+        assert_eq!(field(shot, "output.outcome"), outcome);
+        assert!(spans.iter().any(|span| span.name == "test.impact_delivery"
+            && span.parent_span_id == shot.span_context.span_id()));
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn vertical_shot_clears_its_own_roof_then_falls_back_onto_the_shooter() {
+    let spans = record_flight(|| {
+        let (id, mut battle, wire) = flight_battle(0.0);
+        let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+        tank.health = 10;
+        let gun = &mut tank.performance.as_mut().unwrap().gun;
+        let pitch = -std::f32::consts::FRAC_PI_2;
+        gun.min_pitch = vec![(0.0, pitch), (1.0, pitch)];
+        let shell = gun.shell_ballistics.get_mut(&10).unwrap();
+        shell.speed = 10.0;
+        shell.gravity = 10.0;
+        tank.aim_at(crate::domain::vehicle::Aim::HullAngles { yaw: 0.0, pitch });
+        tank.advance_gun(2.0);
+        let ray = tank.gun_ray();
+        assert!(ray.direction.y > 0.999);
+        mount_test_plate(
+            &mut battle,
+            SHOOTER,
+            1,
+            ray.origin + Vec3::Y * 0.3,
+            Vec3::Y,
+            false,
+        );
+        let mut delivery = ImpactDelivery::default();
+        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        let now = battle.started_at;
+        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(1));
+        assert_eq!(battle.players[&SHOOTER].tank.health, 10);
+        assert!(delivery.stops.is_empty());
+        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(2));
+        let shooter = &battle.players[&SHOOTER];
+        assert_eq!(shooter.tank.health, 0);
+        assert_eq!(shooter.death.unwrap().attacker, shooter.vehicle.entity_id);
+        assert_eq!(
+            battle.round.outcome(),
+            Some(RoundOutcome::Elimination(RoundWinner::TeamTwo))
+        );
+        assert_eq!(delivery.damage_logs, 1);
+        assert!(delivery.shot_results.is_empty());
+        assert!(matches!(
+            delivery.indicators.as_slice(),
+            [(
+                SHOOTER,
+                AvatarUpdate::HitDirection {
+                    damage: 10,
+                    attacker: 12,
+                    victim: 12,
+                    ..
+                }
+            )]
+        ));
+    });
+    let shot = spans
+        .iter()
+        .find(|span| span.name == "battles.shot")
+        .unwrap();
+    assert_eq!(field(shot, "input.battle.friendly_fire"), "false");
+    assert_eq!(field(shot, "output.target.entity_id"), "12");
+    assert_eq!(field(shot, "output.outcome"), "penetrated");
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.name == "test.hit_direction_delivery"
+                && span.parent_span_id == shot.span_context.span_id())
+    );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn artillery_splash_at_a_wall_can_destroy_its_shooter_with_either_friendly_fire_setting() {
+    for friendly_fire in [false, true] {
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 1]);
+            battle.parameters.friendly_fire = friendly_fire;
+            let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+            tank.health = 2;
+            let gun = &mut tank.performance.as_mut().unwrap().gun;
+            let shell = gun.shell_ballistics.get_mut(&10).unwrap();
+            shell.kind = ShellKind::HighExplosive {
+                shield_penetration: false,
+                obstacle_penetration: false,
+            };
+            shell.explosive = Some(ExplosiveShell {
+                artillery_radius: 6.0,
+                splash_factor: 1.0,
+                edge_factor: 1.0,
+                ..Default::default()
+            });
+            let ray = tank.gun_ray();
+            mount_test_plate(
+                &mut battle,
+                SHOOTER,
+                1,
+                ray.origin + Vec3::Z * 0.5,
+                Vec3::Z,
+                false,
+            );
+            battle
+                .players
+                .get_mut(&NEARBY_VICTIM)
+                .unwrap()
+                .tank
+                .position = Vec3::X;
+            mount_test_plate(
+                &mut battle,
+                NEARBY_VICTIM,
+                1,
+                Vec3::new(0.75, 1.47, 0.5),
+                Vec3::Z,
+                false,
+            );
+            battle.obstacles = obstacles::Scenery::test_mesh(obstacles::test_wall_faces(
+                [-2.0, 2.0],
+                [2.0, 2.0],
+                3.0,
+                None,
+            ));
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            let shooter = &battle.players[&SHOOTER];
+            assert_eq!(shooter.tank.health, 0);
+            assert_eq!(shooter.death.unwrap().attacker, shooter.vehicle.entity_id);
+            assert_eq!(
+                battle.players[&NEARBY_VICTIM].tank.health,
+                if friendly_fire { 90 } else { 100 }
+            );
+            assert_eq!(battle.round.outcome(), None);
+            assert_eq!(delivery.damage_logs, if friendly_fire { 3 } else { 1 });
+            assert!(
+                delivery
+                    .shot_results
+                    .iter()
+                    .all(|(_, result)| result.vehicleID != shooter.vehicle.entity_id)
+            );
+        });
+        let shot = spans
+            .iter()
+            .find(|span| span.name == "battles.shot")
+            .unwrap();
+        let blast = spans
+            .iter()
+            .find(|span| span.name == "battles.explosion")
+            .unwrap();
+        assert_eq!(blast.parent_span_id, shot.span_context.span_id());
+        assert_eq!(
+            field(blast, "input.battle.friendly_fire"),
+            friendly_fire.to_string()
+        );
+        assert_eq!(
+            field(blast, "output.explosion.targets"),
+            if friendly_fire { "2" } else { "1" }
+        );
+        assert_eq!(field(shot, "output.outcome"), "obstacle_impact");
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn wrecks_without_equipped_hull_triangles_use_the_physical_hull_bounds() {
+    for no_profile in [false, true] {
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle(0.0);
+            let tank = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+            tank.health = 0;
+            if no_profile {
+                tank.performance = None;
+            } else {
+                let hull = tank.performance.as_mut().unwrap().armor[1]
+                    .as_mut()
+                    .unwrap();
+                hull.offset = Vec3::X * 100.0;
+                Arc::get_mut(&mut hull.mesh).unwrap().triangles.clear();
+            }
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            assert_eq!(delivery.stops.len(), 1);
+            assert!(delivery.health_changes.is_empty());
+        });
+        let shot = spans
+            .iter()
+            .find(|span| span.name == "battles.shot")
+            .unwrap();
+        assert_eq!(field(shot, "output.target.entity_id"), "22");
+        assert_eq!(field(shot, "output.outcome"), "wreck_impact");
     }
 }

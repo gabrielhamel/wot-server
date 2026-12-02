@@ -6,7 +6,7 @@ const MAX_CONTACTS_PER_STEP: usize = 4;
 const SCENERY_BREAK_ENERGY_LOSS: f32 = 0.30;
 
 pub(in crate::infrastructure) struct SceneryMotion {
-    inverse_mass: f32,
+    pub(in crate::infrastructure) mass_kg: f32,
     pub(in crate::infrastructure) broken: Vec<Breakage>,
     pub(in crate::infrastructure) light_fragile_fractures: usize,
     attempted: Vec<Fragment>,
@@ -15,9 +15,9 @@ pub(in crate::infrastructure) struct SceneryMotion {
 }
 
 impl SceneryMotion {
-    pub(in crate::infrastructure) fn new(inverse_mass: f32) -> Self {
+    pub(in crate::infrastructure) fn new(mass_kg: f32) -> Self {
         Self {
-            inverse_mass,
+            mass_kg,
             broken: Vec::new(),
             light_fragile_fractures: 0,
             attempted: Vec::new(),
@@ -40,11 +40,12 @@ impl SceneryMotion {
         if (speed <= 0.02 && pressure <= 0.0) || !self.begin_contact(fragment) {
             return false;
         }
-        let (kinetic, damage) = self.impact_damage(speed, pressure);
+        let damage = self.impact_damage(speed, pressure);
         let health = scenery.remaining_health(fragment) as f32;
         if !self.record_breakage(scenery, fragment, normal, speed, damage) {
             return false;
         }
+        let kinetic = self.kinetic_damage(speed);
         if kinetic > 0.0 {
             let energy_share = ((health - pressure) / kinetic).clamp(0.0, 1.0);
             self.speed_scale *= (1.0 - SCENERY_BREAK_ENERGY_LOSS * energy_share).sqrt();
@@ -73,11 +74,13 @@ impl SceneryMotion {
         MAX_CONTACTS_PER_STEP.saturating_sub(self.attempted.len())
     }
 
-    pub(in crate::infrastructure) fn impact_damage(&self, speed: f32, pressure: f32) -> (f32, u32) {
+    pub(in crate::infrastructure) fn kinetic_damage(&self, speed: f32) -> f32 {
         // The client predicts instantaneous scenery damage from a fraction of kinetic energy.
-        let kinetic = 0.000075 * speed * speed / self.inverse_mass;
-        let damage = (kinetic + pressure).clamp(1.0, 250.0) as u32;
-        (kinetic, damage)
+        0.000075 * speed * speed * self.mass_kg
+    }
+
+    pub(in crate::infrastructure) fn impact_damage(&self, speed: f32, pressure: f32) -> u32 {
+        (self.kinetic_damage(speed) + pressure).clamp(1.0, 250.0) as u32
     }
 
     fn begin_contact(&mut self, fragment: Fragment) -> bool {

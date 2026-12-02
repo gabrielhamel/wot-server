@@ -6,7 +6,7 @@ use super::{
 };
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::{
-    armor::{ArmorHit, ArmorMaterial, ArmorOutcome},
+    armor::{ArmorHit, ArmorMaterial, ArmorOutcome, ImpactSegment},
     devices::{DeviceDamage, DeviceEvent},
     tracer::{self, TracerView},
     vehicle::Shot,
@@ -14,9 +14,9 @@ use crate::domain::{
 use wot_platform::mercury::script::Value as WireValue;
 use wot_shared_kernel::ShellKind;
 
-const HIGH_EXPLOSIVE_SHELL_KIND: u8 = 1;
 const GUN_INSTALLATION_INDEX: u8 = 0;
 const VEHICLE_KILLED: u32 = 1;
+const VEHICLE_WAS_DEAD_BEFORE_ATTACK: u32 = 1 << 1;
 const RICOCHET: u32 = 1 << 3;
 const ARMOR_PIERCED_WITH_DAMAGE: u32 = 1 << 4;
 const ARMOR_BLOCKED: u32 = 1 << 5;
@@ -31,7 +31,7 @@ const TRACK_DESTROYED: u32 = 1 << (12 + 4);
 const TRACK_DAMAGED_BY_PROJECTILE: u32 = 1 << 11;
 const TRACK_DAMAGED_BY_EXPLOSION: u32 = 1 << 17;
 const DEVICE_DAMAGED_BY_PROJECTILE: u32 = 1 << 10;
-const ARMOR_BLOCKED_WITH_DAMAGE: u32 = 1 << 25;
+const ARMOR_PIERCED_BY_EXPLOSION: u32 = 1 << 13;
 const DIRECT_PROJECTILE: u32 = 1 << 20;
 const RICOCHET_PROJECTILE: u32 = 1 << 23;
 mod flight;
@@ -48,6 +48,7 @@ struct Impact {
 
 enum Contact {
     Scene(Option<obstacles::ObstacleHit>),
+    VehicleObstacle(VehicleObstacle),
     Vehicle {
         participant: ParticipantId,
         id: u32,
@@ -55,9 +56,18 @@ enum Contact {
     },
 }
 
+#[derive(Clone, Copy)]
+struct VehicleObstacle {
+    entity: u32,
+    segment: ImpactSegment,
+    max_health: i16,
+    wreck: bool,
+}
+
 struct VehicleHit {
     victim: ParticipantId,
     entity_id: u32,
+    protected_flags: Option<u32>,
     previous_health: i16,
     health: i16,
     direction: f32,
@@ -70,7 +80,6 @@ struct VehicleHit {
     device_events: [Option<DeviceEvent>; 4],
     track_hits: u8,
     fire_started: bool,
-    fire_stopped: bool,
     detonated: bool,
 }
 
@@ -82,12 +91,38 @@ fn device_critical_flag(index: u32, damage: Option<DeviceDamage>) -> u32 {
     }
 }
 
+fn protected_hit_flags(hit: &ArmorHit) -> u32 {
+    let mut flags = match hit.outcome {
+        ArmorOutcome::ScreenBlocked => SCREEN_BLOCKED,
+        ArmorOutcome::ScreenPenetrated => SCREEN_PIERCED,
+        _ => ARMOR_BLOCKED,
+    };
+    if hit.first_pierced_screen.is_some() {
+        flags |= SCREEN_PIERCED;
+    }
+    if hit.device_pierced {
+        flags |= DEVICE_PIERCED_BY_PROJECTILE;
+    }
+    flags
+}
+
+fn publish_shot_result(
+    delivery: &mut impl ArenaDelivery,
+    shooter: ParticipantId,
+    result: ShotResult,
+) -> std::io::Result<()> {
+    tracing::Span::current().record("output.shot.direct_hit_flags", result.hitFlags);
+    delivery.send_avatar(shooter, AvatarUpdate::ShotResults(result))
+}
+
 impl Battle {
     #[tracing::instrument(name = "battles.shot", skip_all, fields(
         ddd.bounded_context.name = "battles", input.battle.id = battle_id,
         input.participant.id = client.0, input.entity_id = tracing::field::Empty,
         input.battle.unlimited_ammo = self.parameters.unlimited_ammo,
         input.battle.combat_rng = self.parameters.combat_rng,
+        input.battle.friendly_fire = self.parameters.friendly_fire,
+        input.vehicle.roof_ground_contact = tracing::field::Empty,
         input.ammunition.shell = tracing::field::Empty, input.shell.damage = tracing::field::Empty,
         input.shell.kind = tracing::field::Empty, input.shell.caliber_mm = tracing::field::Empty,
         input.shell.max_distance_metres = tracing::field::Empty,
@@ -118,6 +153,7 @@ impl Battle {
         output.fire.ended = tracing::field::Empty,
         output.fire.recipients = tracing::field::Empty,
         output.ammo_rack.detonated = tracing::field::Empty,
+        output.shot.direct_hit_flags = tracing::field::Empty,
         output.target.entity_id = tracing::field::Empty, output.damage = tracing::field::Empty,
         output.hit_direction.radians = tracing::field::Empty,
         output.hit_direction.blocked = tracing::field::Empty,
@@ -147,7 +183,12 @@ impl Battle {
         span.record("input.entity_id", shooter.vehicle.entity_id);
         let shell = shooter.tank.shell_settings()[0];
         span.record("input.ammunition.shell", shell);
-        let shot = match shooter.tank.fire(now) {
+        let body_supported = self.physics.body_supported_by_world(client);
+        span.record(
+            "input.vehicle.roof_ground_contact",
+            shooter.tank.is_roof_down() && body_supported,
+        );
+        let shot = match shooter.tank.fire(now, body_supported) {
             Ok(shot) => shot,
             Err(reason) => {
                 span.record("output.outcome", reason);
@@ -282,6 +323,15 @@ impl Battle {
         let mut obstacles_pierced = projectile.context.obstacles_pierced;
         let mut screens_pierced = projectile.context.screens_pierced;
         let outcome = match impact.contact {
+            Contact::VehicleObstacle(hit) => {
+                span.record("output.target.entity_id", hit.entity);
+                span.record("output.damage", 0);
+                if hit.wreck {
+                    "wreck_impact"
+                } else {
+                    "friendly_fire_disabled"
+                }
+            }
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
                     let amount = shot
@@ -337,21 +387,28 @@ impl Battle {
                     .get_mut(&participant)
                     .filter(|p| p.tank.health > 0)
                 {
-                    if let Some(onward) = shot.ricochet_from(**hit, &self.parameters) {
+                    let protected = !victim.allows_shell_damage(attacker, team, &self.parameters);
+                    if !protected && let Some(onward) = shot.ricochet_from(**hit, &self.parameters)
+                    {
                         continuation = Some((onward, None));
                         span.record("output.projectile.ricocheted", true);
                         span.record(
                             "output.projectile.ricochet_range_metres",
                             onward.max_distance,
                         );
-                    } else if screens_pierced < MAX_SCENE_SCREENS
+                    } else if !protected
+                        && screens_pierced < MAX_SCENE_SCREENS
                         && let Some(onward) = shot.through_screen(**hit, &self.parameters)
                     {
                         continuation = Some((onward, Some(participant)));
                         screens_pierced += 1;
                         span.record("output.projectile.screens_pierced", screens_pierced);
                     }
-                    let critical = victim.tank.apply_criticals(&hit.devices, now);
+                    let critical = if protected {
+                        Default::default()
+                    } else {
+                        victim.tank.apply_criticals(&hit.devices, now)
+                    };
                     span.record("output.devices.damaged", critical.damaged);
                     span.record("output.devices.destroyed", critical.destroyed);
                     span.record("output.tracks.hit_count", critical.track_hits);
@@ -385,13 +442,15 @@ impl Battle {
                     }
                     span.record("output.crew.injured", critical.crew);
                     span.record("output.ammo_rack.detonated", critical.detonated);
-                    let damage = if critical.detonated {
+                    let damage = if protected {
+                        0
+                    } else if critical.detonated {
                         u16::MAX
                     } else {
                         hit.damage
                     };
                     let (previous, health) = victim.apply_damage(damage, now, &span);
-                    let fire_stopped = health == 0 && victim.active_fire.take().is_some();
+                    let fire_stopped = health == 0 && victim.active_fire.is_some();
                     let ignition = critical.fire_started.filter(|_| health > 0);
                     if let Some(origin) = ignition {
                         victim.active_fire = Some(ActiveFire {
@@ -417,7 +476,15 @@ impl Battle {
                         shot.ballistics.speed,
                     )
                     .with_track_impact(critical.track_impact);
-                    let sticker_added = victim.damage_stickers.add(effect);
+                    let effect = if protected {
+                        effect.with_pierced_screen(
+                            hit.first_pierced_screen
+                                .filter(|&screen| screen != hit.segment),
+                        )
+                    } else {
+                        effect
+                    };
+                    let sticker_added = !protected && victim.damage_stickers.add(effect);
                     if sticker_added {
                         span.record("output.damage_stickers.count", victim.damage_stickers.len());
                     }
@@ -445,6 +512,7 @@ impl Battle {
                     vehicle_hit = Some(VehicleHit {
                         victim: participant,
                         entity_id: id,
+                        protected_flags: protected.then(|| protected_hit_flags(hit)),
                         previous_health: previous,
                         health,
                         direction,
@@ -457,18 +525,40 @@ impl Battle {
                         device_events,
                         track_hits: critical.track_hits,
                         fire_started: ignition.is_some(),
-                        fire_stopped,
                         detonated: critical.detonated,
                     });
-                    hit.outcome.name()
+                    if protected {
+                        "friendly_fire_disabled"
+                    } else {
+                        hit.outcome.name()
+                    }
                 } else {
                     "target_unavailable"
                 }
             }
         };
         span.record("output.outcome", outcome);
+        let attack_flag = if shot.ricocheted {
+            RICOCHET_PROJECTILE
+        } else {
+            DIRECT_PROJECTILE
+        };
+        let wait_for_blast = continuation.is_none()
+            && shot
+                .ballistics
+                .explosive
+                .is_some_and(|shell| shell.artillery_radius > 0.0 || shell.stun.is_some());
+        let mut direct_result = None;
         for (&peer, participant) in self.players.iter().filter(|(_, player)| player.entered) {
             let result = (|| -> Result<()> {
+                let mut report_direct = |delivery: &mut _, result| {
+                    if wait_for_blast {
+                        direct_result = Some(result);
+                        Ok(())
+                    } else {
+                        publish_shot_result(delivery, shooter, result)
+                    }
+                };
                 if let Contact::Scene(obstacle) = impact.contact {
                     if continuation.is_some()
                         || (shot.ricocheted
@@ -500,6 +590,7 @@ impl Battle {
                 let Some(VehicleHit {
                     victim,
                     entity_id: id,
+                    protected_flags,
                     previous_health: previous,
                     health,
                     direction,
@@ -512,10 +603,38 @@ impl Battle {
                     device_events,
                     track_hits,
                     fire_started,
-                    fire_stopped,
                     detonated,
                 }) = vehicle_hit
                 else {
+                    if let Contact::VehicleObstacle(hit) = impact.contact
+                        && participant.visible_vehicles.contains(&hit.entity)
+                    {
+                        let effect = ShotImpact::new(
+                            attacker,
+                            0,
+                            hit.max_health,
+                            hit.segment,
+                            ArmorOutcome::Blocked,
+                            shot.effects,
+                            shot.ballistics.speed,
+                        );
+                        if peer == shooter && hit.entity != attacker {
+                            report_direct(
+                                delivery,
+                                ShotResult {
+                                    vehicleID: hit.entity,
+                                    hitFlags: attack_flag
+                                        | if hit.wreck {
+                                            VEHICLE_WAS_DEAD_BEFORE_ATTACK
+                                        } else {
+                                            0
+                                        },
+                                    gunInstallationIndex: GUN_INSTALLATION_INDEX,
+                                },
+                            )?;
+                        }
+                        wire.show_shot_impact(delivery, peer, hit.entity, effect)?;
+                    }
                     return Ok(());
                 };
                 let damage = previous - health;
@@ -523,20 +642,22 @@ impl Battle {
                 let source = participant.feedback_vehicle();
                 let received = source == id;
                 let feedback = received || (source == attacker && visible);
-                if peer == shooter && visible {
-                    let mut flags = if shot.ricocheted {
-                        RICOCHET_PROJECTILE
-                    } else {
-                        DIRECT_PROJECTILE
-                    } | match outcome {
-                        ArmorOutcome::Penetrated => ARMOR_PIERCED_WITH_DAMAGE,
-                        ArmorOutcome::Blocked => ARMOR_BLOCKED,
-                        ArmorOutcome::Ricochet if track_hits == 0 => RICOCHET | ARMOR_BLOCKED,
-                        ArmorOutcome::Ricochet => RICOCHET,
-                        ArmorOutcome::ScreenPenetrated => SCREEN_PIERCED,
-                        ArmorOutcome::ScreenBlocked => SCREEN_BLOCKED,
-                        ArmorOutcome::Spall => ARMOR_BLOCKED_WITH_DAMAGE,
-                    };
+                if peer == shooter && peer != victim && visible {
+                    let mut flags = attack_flag
+                        | match outcome {
+                            ArmorOutcome::Penetrated => ARMOR_PIERCED_WITH_DAMAGE,
+                            ArmorOutcome::Blocked => ARMOR_BLOCKED,
+                            ArmorOutcome::Spall | ArmorOutcome::DirectBlast if damage == 0 => {
+                                ARMOR_BLOCKED
+                            }
+                            ArmorOutcome::Ricochet if track_hits == 0 => RICOCHET | ARMOR_BLOCKED,
+                            ArmorOutcome::Ricochet => RICOCHET,
+                            ArmorOutcome::ScreenPenetrated => SCREEN_PIERCED,
+                            ArmorOutcome::ScreenBlocked => SCREEN_BLOCKED,
+                            ArmorOutcome::Spall | ArmorOutcome::DirectBlast => {
+                                ARMOR_BLOCKED | ARMOR_PIERCED_BY_EXPLOSION
+                            }
+                        };
                     if health == 0 {
                         flags |= VEHICLE_KILLED;
                     }
@@ -553,13 +674,14 @@ impl Battle {
                     if fire_started {
                         flags |= FIRE_STARTED;
                     }
-                    delivery.send_avatar(
-                        peer,
-                        AvatarUpdate::ShotResults(ShotResult {
+                    report_direct(
+                        delivery,
+                        ShotResult {
                             vehicleID: id,
-                            hitFlags: flags,
+                            hitFlags: protected_flags
+                                .map_or(flags, |contact| attack_flag | contact),
                             gunInstallationIndex: GUN_INSTALLATION_INDEX,
-                        }),
+                        },
                     )?;
                 }
                 if visible {
@@ -596,7 +718,10 @@ impl Battle {
                 {
                     wire.publish_damage_stickers(delivery, peer, id, &target.damage_stickers)?;
                 }
-                let blocked = damage == 0
+                let blocked = matches!(
+                    shot.ballistics.kind,
+                    ShellKind::ArmorPiercing | ShellKind::HollowCharge { .. }
+                ) && damage == 0
                     && track_hits == 0
                     && matches!(
                         outcome,
@@ -614,7 +739,10 @@ impl Battle {
                             damage: indicator_damage,
                             criticals: critical_flags,
                             blocked,
-                            explosive: shot.effects.kind == HIGH_EXPLOSIVE_SHELL_KIND,
+                            explosive: matches!(
+                                shot.ballistics.kind,
+                                ShellKind::HighExplosive { .. }
+                            ),
                             victim: id,
                         },
                     )?;
@@ -635,7 +763,7 @@ impl Battle {
                         ],
                     )?;
                 }
-                if visible && damage > 0 {
+                if visible && damage > 0 && health > 0 {
                     wire.publish_vehicle_health(
                         delivery,
                         peer,
@@ -644,12 +772,6 @@ impl Battle {
                         attacker,
                         0,
                     )?;
-                }
-                if visible
-                    && fire_stopped
-                    && let Some(target) = self.players.get(&victim)
-                {
-                    wire.publish_fire_stop(delivery, peer, target.roster_row)?;
                 }
                 if feedback && criticals > 0 {
                     delivery.send_avatar(
@@ -662,7 +784,7 @@ impl Battle {
                         )),
                     )?;
                 }
-                if received && blocked {
+                if received && blocked && protected_flags.is_none() {
                     delivery.send_avatar(
                         peer,
                         AvatarUpdate::BattleEvents(BattleEvent::blocked_shot(
@@ -683,7 +805,7 @@ impl Battle {
                         },
                     )?;
                 }
-                if peer == victim && damage > 0 {
+                if peer == victim && damage > 0 && health > 0 {
                     let time = now.saturating_duration_since(self.started_at).as_secs_f32();
                     wire.publish_own_state(delivery, peer, id, &participant.tank, now, time)?;
                 }
@@ -693,13 +815,23 @@ impl Battle {
                 span.record("otel.status_code", "ERROR");
                 error!(%error, "Projectile impact delivery failed");
                 delivery.disconnect(peer);
+                if peer == shooter {
+                    direct_result = None;
+                }
             }
         }
         if let Some(hit) = vehicle_hit
             .as_ref()
             .filter(|hit| hit.previous_health > 0 && hit.health == 0)
         {
-            self.publish_death(delivery, wire, hit.victim, attacker, SHOT_ATTACK_REASON);
+            self.publish_death(
+                delivery,
+                wire,
+                hit.victim,
+                attacker,
+                hit.previous_health,
+                SHOT_ATTACK_REASON,
+            );
         }
         if let Some(hit) = vehicle_hit.as_ref().filter(|hit| hit.fire_started) {
             self.publish_fire_ignition(delivery, wire, hit.victim);
@@ -756,23 +888,41 @@ impl Battle {
             projectile.context.tracer_peers = tracer_peers;
         }
         let exploded = continuation.is_none() && shot.ballistics.explosive.is_some();
-        if exploded {
+        let blast_kill = if exploded {
             let (splash, direct_hit) = match impact.contact {
                 Contact::Scene(_) => (true, None),
-                Contact::Vehicle {
-                    participant,
-                    ref hit,
-                    ..
-                } => (
+                Contact::VehicleObstacle(hit) => (
+                    true,
+                    (!hit.wreck).then_some(DirectBlastHit {
+                        entity: hit.entity,
+                        damage: 0,
+                    }),
+                ),
+                Contact::Vehicle { id, .. }
+                    if vehicle_hit
+                        .as_ref()
+                        .is_some_and(|hit| hit.protected_flags.is_some()) =>
+                {
+                    (
+                        true,
+                        Some(DirectBlastHit {
+                            entity: id,
+                            damage: 0,
+                        }),
+                    )
+                }
+                Contact::Vehicle { id, ref hit, .. } => (
                     hit.outcome != ArmorOutcome::Penetrated,
                     matches!(
                         hit.outcome,
-                        ArmorOutcome::Blocked | ArmorOutcome::Spall | ArmorOutcome::Penetrated
+                        ArmorOutcome::Blocked
+                            | ArmorOutcome::Spall
+                            | ArmorOutcome::DirectBlast
+                            | ArmorOutcome::Penetrated
                     )
                     .then_some(DirectBlastHit {
-                        victim: participant,
+                        entity: id,
                         damage: hit.damage,
-                        armor_mm: hit.thickness_mm,
                     }),
                 ),
             };
@@ -787,34 +937,49 @@ impl Battle {
                     attacker,
                     team,
                     direct_hit,
+                    direct_result: direct_result.as_mut(),
                 },
                 splash,
-            );
+            )
+        } else {
+            false
+        };
+        if let Some(result) = direct_result
+            && let Err(error) = publish_shot_result(delivery, shooter, result)
+        {
+            span.record("otel.status_code", "ERROR");
+            error!(%error, "Shot result delivery failed");
+            delivery.disconnect(shooter);
         }
         if continuation.is_none() {
             span.record(
                 "output.projectile.termination",
-                if vehicle_hit.is_some() {
+                if !matches!(impact.contact, Contact::Scene(_)) {
                     "vehicle_contact"
                 } else {
                     "scene_contact"
                 },
             );
         }
-        collision_changed |= exploded || vehicle_hit.as_ref().is_some_and(|hit| hit.health == 0);
-        if vehicle_hit.is_some() || exploded {
-            self.check_round_result(
-                delivery,
-                battle_id,
-                now,
-                RoundEvent::ProjectileImpact { firing_team: team },
-            );
+        let destroyed = blast_kill || vehicle_hit.as_ref().is_some_and(|hit| hit.health == 0);
+        collision_changed |= exploded || destroyed;
+        if destroyed {
+            self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed);
         }
         (continuation.is_some(), collision_changed)
     }
 }
 
 impl Participant {
+    pub(super) fn allows_shell_damage(
+        &self,
+        attacker: u32,
+        team: u8,
+        parameters: &BattleParameters,
+    ) -> bool {
+        self.vehicle.entity_id == attacker || self.team != team || parameters.friendly_fire
+    }
+
     fn sees_tracer(&self, shot: &Shot, source_visible: bool) -> bool {
         let view = TracerView::Direct {
             direction: self.tank.gun_ray().direction,

@@ -271,12 +271,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let countdown = parameters.iter().find(|p| p["key"] == "countdown_seconds").unwrap();
         assert_eq!(countdown["default"], 10.0);
         assert_eq!(countdown["integer"], true);
-        for key in ["max_hp", "regeneration", "disable_module_damage"] {
-            let health_switch = parameters.iter().find(|p| p["key"] == key).unwrap();
-            assert_eq!(health_switch["control"], "switch");
-            assert_eq!(health_switch["default"], 0.0);
+        for key in ["max_hp", "regeneration", "disable_module_damage", "friendly_fire"] {
+            let switch = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(switch["control"], "switch");
+            assert_eq!(switch["default"], 0.0);
         }
-        for key in ["hull_rotation_speed_multiplier", "reload_time_multiplier", "shell_velocity_multiplier"] {
+        for key in ["hull_rotation_speed_multiplier", "turret_rotation_speed_multiplier", "reload_time_multiplier", "shell_velocity_multiplier"] {
             let multiplier = parameters.iter().find(|p| p["key"] == key).unwrap();
             assert_eq!(multiplier["control"], "number");
             assert_eq!(multiplier["default"], 1.0);
@@ -415,6 +415,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"weight_multiplier": 0}),
             json!({"horsepower_multiplier": -1}),
             json!({"hull_rotation_speed_multiplier": -1}),
+            json!({"turret_rotation_speed_multiplier": -1}),
+            json!({"friendly_fire": 0.5}),
             json!({"reload_time_multiplier": 1e40}),
             json!({"shell_velocity_multiplier": -0.5}),
             json!({"disable_module_damage": 0.5}),
@@ -430,6 +432,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "spotting_system": 1,
             "horsepower_multiplier": 1.5,
             "hull_rotation_speed_multiplier": 1.25,
+            "turret_rotation_speed_multiplier": 2.5,
+            "friendly_fire": 1,
             "reload_time_multiplier": 0.5,
             "shell_velocity_multiplier": 2.0,
             "disable_module_damage": 1,
@@ -499,6 +503,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.enable_entities();
         peer.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(peer.entered_arena, Some((battle_id, arena)));
+        assert_eq!(peer.friendly_fire, Some(true));
         let (vehicle_type, schema) = script.entity_from_name("Vehicle").unwrap();
         peer.until(&script, |p| p.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type).count() == 4);
@@ -609,13 +614,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         })), "accepted");
         assert_eq!(issue(&mut controller, 1, BotAction::Fire), "stale_request");
         assert_eq!(issue(&mut controller, 2, BotAction::AimWorld([f32::NAN, 0.0, 0.0])), "invalid_aim");
-        assert_eq!(issue(&mut controller, 3, BotAction::AimAngles { yaw: 0.0, pitch: -0.01 }), "accepted");
+        assert_eq!(issue(&mut controller, 3, BotAction::AimAngles { yaw: 0.05, pitch: -0.01 }), "accepted");
         assert_eq!(issue(&mut controller, 4, BotAction::SelectShell(snapshot.state.own.selected_shell)), "shell_selected");
         assert_eq!(issue(&mut controller, 5, BotAction::Reload), "manual_reload_unavailable");
         peer.until(&script, |p| p.positions[&controlled.0].distance(start) > 0.2);
         wait_bot_event(&runtime, &mut controller, |event| {
             matches!(event, BotEvent::Poses(poses)
-                if glam::Vec3::from_array(poses.own.position).distance(start) > 0.2)
+                if glam::Vec3::from_array(poses.own.position).distance(start) > 0.2
+                    && (poses.own.gun_yaw - 0.05).abs() < 0.001)
         });
         assert_eq!(issue(&mut controller, 6, BotAction::Drive(DriveInput::default())), "accepted");
         controller.try_command(BotCommand { request_id: 7, action: BotAction::Fire }).unwrap();
@@ -810,6 +816,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.until(&script, |p| p.resets == 1);
         guest.enable_entities();
         guest.until(&script, |p| p.arena_roster.is_some());
+        assert_eq!(guest.friendly_fire, Some(false));
         metrics.assert_snapshot(2, 2, true);
 
         let observe_updates = |peer: &mut Peer, frames| {
@@ -1520,7 +1527,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("21")
+            Some("23")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -1667,6 +1674,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ("spotting_system", "everyone_visible"),
         ("horsepower_multiplier", "1.5"),
         ("hull_rotation_speed_multiplier", "1.25"),
+        ("turret_rotation_speed_multiplier", "2.5"),
+        ("friendly_fire", "true"),
         ("reload_time_multiplier", "0.5"),
         ("shell_velocity_multiplier", "2"),
         ("disable_module_damage", "true"),

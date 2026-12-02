@@ -85,11 +85,19 @@ impl Tank {
         mut performance: Option<VehiclePerformance>,
     ) -> Self {
         if let Some(vehicle) = &mut performance {
-            let rotation = f64::from(parameters.hull_rotation_speed_multiplier);
-            let scale_rotation =
-                |rate: f32| (f64::from(rate) * rotation).min(f64::from(f32::MAX)) as f32;
-            vehicle.mobility.traverse_limit = vehicle.mobility.traverse_limit.map(scale_rotation);
-            vehicle.hull_traverse = scale_rotation(vehicle.hull_traverse);
+            let scale_rotation = |rate: f32, multiplier: f32| {
+                (f64::from(rate) * f64::from(multiplier)).min(f64::from(f32::MAX)) as f32
+            };
+            let hull_multiplier = parameters.hull_rotation_speed_multiplier;
+            vehicle.mobility.traverse_limit = vehicle
+                .mobility
+                .traverse_limit
+                .map(|rate| scale_rotation(rate, hull_multiplier));
+            vehicle.hull_traverse = scale_rotation(vehicle.hull_traverse, hull_multiplier);
+            vehicle.gun.turret_traverse = scale_rotation(
+                vehicle.gun.turret_traverse,
+                parameters.turret_rotation_speed_multiplier,
+            );
 
             let reload = f64::from(parameters.reload_time_multiplier);
             let scale_reload =
@@ -155,6 +163,9 @@ impl Tank {
         active: ActiveVehicleEffects,
         now: Instant,
     ) -> Result<ConsumableActivation, ConsumableRejection> {
+        if self.health <= 0 {
+            return Err(ConsumableRejection::VehicleUnavailable);
+        }
         let item = self
             .consumables
             .iter_mut()
@@ -228,7 +239,21 @@ impl Tank {
                     Vec3::new(size.x, self.parameters.hull_height_metres, size.y),
                 ]
             });
-        ((max - min) * 0.5, (max + min) * 0.5)
+        let half = (max - min) * 0.5;
+        let center = (max + min) * 0.5;
+        if center.is_finite()
+            && half.is_finite()
+            && half.min_element() >= super::parameters::MIN_COLLIDER_HALF_EXTENT
+        {
+            (half, center)
+        } else {
+            let half = Vec3::new(
+                self.parameters.fallback_hull_half_width_metres,
+                self.parameters.hull_height_metres * 0.5,
+                self.parameters.fallback_hull_half_length_metres,
+            );
+            (half, Vec3::Y * half.y)
+        }
     }
 
     pub fn is_tipped(&self) -> bool {
@@ -262,21 +287,18 @@ impl Tank {
         base_power * f64::from(self.parameters.horsepower_multiplier)
     }
 
-    pub fn collision_inverse_mass(&self) -> f32 {
-        if self.health <= 0 {
-            0.0
-        } else {
-            self.effective_mass_kg().recip()
-        }
-    }
-
     pub fn scenery_push_load(&self, seconds: f32, turning: bool) -> f32 {
         let powered = if turning {
             self.drive.has_steering()
         } else {
             self.drive.throttle() != 0.0
         };
-        if !powered || !self.physics_grounded || self.is_tipped() || self.condition.immobilized() {
+        if self.health <= 0
+            || !powered
+            || !self.physics_grounded
+            || self.is_tipped()
+            || self.condition.immobilized()
+        {
             return 0.0;
         }
         (f64::from(self.parameters.traction_multiplier)
@@ -344,10 +366,6 @@ impl Tank {
         self.drive.is_active()
     }
 
-    pub fn stop_motion(&mut self) {
-        self.drive.stop();
-    }
-
     pub fn aim_at(&mut self, aim: Aim) -> bool {
         if self.is_roof_down() {
             return false;
@@ -377,8 +395,7 @@ impl Tank {
         let Some(performance) = &self.performance else {
             return DriveDemand::default();
         };
-        if self.health <= 0
-            || self.is_tipped()
+        if self.is_tipped()
             || seconds <= 0.0
             || !seconds.is_finite()
             || !forward_speed.is_finite()
@@ -387,6 +404,16 @@ impl Tank {
             || ground.surfaces == [0; 3]
         {
             return DriveDemand::default();
+        }
+        if self.health <= 0 {
+            return Drive::default().demand(
+                performance,
+                ground,
+                seconds,
+                &self.parameters,
+                [forward_speed, yaw_rate],
+                0.0,
+            );
         }
         if TRACKS
             .into_iter()
@@ -546,11 +573,14 @@ impl Tank {
         yaw << 6 | pitch
     }
 
-    pub fn fire(&mut self, now: Instant) -> Result<Shot, &'static str> {
+    pub fn fire(&mut self, now: Instant, body_supported: bool) -> Result<Shot, &'static str> {
+        if self.health <= 0 {
+            return Err("vehicle_unavailable");
+        }
         if self.condition.disabled(wot_shared_kernel::Device::Gun) {
             return Err("gun_disabled");
         }
-        if self.is_tipped() {
+        if self.is_roof_down() && body_supported {
             return Err("vehicle_overturned");
         }
         let Some(performance) = &self.performance else {
@@ -696,12 +726,17 @@ impl Tank {
     }
 
     pub fn advance_ammunition(&mut self, now: Instant) -> bool {
-        self.performance
-            .as_ref()
-            .is_some_and(|vehicle| self.ammunition.advance(&vehicle.gun.loading, now))
+        self.health > 0
+            && self
+                .performance
+                .as_ref()
+                .is_some_and(|vehicle| self.ammunition.advance(&vehicle.gun.loading, now))
     }
 
     pub fn ammunition_command(&mut self, now: Instant, command: AmmunitionCommand) -> &'static str {
+        if self.health <= 0 {
+            return "vehicle_unavailable";
+        }
         let Some(vehicle) = &self.performance else {
             return "vehicle_unavailable";
         };
@@ -757,6 +792,12 @@ impl Tank {
         self.health = previous.saturating_sub_unsigned(damage).max(0);
         if self.health == 0 {
             self.last_hp_loss = None;
+            self.last_shot = None;
+            self.aim = None;
+            self.ammunition.cancel_reload();
+            for item in &mut self.consumables {
+                item.ready_at = None;
+            }
             self.condition.extinguish();
             self.drive.set_flags(0);
         } else if self.health < previous && self.parameters.regeneration {
@@ -997,7 +1038,7 @@ mod tests {
                 vec![(10, 1)],
                 stock.performance.clone(),
             );
-            let shot = tuned.fire(Instant::now()).unwrap();
+            let shot = tuned.fire(Instant::now(), false).unwrap();
             assert!((shot.ballistics.speed - expected_speed).abs() < 0.001);
             assert_eq!(tuned.gun_ray().speed, shot.ballistics.speed);
             let flight = Flight::new(shot, &parameters);
@@ -1009,6 +1050,50 @@ mod tests {
                 assert_eq!(step.distance, shot.max_distance);
                 assert!((step.seconds - expected_seconds).abs() < 0.001);
             }
+        }
+    }
+
+    #[test]
+    fn turret_multiplier_scales_horizontal_traverse_at_launch() {
+        let mut profile = tank(vec![]).performance.unwrap();
+        profile.gun.turret_traverse = 2.0;
+        profile.gun.gun_traverse = 0.1;
+        for (multiplier, yaw_limits, expected_yaw) in [
+            (0.0, None, 0.0),
+            (0.25, None, 0.125),
+            (2.0, None, 1.0),
+            (f32::MAX, None, 1.5),
+            (0.25, Some([-0.2, 0.3]), 0.125),
+            (2.0, Some([-0.2, 0.3]), 0.3),
+            (2.0, Some([0.0, 0.0]), 0.0),
+        ] {
+            profile.gun.yaw_limits = yaw_limits;
+            let mut tank = Tank::new(
+                BattleParameters {
+                    turret_rotation_speed_multiplier: multiplier,
+                    ..BattleParameters::default()
+                },
+                Vec3::ZERO,
+                Vec3::ZERO,
+                100,
+                Vec::new(),
+                Some(profile.clone()),
+            );
+            tank.aim_at(Aim::HullAngles {
+                yaw: 1.5,
+                pitch: 0.2,
+            });
+            tank.advance_gun(0.25);
+            assert!((tank.gun_yaw - expected_yaw).abs() < 0.001);
+            assert!((tank.gun_pitch - 0.025).abs() < 0.001);
+            assert!(
+                tank.performance
+                    .as_ref()
+                    .unwrap()
+                    .gun
+                    .turret_traverse
+                    .is_finite()
+            );
         }
     }
 
@@ -1045,12 +1130,12 @@ mod tests {
         assert_eq!(tuned_profile.gun.turret_traverse, 0.5);
         assert_eq!(tuned_profile.gun.loading.intra_clip_time, 1.0);
         assert_eq!(tuned_profile.gun.loading.forced_reload_time, 2.0);
-        tuned.fire(now).unwrap();
+        tuned.fire(now, false).unwrap();
         let timer = tuned.reload_timers()[0].unwrap();
         assert_eq!(timer.seconds, 1.5);
         assert!(!tuned.advance_ammunition(now + Duration::from_secs(1)));
         assert!(tuned.advance_ammunition(timer.deadline));
-        assert!(tuned.fire(timer.deadline).is_ok());
+        assert!(tuned.fire(timer.deadline, false).is_ok());
     }
 
     #[test]
@@ -1069,7 +1154,6 @@ mod tests {
         );
         tank.parameters.weight_multiplier = 2.0;
         assert_eq!(tank.effective_mass_kg(), 2.0 * mass);
-        assert_eq!(tank.collision_inverse_mass(), (2.0 * mass).recip());
         assert_eq!(
             tank.drive_demand(0.1, HARD, 8.0, 0.0)
                 .longitudinal_acceleration,
@@ -1297,8 +1381,8 @@ mod tests {
     }
 
     #[test]
-    fn overturned_physical_body_gates_drive_and_fire_until_upright() {
-        let mut tank = tank(vec![]);
+    fn tipped_hulls_lose_drive_and_only_a_ground_supported_roof_blocks_fire() {
+        let mut tank = tank(vec![(10, 2)]);
         tank.drive(FORWARD);
         let roof_down = Vec3::X * std::f32::consts::PI;
         tank.sync_physics(Vec3::Y, roof_down, 0.0, 0.0, false);
@@ -1308,7 +1392,19 @@ mod tests {
                 .longitudinal_acceleration,
             0.0
         );
-        assert_eq!(tank.fire(Instant::now()).err(), Some("vehicle_overturned"));
+        let now = Instant::now();
+        assert_eq!(tank.fire(now, true).err(), Some("vehicle_overturned"));
+        assert!(tank.fire(now, false).is_ok());
+        tank.sync_physics(
+            Vec3::Y,
+            Vec3::X * std::f32::consts::FRAC_PI_2,
+            0.0,
+            0.0,
+            true,
+        );
+        let ready = tank.reload_timers()[0].unwrap().deadline;
+        tank.advance_ammunition(ready);
+        assert!(tank.fire(ready, true).is_ok());
         tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
         assert!(!tank.is_tipped());
         assert!(
@@ -1384,7 +1480,7 @@ mod tests {
         tank.gun_pitch = 0.0;
         assert!(tank.aim_at(Aim::WorldPoint(target)));
         assert!(!tank.advance_gun(10.0));
-        let shot = tank.fire(Instant::now()).unwrap();
+        let shot = tank.fire(Instant::now(), false).unwrap();
         let endpoint = shot.origin + shot.direction * (shot.ballistics.speed * seconds) - drop;
         assert!(endpoint.distance(target) < 0.001, "{endpoint} vs {target}");
     }
@@ -1398,7 +1494,7 @@ mod tests {
         assert!(!shooter.aim_at(Aim::WorldPoint(Vec3::splat(f32::NAN))));
         assert!(shooter.aim_at(Aim::WorldPoint(target.position + Vec3::Y)));
         shooter.advance_gun(4.0);
-        let shot = shooter.fire(now).unwrap();
+        let shot = shooter.fire(now, false).unwrap();
         assert!(
             (target.position + Vec3::Y - shot.origin)
                 .cross(shot.direction)
@@ -1412,12 +1508,12 @@ mod tests {
         assert_eq!(shooter.rounds().next(), Some((10, 0, 0)));
         assert_eq!(shooter.shell_settings(), [20, 20]);
         assert_eq!(
-            shooter.fire(now + Duration::from_secs(1)).err(),
+            shooter.fire(now + Duration::from_secs(1), false).err(),
             Some("reloading")
         );
         let ready = now + Duration::from_secs(3);
         assert!(shooter.advance_ammunition(ready));
-        let shot = shooter.fire(ready).unwrap();
+        let shot = shooter.fire(ready, false).unwrap();
         assert_eq!(shot.damage, 90);
         assert_eq!(shot.max_distance, 600.0);
         let mut distant = tank(vec![]);
@@ -1425,14 +1521,14 @@ mod tests {
         assert!((distant.position - shot.origin).length() > shot.max_distance);
         assert_eq!((shot.effects.kind, shot.effects.legacy_index), (1, 19));
         assert_eq!(target.hit(shot.damage, now), (64, 0));
-        assert_eq!(shooter.fire(ready).err(), Some("empty"));
+        assert_eq!(shooter.fire(ready, false).err(), Some("empty"));
     }
 
     #[test]
     fn a_shell_without_damage_data_is_rejected_without_consuming_a_round() {
         let mut shooter = tank(vec![(30, 1)]);
         assert_eq!(
-            shooter.fire(Instant::now()).err(),
+            shooter.fire(Instant::now(), false).err(),
             Some("shell_damage_unavailable")
         );
         assert_eq!(shooter.rounds().next(), Some((30, 1, 1)));

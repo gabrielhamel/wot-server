@@ -58,8 +58,8 @@ impl Battle {
                 DrowningTransition::Drowned => {
                     let span = player
                         .drowning
-                        .take()
-                        .map(|state| state.span)
+                        .as_ref()
+                        .map(|state| state.span.clone())
                         .unwrap_or_else(|| {
                             drowning_span(motions, peer, battle_id, entity, duration)
                         });
@@ -72,7 +72,7 @@ impl Battle {
         for (peer, entity, previous, span) in &drowned {
             span.in_scope(|| {
                 span.record("output.outcome", "destroyed");
-                self.publish_unattributed_death(
+                self.publish_death(
                     delivery,
                     wire,
                     *peer,

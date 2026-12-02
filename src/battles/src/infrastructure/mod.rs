@@ -50,6 +50,7 @@ mod delivery;
 mod drowning;
 mod explosions;
 mod falling;
+mod hazards;
 mod maps;
 pub(crate) mod mercury;
 mod motion;
@@ -269,6 +270,7 @@ struct Participant {
     active_fire: Option<vehicle_damage::ActiveFire>,
     regeneration_span: Option<tracing::Span>,
     device_repair_parent: Option<tracing::Span>,
+    cancelled_repairs: [bool; 4],
     fire_roots: HashSet<usize>,
     device_hud_repair_parents: [Option<tracing::Span>; 4],
     impact_armor: crate::domain::armor::ImpactArmor,
@@ -449,6 +451,7 @@ impl BattleRuntime {
         input.battle.spotting_system = launch.parameters.spotting_system.name(),
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
         input.battle.hull_rotation_speed_multiplier = launch.parameters.hull_rotation_speed_multiplier,
+        input.battle.turret_rotation_speed_multiplier = launch.parameters.turret_rotation_speed_multiplier,
         input.battle.reload_time_multiplier = launch.parameters.reload_time_multiplier,
         input.battle.shell_velocity_multiplier = launch.parameters.shell_velocity_multiplier,
         input.battle.speed_limit_enabled = launch.parameters.speed_limit_enabled,
@@ -457,6 +460,7 @@ impl BattleRuntime {
         input.battle.regeneration = launch.parameters.regeneration,
         input.battle.regeneration_delay_seconds = launch.parameters.regeneration_delay_seconds,
         input.battle.weight_multiplier = launch.parameters.weight_multiplier,
+        input.battle.friendly_fire = launch.parameters.friendly_fire,
         input.battle.combat_rng = launch.parameters.combat_rng,
         input.battle.disable_module_damage = launch.parameters.disable_module_damage,
         input.battle.load_timeout.seconds = launch.parameters.load_timeout_seconds,
@@ -657,6 +661,7 @@ impl BattleRuntime {
                         active_fire: None,
                         regeneration_span: None,
                         device_repair_parent: None,
+                        cancelled_repairs: [false; 4],
                         fire_roots: HashSet::new(),
                         device_hud_repair_parents: Default::default(),
                         impact_armor: crate::domain::armor::ImpactArmor::prepare(
@@ -887,7 +892,10 @@ impl BattleSimulation {
                             other.vehicle.entity_id,
                             [("health", ScriptValue::Int16(other.visible_health()))],
                         )?;
-                        if let Some(reason) = other.impact_death_reason {
+                        if let Some(reason) = other
+                            .impact_death_reason
+                            .or_else(|| other.death.map(|death| death.reason))
+                        {
                             wire.publish_own_health(
                                 delivery,
                                 client,
@@ -896,6 +904,11 @@ impl BattleSimulation {
                                 reason as i8,
                             )?;
                         }
+                    }
+                    if other.death.is_some() {
+                        wire.publish_destroyed_vehicle_hud(
+                            delivery, client, other, [false; 4], true,
+                        )?;
                     }
                     if let Some(fire) = &other.active_fire {
                         let own = other_peer == client;

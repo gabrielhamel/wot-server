@@ -40,7 +40,6 @@ impl Fixture {
             ParticipantId(1),
             &tank,
             Vec3::ZERO,
-            RigidBodyType::Dynamic,
         );
         Self {
             physics,
@@ -181,7 +180,6 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
         ParticipantId(2),
         &parked,
         Vec3::ZERO,
-        RigidBodyType::Dynamic,
     );
     fixture.physics.world.bodies[fixture.chassis.body].set_linvel(Vector::Z * 12.0, true);
     let mut second_tank = parked;

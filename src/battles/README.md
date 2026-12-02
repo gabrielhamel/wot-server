@@ -97,6 +97,8 @@ owns one rigid-body world per arena. The domain supplies drive demands from
 the fitted mobility profile and the terrain sampled under the chassis. The
 physics adapter uses mounted track and wheel geometry to resolve grip and solid obstacle climbs, along with planted steering and airborne motion.
 A separate collider follows the equipped turret on the same rigid body.
+Destroyed combat vehicles retain the same dynamic bodies and can push other
+vehicles or fracture map scenery. A shell stops on a wreck at its current pose.
 Battles owns the overturn countdown and checks clearance before restoring
 a vehicle to its tracks. The driver receives independent track speeds in the Avatar
 auxiliary physics property. Peers receive engine mode and, on compatible
@@ -128,7 +130,7 @@ log and the bot connector project this observation into their own formats.
 | Battle parameters | The validated round timing and simulation settings carried at launch and used for one arena. |
 | Loadout | The equipped vehicle descriptor, health, crew size, ammunition, locked outfit and base performance at launch. |
 | Armor plate | A projectile collision surface with a material that specifies thickness, damage factor and applicable angle rules. |
-| Ramming | A closing impact between live vehicles. Enemy contact can deplete both HP pools in the same simulation step, damage modules and injure crew. See the [ramming model](../../docs/ramming.md). |
+| Ramming | A closing vehicle impact that can damage live tanks, modules and crew. Wrecks keep their mass and participate in impacts. Allied contacts use the friendly fire setting. See the [ramming model](../../docs/ramming.md). |
 | Engine compartment | A module collision region from authored geometry or a volume estimated from the mounted hull’s exhaust hardpoints. |
 | Vehicle fire | Attributed damage over time after eligible engine damage or fuel tank destruction. The arena replicates ignition, HP loss and cleanup. |
 | Direct spot | One living observer’s detection of an enemy through proximity or an unblocked sight ray. |

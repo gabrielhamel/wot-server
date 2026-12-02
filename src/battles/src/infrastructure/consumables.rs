@@ -165,6 +165,7 @@ impl Battle {
         };
         let activation = match player.tank.activate_consumable(id, active, now) {
             Ok(activation) => activation,
+            Err(ConsumableRejection::VehicleUnavailable) => return Ok("vehicle_unavailable"),
             Err(ConsumableRejection::NotInstalled) => return Ok("consumable_unavailable"),
             Err(ConsumableRejection::NotReady) => return Ok("consumable_not_ready"),
             Err(ConsumableRejection::NoEffect) => return Ok("consumable_no_effect"),

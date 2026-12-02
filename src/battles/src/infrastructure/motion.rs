@@ -100,9 +100,7 @@ impl Battle {
             "otel.status_code" = tracing::field::Empty,
         );
         let motions = step.in_scope(|| {
-            let mut frame = self
-                .physics
-                .begin_frame(seconds, arena_time, &mut self.players);
+            let mut frame = self.physics.begin_frame(seconds, arena_time, &self.players);
             if let Some((start, _)) = frame.next_interval() {
                 on_step(self, MovementStep::Start(start));
             }
@@ -184,6 +182,7 @@ impl Battle {
                     parent: parent.as_ref().unwrap_or(&step), "battles.world_motion",
                     "ddd.bounded_context.name" = "battles",
                     "input.entity_id" = player.vehicle.entity_id,
+                    "input.vehicle.wreck" = player.tank.health <= 0,
                     "input.drive.flags" = flags,
                     "output.drive.speed_mps" = speed,
                     "output.drive.yaw_rate_rad_per_second" = yaw_rate,
@@ -209,6 +208,7 @@ impl Battle {
                     "output.world.post_solve_fractures" = motion.post_solve_fractures,
                     "output.world.light_fragile_fractures" = motion.light_fragile_fractures,
                     "output.world.scenery_speed_scale" = motion.scenery_speed_scale,
+                    "output.world.scenery_push_impulse_ns" = motion.scenery_push_impulse_ns,
                     "output.outcome" = outcome,
                 );
                 parent = Some(span);

@@ -72,6 +72,12 @@ impl Ammunition {
         }
     }
 
+    pub fn cancel_reload(&mut self) {
+        self.cooldown = None;
+        self.refill = None;
+        self.next = self.current;
+    }
+
     pub fn select_initial(&mut self, gun: &GunLoading, shell: i32) -> &'static str {
         if let Some(index) = self.shell_with_stock(shell) {
             self.current = index;
@@ -258,6 +264,25 @@ mod tests {
         assert!(ammo.advance(&gun, now + Duration::from_secs(5)));
         assert_eq!(ammo.loaded(10), 3);
         assert_eq!(ammo.rounds, [(10, 3)]);
+    }
+
+    #[test]
+    fn cancelling_an_autoreload_discards_the_queued_shell_and_keeps_the_loaded_rounds() {
+        let gun = GunLoading {
+            autoreload_times: vec![3.0, 4.0, 5.0],
+            ..magazine()
+        };
+        let now = Instant::now();
+        let mut ammo = Ammunition::new(vec![(10, 5), (20, 2)], gun.capacity, false);
+        ammo.fire(&gun, now).unwrap();
+        assert_eq!(ammo.select(&gun, now, 20, false), "shell_queued");
+        assert!(ammo.timers(&gun).iter().all(Option::is_some));
+        ammo.cancel_reload();
+        assert_eq!(ammo.settings(), [10, 10]);
+        assert!(ammo.timers(&gun).iter().all(Option::is_none));
+        assert!(!ammo.advance(&gun, now + Duration::from_secs(30)));
+        assert_eq!(ammo.loaded(10), 2);
+        assert_eq!(ammo.rounds, [(10, 4), (20, 2)]);
     }
 
     #[test]

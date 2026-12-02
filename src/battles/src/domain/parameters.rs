@@ -202,6 +202,7 @@ battle_parameters! {
         spotting_system: SpottingSystem = 0, 0, 1, true, "Spotting system", ParameterControl::Select { options: SPOTTING_OPTIONS };
         horsepower_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Horsepower multiplier";
         hull_rotation_speed_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Hull rotation speed multiplier";
+        turret_rotation_speed_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Turret rotation speed multiplier";
         reload_time_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Reload time multiplier";
         shell_velocity_multiplier: f32 = 1.0, 0.0, f32::MAX, false, "Shell velocity multiplier";
         speed_limit_enabled: bool = 1, 0, 1, true, "Vehicle speed limit", ParameterControl::Switch;
@@ -210,6 +211,7 @@ battle_parameters! {
         regeneration: bool = 0, 0, 1, true, "Regeneration", ParameterControl::Switch;
         regeneration_delay_seconds: u64 = 10, 0, MAX_ARENA_SECONDS, true, "Regeneration delay (seconds)";
         weight_multiplier: f32 = 1.0, f32::from_bits(1), f32::MAX, false, "Weight multiplier";
+        friendly_fire: bool = 0, 0, 1, true, "Friendly fire", ParameterControl::Switch;
         combat_rng: bool = 1, 0, 1, true, "Combat RNG", ParameterControl::Switch;
         disable_module_damage: bool = 0, 0, 1, true, "Disable module damage", ParameterControl::Switch;
     }

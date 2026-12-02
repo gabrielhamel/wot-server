@@ -418,7 +418,9 @@ successfully queued gear.
 and fixed step count. A drive or aim command can parent the shared step. Each hull's
 `battles.world_motion` follows its own command or the available command of a
 tank that pushed it. It records support, contact, displacement, pitch, roll
-and fracture before pose and scenery delivery. For a dynamic hull, the same
+and fracture before pose and scenery delivery. The span identifies wrecks and
+records the largest vehicle impulse directed into a breakable surface during
+the tick. For a dynamic hull, the same
 span reports its final sideways and vertical speeds, whether it uses the
 mesh-derived hull collider, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
@@ -452,7 +454,8 @@ that parent through delivery. Outcomes include `no_damage`, `damaged`,
 
 `battles.ramming` follows the world-motion span of the vehicle with the greater
 velocity toward the other. An impact records the vehicle IDs, closing speed,
-sampled armor, modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
+whether either vehicle was a wreck, the friendly fire setting, sampled armor,
+modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
 driver HUD, collision effect and any resulting elimination retain that parent
 through the delivery queue. A round decided by simultaneous lethal impacts links
 its period span to the other lethal impacts in that physics step. The ramming
@@ -469,11 +472,29 @@ delivery retains this span as its parent through the gateway. A batch without
 native identities records `no_native_identity`. A queue error marks the span
 as failed and disconnects the affected peer.
 
+`battles.prepare` records the effective friendly fire switch and turret rotation
+speed multiplier. On a shoot command, `battles.shot` records whether the
+roof is down and supported by the world. That contact rejects the command
+with `vehicle_overturned` before ammunition is consumed. A shell stopped by
+a wreck or a protected teammate records `vehicle_contact` as its terminal event,
+the target entity ID, zero direct damage and the outcome `wreck_impact` or
+`friendly_fire_disabled`. The shot and explosion spans carry the friendly fire
+setting through impact delivery.
+
 Shots retain their parent through target selection, ground and obstacle
 intersection, the wait for the tracer's flight, and the impact and health
 deliveries. The same span parents the immediate muzzle and tracer deliveries
 and records the shell kind, caliber, launch velocity, gravity, tracer recipient
-count, effective range and scheduled flight time. Explosion resolution and
+count, effective range and scheduled flight time. The explosion span records
+the direct blast target, when present, and whether the shell carries stun.
+A nonpenetrating HE hit that causes hull HP loss records `spall` for direct
+spall or fragments and `direct_blast` for artillery blast against the struck
+plate. The shot span reports that HP loss once and records the visible target's
+final direct-result flags, including any stun that began or extended. The shot
+span parents that result's delivery. Nearby blast victims and their separate
+shooter result deliveries belong to the explosion span.
+An extended stun deadline keeps the explosion span as its parent through
+the stun property update and expiry. Explosion resolution and
 vehicle fire and track repair ticks retain the shot parent. The impact records
 ignition, the source module and successful replication enqueues. Each fire
 tick records the attacker, remaining ticks, HP lost and whether the fire
@@ -505,7 +526,11 @@ Scene impacts record distance along the ray and parent the `explodeProjectile`
 deliveries. Obstacle impacts include the raw collision material kind. The same shot parents
 the shooter-only result, the victim-only direction and the private damage
 feedback for each. When the direction update is queued for the victim, the
-shot records its yaw, blocked flag, critical flags and displayed damage amount. The reload
+shot records its yaw, blocked flag, critical flags and displayed damage amount.
+A protected ally's AP block can produce a blocked direction with the shell's
+nominal damage and zero applied HP. The same impact emits no blocked-damage
+event. An HE armor or screen stop with zero HP and no critical damage produces
+only the impact effect and shooter result. The reload
 initiator parents the simulation tick deliveries as the gun cooldown and
 magazine refill complete. Unsupported methods emit an error span.
 Target ownership, invalid input, inactive rounds, and reloading are distinct
@@ -878,7 +903,13 @@ tree catalog, the same span records zero loaded trunks and
 
 Projectile and explosion spans retain their cause through health, private damage
 feedback and roster delivery. A lethal event opens `battles.vehicle_death` under
-the impact, fire, drowning or team departure operation. `battles.remove_participant`
+the shot, explosion, ram, fall, fire, drowning or team departure operation. It records how many
+native module-repair timers were cancelled. Its `battles.clear_vehicle_hazards`
+child records the vehicle’s previous drowning, overturn, fire and stun state
+and counts the clients needing and receiving hazard updates. Fatal health
+delivery follows the countdown clears under the death span. A parked
+spectator’s final HUD update and automatic refocus share the death trace.
+`battles.remove_participant`
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
 `battles.spectator_focus` traces a manual selection under `battles.control`,

@@ -293,11 +293,16 @@ impl Condition {
         self.devices.get(&device)?.repair
     }
 
-    pub fn tick(
-        &mut self,
-        now: Instant,
-        parameters: &BattleParameters,
-    ) -> (u8, Option<u8>, [Option<DeviceEvent>; 4]) {
+    pub fn cancel_repairs(&mut self) -> [bool; 4] {
+        let cancelled = [TRACKS[0], TRACKS[1], ENGINE_AND_FUEL[0], ENGINE_AND_FUEL[1]]
+            .map(|device| self.repair(device).is_some());
+        for state in self.devices.values_mut() {
+            state.repair = None;
+        }
+        cancelled
+    }
+
+    pub fn repair_devices(&mut self, now: Instant) -> (u8, [Option<DeviceEvent>; 4]) {
         let mut repairs = 0;
         let mut events = [None; 4];
         for (&device, state) in &mut self.devices {
@@ -318,19 +323,18 @@ impl Condition {
                 }
             }
         }
-        let mut burn = None;
-        if self.fire.is_some_and(|(next, _)| next <= now)
-            && let Some((next, ticks)) = self.fire.take()
-        {
-            burn = Some(ticks);
-            if ticks > 1 {
-                self.fire = Some((
-                    next + Duration::from_secs_f32(parameters.fire_tick_seconds),
-                    ticks - 1,
-                ));
-            }
-        }
-        (repairs, burn, events)
+        (repairs, events)
+    }
+
+    pub fn tick_fire(&mut self, now: Instant, parameters: &BattleParameters) -> Option<u8> {
+        let (next, ticks) = self.fire.filter(|(next, _)| *next <= now)?;
+        self.fire = (ticks > 1).then(|| {
+            (
+                next + Duration::from_secs_f32(parameters.fire_tick_seconds),
+                ticks - 1,
+            )
+        });
+        Some(ticks)
     }
 
     pub(crate) fn restore(&mut self, crew: bool) -> Vec<Device> {
@@ -464,14 +468,12 @@ mod tests {
             None
         );
         assert_eq!(
-            condition
-                .tick(now + Duration::from_millis(500), &parameters)
-                .1,
+            condition.tick_fire(now + Duration::from_millis(500), &parameters),
             Some(parameters.fire_ticks)
         );
         condition.extinguish();
         assert_eq!(
-            condition.tick(now + Duration::from_secs(1), &parameters).1,
+            condition.tick_fire(now + Duration::from_secs(1), &parameters),
             None
         );
         let mut transmission_strike = strike(threshold).unwrap();
@@ -548,16 +550,12 @@ mod tests {
         );
         assert_eq!(ignored.tracks, [None; 2]);
         assert_eq!(
-            condition.tick(now + Duration::from_secs(1), &parameters),
-            (0, None, [None; 4])
+            condition.repair_devices(now + Duration::from_secs(1)),
+            (0, [None; 4])
         );
         assert_eq!(
-            condition.tick(now + Duration::from_secs(2), &parameters),
-            (
-                1,
-                None,
-                [Some(DeviceEvent::RepairedCritical), None, None, None]
-            )
+            condition.repair_devices(now + Duration::from_secs(2)),
+            (1, [Some(DeviceEvent::RepairedCritical), None, None, None])
         );
         assert!(!condition.immobilized());
         assert!(
@@ -590,12 +588,12 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            armed.tick(now + Duration::from_secs(1), &parameters),
-            (
-                1,
-                Some(parameters.fire_ticks),
-                [None, None, None, Some(DeviceEvent::RepairedCritical)]
-            )
+            armed.tick_fire(now + Duration::from_secs(1), &parameters),
+            Some(parameters.fire_ticks)
+        );
+        assert_eq!(
+            armed.repair_devices(now + Duration::from_secs(1)),
+            (1, [None, None, None, Some(DeviceEvent::RepairedCritical)])
         );
     }
 }
