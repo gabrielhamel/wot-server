@@ -11,12 +11,20 @@ impl Geometry for GeometryFixture {
         Some(0.0)
     }
 
-    fn path_clear(&self, start: Vec2, end: Vec2, _: f32, _: f32) -> bool {
-        !self.wall || end.y <= start.y || (end.x - start.x).abs() >= 4.0
+    fn vehicle_path(&self, start: Vec2, end: Vec2, _: f32, _: f32) -> VehiclePath {
+        if !self.wall || end.y <= start.y || (end.x - start.x).abs() >= 4.0 {
+            VehiclePath::Clear
+        } else {
+            VehiclePath::Blocked
+        }
     }
 
-    fn shot_clear(&self, _: Vec3, _: Vec3) -> bool {
-        !self.wall
+    fn shot_path(&self, _: Vec3, _: Vec3) -> ShotPath {
+        if self.wall {
+            ShotPath::Blocked
+        } else {
+            ShotPath::Clear
+        }
     }
 }
 
@@ -170,3 +178,5 @@ fn connector_waypoint_override_advances_patrol_at_the_configured_distance() {
 mod teamwork;
 
 mod firing;
+
+mod steering;

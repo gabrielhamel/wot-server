@@ -66,6 +66,7 @@ impl Inspection {
                         track: option.track,
                         hull: option.hull,
                         penetration_chance: option.penetration_chance,
+                        covered_penetration_chance: option.covered_penetration_chance,
                     })
                     .collect::<Vec<_>>()
             });
@@ -95,6 +96,34 @@ impl From<DamageFeedback> for BotCombatEvent {
 }
 
 impl BotPeer {
+    fn send_changed_scenery(&mut self, scenery: &obstacles::Scenery, tick: u32) {
+        // A newly attached seat catches up over multiple reliable, bounded messages.
+        const MAX_FRAGMENTS_PER_UPDATE: usize = 128;
+        let mut changes = scenery
+            .changed_fragments(self.scenery_revision)
+            .take(MAX_FRAGMENTS_PER_UPDATE)
+            .peekable();
+        let Some((_, _, first_cause)) = changes.peek() else {
+            return;
+        };
+        let parent = first_cause.cloned().unwrap_or_else(Span::current);
+        let span = tracing::info_span!(parent: &parent, "battles.bot.scenery",
+            ddd.bounded_context.name = "battles", input.battle.id = self.battle, input.entity_id = self.bot.0,
+            input.arena.tick = tick, output.scenery.fragments.count = tracing::field::Empty);
+        let mut fragments = Vec::new();
+        for (revision, part, cause) in changes {
+            if let Some(cause) = cause
+                && cause.id() != parent.id()
+            {
+                span.follows_from(cause.id());
+            }
+            fragments.push(part);
+            self.scenery_revision = revision;
+        }
+        span.record("output.scenery.fragments.count", fragments.len());
+        span.in_scope(|| self.send(BotEvent::SceneryChanged { tick, fragments }));
+    }
+
     pub(in super::super) fn send_combat(&mut self, event: BotCombatEvent) {
         self.send(BotEvent::Combat {
             tick: self.tick(Instant::now()),
@@ -310,6 +339,7 @@ impl Battle {
         if let Some(result) = self.round.outcome() {
             let parent = self.finish_span.clone().unwrap_or_else(Span::current);
             parent.in_scope(|| self.finish_bots(delivery, wire, now, result));
+            self.obstacles.finish_observations();
             return;
         }
         for (&id, viewer) in self
@@ -329,6 +359,7 @@ impl Battle {
                 .unwrap_or(&Span::none())
                 .clone();
             span.in_scope(|| {
+                peer.send_changed_scenery(&self.obstacles, tick);
                 if peer.state.as_ref() != Some(&state) {
                     peer.state = Some(state.clone());
                     peer.send(BotEvent::State {
@@ -343,6 +374,7 @@ impl Battle {
                 });
             });
         }
+        self.obstacles.finish_observations();
     }
 
     pub(in super::super) fn finish_bots(
@@ -370,6 +402,154 @@ impl Battle {
             }
             delivery.close_bot(id);
             self.reset_bot_controller(delivery, wire, id, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::bots::{BotFragmentHealth, BotSceneryObject};
+    use opentelemetry::trace::TracerProvider;
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+    use tracing_subscriber::prelude::*;
+    use wot_resources::maps::collision::{Fragment, Object};
+
+    #[test]
+    fn late_seat_receives_bounded_batches_without_replaying_superseded_health() {
+        let mut scenery = obstacles::Scenery::default();
+        for id in 0..257 {
+            let fragment = Fragment {
+                object: Object::Placement(id),
+                part: 1,
+                health: 20,
+                cascade: 0,
+            };
+            scenery.damage(fragment, 10);
+            scenery.damage(fragment, 10);
+        }
+        let (mut viewer, mut reader) = BotPeer::new(1, BotId(8), Instant::now());
+        let mut ids = Vec::new();
+        for (tick, count) in [(1, 128), (2, 128), (3, 1)] {
+            viewer.send_changed_scenery(&scenery, tick);
+            let BotEvent::SceneryChanged { fragments, .. } =
+                reader.reliable.try_recv().unwrap().event
+            else {
+                panic!("expected scenery batch");
+            };
+            assert_eq!(fragments.len(), count);
+            for part in fragments {
+                assert_eq!(part.health, 0);
+                assert_eq!(part.part, 1);
+                ids.push(part.object);
+            }
+        }
+        assert_eq!(
+            ids,
+            (0..257)
+                .map(BotSceneryObject::Placement)
+                .collect::<Vec<_>>()
+        );
+        viewer.send_changed_scenery(&scenery, 4);
+        assert!(reader.reliable.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn damaged_parts_reach_live_and_late_seats_with_current_health() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("scenery-test")));
+        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _scope = tracing::subscriber::set_default(subscriber);
+        let mut scenery = obstacles::Scenery::default();
+        let part = Fragment {
+            object: Object::Native(42),
+            part: 73,
+            health: 60,
+            cascade: 2,
+        };
+        let (mut viewer, mut reader) = BotPeer::new(1, BotId(7), Instant::now());
+        let (mut late_viewer, mut late_reader) = BotPeer::new(1, BotId(8), Instant::now());
+        let cause = tracing::info_span!("test.shell");
+        assert!(cause.in_scope(|| scenery.damage(part, 20)).is_empty());
+        viewer.send_changed_scenery(&scenery, 1);
+        let BotEvent::SceneryChanged { fragments, .. } =
+            reader.reliable.recv().await.unwrap().event
+        else {
+            panic!("missing partial damage")
+        };
+        assert_eq!(
+            fragments,
+            [BotFragmentHealth {
+                object: BotSceneryObject::Native(42),
+                part: 73,
+                health: 40
+            }]
+        );
+        scenery.finish_observations();
+        cause.in_scope(|| scenery.damage(part, 40));
+        let other = Fragment {
+            object: Object::Placement(42),
+            cascade: 0,
+            ..part
+        };
+        cause.in_scope(|| scenery.damage(other, 10));
+        viewer.send_changed_scenery(&scenery, 2);
+        let expected = vec![
+            BotFragmentHealth {
+                object: BotSceneryObject::Native(42),
+                part: 73,
+                health: 0,
+            },
+            BotFragmentHealth {
+                object: BotSceneryObject::Native(42),
+                part: 74,
+                health: 0,
+            },
+            BotFragmentHealth {
+                object: BotSceneryObject::Placement(42),
+                part: 73,
+                health: 50,
+            },
+        ];
+        let BotEvent::SceneryChanged { fragments, .. } =
+            reader.reliable.recv().await.unwrap().event
+        else {
+            panic!("missing destruction")
+        };
+        assert_eq!(fragments, expected);
+        viewer.send_changed_scenery(&scenery, 3);
+        assert!(reader.reliable.try_recv().is_err());
+        scenery.finish_observations();
+        late_viewer.send_changed_scenery(&scenery, 3);
+        let BotEvent::SceneryChanged { fragments, .. } =
+            late_reader.reliable.recv().await.unwrap().event
+        else {
+            panic!("missing late snapshot")
+        };
+        assert_eq!(fragments, expected);
+        drop(cause);
+        let spans = exporter.get_finished_spans().unwrap();
+        let origin = spans.iter().find(|s| s.name == "test.shell").unwrap();
+        let published: Vec<_> = spans
+            .iter()
+            .filter(|s| {
+                s.name == "battles.bot.scenery" && s.parent_span_id == origin.span_context.span_id()
+            })
+            .collect();
+        assert_eq!(published.len(), 2);
+        for publish in published {
+            assert!(spans.iter().any(|s| {
+                s.name == "battles.bot.delivery"
+                    && s.parent_span_id == publish.span_context.span_id()
+                    && s.attributes.iter().any(|f| {
+                        f.key.as_str() == "input.bot.event"
+                            && f.value.to_string() == "scenery_changed"
+                    })
+            }));
         }
     }
 }

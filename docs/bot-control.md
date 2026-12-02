@@ -89,10 +89,18 @@ The roster follows the native player's current roster rules. Contact poses,
 health, minimap updates and combat events use the existing per-viewer spotting
 and combat projections. A disappeared contact's last pose and health are
 stale. A connector controlling several tanks receives each tank's own view.
-The stream carries map identifiers and bounds. QuickyBaby uses local terrain
-and static scenery, plus its visible contacts, for steering and shot checks.
-Scenery destroyed during the battle can still affect the client’s local
-geometry checks.
+The stream identifies the map and its bounds. QuickyBaby uses the corresponding
+terrain and collision meshes. Each seat receives reliable `SceneryChanged`
+messages containing the remaining HP of damaged map fragments. Match a fragment
+by its native destructible ID or placement ID and its part number. Zero HP
+means broken, including modules removed by a destruction cascade. The two
+ID namespaces can contain the same number.
+
+A newly attached seat receives the current damaged parts in batches of up to
+128 per observation. Later updates contain only parts that changed. Seats in
+one arena can share this information, taking the lowest reported HP for each
+part. Reset the damage history for each new battle. Scenery updates describe
+the map and carry no enemy positions.
 
 ### Armor inspection and strategic aiming
 
@@ -114,6 +122,14 @@ uses the configured uniform or truncated normal roll. The track flag represents
 a possible device strike at nominal penetration. The hull flag represents a
 possible loss of vehicle HP. Unchanged muzzle and target geometry reuse the
 seat's previous assessment.
+
+Each equipped shell also reports obstacle damage in HP, whether it can pass
+through a destroyed fragment and the penetration loss in millimetres per
+fragment. For a shell with positive loss, entry zero in a shot option's
+`covered_penetration_chance` gives the estimate after one fragment, entry one
+after two, up to the projectile limit of eight. Omitted trailing entries
+represent zero probability. With zero loss the unobstructed estimate applies.
+Actual continuation also requires destroying each fragment hit.
 
 The loadout's `artillery` flag comes from the game's SPG vehicle tag. QuickyBaby
 sends `aim_strategic` for strategic shots, including current enemy minimap contacts

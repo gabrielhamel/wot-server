@@ -80,6 +80,7 @@ pub(crate) struct ShotOption {
     pub point: Vec3,
     pub shell: i32,
     pub penetration_chance: f32,
+    pub covered_penetration_chance: Vec<f32>,
     pub track: bool,
     pub hull: bool,
 }
@@ -97,6 +98,9 @@ pub(crate) enum ShellFamily {
 pub(crate) struct ShellRange {
     pub family: ShellFamily,
     pub penetration_mm: [f32; 2],
+    pub obstacle_damage_hp: u32,
+    pub obstacle_penetration: bool,
+    pub obstacle_penetration_loss_mm: f32,
     pub shell: i32,
     pub metres: f32,
     pub speed_mps: f32,

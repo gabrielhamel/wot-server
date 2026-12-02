@@ -121,6 +121,9 @@ impl From<api::Loadout> for domain::Loadout {
                         _ => domain::ShellFamily::Unknown,
                     },
                     penetration_mm: [shell.penetration_near_mm, shell.penetration_far_mm],
+                    obstacle_damage_hp: shell.obstacle_damage_hp,
+                    obstacle_penetration: shell.obstacle_penetration,
+                    obstacle_penetration_loss_mm: shell.obstacle_penetration_loss_mm,
                     metres: shell.metres,
                     speed_mps: shell.speed_mps,
                     gravity_mps2: shell.gravity_mps2,
@@ -185,6 +188,12 @@ fn pose(value: api::Pose) -> domain::Pose {
                         point,
                         shell: option.shell,
                         penetration_chance: option.penetration_chance,
+                        covered_penetration_chance: option
+                            .covered_penetration_chance
+                            .into_iter()
+                            .take(usize::from(wot_shared_kernel::MAX_OBSTACLES_PIERCED))
+                            .map(|p| if (0.0..=1.0).contains(&p) { p } else { 0.0 })
+                            .collect(),
                         track: option.track,
                         hull: option.hull,
                     },

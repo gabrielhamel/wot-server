@@ -66,7 +66,7 @@ ContextMap Server {
     implementationTechnology = "Native Avatar and Vehicle control methods, owner-only auto-aim loss feedback, arena lifecycle events and replication of vehicle state, projectile tracers, impacts and scenery destruction over Mercury"
   }
   Battles [U,OHS,PL] -> [D,ACL] BotController {
-    implementationTechnology = "Bidirectional gRPC and Protobuf registration, own loadout and player-scoped observations, visible-target armor inspection, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
+    implementationTechnology = "Bidirectional gRPC and Protobuf registration, own loadout and player-scoped observations, visible-target armor inspection, arena scenery durability updates, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved through typed connector IDs, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"

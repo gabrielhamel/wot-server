@@ -36,7 +36,7 @@ const DIRECT_PROJECTILE: u32 = 1 << 20;
 const RICOCHET_PROJECTILE: u32 = 1 << 23;
 mod flight;
 pub(super) use flight::Projectiles;
-const MAX_OBSTACLES_PIERCED: u8 = 8;
+use wot_shared_kernel::MAX_OBSTACLES_PIERCED;
 const MAX_SCENE_SCREENS: u8 = 8;
 
 struct Impact {
@@ -334,20 +334,11 @@ impl Battle {
             }
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
-                    let amount = shot
-                        .ballistics
-                        .obstacle_damage
-                        .unwrap_or(f32::from(shot.damage)) as u32;
+                    let amount = shot.ballistics.obstacle_damage_hp(shot.damage);
                     let broken = self.obstacles.damage(fragment, amount);
                     let loss = shot.ballistics.obstacle_penetration_loss;
                     if self.obstacles.remaining_health(fragment) == 0
-                        && matches!(
-                            shot.ballistics.kind,
-                            ShellKind::HighExplosive {
-                                obstacle_penetration: true,
-                                ..
-                            }
-                        )
+                        && shot.ballistics.penetrates_obstacles()
                         && shot.penetration_at(distance) > loss
                         && obstacles_pierced < MAX_OBSTACLES_PIERCED
                         && let Some(mut onward) =

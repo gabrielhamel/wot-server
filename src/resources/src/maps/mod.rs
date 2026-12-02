@@ -1,10 +1,11 @@
 use crate::ResourceBundle;
 use anyhow::Result;
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 
 mod definitions;
 pub use definitions::{ArenaDefinition, ArenaLayout, ArenaMode};
 pub mod collision;
+pub use collision::{FragmentHit, ShotPath, VehiclePath};
 pub mod terrain;
 
 impl ResourceBundle {
@@ -35,7 +36,7 @@ impl MapGeometry {
     pub fn load(resources: &ResourceBundle, geometry: &str, map_id: i32) -> Result<Self> {
         Ok(Self {
             ground: terrain::Terrain::load_elevation(resources, geometry)?,
-            obstacles: collision::ObstacleGeometry::load_projectile_obstacles(
+            obstacles: collision::ObstacleGeometry::load_navigation_obstacles(
                 resources, geometry, map_id,
             )?,
         })
@@ -46,56 +47,105 @@ impl MapGeometry {
     }
 
     pub fn shot_clear(&self, origin: Vec3, target: Vec3) -> bool {
+        matches!(self.shot_path(origin, target, |_| false), ShotPath::Clear)
+    }
+
+    /// Intersect one segment, including its endpoint. Solid or unknown terrain takes precedence
+    /// over any destructible in front of it. Returned fragments are ordered by first contact.
+    pub fn shot_path(
+        &self,
+        origin: Vec3,
+        target: Vec3,
+        destroyed: impl Fn(collision::Fragment) -> bool,
+    ) -> ShotPath {
         let ray = target - origin;
         let range = ray.length();
-        range > f32::EPSILON
-            && range <= MAX_SHOT_PROBE_METRES
-            && self
-                .ground
-                .shot_intersection(origin, ray / range, range)
-                .is_none()
-            && self
-                .obstacles
-                .projectile_intersection(origin, ray / range, range, |_| false)
-                .is_none()
+        if !(f32::EPSILON..=MAX_SHOT_PROBE_METRES).contains(&range) {
+            return ShotPath::Blocked;
+        }
+        let direction = ray / range;
+        for step in 0..=range.ceil() as u32 {
+            let point = origin + direction * (step as f32).min(range);
+            if self
+                .height_at(point.xz())
+                .is_none_or(|ground| point.y <= ground)
+            {
+                return ShotPath::Blocked;
+            }
+        }
+        self.obstacles
+            .shot_path(origin, direction, range, &destroyed)
     }
 
     pub fn path_clear(&self, origin: Vec2, target: Vec2, max_grade: f32, half_width: f32) -> bool {
+        matches!(
+            self.vehicle_path(origin, target, max_grade, half_width, |_| false),
+            VehiclePath::Clear
+        )
+    }
+
+    /// Samples both tracks and the center along the terrain. A breakable result identifies
+    /// the first intact fragment by horizontal distance from the start of the footprint.
+    pub fn vehicle_path(
+        &self,
+        origin: Vec2,
+        target: Vec2,
+        max_grade: f32,
+        half_width: f32,
+        destroyed: impl Fn(collision::Fragment) -> bool,
+    ) -> VehiclePath {
         let travel = target - origin;
         let distance = travel.length();
-        if !distance.is_finite() || !max_grade.is_finite() || !half_width.is_finite() {
-            return false;
+        if !(0.0..=MAX_SHOT_PROBE_METRES).contains(&distance)
+            || !max_grade.is_finite()
+            || max_grade < 0.0
+            || !half_width.is_finite()
+            || half_width < 0.0
+        {
+            return VehiclePath::Blocked;
         }
         if distance <= f32::EPSILON {
-            return true;
+            return if self.height_at(origin).is_some() {
+                VehiclePath::Clear
+            } else {
+                VehiclePath::Blocked
+            };
         }
         let lateral = Vec2::new(travel.y, -travel.x) * (half_width / distance);
-        [-lateral, Vec2::ZERO, lateral].into_iter().all(|offset| {
+        let mut path = VehiclePath::Clear;
+        for offset in [-lateral, Vec2::ZERO, lateral] {
             let start = origin + offset;
             let Some(base) = self.height_at(start) else {
-                return false;
+                return VehiclePath::Blocked;
             };
-            let mut previous = base;
-            for fraction in [0.25, 0.5, 0.75, 1.0] {
-                let point = start + travel * fraction;
+            let mut from = Vec3::new(start.x, base + 0.8, start.y);
+            let step_metres = distance * 0.25;
+            for step in 1..=4 {
+                let point = start + travel * (step as f32 * 0.25);
                 let Some(height) = self.height_at(point) else {
-                    return false;
+                    return VehiclePath::Blocked;
                 };
-                if (height - previous).abs() / (distance * 0.25) > max_grade {
-                    return false;
+                let to = Vec3::new(point.x, height + 0.8, point.y);
+                let ray = to - from;
+                let range = ray.length();
+                if !range.is_finite() || range <= 0.0 || ray.y.abs() > max_grade * step_metres {
+                    return VehiclePath::Blocked;
                 }
-                previous = height;
-            }
-            let from = Vec3::new(start.x, base + 0.8, start.y);
-            let to = Vec3::new(start.x + travel.x, previous + 0.8, start.y + travel.y);
-            let ray = to - from;
-            let range = ray.length();
-            range.is_finite()
-                && self
+                match self
                     .obstacles
-                    .projectile_intersection(from, ray / range, range, |_| false)
-                    .is_none()
-        })
+                    .vehicle_path(from, ray / range, range, &destroyed)
+                {
+                    VehiclePath::Clear => {}
+                    VehiclePath::Blocked => return VehiclePath::Blocked,
+                    VehiclePath::Breakable(mut hit) => {
+                        hit.distance = step_metres * ((step - 1) as f32 + hit.distance / range);
+                        path.add_fragment(hit);
+                    }
+                }
+                from = to;
+            }
+        }
+        path
     }
 }
 

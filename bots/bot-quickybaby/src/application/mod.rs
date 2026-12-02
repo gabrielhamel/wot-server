@@ -108,7 +108,9 @@ impl Bot {
             input.arena.tick = poses.tick,
             input.bot.teammates = poses.teammates.positions.len(),
             input.bot.artillery = self.assignment.loadout.artillery,
+            output.bot.crushing_scenery = tracing::field::Empty,
             output.bot.shot_intent = tracing::field::Empty,
+            output.bot.cover_fragments = tracing::field::Empty,
             output.shell.compact_descr = tracing::field::Empty,
             output.bot.penetration_chance = tracing::field::Empty,
             output.target.entity_id = tracing::field::Empty,
@@ -124,6 +126,10 @@ impl Bot {
             };
             let decision = self.controller.decide(&env, &self.assignment.state, &poses);
             metrics.decision(started.elapsed());
+            span.record(
+                "output.bot.crushing_scenery",
+                decision.is_some() && self.controller.crushing_scenery(),
+            );
             let Some(decision) = decision else {
                 span.record("output.outcome", "idle");
                 return;
@@ -138,6 +144,7 @@ impl Bot {
             span.record("output.outcome", decision.outcome);
             if let Some(shot) = &decision.shot {
                 span.record("output.bot.shot_intent", shot.intent.name());
+                span.record("output.bot.cover_fragments", shot.cover_count);
                 span.record("output.shell.compact_descr", shot.shell);
                 span.record(
                     "output.bot.penetration_chance",

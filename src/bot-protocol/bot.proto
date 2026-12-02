@@ -56,7 +56,18 @@ message ServerMessage {
     Combat combat = 7;
     BattleEnded battle_ended = 8;
     SeatClosed seat_closed = 9;
+    SceneryChanged scenery_changed = 10;
   }
+}
+message SceneryChanged {
+  uint32 tick = 1;
+  repeated FragmentHealth fragments = 2;
+  optional string traceparent = 3;
+}
+message FragmentHealth {
+  oneof object { uint32 placement = 1; uint32 native = 2; }
+  uint32 part = 3;
+  uint32 health = 4;
 }
 message Registered { string session_id = 1; }
 message BattleStarted {
@@ -108,6 +119,9 @@ message ShellRange {
   ShellFamily family = 5;
   float penetration_near_mm = 6;
   float penetration_far_mm = 7;
+  uint32 obstacle_damage_hp = 8;
+  bool obstacle_penetration = 9;
+  float obstacle_penetration_loss_mm = 10;
 }
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {
@@ -176,6 +190,7 @@ message ShotOption {
   float penetration_chance = 3;
   bool track = 4;
   bool hull = 5;
+  repeated float covered_penetration_chance = 6;
 }
 message GunMarker {
   Vector3 origin = 1;

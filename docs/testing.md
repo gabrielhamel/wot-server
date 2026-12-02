@@ -101,6 +101,12 @@ the SPG sends a strategic aim command. Both must inspect the wounded enemy,
 select the qualifying HE round, wait through its reload and fire using the
 bundled map geometry. Resource-backed observer tests check native strategic
 camera delivery and the return to the follow camera when the connector detaches.
+A cover fixture exercises a clearing shot and a follow-up against the enemy
+after a reliable scenery update. Server projectile tests also exercise a round
+that destroys the fragment and hits the enemy during the same flight. Map
+tests distinguish a breakable fence from solid collision behind it and check
+the Munich replay approach to crushable scenery.
+
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.
 

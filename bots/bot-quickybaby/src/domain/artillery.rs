@@ -16,7 +16,7 @@ pub(super) fn minimap_target(map: &dyn Geometry, vehicle: u32, position: Vec2) -
 
 /// Check the trajectory produced by the game's gun-angle solver against the local map.
 pub(super) fn clear_path(
-    clear_segment: impl Fn(Vec3, Vec3) -> bool,
+    mut clear_segment: impl FnMut(Vec3, Vec3) -> bool,
     origin: Vec3,
     target: Vec3,
     shell: &ShellRange,
@@ -62,15 +62,7 @@ mod tests {
 
     struct Cover(f32);
 
-    impl Geometry for Cover {
-        fn height_at(&self, _: Vec2) -> Option<f32> {
-            Some(0.0)
-        }
-
-        fn path_clear(&self, _: Vec2, _: Vec2, _: f32, _: f32) -> bool {
-            true
-        }
-
+    impl Cover {
         fn shot_clear(&self, start: Vec3, end: Vec3) -> bool {
             if start.z < 50.0 && end.z >= 50.0 {
                 let fraction = (50.0 - start.z) / (end.z - start.z);

@@ -49,8 +49,14 @@ struct QueuedResponse {
 impl QueuedResponse {
     fn delivered(mut self) -> ServerMessage {
         self.delivery.record("output.outcome", "delivered");
-        if let Some(Message::CommandResult(result)) = self.message.message.as_mut() {
-            result.traceparent = traceparent(&self.delivery);
+        match self.message.message.as_mut() {
+            Some(Message::CommandResult(result)) => {
+                result.traceparent = traceparent(&self.delivery)
+            }
+            Some(Message::SceneryChanged(update)) => {
+                update.traceparent = traceparent(&self.delivery)
+            }
+            _ => {}
         }
         self.message
     }

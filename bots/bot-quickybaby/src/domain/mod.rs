@@ -1,8 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
+use wot_resources::maps::{VehiclePath, collision::Fragment};
 mod artillery;
+mod cover;
+pub(crate) use wot_resources::maps::ShotPath;
 mod drive;
 pub(crate) use drive::{DriveInput, DriveSpeed, Steering, Throttle};
 
@@ -27,6 +30,8 @@ pub(crate) struct Controller {
     patrol: u8,
     patrol_started: Option<u32>,
     progress: Option<(Vec2, u32)>,
+    pushing: Option<Fragment>,
+    failed_fragments: VecDeque<Fragment>,
     reverse_until: u32,
     detour_side: Option<f32>,
 }
@@ -98,8 +103,8 @@ pub(crate) struct Environment<'a> {
 
 pub(crate) trait Geometry {
     fn height_at(&self, position: Vec2) -> Option<f32>;
-    fn path_clear(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> bool;
-    fn shot_clear(&self, start: Vec3, end: Vec3) -> bool;
+    fn vehicle_path(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> VehiclePath;
+    fn shot_path(&self, start: Vec3, end: Vec3) -> ShotPath;
 }
 
 struct Scene<'a> {
@@ -117,6 +122,17 @@ impl Controller {
 
     pub(crate) fn track_shot_fired(&mut self, target: u32) {
         self.track_shots.insert(target);
+    }
+
+    pub(crate) fn crushing_scenery(&self) -> bool {
+        self.pushing.is_some()
+    }
+
+    fn stop_navigation(&mut self) {
+        self.progress = None;
+        self.pushing = None;
+        self.detour_side = None;
+        self.reverse_until = 0;
     }
 
     pub fn decide(
@@ -152,6 +168,7 @@ impl Controller {
             .all(|r| state.destroyed(r.vehicle))
         {
             self.focus = None;
+            self.stop_navigation();
             return Some(Decision::drive(stop(), None, "no_enemies"));
         }
         let regroup_radius = if self.regrouping {
@@ -212,9 +229,7 @@ impl Controller {
                     focus.last_progress = tick;
                 }
                 self.focus = Some(focus);
-                self.progress = None;
-                self.detour_side = None;
-                self.reverse_until = 0;
+                self.stop_navigation();
                 return Some(decision);
             }
             if stalled {
@@ -241,6 +256,7 @@ impl Controller {
             {
                 if !pose.shot_options_evaluated {
                     self.focus = Some(focus);
+                    self.stop_navigation();
                     return Some(Decision::drive(
                         stop(),
                         Some(target.entity),
@@ -254,6 +270,7 @@ impl Controller {
             }
         }
         if env.loadout.artillery {
+            self.stop_navigation();
             return Some(Decision::drive(stop(), None, "holding_artillery"));
         }
         if let Some(mut focus) = remembered {
@@ -296,9 +313,11 @@ impl Controller {
         let delta = goal - scene.position;
         let heading = delta.x.atan2(delta.y);
         let probe = settings.probe;
-        let clear = |heading, distance| scene.heading_clear(heading, distance);
         let reverse = |side| {
-            if clear(scene.yaw + PI, probe) {
+            if matches!(
+                scene.heading_path(scene.yaw + PI, probe),
+                VehiclePath::Clear
+            ) {
                 DriveInput {
                     throttle: Throttle::Reverse,
                     speed: DriveSpeed::Half,
@@ -311,41 +330,112 @@ impl Controller {
         if tick < self.reverse_until {
             return reverse(self.detour_side.unwrap_or(1.0));
         }
-        let (previous, last_progress) = *self.progress.get_or_insert((scene.position, tick));
-        if previous.distance(scene.position) >= settings.progress {
-            self.progress = Some((scene.position, tick));
-        } else if tick.saturating_sub(last_progress) >= settings.stuck_ticks {
-            self.detour_side = Some(-self.detour_side.unwrap_or(1.0));
-            self.reverse_until = tick.saturating_add(settings.reverse_ticks);
-            self.progress = Some((scene.position, self.reverse_until));
-            if tick < self.reverse_until {
-                return reverse(self.detour_side.unwrap_or(1.0));
+
+        let route = self.route(scene, heading, probe.min(delta.length()));
+        let mut drive = route.map_or_else(
+            || reverse(self.detour_side.unwrap_or(1.0)),
+            |(heading, _)| steer(angle(heading - scene.yaw), settings.steering),
+        );
+        let crush = match route {
+            Some((_, VehiclePath::Breakable(hit))) if drive.throttle == Throttle::Forward => {
+                drive.speed = DriveSpeed::Full;
+                Some(hit.fragment)
             }
+            _ => None,
+        };
+        let (previous, since) = *self.progress.get_or_insert((scene.position, tick));
+        let changed_obstacle = match (self.pushing, crush) {
+            (Some(old), Some(new)) => !old.same_part(new),
+            (None, None) => false,
+            _ => true,
+        };
+        let moved =
+            previous != scene.position && previous.distance(scene.position) >= settings.progress;
+        if moved || changed_obstacle {
+            self.progress = Some((scene.position, tick));
+            self.pushing = crush;
+            return drive;
         }
-        if clear(heading, probe.min(delta.length())) {
+        let stalled_ticks = tick.saturating_sub(since);
+        if stalled_ticks < settings.stuck_ticks {
+            return drive;
+        }
+        if let (Some(start), Some(current)) = (self.pushing, crush) {
+            // Finish a push when at least half the fragment's starting durability was removed.
+            if current.health <= start.health / 2
+                && stalled_ticks < settings.stuck_ticks.saturating_mul(2)
+            {
+                return drive;
+            }
+            const MAX_FAILED_FRAGMENTS: usize = 16;
+            if self.failed_fragments.len() == MAX_FAILED_FRAGMENTS {
+                self.failed_fragments.pop_front();
+            }
+            self.failed_fragments.push_back(current);
+        }
+        self.pushing = None;
+        self.detour_side = Some(-self.detour_side.unwrap_or(1.0));
+        self.reverse_until = tick.saturating_add(settings.reverse_ticks);
+        self.progress = Some((scene.position, self.reverse_until));
+        if settings.reverse_ticks == 0 {
+            stop()
+        } else {
+            reverse(self.detour_side.unwrap_or(1.0))
+        }
+    }
+
+    fn route(
+        &mut self,
+        scene: &Scene<'_>,
+        heading: f32,
+        distance: f32,
+    ) -> Option<(f32, VehiclePath)> {
+        let path = |heading, distance| match scene.heading_path(heading, distance) {
+            VehiclePath::Breakable(hit)
+                if self
+                    .failed_fragments
+                    .iter()
+                    .any(|failed| failed.same_part(hit.fragment)) =>
+            {
+                VehiclePath::Blocked
+            }
+            path => path,
+        };
+        let direct = path(heading, distance);
+        if !matches!(direct, VehiclePath::Blocked) {
             self.detour_side = None;
-            return steer(angle(heading - scene.yaw), settings.steering);
+            return Some((heading, direct));
         }
         let first = self.detour_side.unwrap_or(1.0);
+        let mut crush_detour = None;
         for side in [first, -first] {
             for steps in [1.0, 2.0, 3.0] {
                 let alternate = heading + side * steps * FRAC_PI_4;
-                if clear(alternate, probe) {
-                    self.detour_side = Some(side);
-                    return steer(angle(alternate - scene.yaw), settings.steering);
+                let candidate = path(alternate, scene.env.settings.probe);
+                match candidate {
+                    VehiclePath::Clear => {
+                        self.detour_side = Some(side);
+                        return Some((alternate, candidate));
+                    }
+                    VehiclePath::Breakable(_) if crush_detour.is_none() => {
+                        crush_detour = Some((side, alternate, candidate));
+                    }
+                    _ => {}
                 }
             }
         }
-        reverse(first)
+        let (side, alternate, candidate) = crush_detour?;
+        self.detour_side = Some(side);
+        Some((alternate, candidate))
     }
 }
 
 impl Scene<'_> {
-    fn shot_clear(&self, start: Vec3, end: Vec3) -> bool {
+    fn shot_path(&self, start: Vec3, end: Vec3) -> ShotPath {
         let travel = end - start;
         let length_squared = travel.length_squared();
         if !length_squared.is_finite() || length_squared <= f32::EPSILON {
-            return false;
+            return ShotPath::Blocked;
         }
         let blocked = self.allies.iter().any(|ally| {
             let radius = ally.track_half_width;
@@ -360,36 +450,46 @@ impl Scene<'_> {
                         center.distance_squared(start + fraction * travel) <= radius * radius
                     })
         });
-        !blocked && self.env.map.shot_clear(start, end)
+        if blocked {
+            ShotPath::Blocked
+        } else {
+            self.env.map.shot_path(start, end)
+        }
     }
 
-    fn heading_clear(&self, heading: f32, distance: f32) -> bool {
+    fn heading_path(&self, heading: f32, distance: f32) -> VehiclePath {
         if distance <= f32::EPSILON {
-            return true;
+            return VehiclePath::Clear;
         }
         let (sin, cos) = heading.sin_cos();
         let direction = Vec2::new(sin, cos);
         let goal = self.position + direction * distance;
         let [min, max] = self.env.layout.bounds;
         let width = self.env.loadout.track_half_width;
-        goal.cmpge(min).all()
-            && goal.cmple(max).all()
-            && self
-                .env
-                .map
-                .path_clear(self.position, goal, self.env.settings.max_grade, width)
-            && !self
-                .poses
-                .visible
-                .iter()
-                .filter_map(|pose| pose.position)
-                .any(|point| {
-                    let offset = point.xz() - self.position;
-                    let along = offset.dot(direction);
-                    along > 0.0
-                        && along < distance
-                        && offset.perp_dot(direction).abs() < width * 2.0
-                })
+        if !goal.cmpge(min).all() || !goal.cmple(max).all() {
+            return VehiclePath::Blocked;
+        }
+        for vehicle in &self.poses.visible {
+            if let Some(point) = vehicle.position {
+                let offset = point.xz() - self.position;
+                let along = offset.dot(direction);
+                let clearance = width
+                    + if vehicle.track_half_width > 0.0 {
+                        vehicle.track_half_width
+                    } else {
+                        width
+                    };
+                if along > 0.0
+                    && offset.distance_squared(direction * along.min(distance))
+                        < clearance * clearance
+                {
+                    return VehiclePath::Blocked;
+                }
+            }
+        }
+        self.env
+            .map
+            .vehicle_path(self.position, goal, self.env.settings.max_grade, width)
     }
 }
 

@@ -150,6 +150,35 @@ fn inspection_measures_full_penetration_separately_from_suspension_and_hp_damage
 }
 
 #[test]
+fn covered_he_assessment_applies_the_loss_of_each_fragment() {
+    let mut shell = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: true,
+        },
+        100.0,
+    );
+    shell.ballistics.uniform_penetration = true;
+    shell.ballistics.penetration_randomization = 0.25;
+    shell.ballistics.obstacle_penetration_loss = 10.0;
+    let path = ArmorPath {
+        surfaces: vec![surface(20.0, 1, plate(70.0, 1.0), 0.0)],
+        external_limit: 100.0,
+    };
+    let parameters = BattleParameters {
+        combat_rng: true,
+        ..Default::default()
+    };
+    let chances = inspection::covered_chances(shell, &path, &parameters, 1.0);
+    assert_eq!(chances.len(), 5);
+    assert!((0.899..=0.9).contains(&chances[0]));
+    assert!((0.699..=0.7).contains(&chances[1]));
+    assert!(chances.windows(2).all(|pair| pair[0] > pair[1]));
+    shell.ballistics.obstacle_penetration_loss = 0.0;
+    assert!(inspection::covered_chances(shell, &path, &parameters, 1.0).is_empty());
+}
+
+#[test]
 fn ap_normalizes_and_uses_both_caliber_rules() {
     let mut shot = shot(ShellKind::ArmorPiercing, 85.0);
     let angled = surface(30.0, 1, plate(50.0, 1.0), 60.0);

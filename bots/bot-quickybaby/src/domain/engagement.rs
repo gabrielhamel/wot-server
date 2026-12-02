@@ -8,6 +8,7 @@ pub(crate) enum ShotIntent {
     Track,
     Damage,
     Area,
+    ClearCover,
 }
 
 impl ShotIntent {
@@ -17,15 +18,17 @@ impl ShotIntent {
             Self::Track => "track",
             Self::Damage => "damage",
             Self::Area => "area",
+            Self::ClearCover => "clear_cover",
         }
     }
 
     fn priority(self) -> u8 {
         match self {
-            Self::TrackAndDamage => 3,
-            Self::Track => 2,
-            Self::Damage => 1,
-            Self::Area => 0,
+            Self::TrackAndDamage => 4,
+            Self::Track => 3,
+            Self::Damage => 2,
+            Self::Area => 1,
+            Self::ClearCover => 0,
         }
     }
 }
@@ -35,6 +38,7 @@ pub(crate) struct ShotChoice {
     pub shell: i32,
     pub intent: ShotIntent,
     pub penetration_chance: Option<f32>,
+    pub cover_count: u8,
 }
 
 struct Candidate<'a> {
@@ -42,6 +46,10 @@ struct Candidate<'a> {
     round: &'a ShellRange,
     shot: ShotChoice,
     ammo_priority: u8,
+    cover_damage_hp: u64,
+    fallback_clear: bool,
+    covered_chances: &'a [f32],
+    only_he: bool,
     penetration_mm: f32,
 }
 
@@ -52,18 +60,68 @@ impl Candidate<'_> {
             .intent
             .priority()
             .cmp(&other.shot.intent.priority())
+            .then_with(|| other.fallback_clear.cmp(&self.fallback_clear))
+            .then(self.cover_damage_hp.cmp(&other.cover_damage_hp))
+            .then_with(|| {
+                let ready = |plan: &Self| {
+                    plan.shot.intent == ShotIntent::ClearCover && plan.round.shell == selected_shell
+                };
+                ready(self).cmp(&ready(other))
+            })
             .then(self.ammo_priority.cmp(&other.ammo_priority))
             .then_with(|| chance(self.shot).total_cmp(&chance(other.shot)))
             .then_with(|| self.penetration_mm.total_cmp(&other.penetration_mm))
+            .then_with(|| other.shot.cover_count.cmp(&self.shot.cover_count))
             .then((self.round.shell == selected_shell).cmp(&(other.round.shell == selected_shell)))
             .then_with(|| other.round.shell.cmp(&self.round.shell))
+    }
+
+    fn apply_cover(&mut self, cover: &cover::Cover, he_threshold: f32) -> bool {
+        self.shot.cover_count = cover.count();
+        let damage_hp = match cover.effect(self.round) {
+            cover::Effect::Clear => return self.ammo_priority > 0 || self.only_he,
+            cover::Effect::Pierced { damage_hp } => {
+                if self.round.obstacle_penetration_loss_mm > 0.0 {
+                    self.shot.penetration_chance = self
+                        .covered_chances
+                        .get(usize::from(cover.count() - 1))
+                        .copied();
+                }
+                if self
+                    .shot
+                    .penetration_chance
+                    .is_some_and(|p| p > he_threshold)
+                {
+                    return true;
+                }
+                self.ammo_priority = 0;
+                if self.only_he {
+                    return true;
+                }
+                // The HE shot can destroy the cover. Prefer a round that stops there
+                // when this round fails the target penetration threshold.
+                self.fallback_clear = true;
+                damage_hp
+            }
+            cover::Effect::Stopped { damage_hp } => damage_hp,
+        };
+        self.cover_damage_hp = damage_hp;
+        self.shot.intent = ShotIntent::ClearCover;
+        self.shot.penetration_chance = None;
+        self.ammo_priority = match self.round.family {
+            ShellFamily::Ap => 3,
+            ShellFamily::Heat => 2,
+            ShellFamily::Unknown => 1,
+            ShellFamily::He => 0,
+        };
+        damage_hp > 0
     }
 }
 
 fn candidates<'a>(
     scene: &Scene<'a>,
     vehicle: &OwnVehicle,
-    target: &Pose,
+    target: &'a Pose,
     contact: Option<&Contact>,
     attempted_track_shot: bool,
     origin: Vec3,
@@ -80,38 +138,43 @@ fn candidates<'a>(
     let seek_track = contact.is_some_and(|contact| !contact.immobilized) && !attempted_track_shot;
     let mut plans = Vec::new();
     for round in stocked() {
-        let mut add = |point: Vec3, chance: Option<f32>, intent: ShotIntent| {
-            let distance = origin.distance(point);
-            if !distance.is_finite() || distance > round.metres {
-                return;
-            }
-            let ammo_priority = match round.family {
-                ShellFamily::He
-                    if chance.is_some_and(|p| p > scene.env.settings.he_penetration_chance) =>
-                {
-                    4
+        let mut add =
+            |point: Vec3, chance: Option<f32>, covered_chances: &'a [f32], intent: ShotIntent| {
+                let distance = origin.distance(point);
+                if !distance.is_finite() || distance > round.metres {
+                    return;
                 }
-                ShellFamily::Ap => 3,
-                ShellFamily::Heat => 2,
-                ShellFamily::Unknown => 1,
-                ShellFamily::He if only_he => 0,
-                ShellFamily::He => return,
+                let ammo_priority = match round.family {
+                    ShellFamily::He
+                        if chance.is_some_and(|p| p > scene.env.settings.he_penetration_chance) =>
+                    {
+                        4
+                    }
+                    ShellFamily::Ap => 3,
+                    ShellFamily::Heat => 2,
+                    ShellFamily::Unknown => 1,
+                    ShellFamily::He => 0,
+                };
+                plans.push(Candidate {
+                    point,
+                    round,
+                    shot: ShotChoice {
+                        shell: round.shell,
+                        intent,
+                        penetration_chance: chance,
+                        cover_count: 0,
+                    },
+                    ammo_priority,
+                    cover_damage_hp: 0,
+                    fallback_clear: false,
+                    covered_chances,
+                    only_he,
+                    penetration_mm: wot_shared_kernel::shell_value_at_distance(
+                        round.penetration_mm,
+                        distance,
+                    ),
+                });
             };
-            plans.push(Candidate {
-                point,
-                round,
-                shot: ShotChoice {
-                    shell: round.shell,
-                    intent,
-                    penetration_chance: chance,
-                },
-                ammo_priority,
-                penetration_mm: wot_shared_kernel::shell_value_at_distance(
-                    round.penetration_mm,
-                    distance,
-                ),
-            });
-        };
         for option in target
             .shot_options
             .iter()
@@ -128,12 +191,17 @@ fn candidates<'a>(
             } else {
                 continue;
             };
-            add(option.point, Some(option.penetration_chance), intent);
+            add(
+                option.point,
+                Some(option.penetration_chance),
+                &option.covered_penetration_chance,
+                intent,
+            );
         }
         // Unassessed centres can still be aimed at when the mesh is unavailable
         // or every assessed shot is obstructed.
         for point in &target.aim_points {
-            add(*point, None, ShotIntent::Area);
+            add(*point, None, &[], ShotIntent::Area);
         }
     }
     plans.sort_by(|a, b| b.preference(a, vehicle.selected_shell));
@@ -159,7 +227,8 @@ pub(super) fn engage(
     let pivot = loadout.gun_pivot?;
     let shot_position = loadout.shot_position?;
     let assessing = contact.is_some() && !target.shot_options_evaluated;
-    for candidate in candidates(
+    let mut best: Option<(Candidate<'_>, Decision, bool)> = None;
+    for mut candidate in candidates(
         scene,
         vehicle,
         target,
@@ -167,6 +236,12 @@ pub(super) fn engage(
         attempted_track_shot,
         origin,
     ) {
+        // Unobstructed scores bound the rest of the sorted candidates.
+        if best.as_ref().is_some_and(|(best, _, _)| {
+            candidate.preference(best, vehicle.selected_shell) != Ordering::Greater
+        }) {
+            break;
+        }
         let shell = candidate.round;
         let world = candidate.point;
         let (yaw, pitch) = wot_shared_kernel::ballistics::gun_aim_angles(
@@ -177,21 +252,17 @@ pub(super) fn engage(
             shell.speed_mps,
             shell.gravity_mps2,
         );
-        let clear = if loadout.artillery {
-            let turret = Quat::from_rotation_y(yaw);
-            let muzzle = own_position + hull * (pivot + turret * shot_position);
-            let direction = hull * turret * Quat::from_rotation_x(pitch) * Vec3::Z;
-            artillery::clear_path(
-                |a, b| scene.shot_clear(a, b),
-                muzzle,
-                world,
-                shell,
-                direction,
-            )
-        } else {
-            scene.shot_clear(origin, world)
+        let turret = Quat::from_rotation_y(yaw);
+        let muzzle = own_position + hull * (pivot + turret * shot_position);
+        let direction = hull * turret * Quat::from_rotation_x(pitch) * Vec3::Z;
+        let Some(cover) = cover::Cover::along(scene, muzzle, world, shell, direction) else {
+            continue;
         };
-        if !clear {
+        if !candidate.apply_cover(&cover, settings.he_penetration_chance)
+            || best.as_ref().is_some_and(|(best, _, _)| {
+                candidate.preference(best, vehicle.selected_shell) != Ordering::Greater
+            })
+        {
             continue;
         }
         let mut decision = Decision {
@@ -206,7 +277,8 @@ pub(super) fn engage(
             if error.abs() > (max - min) * 0.5 + settings.alignment {
                 decision.drive = turn(error, settings.steering.min((max - min) * 0.5));
                 decision.outcome = "turning_to_aim";
-                return Some((decision, false));
+                best = Some((candidate, decision, false));
+                continue;
             }
         }
         let revolution = yaw.rem_euclid(TAU) / TAU;
@@ -228,7 +300,7 @@ pub(super) fn engage(
         if assessing {
             decision.outcome = "assessing_armor";
         }
-        return Some((decision, aligned));
+        best = Some((candidate, decision, aligned));
     }
-    None
+    best.map(|(_, decision, aligned)| (decision, aligned))
 }

@@ -105,6 +105,9 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                             .into(),
                             penetration_near_mm: shell.penetration_mm[0],
                             penetration_far_mm: shell.penetration_mm[1],
+                            obstacle_damage_hp: shell.obstacle_damage_hp,
+                            obstacle_penetration: shell.obstacle_penetration,
+                            obstacle_penetration_loss_mm: shell.obstacle_penetration_loss_mm,
                         })
                         .collect(),
                     fittings: Some(api::InstalledFittings {
@@ -145,6 +148,27 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             tick,
             state: Some(state_message(*state)),
         }),
+        bot::BotEvent::SceneryChanged { tick, fragments } => {
+            Message::SceneryChanged(api::SceneryChanged {
+                tick,
+                fragments: fragments
+                    .into_iter()
+                    .map(|part| api::FragmentHealth {
+                        object: Some(match part.object {
+                            bot::BotSceneryObject::Placement(id) => {
+                                api::fragment_health::Object::Placement(id)
+                            }
+                            bot::BotSceneryObject::Native(id) => {
+                                api::fragment_health::Object::Native(id)
+                            }
+                        }),
+                        part: part.part,
+                        health: part.health,
+                    })
+                    .collect(),
+                traceparent: None,
+            })
+        }
         bot::BotEvent::Poses(poses) => Message::Poses(poses_message(poses)),
         bot::BotEvent::Combat { tick, event } => Message::Combat(api::Combat {
             tick,
@@ -266,6 +290,7 @@ fn pose(value: bot::BotPose) -> api::Pose {
                 point: Some(vector(option.point)),
                 shell: option.shell,
                 penetration_chance: option.penetration_chance,
+                covered_penetration_chance: option.covered_penetration_chance,
                 track: option.track,
                 hull: option.hull,
             })

@@ -235,6 +235,25 @@ pub struct ShellBallistics {
     pub obstacle_penetration_loss: f32,
 }
 
+/// Maximum number of scenery fragments a game projectile may pass through.
+pub const MAX_OBSTACLES_PIERCED: u8 = 8;
+
+impl ShellBallistics {
+    pub fn obstacle_damage_hp(self, nominal_damage: u16) -> u32 {
+        self.obstacle_damage.unwrap_or(f32::from(nominal_damage)) as u32
+    }
+
+    pub fn penetrates_obstacles(self) -> bool {
+        matches!(
+            self.kind,
+            ShellKind::HighExplosive {
+                obstacle_penetration: true,
+                ..
+            }
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExplosiveShell {
     pub scenery_radius: f32,

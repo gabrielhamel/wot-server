@@ -20,6 +20,7 @@ fn option(shell: i32, point: Vec3, chance: f32, track: bool, hull: bool) -> Shot
         shell,
         point,
         penetration_chance: chance,
+        covered_penetration_chance: Vec::new(),
         track,
         hull,
     }
@@ -48,6 +49,7 @@ impl Range {
             speed_mps: 200.0,
             metres: 400.0,
             gravity_mps2: 0.0,
+            ..Default::default()
         })
         .collect();
         poses.visible.push(Pose {
@@ -68,13 +70,17 @@ impl Range {
     }
 
     fn decide(&mut self) -> Decision {
+        self.decide_on(&GeometryFixture { wall: false })
+    }
+
+    fn decide_on(&mut self, map: &dyn Geometry) -> Decision {
         self.controller
             .decide(
                 &Environment {
                     settings: &self.settings,
                     layout: &self.layout,
                     loadout: &self.loadout,
-                    map: &GeometryFixture { wall: false },
+                    map,
                 },
                 &self.state,
                 &self.poses,
@@ -200,4 +206,192 @@ fn holds_fire_when_a_teammate_crosses_the_shot_and_resumes_when_clear() {
     ally.position = Some(ally_center + Vec3::X * 5.0);
     ally.aim_points = vec![ally_center + Vec3::X * 5.0];
     assert!(battle.decide().fire);
+}
+
+struct Fences {
+    count: u32,
+    health: u32,
+    solid_after: Option<f32>,
+}
+
+impl Geometry for Fences {
+    fn height_at(&self, _: Vec2) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn vehicle_path(&self, _: Vec2, _: Vec2, _: f32, _: f32) -> VehiclePath {
+        VehiclePath::Clear
+    }
+
+    fn shot_path(&self, start: Vec3, end: Vec3) -> ShotPath {
+        use wot_resources::maps::{FragmentHit, collision::Object};
+        let crosses = |z| start.z < z && end.z >= z;
+        if self.solid_after.is_some_and(crosses) {
+            return ShotPath::Blocked;
+        }
+        let hits: Vec<_> = (1..=self.count)
+            .filter_map(|id| {
+                let z = 2.0 * id as f32;
+                crosses(z).then(|| FragmentHit {
+                    distance: start.distance(end) * ((z - start.z) / (end.z - start.z)),
+                    fragment: Fragment {
+                        object: Object::Native(id),
+                        part: 0,
+                        health: self.health,
+                        cascade: 0,
+                    },
+                })
+            })
+            .collect();
+        if hits.is_empty() {
+            ShotPath::Clear
+        } else {
+            ShotPath::Breakable(hits)
+        }
+    }
+}
+
+fn against_cover() -> Range {
+    let mut battle = Range::new();
+    for round in &mut battle.loadout.shell_ranges {
+        round.obstacle_damage_hp = 60;
+        if round.family == ShellFamily::He {
+            round.obstacle_penetration = true;
+            round.obstacle_penetration_loss_mm = 5.0;
+        }
+    }
+    let mut he = option(HE, HULL, 1.0, false, true);
+    he.covered_penetration_chance = vec![0.9, 0.81, 0.8];
+    battle.poses.visible[0].shot_options = vec![he, option(STRONG_AP, HULL, 1.0, false, true)];
+    battle
+}
+
+#[test]
+fn uses_he_only_above_the_post_cover_threshold_otherwise_clears_with_loaded_ap() {
+    let mut battle = against_cover();
+    let mut map = Fences {
+        count: 2,
+        health: 60,
+        solid_after: None,
+    };
+    let through = battle.decide_on(&map);
+    assert_eq!(through.select_shell, Some(HE));
+    assert!(!through.fire);
+    let shot = through.shot.unwrap();
+    assert_eq!(shot.cover_count, 2);
+    assert_eq!(shot.penetration_chance, Some(0.81));
+    assert_eq!(shot.intent, ShotIntent::Damage);
+    map.count = 3;
+    let clearing = battle.decide_on(&map);
+    assert_eq!(clearing.aim, Some(HULL));
+    assert!(clearing.fire);
+    let shot = clearing.shot.unwrap();
+    assert_eq!(shot.shell, STRONG_AP);
+    assert_eq!(shot.intent, ShotIntent::ClearCover);
+    assert_eq!(shot.penetration_chance, None);
+    map.count = 0;
+    let exposed = battle.decide_on(&map).shot.unwrap();
+    assert_eq!(exposed.intent, ShotIntent::Damage);
+    assert_eq!(exposed.cover_count, 0);
+    assert_eq!(exposed.penetration_chance, Some(1.0));
+}
+
+#[test]
+fn continuation_requires_enough_damage_penetration_and_remaining_game_passes() {
+    let mut battle = against_cover();
+    let mut map = Fences {
+        count: 1,
+        health: 61,
+        solid_after: None,
+    };
+    assert_eq!(
+        battle.decide_on(&map).shot.unwrap().intent,
+        ShotIntent::ClearCover
+    );
+    map.health = 60;
+    let he = battle
+        .loadout
+        .shell_ranges
+        .iter_mut()
+        .find(|r| r.shell == HE)
+        .unwrap();
+    he.obstacle_penetration_loss_mm = 40.0;
+    assert_eq!(
+        battle.decide_on(&map).shot.unwrap().intent,
+        ShotIntent::ClearCover
+    );
+    battle
+        .loadout
+        .shell_ranges
+        .iter_mut()
+        .find(|r| r.shell == HE)
+        .unwrap()
+        .obstacle_penetration_loss_mm = 0.0;
+    map.count = u32::from(wot_shared_kernel::MAX_OBSTACLES_PIERCED);
+    assert_eq!(
+        battle.decide_on(&map).shot.unwrap().intent,
+        ShotIntent::Damage
+    );
+    map.count += 1;
+    assert_eq!(
+        battle.decide_on(&map).shot.unwrap().intent,
+        ShotIntent::ClearCover
+    );
+}
+
+#[test]
+fn artillery_declines_to_clear_a_fence_when_a_later_arc_segment_hits_solid_cover() {
+    let mut battle = against_cover();
+    battle.loadout.artillery = true;
+    for shell in &mut battle.loadout.shell_ranges {
+        shell.speed_mps = 35.0;
+        shell.gravity_mps2 = 20.0;
+    }
+    let map = Fences {
+        count: 1,
+        health: 120,
+        solid_after: Some(26.0),
+    };
+    let decision = battle.decide_on(&map);
+    assert!(decision.shot.is_none());
+    assert!(!decision.fire);
+}
+
+#[test]
+fn uses_low_chance_he_to_clear_when_the_other_rounds_cannot_damage_the_cover() {
+    let mut battle = against_cover();
+    for round in &mut battle.loadout.shell_ranges {
+        if round.family == ShellFamily::Ap {
+            round.obstacle_damage_hp = 0;
+        }
+    }
+    let map = Fences {
+        count: 3,
+        health: 60,
+        solid_after: None,
+    };
+    let decision = battle.decide_on(&map);
+    assert_eq!(decision.select_shell, Some(HE));
+    assert_eq!(decision.shot.unwrap().intent, ShotIntent::ClearCover);
+}
+
+#[test]
+fn the_best_unobstructed_option_requires_only_one_trajectory_check() {
+    struct CountRays(std::cell::Cell<usize>);
+    impl Geometry for CountRays {
+        fn vehicle_path(&self, _: Vec2, _: Vec2, _: f32, _: f32) -> VehiclePath {
+            VehiclePath::Clear
+        }
+        fn height_at(&self, _: Vec2) -> Option<f32> {
+            Some(0.0)
+        }
+        fn shot_path(&self, _: Vec3, _: Vec3) -> ShotPath {
+            self.0.set(self.0.get() + 1);
+            ShotPath::Clear
+        }
+    }
+    let mut battle = against_cover();
+    let map = CountRays(std::cell::Cell::new(0));
+    assert_eq!(battle.decide_on(&map).shot.unwrap().shell, HE);
+    assert_eq!(map.0.get(), 1);
 }

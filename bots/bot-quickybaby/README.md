@@ -114,11 +114,21 @@ and cannot pursue the target, it checks other enemies and can inspect it
 again after one second.
 
 Steering probes local scenery, visible vehicles, arena boundaries and terrain
-grade. The bot tries alternate headings or reverses when blocked. It can stall
+grade. A mobile bot drives straight through crushable scenery on its route.
+If it pushes against a fragment without making enough progress, it reverses
+and looks for a detour. Solid foundations and nearby vehicles still block the
+route. The connector tracks damage separately for each battle. It can stall
 in enclosed terrain or on routes that require a long detour. The bot waits for
 its selected shell to load and for the gun and hull to settle before firing.
 It also checks its shot path against visible teammates, using each ally’s
 track spacing and observed hull and turret centres for clearance.
+
+For a known enemy behind destructible cover, the bot checks the full game
+trajectory. It prefers a round that can break the cover and still damage the
+enemy. The HE threshold accounts for penetration lost crossing the cover.
+When a round will stop in the cover, the bot can fire to remove it and
+reassess on the next shot. Solid scenery or terrain behind the destructible
+blocks that shot.
 
 For a visible target, the bot requests an armor assessment and waits for the
 result before firing. On a mobile target it prefers a point where the same

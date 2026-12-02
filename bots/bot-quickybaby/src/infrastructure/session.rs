@@ -16,7 +16,10 @@ use wot_bot_protocol::{
     bot_connector_client::BotConnectorClient, client_message, server_message::Message,
 };
 use wot_resources::ResourceBundle;
-use wot_resources::maps::MapGeometry;
+use wot_resources::maps::{
+    MapGeometry, ShotPath,
+    collision::{Fragment, Object},
+};
 use wot_telemetry::{set_remote_trace_parent, traceparent};
 
 use crate::{
@@ -50,6 +53,8 @@ pub(crate) async fn run(
         metrics: &metrics,
     };
     let mut maps = HashMap::<MapKey, LoadedMap>::new();
+    let mut scenery =
+        HashMap::<u32, HashMap<(wot_resources::maps::collision::Object, u32), u32>>::new();
     let mut loaders = JoinSet::new();
     loop {
         tokio::select! {
@@ -100,6 +105,7 @@ pub(crate) async fn run(
                             }));
                             maps.insert(assignment.map.clone(), LoadedMap::Loading);
                         }
+                        scenery.entry(key.0).or_default();
                         if seats.bots.insert(key, Bot::new(assignment)).is_none() {
                             metrics.seat_changed(1);
                         }
@@ -110,13 +116,20 @@ pub(crate) async fn run(
                             bot.assignment.state = state.into();
                         }
                     }
+                    Message::SceneryChanged(update) => {
+                        if seats.bots.contains_key(&key) && let Some(parts) = scenery.get_mut(&key.0) {
+                            apply_scenery(seat, update, parts);
+                        }
+                    }
                     Message::Poses(poses) => {
                         let mut poses = Poses::from(poses);
                         poses.teammates = team_view(&seats.bots, key, poses.tick);
                         if let Some(bot) = seats.bots.get_mut(&key)
                             && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map)
                         {
-                            bot.update(key, map.as_ref(), poses, &settings, &metrics, |command| {
+                            let Some(parts) = scenery.get(&key.0) else { continue };
+                            let geometry = BattleGeometry { map: map.as_ref(), scenery: parts };
+                            bot.update(key, &geometry, poses, &settings, &metrics, |command| {
                                 queue_command(command, &outbound, &metrics, &mut pending)
                             });
                         }
@@ -125,6 +138,9 @@ pub(crate) async fn run(
                         pending.close_seat(key);
                         if seats.bots.remove(&key).is_some() {
                             metrics.seat_changed(-1);
+                        }
+                        if !seats.bots.keys().any(|&(battle, _)| battle == key.0) {
+                            scenery.remove(&key.0);
                         }
                         maps.retain(|map, loaded| matches!(loaded, LoadedMap::Loading) || seats.bots.values().any(|bot| &bot.assignment.map == map));
                     }
@@ -153,18 +169,106 @@ pub(crate) async fn run(
     Ok(())
 }
 
-impl Geometry for MapGeometry {
+struct BattleGeometry<'a> {
+    map: &'a MapGeometry,
+    scenery: &'a HashMap<(Object, u32), u32>,
+}
+
+impl BattleGeometry<'_> {
+    fn remaining(&self, fragment: Fragment) -> u32 {
+        self.scenery
+            .get(&(fragment.object, fragment.part))
+            .copied()
+            .unwrap_or(fragment.health)
+    }
+
+    fn destroyed(&self, fragment: Fragment) -> bool {
+        self.remaining(fragment) == 0
+    }
+}
+
+impl Geometry for BattleGeometry<'_> {
     fn height_at(&self, position: Vec2) -> Option<f32> {
-        self.height_at(position)
+        self.map.height_at(position)
     }
 
-    fn path_clear(&self, start: Vec2, end: Vec2, max_grade: f32, half_width: f32) -> bool {
-        self.path_clear(start, end, max_grade, half_width)
+    fn vehicle_path(
+        &self,
+        start: Vec2,
+        end: Vec2,
+        max_grade: f32,
+        half_width: f32,
+    ) -> wot_resources::maps::VehiclePath {
+        use wot_resources::maps::VehiclePath;
+        let mut path = self
+            .map
+            .vehicle_path(start, end, max_grade, half_width, |fragment| {
+                self.destroyed(fragment)
+            });
+        if let VehiclePath::Breakable(hit) = &mut path {
+            hit.fragment.health = self.remaining(hit.fragment);
+        }
+        path
     }
 
-    fn shot_clear(&self, start: Vec3, end: Vec3) -> bool {
-        self.shot_clear(start, end)
+    fn shot_path(&self, start: Vec3, end: Vec3) -> ShotPath {
+        let mut path = self
+            .map
+            .shot_path(start, end, |fragment| self.destroyed(fragment));
+        if let ShotPath::Breakable(hits) = &mut path {
+            for hit in hits {
+                hit.fragment.health = self.remaining(hit.fragment);
+            }
+        }
+        path
     }
+}
+
+fn apply_scenery(
+    seat: Seat,
+    update: wot_bot_protocol::SceneryChanged,
+    parts: &mut HashMap<(wot_resources::maps::collision::Object, u32), u32>,
+) {
+    use wot_bot_protocol::fragment_health::Object as WireObject;
+    use wot_resources::maps::collision::Object;
+
+    let span = tracing::info_span!(
+        "bot.observe_scenery",
+        ddd.bounded_context.name = "bot_controller",
+        input.battle.id = seat.battle_id,
+        input.entity_id = seat.bot_id,
+        input.arena.tick = update.tick,
+        input.scenery.fragments.count = update.fragments.len(),
+        output.scenery.fragments.count = tracing::field::Empty,
+        otel.kind = "consumer"
+    );
+    if let Some(parent) = update.traceparent.as_deref() {
+        set_remote_trace_parent(&span, parent);
+    }
+    span.in_scope(|| {
+        let mut changed = 0;
+        for fragment in update.fragments {
+            let object = match fragment.object {
+                Some(WireObject::Placement(id)) => Object::Placement(id),
+                Some(WireObject::Native(id)) => Object::Native(id),
+                None => continue,
+            };
+            // Multiple seats can report the same arena update. Fragment HP only falls.
+            use std::collections::hash_map::Entry;
+            match parts.entry((object, fragment.part)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(fragment.health);
+                    changed += 1;
+                }
+                Entry::Occupied(mut slot) if fragment.health < *slot.get() => {
+                    slot.insert(fragment.health);
+                    changed += 1;
+                }
+                _ => {}
+            }
+        }
+        span.record("output.scenery.fragments.count", changed);
+    });
 }
 
 enum LoadedMap {

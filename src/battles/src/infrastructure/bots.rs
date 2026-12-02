@@ -245,6 +245,7 @@ pub(super) struct BotPeer {
     last_request: Option<u64>,
     state: Option<BotState>,
     inspection: observations::Inspection,
+    scenery_revision: u64,
     stopped: bool,
     battle: u32,
     bot: BotId,
@@ -266,6 +267,7 @@ impl BotPeer {
                 last_request: None,
                 state: None,
                 inspection: Default::default(),
+                scenery_revision: 0,
                 stopped: false,
                 battle,
                 bot,
@@ -302,6 +304,7 @@ impl BotPeer {
             BotEvent::State { tick, .. } => ("state", *tick),
             BotEvent::Poses(poses) => ("poses", poses.tick),
             BotEvent::Combat { tick, .. } => ("combat", *tick),
+            BotEvent::SceneryChanged { tick, .. } => ("scenery_changed", *tick),
             BotEvent::BattleEnded { tick, .. } => ("battle_ended", *tick),
         };
         let request_id = match &event {

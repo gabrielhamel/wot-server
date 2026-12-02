@@ -138,6 +138,9 @@ pub struct BotShellRange {
     pub gravity_mps2: f32,
     pub family: BotShellFamily,
     pub penetration_mm: [f32; 2],
+    pub obstacle_damage_hp: u32,
+    pub obstacle_penetration: bool,
+    pub obstacle_penetration_loss_mm: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,11 +218,12 @@ pub enum BotOverturnStatus {
     Blocked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BotShotOption {
     pub point: [f32; 3],
     pub shell: i32,
     pub penetration_chance: f32,
+    pub covered_penetration_chance: Vec<f32>,
     pub track: bool,
     pub hull: bool,
 }
@@ -334,6 +338,19 @@ pub enum BotCombatEvent {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BotSceneryObject {
+    Placement(u32),
+    Native(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BotFragmentHealth {
+    pub object: BotSceneryObject,
+    pub part: u32,
+    pub health: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BotEvent {
     Snapshot(Box<BotSnapshot>),
@@ -346,6 +363,10 @@ pub enum BotEvent {
     State {
         tick: u32,
         state: Box<BotState>,
+    },
+    SceneryChanged {
+        tick: u32,
+        fragments: Vec<BotFragmentHealth>,
     },
     /// Superseded pose frames may be coalesced.
     Poses(BotPoses),

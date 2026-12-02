@@ -169,6 +169,11 @@ impl Entrant {
                                 ShellKind::Other => BotShellFamily::Unspecified,
                             },
                             penetration_mm: shell.penetration_mm,
+                            obstacle_penetration: shell.penetrates_obstacles(),
+                            obstacle_damage_hp: shell.obstacle_damage_hp(
+                                gun.shell_damage.get(id).copied().unwrap_or_default(),
+                            ),
+                            obstacle_penetration_loss_mm: shell.obstacle_penetration_loss,
                         })
                     })
                     .collect()

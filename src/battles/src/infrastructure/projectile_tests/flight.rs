@@ -377,6 +377,59 @@ fn shell_checks_whether_cover_is_intact_when_it_arrives() {
     }
 }
 
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn capable_round_damages_the_vehicle_behind_a_fragment_on_the_same_shot() {
+    for (can_continue, obstacle_hp, expected_hp) in
+        [(true, 10, 90), (true, 11, 100), (false, 10, 100)]
+    {
+        let (id, mut battle, wire) = flight_battle(0.0);
+        battle.obstacles = obstacles::Scenery::test_mesh(obstacles::test_wall_faces(
+            [-2.0, 2.0],
+            [20.0, 20.0],
+            3.0,
+            Some((obstacles::FRAGILE_PART, obstacle_hp)),
+        ));
+        let wall = battle
+            .obstacles
+            .intersect(Vec3::Y, Vec3::Z, 25.0)
+            .unwrap()
+            .fragment
+            .unwrap();
+        let shooter = battle.players.get_mut(&SHOOTER).unwrap();
+        let shell = shooter
+            .tank
+            .performance
+            .as_mut()
+            .unwrap()
+            .gun
+            .shell_ballistics
+            .get_mut(&10)
+            .unwrap();
+        shell.kind = ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: can_continue,
+        };
+        shell.obstacle_penetration_loss = 1.0;
+        let mut delivery = ImpactDelivery::default();
+        let launch = battle.started_at;
+        assert_eq!(
+            battle
+                .fire(&mut delivery, &wire, id, SHOOTER, launch)
+                .unwrap(),
+            "launched"
+        );
+        battle.advance_projectiles(
+            &mut delivery,
+            &wire,
+            id,
+            launch + Duration::from_millis(350),
+        );
+        assert_eq!(battle.obstacles.remaining_health(wall), obstacle_hp - 10);
+        assert_eq!(battle.players[&VICTIM].tank.health, expected_hp);
+    }
+}
+
 fn launch_from_control(
     battle: &mut Battle,
     wire: &ArenaWire,

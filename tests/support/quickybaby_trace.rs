@@ -157,6 +157,15 @@ struct PackagedBot {
 
 impl PackagedBot {
     fn start(endpoint: SocketAddr, collector: Option<SocketAddr>) -> Self {
+        let resources = PathBuf::from(std::env::var_os("WOT_RESOURCE_DIR").unwrap());
+        Self::start_with_resources(endpoint, collector, &resources)
+    }
+
+    fn start_with_resources(
+        endpoint: SocketAddr,
+        collector: Option<SocketAddr>,
+        resources: &Path,
+    ) -> Self {
         let binary = PathBuf::from(std::env::var_os("WOT_QUICKYBABY_BIN").expect(
             "Run cargo e2e to build QuickyBaby and run the cross-process trace regression",
         ));
@@ -165,10 +174,7 @@ impl PackagedBot {
         fs::create_dir(&package).unwrap();
         let executable = package.join(binary.file_name().unwrap());
         stage_package_file(&binary, &executable);
-        stage_package_file(
-            Path::new(&std::env::var_os("WOT_RESOURCE_DIR").unwrap()),
-            &package.join("resources"),
-        );
+        stage_package_file(resources, &package.join("resources"));
         let working_directory = installation.path().join("empty");
         fs::create_dir(&working_directory).unwrap();
         let mut command = Command::new(executable);

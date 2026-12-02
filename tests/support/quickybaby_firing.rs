@@ -165,6 +165,7 @@ impl RangeSeat {
                 penetration_chance: 0.9,
                 hull: true,
                 track: true,
+                ..Default::default()
             })
             .to_vec();
     }
@@ -302,3 +303,6 @@ fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_switch_shells_befo
         })
     );
 }
+
+#[path = "quickybaby_cover.rs"]
+mod cover;

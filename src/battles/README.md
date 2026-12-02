@@ -118,6 +118,11 @@ of the damaged vehicle. The victim receives the attacker's entity ID and a
 visible hit gives the attacker the victim's entity ID. Both the Mercury damage
 log and the bot connector project this observation into their own formats.
 
+Battles publishes damage to arena scenery through the bot stream. Attached
+seats receive changes to fragment durability. Newly attached seats catch up
+from current arena state, including partially damaged fragments and destroyed
+dependent modules. [Bot control](../../docs/bot-control.md#map-alignment-and-visibility)
+
 | Term | Meaning |
 | --- | --- |
 | Bot | A combat tank and roster entry with idle controls or a connector assignment. It shares player tank physics, combat and spotting rules. |

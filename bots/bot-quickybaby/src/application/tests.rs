@@ -11,11 +11,11 @@ impl Geometry for FlatMap {
     fn height_at(&self, _: Vec2) -> Option<f32> {
         Some(-1.0)
     }
-    fn path_clear(&self, _: Vec2, _: Vec2, _: f32, _: f32) -> bool {
-        true
+    fn vehicle_path(&self, _: Vec2, _: Vec2, _: f32, _: f32) -> wot_resources::maps::VehiclePath {
+        wot_resources::maps::VehiclePath::Clear
     }
-    fn shot_clear(&self, _: Vec3, _: Vec3) -> bool {
-        true
+    fn shot_path(&self, _: Vec3, _: Vec3) -> crate::domain::ShotPath {
+        crate::domain::ShotPath::Clear
     }
 }
 

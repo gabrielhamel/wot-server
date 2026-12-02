@@ -130,11 +130,11 @@ impl InspectionPose {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct ArmorInspection {
     pub point: Vec3,
     pub shell: i32,
     pub penetration_chance: f32,
+    pub covered_penetration_chance: Vec<f32>,
     pub track: bool,
     pub hull: bool,
 }
@@ -209,6 +209,12 @@ impl ImpactArmor {
                         point,
                         shell: id,
                         penetration_chance,
+                        covered_penetration_chance: covered_chances(
+                            shot,
+                            &path,
+                            &shooter.parameters,
+                            penetration_chance,
+                        ),
                         track,
                         hull,
                     });
@@ -217,6 +223,31 @@ impl ImpactArmor {
         }
         options
     }
+}
+
+pub(super) fn covered_chances(
+    shot: Shot,
+    path: &ArmorPath,
+    parameters: &BattleParameters,
+    unobstructed: f32,
+) -> Vec<f32> {
+    let loss = shot.ballistics.obstacle_penetration_loss;
+    if !shot.ballistics.penetrates_obstacles() || loss <= 0.0 || unobstructed == 0.0 {
+        return Vec::new();
+    }
+    let mut chances = Vec::new();
+    for count in 1..=wot_shared_kernel::MAX_OBSTACLES_PIERCED {
+        let onward = Shot {
+            penetration_loss: loss * f32::from(count),
+            ..shot
+        };
+        let chance = assess(onward, path, parameters).map_or(0.0, |(chance, _, _)| chance);
+        if chance == 0.0 {
+            break;
+        }
+        chances.push(chance);
+    }
+    chances
 }
 
 pub(super) fn assess(

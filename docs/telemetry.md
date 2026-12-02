@@ -205,6 +205,13 @@ for the wire contract.
 
 The decision span records the artillery role and, when a shot is chosen, its shell, intended effect and available penetration estimate. Inspecting armor and switching ammunition use the same command trace as driving and firing. A strategic aim command carries the SPG’s world-point aim through the observer camera property delivery. A fresh `battles.bot.inspect_armor` span records the target and number of point and shell combinations. The first pose carrying the assessment retains the inspection request as its parent.
 
+Breaking or damaging a map fragment leads to `battles.bot.scenery`, then
+`battles.bot.delivery` and the connector’s `bot.observe_scenery` through the
+message’s W3C parent. The update span links additional causes in a batch.
+Late seats catch up from the arena’s stored damage. A decision reports whether
+it is pushing through a destructible and how many fragments the chosen shell
+meets. A shot spent removing cover carries the intent `clear_cover`.
+
 The connector and server initialize OTLP and propagate W3C parents through the
 shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry
 load shared by seats on the same active map variant. Resource-reader warnings

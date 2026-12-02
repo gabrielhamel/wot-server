@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::bots::{BotFragmentHealth, BotSceneryObject};
 use glam::Affine3A;
 pub(super) use wot_resources::maps::collision::Fragment;
 use wot_resources::maps::collision::{
@@ -53,12 +54,37 @@ pub(super) struct Breakage {
 }
 
 pub(super) const FRAGILE_PART: u32 = 1;
+type PartKey = (Object, u32);
+
 #[derive(Default)]
-struct Damage(HashMap<(Object, u32), u32>);
+struct Damage {
+    parts: HashMap<PartKey, (u32, u64)>,
+    by_revision: BTreeMap<u64, PartKey>,
+    recent_causes: HashMap<u64, tracing::Span>,
+    revision: u64,
+}
 
 impl Damage {
     fn destroyed(&self, fragment: Fragment) -> bool {
-        self.0.get(&(fragment.object, fragment.part)) == Some(&0)
+        self.parts
+            .get(&(fragment.object, fragment.part))
+            .is_some_and(|(health, _)| *health == 0)
+    }
+
+    fn set(&mut self, key: PartKey, health: u32) -> bool {
+        if let Some(&(previous, old_revision)) = self.parts.get(&key) {
+            if health == previous {
+                return false;
+            }
+            self.by_revision.remove(&old_revision);
+            self.recent_causes.remove(&old_revision);
+        }
+        self.revision = self.revision.saturating_add(1);
+        self.parts.insert(key, (health, self.revision));
+        self.by_revision.insert(self.revision, key);
+        self.recent_causes
+            .insert(self.revision, tracing::Span::current());
+        true
     }
 }
 
@@ -103,11 +129,42 @@ impl Scenery {
         })
     }
 
+    pub(super) fn changed_fragments(
+        &self,
+        after: u64,
+    ) -> impl Iterator<Item = (u64, BotFragmentHealth, Option<&tracing::Span>)> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.damage
+            .by_revision
+            .range((Excluded(after), Unbounded))
+            .filter_map(|(&revision, &key)| {
+                let &(health, _) = self.damage.parts.get(&key)?;
+                let (object, part) = key;
+                let object = match object {
+                    Object::Native(id) => BotSceneryObject::Native(id),
+                    Object::Placement(id) => BotSceneryObject::Placement(id),
+                };
+                Some((
+                    revision,
+                    BotFragmentHealth {
+                        object,
+                        part,
+                        health,
+                    },
+                    self.damage.recent_causes.get(&revision),
+                ))
+            })
+    }
+
+    pub(super) fn finish_observations(&mut self) {
+        self.damage.recent_causes.clear();
+    }
+
     pub fn remaining_health(&self, fragment: Fragment) -> u32 {
         self.damage
-            .0
+            .parts
             .get(&(fragment.object, fragment.part))
-            .copied()
+            .map(|&(health, _)| health)
             .unwrap_or(fragment.health)
     }
 
@@ -115,14 +172,13 @@ impl Scenery {
         if amount == 0 {
             return Vec::new();
         }
-        let health = self
-            .damage
-            .0
-            .entry((fragment.object, fragment.part))
-            .or_insert(fragment.health);
-        let was_intact = *health != 0;
-        *health = health.saturating_sub(amount);
-        if !was_intact || *health != 0 {
+        let health = self.remaining_health(fragment);
+        if health == 0 {
+            return Vec::new();
+        }
+        let remaining = health.saturating_sub(amount);
+        self.damage.set((fragment.object, fragment.part), remaining);
+        if remaining > 0 {
             return Vec::new();
         }
 
@@ -139,7 +195,7 @@ impl Scenery {
             let offset = cascade.trailing_zeros();
             cascade &= cascade - 1;
             let part = FIRST_MODULE + offset;
-            if self.damage.0.insert((fragment.object, part), 0) != Some(0) {
+            if self.damage.set((fragment.object, part), 0) {
                 broken.push(Breakage { native, part });
             }
         }
@@ -376,7 +432,7 @@ mod tests {
                     assert_eq!(broken.len(), 1 + fragment.cascade.count_ones() as usize);
                     for broken in broken {
                         assert!(matches!(fragment.object, Object::Native(id) if Some(id) == broken.native));
-                        assert_eq!(scene.damage.0.get(&(fragment.object, broken.part)), Some(&0));
+                        assert!(scene.damage.destroyed(Fragment { part: broken.part, ..fragment }));
                         assert!(scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX).is_empty());
                     }
                     Some((origin, -normal, fragment))

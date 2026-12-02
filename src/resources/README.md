@@ -14,8 +14,15 @@ extensions, decodes files, and exposes immutable game data.
 
 The three reader families are Cargo features. Opening a bundle reads the manifest.
 Callers load map geometry and vehicle templates on demand. QuickyBaby's map
-view loads elevation and solid scenery for the assigned gameplay variant. Its
-line-of-fire probe samples terrain at metre intervals up to 65,536 metres.
+view loads elevation, scenery and verified standing trees for the assigned
+gameplay variant. Its vehicle probe checks the center and both tracks for
+excessive grades, solid walls and intact breakable parts. Vehicle-pass faces
+are traversable and retained vehicle walls continue to block after destruction.
+Its projectile probe respects shell-pass faces, samples terrain at metre
+intervals up to 65,536 metres per segment, and reports up to 32 ordered
+distinct intact fragments by native object or placement and part. Solid cover,
+missing elevation or exceeding the fragment budget blocks the segment.
+Both probes accept a caller's per-battle destruction state.
 Battles also loads surface materials, water and vegetation for the simulation. Packed XML and gettext
 codecs are also available to offline tools that work on the original game data.
 
