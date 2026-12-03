@@ -1088,6 +1088,10 @@ corroborates that recovery shape. In `scripts/client/Avatar.pyc`,
 factor by `exp(-elapsed / aimingTime)` down to the current movement and
 firing floor. In `VehicleGunRotator.pyc`, `__getGunMarkerInfo` (lines
 1001–1007) computes diameter as twice the range times the dispersion angle.
+The same gun rotator stores the turret and gun rotation limits received in
+`targetingInfo` (lines 266–267). It multiplies these limits by frame time for
+yaw and pitch (lines 674–676 and 914). Training sends the effective rates
+when stun, impact injuries or first aid change traverse.
 
 ## Ramming in the Mines replay
 

@@ -293,9 +293,9 @@ share the average Snap Shot training level. See the [EU crew guide](https://worl
 drives shorten aim time, sights reduce overall spread, and stabilizers reduce
 bloom. A damaged gun widens the circle by its resource-defined multiplier.
 Injuring a gunner slows recovery and increases spread until the seat is treated.
-The sampled client collision meshes did not establish crew hit volumes. Live
-projectile-driven gunner injury, conditional vehicle-specific accuracy modes
-and other crew bonuses remain unverified.
+The sampled client collision meshes did not establish crew hit volumes, so
+projectile-driven gunner injury still needs live validation. Vehicle-specific
+accuracy modes and additional crew bonuses remain open.
 A successful shot uses the pre-shot spread, then widens the
 circle for the next round. See the [aiming model](../src/battles/src/domain/vehicle/aiming.rs)
 and [Mines replay and client evidence](battle-replays.md#dispersion-after-firing).
@@ -745,9 +745,9 @@ Module damage uses the HP loss multiplied by the module damage setting.
 Tracks, engine and gun use the existing passive repair rules.
 
 Meeting the crew injury threshold injures the nearest uninjured crew member
-with modeled geometry. An injury changes powered gun and turret traverse for
-the rest of the round. Further injuries retain the lowest multiplier applied
-by a landing or ramming incident. See the [Cliff replay evidence](battle-replays.md#world-collision-after-a-descent-on-cliff).
+with modeled geometry. An injury changes powered gun and turret traverse
+until first aid treats the crew or the round ends. Further injuries retain
+the lowest multiplier applied by a landing or ramming incident. See the [Cliff replay evidence](battle-replays.md#world-collision-after-a-descent-on-cliff).
 
 #### Scenery contact, pushing and recovery
 
