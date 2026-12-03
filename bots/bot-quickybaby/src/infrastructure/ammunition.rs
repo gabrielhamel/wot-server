@@ -174,12 +174,15 @@ mod tests {
             .unwrap()
             .unwrap()
             .projectile_speed_factor;
+        let shots = guns
+            .get_child_element("shared")
+            .unwrap()
+            .get_child_element("_85mm_D-5S")
+            .unwrap()
+            .get_child_element("shots")
+            .unwrap();
         for shell_name in ["_85mm_UBR_365K_SU_85", "_85mm_UBR_365P_SU_85"] {
-            let shot = guns
-                .get_child_value_at(&["shared", "_85mm_D-5S", "shots", shell_name])
-                .unwrap()
-                .as_element()
-                .unwrap();
+            let shot = shots.get_child_element(shell_name).unwrap();
             let shell_id = shells
                 .get_child_element(shell_name)
                 .unwrap()
