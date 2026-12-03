@@ -21,6 +21,24 @@ pub(super) struct VehicleDeath {
 }
 
 impl Participant {
+    pub(super) fn track_targeting_change<T>(
+        &mut self,
+        cause: Option<&tracing::Span>,
+        update: impl FnOnce(&mut Tank) -> T,
+    ) -> T {
+        let before = self.tank.targeting_modifiers();
+        let result = update(&mut self.tank);
+        let after = self.tank.targeting_modifiers();
+        if !self.departed && before != after {
+            let cause = cause.cloned().unwrap_or_else(tracing::Span::current);
+            if self.entered && (self.server_marker || self.auto_aim.is_some()) {
+                self.pending_marker = Some(cause.clone());
+            }
+            self.targeting_parent = (after != self.last_targeting).then_some(cause);
+        }
+        result
+    }
+
     pub(super) fn apply_impact_criticals(
         &mut self,
         strikes: &[Option<DeviceStrike>],
@@ -31,9 +49,9 @@ impl Participant {
         if self.tank.health <= 0 {
             return Criticals::default();
         }
-        let criticals = self
-            .tank
-            .apply_impact_criticals(strikes, crew_traverse, now);
+        let criticals = self.track_targeting_change(Some(cause), |tank| {
+            tank.apply_impact_criticals(strikes, crew_traverse, now)
+        });
         for (parent, event) in self
             .device_hud_repair_parents
             .iter_mut()
@@ -94,6 +112,7 @@ impl Participant {
             self.pending_reload = None;
             self.pending_aim = None;
             self.pending_marker = None;
+            self.targeting_parent = None;
             self.server_marker = false;
             self.last_gun_marker = None;
             self.spotting_shot = None;
@@ -465,7 +484,11 @@ impl Battle {
                     continue;
                 }
             }
-            let (repairs, events) = participant.tank.condition.repair_devices(now);
+            let repair_parent = participant.device_repair_parent.clone();
+            let (repairs, events) = participant
+                .track_targeting_change(repair_parent.as_ref(), |tank| {
+                    tank.condition.repair_devices(now)
+                });
             let device_repairs = repairs - events.iter().flatten().count() as u8;
             if device_repairs > 0
                 && let Some(parent) = &participant.device_repair_parent

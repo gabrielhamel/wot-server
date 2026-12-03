@@ -8,30 +8,53 @@ use wot_resources::pxml::Element;
 use wot_shared_kernel::{Device, VehiclePerformance};
 
 const DRIVER: u8 = 3;
+const GUNNER: u8 = 4;
 const REPAIRS: u8 = 6;
 const FULL_CREW_REPAIRS_BONUS: f32 = 0.8;
 const BROTHERS_IN_ARMS: u8 = 9;
 const CLUTCH_BRAKING: u8 = 28;
+const SMOOTH_RIDE: u8 = 29;
 const OFF_ROAD_DRIVING: u8 = 30;
 const CONTROLLED_IMPACT: u8 = 31;
 const ENGINEER: u8 = 33;
+const SNAP_SHOT: u8 = 39;
 
 pub(super) struct BattleMobility {
     devices: BTreeMap<u16, Item>,
     supplies: BTreeMap<u16, Item>,
     mobility_categories: BTreeSet<String>,
-    controlled_impact: ControlledImpact,
+    crew_skills: CrewSkillMultipliers,
 }
 
-struct ControlledImpact {
-    dealt: f32,
-    received: f32,
+struct CrewSkillMultipliers {
+    ramming_dealt: f32,
+    ramming_received: f32,
+    smooth_ride: f32,
+    snap_shot: f32,
 }
 
-impl ControlledImpact {
+impl CrewSkillMultipliers {
     fn load(fs: &ResourceBundle) -> Result<Self> {
-        let [dealt, received] = fs.controlled_impact_multipliers()?.unwrap_or([1.2, 0.75]);
-        Ok(Self { dealt, received })
+        let [ramming_dealt, ramming_received, smooth_ride, snap_shot] = fs
+            .crew_skill_multipliers([
+                ("driver_rammingMaster", "damageEnemiesByRamming"),
+                ("driver_rammingMaster", "vehicleRamDamageResistance"),
+                (
+                    "driver_smoothDriving",
+                    "vehicleGunShotDispersionChassisMovement",
+                ),
+                (
+                    "gunner_smoothTurret",
+                    "vehicleGunShotDispersionTurretRotation",
+                ),
+            ])?
+            .unwrap_or([1.2, 0.75, 1.0, 1.0]);
+        Ok(Self {
+            ramming_dealt,
+            ramming_received,
+            smooth_ride,
+            snap_shot,
+        })
     }
 }
 
@@ -50,6 +73,9 @@ struct Modifiers {
     reverse_kmh: f32,
     traverse: f32,
     turret_traverse: f32,
+    aiming_time: f32,
+    dispersion: f32,
+    additive_dispersion: f32,
     turning_resistance: f32,
     rolling_friction: f32,
     crew_bonus: f32,
@@ -67,6 +93,9 @@ impl Default for Modifiers {
             reverse_kmh: 0.0,
             traverse: 1.0,
             turret_traverse: 1.0,
+            aiming_time: 1.0,
+            dispersion: 1.0,
+            additive_dispersion: 1.0,
             turning_resistance: 1.0,
             rolling_friction: 1.0,
             crew_bonus: 0.0,
@@ -85,6 +114,9 @@ impl Modifiers {
         self.reverse_kmh += other.reverse_kmh;
         self.traverse *= other.traverse;
         self.turret_traverse *= other.turret_traverse;
+        self.aiming_time *= other.aiming_time;
+        self.dispersion *= other.dispersion;
+        self.additive_dispersion *= other.additive_dispersion;
         self.turning_resistance *= other.turning_resistance;
         self.rolling_friction *= other.rolling_friction;
         self.crew_bonus += other.crew_bonus;
@@ -109,7 +141,7 @@ impl BattleMobility {
             devices,
             supplies: read_items(&supplies),
             mobility_categories,
-            controlled_impact: ControlledImpact::load(fs)?,
+            crew_skills: CrewSkillMultipliers::load(fs)?,
         })
     }
 
@@ -162,6 +194,12 @@ impl BattleMobility {
         output.mobility.forward_speed_mps = tracing::field::Empty,
         output.mobility.reverse_speed_mps = tracing::field::Empty,
         output.mobility.hull_traverse_rad_per_second = tracing::field::Empty,
+        output.gun.aiming_time_seconds = tracing::field::Empty,
+        output.gun.dispersion_movement = tracing::field::Empty,
+        output.gun.dispersion_hull_rotation = tracing::field::Empty,
+        output.gun.dispersion_turret_rotation = tracing::field::Empty,
+        output.gun.dispersion_multiplier = tracing::field::Empty,
+        output.gun.dispersion_additive_multiplier = tracing::field::Empty,
     ))]
     pub(super) fn apply(
         &self,
@@ -232,6 +270,9 @@ impl BattleMobility {
         performance.forward_speed += modifiers.forward_kmh / 3.6;
         performance.reverse_speed += modifiers.reverse_kmh / 3.6;
         performance.gun.turret_traverse *= modifiers.turret_traverse;
+        performance.gun.aiming_time *= modifiers.aiming_time;
+        performance.gun.dispersion_multiplier *= modifiers.dispersion;
+        performance.gun.dispersion_additive_multiplier *= modifiers.additive_dispersion;
 
         let mut repair_speed = modifiers.repair_speed * modifiers.chassis_repair_speed;
         performance.ramming.armor_protection_factor = modifiers.armor_protection;
@@ -255,6 +296,18 @@ impl BattleMobility {
                 .sum::<f32>()
                 / seats.len().max(1) as f32;
             repair_speed *= 1.0 + FULL_CREW_REPAIRS_BONUS * repairs * (1.0 + crew_bonus);
+            let gunners = catalog
+                .crew_roles
+                .iter()
+                .zip(members.clone())
+                .filter(|(roles, _)| roles.contains(&GUNNER));
+            let gunner_count = gunners.clone().count().max(1);
+            let snap_shot = gunners
+                .filter_map(|(roles, member)| Some(perk(member?, SNAP_SHOT, *roles.first()?)))
+                .sum::<f32>()
+                / gunner_count as f32;
+            performance.gun.dispersion_turret_rotation *=
+                1.0 + (self.crew_skills.snap_shot - 1.0) * snap_shot;
             if let Some((role, driver)) =
                 catalog
                     .crew_roles
@@ -271,9 +324,11 @@ impl BattleMobility {
                 performance.hull_traverse *= 1.0 + 0.05 * perk(driver, CLUTCH_BRAKING, role);
                 let training = perk(driver, CONTROLLED_IMPACT, role);
                 performance.ramming.damage_dealt_factor =
-                    1.0 + (self.controlled_impact.dealt - 1.0) * training;
+                    1.0 + (self.crew_skills.ramming_dealt - 1.0) * training;
                 performance.ramming.damage_received_factor =
-                    1.0 + (self.controlled_impact.received - 1.0) * training;
+                    1.0 + (self.crew_skills.ramming_received - 1.0) * training;
+                mobility.dispersion_movement *=
+                    1.0 + (self.crew_skills.smooth_ride - 1.0) * perk(driver, SMOOTH_RIDE, role);
                 let engineer_kmh = perk(driver, ENGINEER, role);
                 performance.forward_speed += engineer_kmh / 3.6;
                 performance.reverse_speed += engineer_kmh / 3.6;
@@ -289,6 +344,30 @@ impl BattleMobility {
             }
         }
         let span = tracing::Span::current();
+        span.record(
+            "output.gun.aiming_time_seconds",
+            performance.gun.aiming_time,
+        );
+        span.record(
+            "output.gun.dispersion_movement",
+            mobility.dispersion_movement,
+        );
+        span.record(
+            "output.gun.dispersion_hull_rotation",
+            mobility.dispersion_rotation,
+        );
+        span.record(
+            "output.gun.dispersion_turret_rotation",
+            performance.gun.dispersion_turret_rotation,
+        );
+        span.record(
+            "output.gun.dispersion_multiplier",
+            performance.gun.dispersion_multiplier,
+        );
+        span.record(
+            "output.gun.dispersion_additive_multiplier",
+            performance.gun.dispersion_additive_multiplier,
+        );
         span.record("output.tracks.repair_speed_factor", repair_speed);
         span.record(
             "output.ramming.damage_dealt_factor",
@@ -323,7 +402,7 @@ impl BattleMobility {
 
 fn perk(member: &CrewMember, perk: u8, seat_role: u8) -> f32 {
     let training = &member.training;
-    let level = if seat_role == DRIVER || perk_role(perk) == Some(None) {
+    let level = if perk_role(perk).is_some_and(|role| role.is_none_or(|role| role == seat_role)) {
         training
             .perks
             .iter()
@@ -441,6 +520,10 @@ fn read_modifiers(item: &Element, specialized: bool) -> Modifiers {
                 .unwrap_or(1.0)
         };
         modifiers.health = attribute_multiplier("miscAttrs/healthFactor");
+        modifiers.aiming_time = attribute_multiplier("miscAttrs/gunAimingTimeFactor");
+        modifiers.dispersion = attribute_multiplier("miscAttrs/multShotDispersionFactor");
+        modifiers.additive_dispersion =
+            attribute_multiplier("miscAttrs/additiveShotDispersionFactor");
         modifiers.armor_protection =
             attribute_multiplier("miscAttrs/antifragmentationLiningFactor");
     }
@@ -574,6 +657,47 @@ mod tests {
             .to_int() as i32
         };
         let mut layout = [0; crate::MAX_EQUIPMENT_SLOTS];
+        let mut accuracy_loadout = layout;
+        for (slot, (name, factor)) in [
+            ("aimingStabilizer_tier1", 0.8),
+            ("improvedSights_tier1", 0.95),
+            ("enhancedAimDrives_tier1", 0.909),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (&id, item) = catalog
+                .battle_mobility
+                .devices
+                .iter()
+                .find(|(_, item)| item.name == name)
+                .unwrap();
+            let mods = catalog
+                .battle_mobility
+                .equipment_modifiers(item, &BTreeSet::new());
+            assert!(
+                (mods.additive_dispersion * mods.dispersion * mods.aiming_time - factor).abs()
+                    < 1e-5
+            );
+            accuracy_loadout[slot] = compact(id, super::super::items::item_type::OPTIONAL_DEVICE);
+        }
+        snapshot
+            .progression
+            .equipment
+            .insert(inventory_id, accuracy_loadout);
+        let equipped_gun = catalog
+            .battle_vehicle(&snapshot, inventory_id)
+            .unwrap()
+            .unwrap()
+            .performance
+            .gun;
+        assert!(equipped_gun.dispersion_additive_multiplier <= 0.8);
+        assert!(equipped_gun.dispersion_multiplier <= 0.95);
+        assert!(equipped_gun.aiming_time <= base.gun.aiming_time * 0.909);
+        assert_eq!(
+            equipped_gun.base_dispersion_angle,
+            base.gun.base_dispersion_angle
+        );
         let slot = vehicle
             .supply_slots
             .optional_device_categories
@@ -625,6 +749,7 @@ mod tests {
                         CLUTCH_BRAKING,
                         OFF_ROAD_DRIVING,
                         CONTROLLED_IMPACT,
+                        SMOOTH_RIDE,
                         ENGINEER,
                     ],
                     last_perk_level: 50,
@@ -635,6 +760,27 @@ mod tests {
                 skin: None,
                 special_recruit: None,
                 female: false,
+            },
+        );
+        let gunner_slot = vehicle
+            .crew_roles
+            .iter()
+            .position(|roles| roles.first() == Some(&GUNNER))
+            .unwrap();
+        roster.members.insert(
+            2,
+            CrewMember {
+                role: GUNNER,
+                seat: Some(CrewSeat {
+                    vehicle: inventory_id,
+                    slot: gunner_slot,
+                }),
+                training: CrewTraining {
+                    perks: vec![SNAP_SHOT],
+                    last_perk_level: 50,
+                    ..Default::default()
+                },
+                ..roster.members[&1].clone()
             },
         );
         snapshot.crew = Some(roster);
@@ -653,7 +799,69 @@ mod tests {
         assert!((trained.forward_speed - equipped.forward_speed - 0.5 / 3.6).abs() < 1e-4);
         assert_eq!(trained.ramming.damage_dealt_factor, 1.2);
         assert_eq!(trained.ramming.damage_received_factor, 0.75);
+        assert_eq!(
+            trained.mobility.dispersion_movement,
+            equipped.mobility.dispersion_movement * 0.96
+        );
+        assert_eq!(
+            trained.mobility.dispersion_rotation,
+            equipped.mobility.dispersion_rotation
+        );
+        assert!(
+            (trained.gun.dispersion_turret_rotation / equipped.gun.dispersion_turret_rotation
+                - 0.9625)
+                .abs()
+                < 1e-5
+        );
         assert!(trained.hull_traverse > equipped.hull_traverse);
         assert!(trained.mobility.terrain_resistance[2] <= trained.mobility.terrain_resistance[1]);
+
+        let m3_key = "usa:A04_M3_Grant";
+        let m3 = catalog.vehicle(m3_key).unwrap();
+        let gunner_seats: Vec<_> = m3
+            .crew_roles
+            .iter()
+            .enumerate()
+            .filter(|(_, roles)| roles.first() == Some(&GUNNER))
+            .map(|(slot, _)| slot)
+            .collect();
+        assert_eq!(gunner_seats.len(), 2);
+        let untrained = m3
+            .modules
+            .battle_performance(&m3.modules.rules.stock)
+            .unwrap();
+        snapshot.vehicles[0].catalog_key = m3_key.to_owned();
+        snapshot.progression = Default::default();
+        let roster = snapshot.crew.as_mut().unwrap();
+        let mut gunner = roster.members[&2].clone();
+        roster.members.clear();
+        for (index, slot) in gunner_seats.into_iter().enumerate() {
+            gunner.seat = Some(CrewSeat {
+                vehicle: inventory_id,
+                slot,
+            });
+            gunner.training = if index == 0 {
+                CrewTraining {
+                    perks: vec![SNAP_SHOT],
+                    last_perk_level: 100,
+                    ..Default::default()
+                }
+            } else {
+                CrewTraining::default()
+            };
+            roster.members.insert(index as i64, gunner.clone());
+        }
+        let partly_trained = catalog
+            .battle_vehicle(&snapshot, inventory_id)
+            .unwrap()
+            .unwrap()
+            .performance;
+        assert!(
+            (partly_trained.gun.dispersion_turret_rotation
+                / untrained.gun.dispersion_turret_rotation
+                - 0.9625)
+                .abs()
+                < 1e-5
+        );
     }
 }

@@ -225,7 +225,7 @@ impl Battle {
             gun_marker: viewer
                 .last_gun_marker
                 .filter(|_| viewer.entered && (viewer.server_marker || viewer.auto_aim.is_some()))
-                .map(|ray| BotGunMarker {
+                .map(|(ray, _)| BotGunMarker {
                     origin: ray.origin.to_array(),
                     direction: ray.direction.to_array(),
                 }),

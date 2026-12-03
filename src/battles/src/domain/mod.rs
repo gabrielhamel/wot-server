@@ -10,6 +10,7 @@ pub(super) mod movement;
 pub(super) mod parameters;
 pub(super) mod ramming;
 pub(super) mod recovery;
+mod shot_dispersion;
 
 pub(super) mod round;
 pub(super) mod vehicle;

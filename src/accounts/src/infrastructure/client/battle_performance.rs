@@ -36,6 +36,10 @@ pub(super) fn mobility(
 ) -> Mobility {
     let mut mobility = Mobility {
         traverse_limit: hull_traverse_limit(local, base),
+        dispersion_movement: dispersion_factor(local, base, "vehicleMovement").unwrap_or(0.0) * 3.6,
+        dispersion_rotation: dispersion_factor(local, base, "vehicleRotation")
+            .unwrap_or(0.0)
+            .to_degrees(),
         max_climb_angle: number(local, base, "maxClimbAngle")
             .filter(|angle| (0.0..90.0).contains(angle))
             .map(f32::to_radians),
@@ -231,6 +235,13 @@ pub(super) fn gun(
         base_dispersion_angle: number(local, base, "shotDispersionRadius")
             .and_then(non_negative)
             .map(|radius| (radius / 100.0).atan()),
+        dispersion_multiplier: 1.0,
+        dispersion_additive_multiplier: 1.0,
+        dispersion_turret_rotation: dispersion_factor(local, base, "turretRotation")
+            .unwrap_or(0.0)
+            .to_degrees(),
+        dispersion_after_shot: dispersion_factor(local, base, "afterShot").unwrap_or(0.0),
+        dispersion_while_damaged: dispersion_factor(local, base, "whileGunDamaged").unwrap_or(1.0),
         shot_position: geometry.shot_position,
         loading: GunLoading {
             capacity,
@@ -256,6 +267,10 @@ fn field<'a>(local: Option<&'a Element>, base: &'a Element, path: &[&str]) -> Op
 
 fn number(local: Option<&Element>, base: &Element, name: &str) -> Option<f32> {
     field(local, base, &[name])?.as_float()
+}
+
+fn dispersion_factor(local: Option<&Element>, base: &Element, name: &str) -> Option<f32> {
+    non_negative(field(local, base, &["shotDispersionFactors", name])?.as_float()?)
 }
 
 fn non_negative(value: f32) -> Option<f32> {
@@ -291,6 +306,17 @@ mod tests {
 
         let t1 = performance("usa:A01_T1_Cunningham");
         assert!(!t1.artillery);
+        assert_eq!(
+            t1.gun.base_dispersion_angle,
+            Some((0.48_f32 / 100.0).atan())
+        );
+        assert_eq!(t1.gun.aiming_time, 2.2);
+        assert_eq!(t1.mobility.dispersion_movement, 0.38 * 3.6);
+        assert_eq!(t1.mobility.dispersion_rotation, 0.38_f32.to_degrees());
+        assert_eq!(t1.gun.dispersion_turret_rotation, 0.14_f32.to_degrees());
+        assert_eq!(t1.gun.dispersion_after_shot, 4.0);
+        assert_eq!(t1.gun.dispersion_while_damaged, 2.0);
+        assert_eq!(t1.gunner_materials, [41]); // The commander is also the gunner.
         assert!(t1.armor.iter().all(Option::is_some));
         let hull = &t1.armor[1].as_ref().unwrap().mesh;
         if has_visuals {
@@ -330,6 +356,7 @@ mod tests {
         }));
         let artillery = performance("usa:A18_M41");
         assert!(artillery.artillery);
+        assert_eq!(artillery.gunner_materials, [45]);
         assert!(artillery.gun.shell_ballistics.values().any(|shell| {
             shell.gravity > 0.0
                 && shell

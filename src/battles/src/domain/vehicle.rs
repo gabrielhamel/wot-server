@@ -1,3 +1,5 @@
+mod aiming;
+
 use super::{
     ammunition::{Ammunition, Reload},
     armor::roll,
@@ -33,6 +35,8 @@ pub(crate) struct Tank {
     aim: Option<Aim>,
     gun_yaw: f32,
     gun_pitch: f32,
+    turret_yaw_rate: f32,
+    dispersion_factor: f64,
     stun_traverse: Option<f32>,
     impact_crew_traverse: Option<f32>,
     last_shot: Option<Instant>,
@@ -134,6 +138,8 @@ impl Tank {
             aim: None,
             gun_yaw: 0.0,
             gun_pitch: 0.0,
+            turret_yaw_rate: 0.0,
+            dispersion_factor: 0.0,
             stun_traverse: None,
             impact_crew_traverse: None,
             last_shot: None,
@@ -484,12 +490,20 @@ impl Tank {
         seconds: f32,
         clear_yaw: impl FnOnce(f32, f32) -> f32,
     ) -> bool {
+        let previous_yaw = self.gun_yaw;
+        let pending = self.rotate_gun(seconds, clear_yaw);
+        if seconds > 0.0 {
+            self.turret_yaw_rate = angle(self.gun_yaw - previous_yaw) / seconds;
+            self.advance_dispersion(seconds, 0.0);
+        }
+        pending
+    }
+
+    fn rotate_gun(&mut self, seconds: f32, clear_yaw: impl FnOnce(f32, f32) -> f32) -> bool {
         if self.is_roof_down() {
             return false;
         }
-        let crew = self.impact_crew_traverse.unwrap_or(1.0);
-        let seconds = (f64::from(seconds * self.stun_traverse.unwrap_or(1.0)) * f64::from(crew))
-            .min(f64::from(f32::MAX)) as f32;
+        let [turret_rate, gun_rate] = self.traverse_rates();
         let Some(gun) = self.performance.as_ref().map(|vehicle| &vehicle.gun) else {
             return false;
         };
@@ -498,7 +512,7 @@ impl Tank {
             Some(Aim::HullAngles { yaw, pitch }) => (angle(yaw), pitch),
             None => (0.0, 0.0),
         };
-        let yaw_step = gun.turret_traverse * seconds;
+        let yaw_step = turret_rate * seconds;
         let desired_yaw = if let Some([min, max]) = gun.yaw_limits {
             self.gun_yaw = self.gun_yaw.clamp(min, max);
             let nearest = angle(desired_yaw - (min + max) / 2.0) + (min + max) / 2.0;
@@ -515,7 +529,7 @@ impl Tank {
         let (min, max) = pitch_limits(gun, self.gun_yaw);
         let desired_pitch = desired_pitch.clamp(min, max);
         self.gun_pitch = if gun.gun_traverse > 0.0 {
-            approach(self.gun_pitch, desired_pitch, gun.gun_traverse * seconds)
+            approach(self.gun_pitch, desired_pitch, gun_rate * seconds)
         } else {
             desired_pitch
         }
@@ -623,9 +637,22 @@ impl Tank {
         if ballistics.is_none() && self.ammunition.loaded(shell) > 0 {
             return Err("shell_ballistics_unavailable");
         }
+        let after_shot = performance.gun.dispersion_after_shot;
+        let ray = self.gun_ray();
         self.ammunition.fire(&performance.gun.loading, now)?;
         let ballistics = ballistics.ok_or("shell_ballistics_unavailable")?;
-        let ray = self.gun_ray();
+        let dispersion = self.dispersion_angle().unwrap_or(0.0);
+        tracing::Span::current().record("input.gun.dispersion_radians", dispersion);
+        let direction =
+            super::shot_dispersion::launch_direction(ray.direction, dispersion, &self.parameters);
+        tracing::Span::current().record(
+            "output.shot.deviation_radians",
+            ray.direction
+                .cross(direction)
+                .length()
+                .atan2(ray.direction.dot(direction)),
+        );
+        self.advance_dispersion(0.0, after_shot);
         self.last_shot = Some(now);
         Ok(Shot {
             origin: ray.origin,
@@ -633,7 +660,7 @@ impl Tank {
             penetration_loss: 0.0,
             ricocheted: false,
             heat_jet_origin: None,
-            direction: ray.direction,
+            direction,
             damage,
             max_distance: max_distance.min(ballistics.damage_limited_range),
             effects,
@@ -718,10 +745,6 @@ impl Tank {
             origin: self.position + hull * (pivot + turret * shot_position),
             direction: hull * turret * Quat::from_rotation_x(self.gun_pitch) * Vec3::Z,
         }
-    }
-
-    pub fn base_dispersion_angle(&self) -> Option<f32> {
-        self.performance.as_ref()?.gun.base_dispersion_angle
     }
 
     pub fn rounds(&self) -> impl Iterator<Item = (i32, u16, u16)> + '_ {
@@ -912,6 +935,7 @@ fn pitch_at(points: &[(f32, f32)], yaw: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     mod consumables;
+    mod dispersion;
 
     use super::*;
     use crate::domain::ballistics::Flight;
@@ -947,6 +971,7 @@ mod tests {
                 armor: Default::default(),
                 spotting: None,
                 device_health: Default::default(),
+                gunner_materials: vec![],
                 gun: GunPerformance {
                     turret_traverse: 0.5,
                     gun_traverse: 0.0,
@@ -955,6 +980,11 @@ mod tests {
                     max_pitch: vec![(0.0, 0.2), (1.0, 0.2)],
                     aiming_time: 2.0,
                     base_dispersion_angle: Some(0.005),
+                    dispersion_turret_rotation: 0.0,
+                    dispersion_after_shot: 0.0,
+                    dispersion_multiplier: 1.0,
+                    dispersion_additive_multiplier: 1.0,
+                    dispersion_while_damaged: 1.0,
                     shot_position: None,
                     shell_damage: [(10, 36), (20, 90)].into(),
                     shell_ranges: [(10, 720.0), (20, 600.0)].into_iter().collect(),
@@ -1495,6 +1525,7 @@ mod tests {
     #[test]
     fn a_banked_gun_compensates_world_gravity_from_its_offset_muzzle() {
         let mut tank = tank(vec![(10, 1)]);
+        tank.parameters.combat_rng = false;
         let profile = tank.performance.as_mut().unwrap();
         profile.turret_pivot = Some(Vec3::new(0.2, 2.0, -0.6));
         profile.gun.shot_position = Some(Vec3::new(0.6, 0.5, 1.2));
@@ -1524,6 +1555,7 @@ mod tests {
     fn shot_uses_server_origin_and_aim_and_consumes_one_round_after_reload() {
         let now = Instant::now();
         let mut shooter = tank(vec![(10, 1), (20, 1)]);
+        shooter.parameters.combat_rng = false;
         let mut target = tank(vec![]);
         target.position = Vec3::X * 25.0;
         assert!(!shooter.aim_at(Aim::WorldPoint(Vec3::splat(f32::NAN))));

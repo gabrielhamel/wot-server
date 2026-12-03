@@ -133,7 +133,9 @@ ammunition and HP rules, and combat RNG for the next arena. **Turret rotation
 speed multiplier** adjusts horizontal turret traverse independently of hull
 traverse. Turn on **Friendly fire** to allow teammate damage from shots,
 artillery splash, and ramming. Your own shells can damage your tank with
-either setting.
+either setting. Turn off **Combat RNG** for shots along the center of the gun
+marker, including while moving or traversing. The **Aiming** section controls
+how shots are distributed inside the circle when Combat RNG is on.
 Fog of war appears in the spotting menu as an unavailable option. See the
 [Gameplay settings](battle-mechanics.md#gameplay-settings) for defaults and
 behavior. **Reset battle setup** returns the form to the server defaults.

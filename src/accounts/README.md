@@ -17,7 +17,13 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 
 The battle loadout adapter uses Game Resources' stock armor meshes and shell
 definitions when it projects the equipped vehicle's performance. Accounts
-applies the player's equipment, crew and loadout modifiers.
+applies the player's equipment, crew and loadout modifiers. Its accuracy profile
+combines the installed chassis movement and traverse coefficients with the
+mounted gun's dispersion, aim time, turret traverse, recoil and damage factors.
+Aim drives, sights and stabilizers use their equipped slot's resource values.
+Smooth Ride and Snap Shot apply to hull movement and turret traverse
+respectively, scaled by the trained perk's level and efficiency. When multiple
+seats serve as gunner, Snap Shot uses their average training level.
 [Equipped battle profile](src/infrastructure/client/battle_performance.rs) ·
 [Stock combat catalog](../resources/src/catalog/combat_models.rs)
 

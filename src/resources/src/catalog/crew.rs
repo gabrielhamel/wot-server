@@ -139,35 +139,33 @@ impl ResourceBundle {
         self.read_xml(&format!("scripts/item_defs/tankmen/{nation}.xml"))
     }
 
-    pub fn controlled_impact_multipliers(&self) -> Result<Option<[f32; 2]>> {
+    pub fn crew_skill_multipliers<const N: usize>(
+        &self,
+        attributes: [(&str, &str); N],
+    ) -> Result<Option<[f32; N]>> {
         let path = "scripts/item_defs/tankmen/tankmen.xml";
         if !self.has_file(path) {
             return Ok(None);
         }
         let definitions = self.read_xml(path)?;
-        let stats = ["skills", "driver_rammingMaster", "UISettings", "kpi"]
-            .iter()
-            .try_fold(definitions.as_ref(), |node, name| {
-                node.get_child_element(name)
-            })
-            .context("Missing Controlled Impact coefficients")?;
-        let multiplier = |name| {
-            stats
-                .iter_child_elements()
-                .find_map(|(operation, stat)| {
-                    if operation == "mul" && stat.get_child_string("name") == Some(name) {
-                        stat.get_child_float("value")
-                            .filter(|value| value.is_finite() && *value >= 0.0)
-                    } else {
-                        None
-                    }
+        let mut multipliers = [1.0; N];
+        for (result, (skill, name)) in multipliers.iter_mut().zip(attributes) {
+            let stats = ["skills", skill, "UISettings", "kpi"]
+                .iter()
+                .try_fold(definitions.as_ref(), |node, key| {
+                    node.get_child_element(key)
                 })
-                .with_context(|| format!("Missing Controlled Impact multiplier {name}"))
-        };
-        Ok(Some([
-            multiplier("damageEnemiesByRamming")?,
-            multiplier("vehicleRamDamageResistance")?,
-        ]))
+                .with_context(|| format!("Missing coefficients for {skill}"))?;
+            *result = stats
+                .iter_child_elements()
+                .filter(|(operation, stat)| {
+                    *operation == "mul" && stat.get_child_string("name") == Some(name)
+                })
+                .find_map(|(_, stat)| stat.get_child_float("value"))
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .with_context(|| format!("Missing {skill} multiplier {name}"))?;
+        }
+        Ok(Some(multipliers))
     }
 }
 

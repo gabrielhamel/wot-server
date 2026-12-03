@@ -180,9 +180,9 @@ impl Battle {
                 });
             if let Some(end) = stunned {
                 target.pending_stun = Some((end, span.clone()));
-                target
-                    .tank
-                    .set_stun_traverse(profile.stun.map(|stun| stun.turret_traverse));
+                target.track_targeting_change(Some(&span), |tank| {
+                    tank.set_stun_traverse(profile.stun.map(|stun| stun.turret_traverse));
+                });
             }
             if health != previous || stunned.is_some() {
                 applied.push(BlastHit {
@@ -354,7 +354,8 @@ impl Battle {
                 .is_some_and(|(end, _)| *end <= now || participant.tank.health <= 0)
                 && let Some((_, span)) = participant.pending_stun.take()
             {
-                participant.tank.set_stun_traverse(None);
+                participant
+                    .track_targeting_change(Some(&span), |tank| tank.set_stun_traverse(None));
                 expired.push((participant.vehicle.entity_id, span));
             }
         }

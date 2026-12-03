@@ -225,7 +225,9 @@ struct Participant {
     last_wheels: [Vec<u8>; 2],
     last_gun_angles: u16,
     last_fixed_aim: Option<[f32; 2]>,
-    last_gun_marker: Option<crate::domain::vehicle::GunRay>,
+    last_gun_marker: Option<(crate::domain::vehicle::GunRay, f32)>,
+    last_targeting: [f32; 4],
+    targeting_parent: Option<tracing::Span>,
     server_marker: bool,
     auto_aim: Option<AutoAimLock>,
     pending_marker: Option<tracing::Span>,
@@ -431,6 +433,10 @@ impl BattleRuntime {
         input.battle.weight_multiplier = launch.parameters.weight_multiplier,
         input.battle.friendly_fire = launch.parameters.friendly_fire,
         input.battle.combat_rng = launch.parameters.combat_rng,
+        input.battle.shot_radial_standard_deviation = launch.parameters.shot_radial_standard_deviation,
+        input.battle.shot_bullseye_radius_fraction = launch.parameters.shot_bullseye_radius_fraction,
+        input.battle.shot_bullseye_retention = launch.parameters.shot_bullseye_retention,
+        input.battle.injured_gunner_efficiency = launch.parameters.injured_gunner_efficiency,
         input.battle.disable_module_damage = launch.parameters.disable_module_damage,
         input.battle.load_timeout.seconds = launch.parameters.load_timeout_seconds,
         input.battle.countdown.seconds = launch.parameters.countdown_seconds,
@@ -571,6 +577,8 @@ impl BattleRuntime {
             .iter()
             .enumerate()
             .map(|(roster_row, (client, player))| {
+                let tank = player.configured_tank(wire);
+                let last_targeting = tank.targeting_modifiers();
                 Ok((
                     *client,
                     Participant {
@@ -603,7 +611,9 @@ impl BattleRuntime {
                         drowning: None,
                         entered: false,
                         ready: player.bot_behavior.is_some(),
-                        tank: player.configured_tank(wire),
+                        tank,
+                        last_targeting,
+                        targeting_parent: None,
                         observer: player.observer,
                         spectating: None,
                         parked_hud: None,
@@ -1140,6 +1150,7 @@ impl BattleSimulation {
         player.held_drive = None;
         player.pending_aim = None;
         player.pending_marker = None;
+        player.targeting_parent = None;
         player.pending_reload = None;
         player.consumable_activations.clear();
         player.server_marker = false;

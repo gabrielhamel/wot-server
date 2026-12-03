@@ -1,5 +1,6 @@
 use super::*;
 
+mod accuracy_hud;
 mod auto_aim;
 mod engine_audio;
 mod falling;
@@ -242,6 +243,8 @@ struct ImpactDelivery {
     indicators: Vec<(ParticipantId, AvatarUpdate)>,
     stickers: Vec<(ParticipantId, Vec<u8>)>,
     tracers: Vec<(i32, bool, f32)>,
+    tracer_paths: Vec<(Vec3, Vec3)>,
+    ground_impacts: Vec<Vec3>,
     tracer_recipients: Vec<ParticipantId>,
     stops: Vec<i32>,
     health_changes: Vec<u32>,
@@ -359,13 +362,20 @@ impl ArenaDelivery for ImpactDelivery {
                 id,
                 ricochet,
                 range,
+                start,
+                velocity,
                 ..
             } => {
                 self.tracer_recipients.push(recipient);
                 if recipient == SHOOTER {
                     let _delivery = tracing::info_span!("test.tracer_delivery").entered();
                     self.tracers.push((id, ricochet, range));
+                    self.tracer_paths.push((start, velocity));
                 }
+            }
+            AvatarUpdate::Impact { endpoint, .. } if recipient == SHOOTER => {
+                let _delivery = tracing::info_span!("test.scene_impact_delivery").entered();
+                self.ground_impacts.push(endpoint);
             }
             AvatarUpdate::StopTracer { id, .. } if recipient == SHOOTER => {
                 self.stops.push(id);
@@ -1032,6 +1042,7 @@ pub(super) fn profile() -> VehiclePerformance {
         ],
         spotting: None,
         device_health: Default::default(),
+        gunner_materials: vec![],
         gun: GunPerformance {
             turret_traverse: 1.0,
             gun_traverse: 1.0,
@@ -1040,6 +1051,11 @@ pub(super) fn profile() -> VehiclePerformance {
             max_pitch: vec![(0.0, 0.5), (1.0, 0.5)],
             aiming_time: 1.0,
             base_dispersion_angle: None,
+            dispersion_turret_rotation: 0.0,
+            dispersion_after_shot: 0.0,
+            dispersion_multiplier: 1.0,
+            dispersion_additive_multiplier: 1.0,
+            dispersion_while_damaged: 1.0,
             shot_position: None,
             loading: GunLoading {
                 capacity: 1,

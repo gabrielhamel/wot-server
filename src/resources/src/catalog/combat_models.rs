@@ -54,6 +54,27 @@ impl CombatModels {
         })
     }
 
+    pub fn gunner_materials(&self, crew_roles: &[Vec<u8>]) -> Vec<u32> {
+        let mut seat_counts = BTreeMap::new();
+        crew_roles
+            .iter()
+            .filter_map(|roles| {
+                let primary = roles.first()?;
+                let seat = seat_counts.entry(*primary).or_insert(0_u32);
+                *seat += 1;
+                let primary_name = super::CREW_ROLES.iter().find(|(_, id)| id == primary)?.0;
+                if !roles.contains(&4) {
+                    return None;
+                }
+                let material = match primary_name {
+                    "commander" | "driver" => primary_name.to_owned(),
+                    _ => format!("{primary_name}_{seat}"),
+                };
+                self.materials.get(&material).map(|(id, _)| *id)
+            })
+            .collect()
+    }
+
     pub fn mesh(
         &self,
         fs: &ResourceBundle,
@@ -402,8 +423,8 @@ fn device_kind(name: &str, id: u32) -> Option<Device> {
         "turretRotator" => Device::Turret,
         "surveyingDevice" => Device::Optics,
         "radio" => Device::Radio,
-        "commander" | "driver" | "gunner" | "gunner1" | "gunner2" | "loader" | "loader1"
-        | "loader2" | "radioman" | "radioman1" | "radioman2" => Device::Crew(id),
+        "commander" | "driver" | "gunner_1" | "gunner_2" | "loader_1" | "loader_2"
+        | "radioman_1" | "radioman_2" => Device::Crew(id),
         _ => return None,
     })
 }

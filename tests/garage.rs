@@ -310,14 +310,17 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         reconnected.snapshot(a.id).await.unwrap().settings,
         stored.settings
     );
-    let catalog = Arc::new(
-        GarageCatalog::load_with_bond_vehicles(
-            resources.clone(),
-            &[tank_a, tank_b],
-            wot_store::contract::BOND_VEHICLES,
-        )
-        .unwrap(),
-    );
+    let mut catalog = GarageCatalog::load_with_bond_vehicles(
+        resources.clone(),
+        &[tank_a.clone(), tank_b],
+        wot_store::contract::BOND_VEHICLES,
+    )
+    .unwrap();
+    if training_battle_available {
+        // The Lakeville shot must hit a particular part at over 565 m with combat RNG enabled.
+        catalog.set_fixture_stock_gun_dispersion(&tank_a, 1.0e-6);
+    }
+    let catalog = Arc::new(catalog);
     let has_camouflage = resources
         .customization()
         .contains(CustomizationTable::Camouflages);

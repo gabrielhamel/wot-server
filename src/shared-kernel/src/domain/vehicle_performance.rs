@@ -14,6 +14,8 @@ pub struct VehiclePerformance {
     pub gun: GunPerformance,
     pub armor: [Option<MountedArmor>; 4],
     pub device_health: BTreeMap<Device, DeviceHealth>,
+    /// Hitbox material IDs of crew seats performing the gunner role.
+    pub gunner_materials: Vec<u32>,
     pub spotting: Option<VehicleSpotting>,
 }
 
@@ -52,6 +54,10 @@ pub struct VehicleSpotting {
 pub struct Mobility {
     pub mass_kg: f32,
     pub power_per_kg: f32,
+    /// Shot dispersion factor per metre/second of hull speed.
+    pub dispersion_movement: f32,
+    /// Shot dispersion factor per radian/second of hull traverse.
+    pub dispersion_rotation: f32,
     pub terrain_resistance: [f32; 3],
     pub turning_resistance: f32,
     pub rolling_friction: [f32; 3],
@@ -72,6 +78,8 @@ impl Default for Mobility {
         Self {
             mass_kg: 30_000.0,
             power_per_kg: 14.0,
+            dispersion_movement: 0.0,
+            dispersion_rotation: 0.0,
             terrain_resistance: [1.0, 1.3, 2.0],
             turning_resistance: 1.0,
             rolling_friction: [0.045, 0.065, 0.105],
@@ -117,6 +125,12 @@ pub struct GunPerformance {
     pub max_pitch: Vec<(f32, f32)>,
     pub aiming_time: f32,
     pub base_dispersion_angle: Option<f32>,
+    pub dispersion_multiplier: f32,
+    pub dispersion_additive_multiplier: f32,
+    /// Shot dispersion factor per radian/second of turret traverse.
+    pub dispersion_turret_rotation: f32,
+    pub dispersion_after_shot: f32,
+    pub dispersion_while_damaged: f32,
     pub shot_position: Option<Vec3>,
     pub loading: GunLoading,
     pub shell_damage: BTreeMap<i32, u16>,

@@ -13,6 +13,7 @@ pub(in crate::infrastructure) struct ParkedHud {
     drowning: Option<Duration>,
     overturn: OverturnStatus,
     fixed_aim: Option<[f32; 2]>,
+    targeting: [f32; 4],
 }
 
 pub(super) fn device_states(tank: &Tank) -> [Option<DeviceEvent>; 4] {
@@ -46,6 +47,7 @@ impl ParkedHud {
             drowning: target.drowning.as_ref().map(|state| state.deadline),
             overturn: tank.recovery.status,
             fixed_aim: tank.fixed_aim(),
+            targeting: tank.targeting_modifiers(),
         }
     }
 
@@ -146,6 +148,9 @@ impl ParkedHud {
                 "overturnLevel",
                 overturn_value(component, self.overturn, f64::from(time))?,
             );
+        }
+        if previous.targeting != self.targeting {
+            fields.insert("targetingInfo", targeting_info(component, tank)?);
         }
         if previous.fixed_aim != self.fixed_aim {
             fields.insert("fixAngles", fixed_aim_value(component, self.fixed_aim)?);

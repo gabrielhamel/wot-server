@@ -27,6 +27,21 @@ use wot_shared_kernel::{
 
 const METRIC_HORSEPOWER_TO_WATTS: f32 = 735.5;
 
+#[cfg(feature = "integration-test-support")]
+impl super::GarageCatalog {
+    pub fn set_fixture_stock_gun_dispersion(&mut self, vehicle: &str, radians: f32) {
+        let cached = self.templates.get_mut().unwrap().get_mut(vehicle).unwrap();
+        let modules = &mut Arc::get_mut(cached).unwrap().modules;
+        let stock = &modules.rules.stock;
+        let mount = (stock[&ModuleKind::Turret], stock[&ModuleKind::Gun]);
+        modules
+            .gun_performance
+            .get_mut(&mount)
+            .unwrap()
+            .base_dispersion_angle = Some(radians);
+    }
+}
+
 pub(super) struct VehicleModules {
     pub rules: ModuleRules,
     pub ammunition: BTreeMap<(i32, i32), AmmunitionRules>,
@@ -40,6 +55,7 @@ pub(super) struct VehicleModules {
     chassis_mobility: BTreeMap<i32, Mobility>,
     engine_power_hp: BTreeMap<i32, f32>,
     devices: BTreeMap<i32, DeviceHealth>,
+    gunner_materials: Vec<u32>,
     hull_positions: BTreeMap<i32, Vec3>,
     turret_position: Option<Vec3>,
     gun_performance: BTreeMap<(i32, i32), GunPerformance>,
@@ -151,6 +167,7 @@ impl VehicleModules {
             gun,
             armor,
             device_health,
+            gunner_materials: self.gunner_materials.clone(),
             spotting: self.spotting(modules),
         })
     }
@@ -703,6 +720,7 @@ impl VehicleModules {
             chassis_mobility,
             engine_power_hp,
             devices,
+            gunner_materials: armor.gunner_materials(&stock.crew_roles),
             hull_positions,
             turret_position,
             gun_performance,

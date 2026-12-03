@@ -104,6 +104,12 @@ a vehicle to its tracks. The driver receives independent track speeds in the Ava
 auxiliary physics property. Peers receive engine mode and, on compatible
 chassis, wheel scroll and steering properties.
 
+Battles uses the equipped gun and chassis factors from Accounts to widen the
+dispersion circle as the vehicle moves, traverses or fires. It contracts the
+circle over the gun's aiming time. Each accepted shot uses the pre-shot
+circle for its launch direction. Disabling Combat RNG centers every shot on
+the gun marker.
+
 The simulation advances fired shells alongside 60 Hz vehicle movement.
 It sweeps their flight against terrain, current scenery and the equipped
 armor meshes. The first reached contact resolves armor, screens, direct-fire

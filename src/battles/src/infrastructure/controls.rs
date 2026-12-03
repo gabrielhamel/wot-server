@@ -105,7 +105,7 @@ impl Battle {
             if enabled
                 && (player.observer
                     || player.tank.health <= 0
-                    || player.tank.base_dispersion_angle().is_none())
+                    || player.tank.dispersion_angle().is_none())
             {
                 "vehicle_unavailable"
             } else {
@@ -407,27 +407,70 @@ impl Battle {
                     wire.publish_gun_angles(delivery, client, entity_id, gun)
                 });
             }
-            if player.entered
-                && (player.server_marker || player.auto_aim.is_some())
-                && let Some(dispersion) = player.tank.base_dispersion_angle()
-            {
-                let ray = player.tank.gun_ray();
-                if player.last_gun_marker != Some(ray) {
-                    let parent = player.pending_marker.clone().or(parent);
-                    deliver_state(parent, "gun_marker", entity_id, &[client], |client| {
-                        wire.publish_gun_marker(delivery, client, ray, dispersion)?;
-                        player.last_gun_marker = Some(ray);
-                        player.pending_marker = None;
-                        Ok(())
-                    });
-                }
+            let targeting = player.tank.targeting_modifiers();
+            if !player.departed && player.last_targeting != targeting {
+                let parent = player
+                    .targeting_parent
+                    .clone()
+                    .or_else(|| self.launch.clone());
+                deliver_state(parent, "targeting_info", entity_id, &[client], |client| {
+                    wire.publish_targeting_info(delivery, client, &player.tank, player.entered)?;
+                    player.last_targeting = targeting;
+                    player.targeting_parent = None;
+                    Ok(())
+                });
             }
+            player.publish_gun_marker_if_changed(
+                delivery,
+                wire,
+                client,
+                parent
+                    .or_else(|| movement_parent.cloned())
+                    .or_else(|| self.launch.clone()),
+            );
         }
         movement
     }
 }
 
 impl Participant {
+    pub(super) fn publish_gun_marker_if_changed(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        client: ParticipantId,
+        parent: Option<tracing::Span>,
+    ) {
+        if !self.entered || !(self.server_marker || self.auto_aim.is_some()) {
+            return;
+        }
+        let Some(dispersion) = self.tank.dispersion_angle() else {
+            return;
+        };
+        let ray = self.tank.gun_ray();
+        let settling = self.tank.dispersion_is_settling();
+        if self.last_gun_marker == Some((ray, dispersion)) {
+            if !settling {
+                self.pending_marker = None;
+            }
+            return;
+        }
+        let parent = self.pending_marker.clone().or(parent);
+        deliver_state(
+            parent.clone(),
+            "gun_marker",
+            self.vehicle.entity_id,
+            &[client],
+            |peer| {
+                tracing::Span::current().record("input.gun.dispersion_radians", dispersion);
+                wire.publish_gun_marker(delivery, peer, ray, dispersion)?;
+                self.last_gun_marker = Some((ray, dispersion));
+                self.pending_marker = if settling { parent.clone() } else { None };
+                Ok(())
+            },
+        );
+    }
+
     fn publish_fixed_aim_if_changed(
         &mut self,
         delivery: &mut impl ArenaDelivery,
@@ -608,6 +651,7 @@ fn deliver_state(
             let span = tracing::info_span!(parent: &parent, "battles.replication",
                 "ddd.bounded_context.name" = "battles", "input.entity_id" = entity_id,
                 "input.replication.kind" = name, "output.recipients.count" = peers.len(),
+                "input.gun.dispersion_radians" = tracing::field::Empty,
                 "input.engine.gear" = tracing::field::Empty,
                 "input.engine.relative_rpm" = tracing::field::Empty,
                 "input.engine.gear_changed" = tracing::field::Empty,

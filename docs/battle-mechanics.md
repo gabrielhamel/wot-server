@@ -234,7 +234,7 @@ effect to update visible vehicles and the driver's HUD. See the
 | --- | --- | --- |
 | Movement and physics | Engine power relative to mass, suspension, surface resistance and slope govern acceleration and traverse. Forward and reverse limits constrain powered speed. The article also covers physical interactions such as falling and drowning. | **Partial.** Training resolves mounted mobility modifiers, simulates terrain-aware driving and replicates vehicle pose and chassis motion. See [Training movement coverage](#training-movement-coverage). |
 | Aiming | Player aiming includes arcade and sniper views, target lead, auto-aim, penetration feedback and a strategic view for SPGs. Gun traverse, elevation and flight time affect where a shot can land. | **Partial.** World and relative aim points use the loaded shell's speed and gravity to calculate gun elevation. Explicit gun angles and the native auto-aim lock use the same traverse limits. The lock follows the currently spotted target's hull pose. Armor-derived feedback and the strategic aiming workflow are open. See [turret and reticle evidence](battle-replays.md#turret-and-reticle-replication). |
-| Accuracy and dispersion | The aiming circle represents dispersion. Movement, traverse and firing can widen it, and it contracts as the gun settles. The server's shot distribution determines the shot direction within that model. | **Partial.** The marker uses the gun's base dispersion value. The shot follows the center aim trajectory. Dynamic bloom, settling and sampled dispersion remain open. See the [vehicle model](../src/battles/src/domain/vehicle.rs). |
+| Accuracy and dispersion | The aiming circle represents dispersion. Movement, traverse and firing can widen it, and it contracts as the gun settles. The server's shot distribution determines the shot direction within that model. | Training models movement, hull and turret traverse, post-shot bloom, gun damage and gunner injury. Each shell samples the current circle once. Disabling **Combat RNG** sends the shot down its center. See [shot dispersion](#shot-dispersion). |
 | Ballistic trajectory | Flight time and projectile drop affect target lead and the ability to hit over terrain. EU replays record curved flight for direct-fire shells. | **Implemented in Training.** The launch uses the shell's configured speed, gravity and effective range. The server sweeps the elapsed path through terrain, cover and interpolated vehicle armor poses on the movement timeline. A tank can enter or leave an active shell's path. The first reached contact controls damage and continuation. See [projectile flight](#projectile-flight) and [direct-fire replay evidence](battle-replays.md#direct-fire-ballistics-in-the-mines-replay). |
 | Damage per shot and per minute | Nominal damage per shot describes one hit. Sustained damage also depends on the gun's firing cycle, including time between shots within a magazine and the time to replenish it. | **Partial.** Training tracks rounds and supports single-shot, magazine and autoreloading cycles, plus shell selection and manual magazine reload. Live damage and reload modifiers can change actual sustained output in the official game. See [ammunition state](../src/battles/src/domain/ammunition.rs). |
 
@@ -260,13 +260,6 @@ effect to update visible vehicles and the driver's HUD. See the
   shell's penetration range with the plate at the aim point. An aim-point
   preview can differ from the actual hit because of dispersion, incidence
   angle and intervening surfaces.
-- Dispersion is specified at 100 m and the corresponding footprint grows
-  with range. Firing, hull motion, hull turn and turret traverse cause
-  temporary bloom. Gun damage and gunner injury also affect accuracy. The
-  archive describes aim time as the interval for the circle to shrink to
-  one-third of its size, and gives a historical center-weighted shot model
-  with a separate roll for shots outside the circle. Measure the current
-  distribution and settling curve before using these details.
 - The client reticle, server marker, rendered tracer and authoritative
   collision describe different stages of a shot. The server marker reflects
   the latest aim state received by the client. Latency and prediction can
@@ -278,6 +271,46 @@ effect to update visible vehicles and the driver's HUD. See the
   depends on how many rounds are available for the current engagement. The
   archive also describes a first-shot comparison that credits an already
   loaded gun at the start of the time window.
+
+### Shot dispersion
+
+The fitted gun specifies its fully aimed radius in metres at 100 m. Accounts
+converts this to the client's base angle with `atan(radius / 100)`. The client
+draws a circle of radius `range × dispersion`. For example, a gun rated at
+0.32 m covers approximately 0.96 m either side of the aim point at 300 m
+when fully aimed. [Archived accuracy guide](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics#Accuracy_and_Dispersion)
+
+Battles multiplies actual forward or reverse speed, hull turn rate and
+turret turn rate by the fitted suspension and gun coefficients. The squares
+of these terms add to the squared firing penalty. The square root of one
+plus that sum gives the instantaneous spread factor before equipment and
+crew adjustments. Spread grows immediately to that floor. Above it, the
+previous spread decays by `exp(-elapsed / aimingTime)`. One aim-time
+interval therefore leaves about 37% of the previous spread, down to the
+current floor. Smooth Ride reduces movement bloom and Snap Shot reduces turret
+bloom according to the participating crew members’ perk levels. Gunner seats
+share the average Snap Shot training level. See the [EU crew guide](https://worldoftanks.eu/en/content/guide/game-mechanics-and-achievements/crew-training/). Gun laying
+drives shorten aim time, sights reduce overall spread, and stabilizers reduce
+bloom. A damaged gun widens the circle by its resource-defined multiplier.
+Injuring a gunner slows recovery and increases spread until the seat is treated.
+The sampled client collision meshes did not establish crew hit volumes. Live
+projectile-driven gunner injury, conditional vehicle-specific accuracy modes
+and other crew bonuses remain unverified.
+A successful shot uses the pre-shot spread, then widens the
+circle for the next round. See the [aiming model](../src/battles/src/domain/vehicle/aiming.rs)
+and [Mines replay and client evidence](battle-replays.md#dispersion-after-firing).
+
+Training draws a radial offset from a folded normal distribution with a
+default standard deviation of half the circle radius. A draw past the edge
+gets one uniform radial reroll. The bearing is uniform. Wargaming later
+reduced the share of shots in the innermost of ten rings from about 16% to
+10%, moving the difference to neighboring rings. Training approximates that
+change by moving some inner-ring draws into the next ring. The current EU
+server's exact sampling law is unpublished. The tracer and collision simulation
+use the same sampled direction for the lifetime of the shell. Gravity,
+traverse limits and intervening cover still apply to centered shots.
+[Wargaming's 9.6 announcement](https://web.archive.org/web/20150208203303/http://worldoftanks.ru/ru/news/pc-browser/1/accuracy_9_6/) ·
+[Shot sampling](../src/battles/src/domain/shot_dispersion.rs)
 
 ### Per-battle simulation parameters
 
@@ -351,6 +384,13 @@ the local turret offset from the hull-centred aim point. The second limits
 the fore-and-aft part of that offset. The lock follows the target's current
 pose as spotting updates. Physical cover can still intercept a shot.
 
+| Accuracy parameter | Default | Supported values and effect |
+| --- | ---: | --- |
+| Shot spread standard deviation | 0.5 | Any finite nonnegative `f32`, in units of reticle radius. Zero centers every shot. |
+| Bullseye radius | 0.1 | Zero through one, as a fraction of reticle radius. At either endpoint redistribution has no effect. |
+| Fraction of bullseye shots kept in the center | 0.625 | Zero through one. The remaining draws move into the adjacent ring, bounded by the reticle edge. |
+| Injured gunner efficiency | 0.57 | Any positive finite `f32`. A healthy gunner contributes 1. Dispersion and aim time scale inversely with the mean efficiency of the gunner seats. |
+
 #### Engine audio
 
 The driver receives relative RPM in `Avatar.ownVehicleAuxPhysicsData` and
@@ -397,7 +437,7 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Regeneration | Off | A living tank recovers all missing hull HP after the delay. Each actual HP loss restarts the timer. Module and crew damage, fire, and other status effects keep their usual behavior. Lethal damage destroys the tank and cancels recovery. |
 | Regeneration delay (seconds) | 10 | Whole seconds from 0 through 429,496,729, the arena clock limit. Zero permits recovery on the same tick after all damage due on that tick has resolved. |
 | Weight multiplier | 1 | Scales mass for Rapier contacts and the drive power-to-weight calculation. Accepts positive finite `f32` values. Effective mass is clamped to the solver's mass range described above. |
-| Combat RNG | On | Turning it off uses nominal shell penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
+| Combat RNG | On | Turning it off removes shot dispersion. Every shell leaves along the center of the current server gun marker and uses nominal penetration and damage at the impact distance. Every module or crew hit reached by the projectile or spall takes its calculated damage regardless of the hit-chance roll. Hit geometry, armor, damage curves, and device-strike limits still apply. Engine ignition is a separate check that triggers at 50% chance or higher in this mode when the ignition damage threshold is met. |
 | Disable module damage | Off | Turning it on prevents module damage from shells, explosions, ramming and falls, including track damage, module-triggered fires and ammo rack detonation. Hull HP damage, crew injuries and stun follow their usual rules. |
 
 Players, bots and their wrecks have dynamic rigid bodies. A destroyed tank

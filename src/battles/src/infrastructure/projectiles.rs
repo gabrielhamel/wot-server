@@ -128,6 +128,8 @@ impl Battle {
         input.shell.max_distance_metres = tracing::field::Empty,
         input.shell.velocity_mps = tracing::field::Empty,
         input.shell.gravity_mps2 = tracing::field::Empty,
+        input.gun.dispersion_radians = tracing::field::Empty,
+        output.shot.deviation_radians = tracing::field::Empty,
         output.tracer.recipients = tracing::field::Empty,
         output.projectile.flight_seconds = tracing::field::Empty,
         output.projectile.termination = tracing::field::Empty,
@@ -210,6 +212,11 @@ impl Battle {
         span.record("input.shell.max_distance_metres", shot.max_distance);
         span.record("input.shell.velocity_mps", shot.ballistics.speed);
         span.record("input.shell.gravity_mps2", shot.ballistics.gravity);
+        if (shooter.server_marker || shooter.auto_aim.is_some())
+            && shooter.tank.dispersion_is_settling()
+        {
+            shooter.pending_marker = Some(span.clone());
+        }
         shooter.pending_reload = shooter
             .tank
             .reload_timers()
@@ -392,7 +399,9 @@ impl Battle {
                     let critical = if protected {
                         Default::default()
                     } else {
-                        victim.tank.apply_criticals(&hit.devices, now)
+                        victim.track_targeting_change(Some(&span), |tank| {
+                            tank.apply_criticals(&hit.devices, now)
+                        })
                     };
                     span.record("output.devices.damaged", critical.damaged);
                     span.record("output.devices.destroyed", critical.destroyed);

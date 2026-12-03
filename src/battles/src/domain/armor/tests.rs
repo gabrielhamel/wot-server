@@ -254,6 +254,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             armor,
             spotting: None,
             device_health: Default::default(),
+            gunner_materials: vec![],
             gun: GunPerformance {
                 turret_traverse: 0.0,
                 gun_traverse: 0.0,
@@ -262,6 +263,11 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
                 max_pitch: vec![],
                 aiming_time: 0.0,
                 base_dispersion_angle: None,
+                dispersion_turret_rotation: 0.0,
+                dispersion_after_shot: 0.0,
+                dispersion_multiplier: 1.0,
+                dispersion_additive_multiplier: 1.0,
+                dispersion_while_damaged: 1.0,
                 shot_position: Some(Vec3::ZERO),
                 loading: GunLoading {
                     capacity: 1,
