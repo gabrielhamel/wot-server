@@ -22,6 +22,10 @@ pub(super) fn command(request: api::Command) -> Option<bot::BotCommand> {
             },
             brake: value.brake,
         }),
+        Action::AimStrategic(aim) => bot::BotAction::AimStrategic {
+            point: finite_point(aim.point?)?,
+            zoom: u8::try_from(aim.zoom).ok()?,
+        },
         Action::AimWorld(point) => bot::BotAction::AimWorld(finite_point(point)?),
         Action::AimRelative(point) => bot::BotAction::AimRelative(finite_point(point)?),
         Action::AimAngles(angles) if angles.yaw.is_finite() && angles.pitch.is_finite() => {
@@ -55,43 +59,24 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
         bot::BotEvent::Snapshot(snapshot) => {
             let bot::BotSnapshot {
                 map_id,
-                map_resource,
+                destroyed_fragments,
                 state,
                 poses,
                 loadout,
-                bounds,
-                team_spawns,
                 ..
             } = *snapshot;
-            let [min, max] = bounds;
-            let horizontal = |[x, z]: [f32; 2]| vector([x, 0.0, z]);
             let fittings = loadout.fittings;
-            let pitch = |(yaw_fraction, radians)| api::PitchLimit {
-                yaw_fraction,
-                radians,
-            };
             Message::BattleStarted(api::BattleStarted {
                 map_id,
-                map_resource,
+                destroyed_fragments: destroyed_fragments
+                    .into_iter()
+                    .map(destroyed_fragment)
+                    .collect(),
                 state: Some(state_message(state)),
                 poses: Some(poses_message(poses)),
                 loadout: Some(api::Loadout {
                     vehicle_type_id: loadout.vehicle_type_id,
-                    vehicle_descriptor: loadout.descriptor,
                     outfit: loadout.outfit,
-                    crew_size: loadout.crew_size,
-                    gun_yaw_min: loadout.gun_yaw_limits.map(|[min, _]| min),
-                    gun_yaw_max: loadout.gun_yaw_limits.map(|[_, max]| max),
-                    shell_ranges: loadout
-                        .shell_ranges
-                        .into_iter()
-                        .map(|(shell, metres, speed_mps, gravity_mps2)| api::ShellRange {
-                            shell,
-                            metres,
-                            speed_mps,
-                            gravity_mps2,
-                        })
-                        .collect(),
                     fittings: Some(api::InstalledFittings {
                         chassis: fittings.chassis,
                         turret: fittings.turret,
@@ -103,16 +88,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                         consumables: fittings.consumables,
                         directive: fittings.directive,
                     }),
-                    gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch).collect(),
-                    gun_max_pitch: loadout.gun_max_pitch.into_iter().map(pitch).collect(),
-                    gun_pivot: Some(vector(loadout.gun_pivot)),
-                    shot_position: Some(vector(loadout.shot_position)),
-                    track_half_width: loadout.track_half_width,
-                }),
-                layout: Some(api::MapLayout {
-                    min: Some(horizontal(min)),
-                    max: Some(horizontal(max)),
-                    team_spawns: team_spawns.into_iter().map(horizontal).collect(),
                 }),
             })
         }
@@ -130,6 +105,13 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
             tick,
             state: Some(state_message(*state)),
         }),
+        bot::BotEvent::SceneryChanged { tick, fragments } => {
+            Message::SceneryChanged(api::SceneryChanged {
+                tick,
+                fragments: fragments.into_iter().map(destroyed_fragment).collect(),
+                traceparent: None,
+            })
+        }
         bot::BotEvent::Poses(poses) => Message::Poses(poses_message(poses)),
         bot::BotEvent::Combat { tick, event } => Message::Combat(api::Combat {
             tick,
@@ -170,7 +152,6 @@ fn state_message(value: bot::BotState) -> api::State {
                 name: row.name,
                 team: row.team.into(),
                 ready: row.ready,
-                observer: row.observer,
             })
             .collect(),
         own: Some(own_vehicle(value.own)),
@@ -178,6 +159,13 @@ fn state_message(value: bot::BotState) -> api::State {
             .visible
             .into_iter()
             .map(|contact| api::VehicleContact {
+                appearance: contact.appearance.map(|appearance| api::VehicleAppearance {
+                    nation: appearance.nation.into(),
+                    type_id: appearance.type_id.into(),
+                    chassis: appearance.chassis.into(),
+                    turret: appearance.turret.into(),
+                    gun: appearance.gun.into(),
+                }),
                 vehicle: contact.vehicle,
                 health: contact.health.into(),
                 broken_tracks: contact.broken_tracks.into(),
@@ -241,7 +229,6 @@ fn pose(value: bot::BotPose) -> api::Pose {
         yaw: value.yaw,
         gun_yaw: value.gun_yaw,
         gun_pitch: value.gun_pitch,
-        aim_points: value.aim_points.into_iter().flatten().map(vector).collect(),
     }
 }
 
@@ -249,22 +236,19 @@ fn poses_message(value: bot::BotPoses) -> api::Poses {
     api::Poses {
         tick: value.tick,
         own: Some(pose(value.own)),
-        own_track_speeds_mps: value.own_track_speeds_mps.into(),
-        own_engine_gear: value.own_engine_gear.into(),
-        own_engine_relative_rpm: value.own_engine_relative_rpm,
+        own_track_motion: value.own_track_motion.map(|motion| api::TrackMotion {
+            left_mps: motion.speeds_mps[0],
+            right_mps: motion.speeds_mps[1],
+            relative_rpm: motion.relative_rpm,
+        }),
+        own_engine_gear: value.own_engine_gear.map(u32::from),
         own_fixed_aim: value
             .own_fixed_aim
             .map(|[yaw, pitch]| api::Angles { yaw, pitch }),
-        own_speed_mps: value.own_speed_mps,
-        own_turn_radians_per_second: value.own_turn_radians_per_second,
-        own_tipped: value.own_tipped,
-        own_shot_origin: Some(vector(value.own_shot_origin)),
         visible: value.visible.into_iter().map(pose).collect(),
         gun_marker: value.gun_marker.map(|marker| api::GunMarker {
             origin: Some(vector(marker.origin)),
             direction: Some(vector(marker.direction)),
-            projectile_speed: marker.projectile_speed,
-            dispersion_radians: marker.dispersion_radians,
         }),
     }
 }
@@ -273,13 +257,7 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
     use api::combat::Event;
     match value {
         bot::BotCombatEvent::SixthSense => Event::SixthSense(api::Empty {}),
-        bot::BotCombatEvent::ShotFired {
-            vehicle,
-            shell_effect,
-        } => Event::ShotFired(api::ShotFired {
-            vehicle,
-            shell_effect: shell_effect.into(),
-        }),
+        bot::BotCombatEvent::ShotFired { vehicle } => Event::ShotFired(api::ShotFired { vehicle }),
         bot::BotCombatEvent::HealthChanged {
             vehicle,
             previous,
@@ -307,7 +285,6 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             let change = match change {
                 bot::BotDeviceChange::Damaged => api::DeviceChange::Damaged,
                 bot::BotDeviceChange::Broken => api::DeviceChange::Broken,
-                bot::BotDeviceChange::RepairRestarted => api::DeviceChange::RepairRestarted,
                 bot::BotDeviceChange::RepairedCritical => api::DeviceChange::RepairedCritical,
                 bot::BotDeviceChange::Repaired => api::DeviceChange::Repaired,
             };
@@ -336,29 +313,12 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
         }),
         bot::BotCombatEvent::Tracer {
             shooter,
-            id,
-            ricochet,
             start,
-            velocity,
-            gravity,
-            range,
+            direction,
         } => Event::Tracer(api::Tracer {
             shooter,
-            id,
-            ricochet,
             start: Some(vector(start)),
-            velocity: Some(vector(velocity)),
-            gravity,
-            range,
-        }),
-        bot::BotCombatEvent::ProjectileEnded {
-            id,
-            endpoint,
-            exploded,
-        } => Event::ProjectileEnded(api::ProjectileEnded {
-            id,
-            endpoint: Some(vector(endpoint)),
-            exploded,
+            direction: Some(vector(direction)),
         }),
         bot::BotCombatEvent::ShotResult { vehicle, hit_flags } => {
             Event::ShotResult(api::ShotResult { vehicle, hit_flags })
@@ -374,5 +334,56 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             received,
             reason: reason.into(),
         }),
+    }
+}
+
+fn destroyed_fragment(part: bot::BotDestroyedFragment) -> api::DestroyedFragment {
+    api::DestroyedFragment {
+        native: part.native,
+        part: part.part,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strategic_aim_requires_a_finite_point_and_a_native_zoom_byte() {
+        let decode = |point, zoom| {
+            command(api::Command {
+                request_id: 5,
+                action: Some(api::command::Action::AimStrategic(api::StrategicAim {
+                    point,
+                    zoom,
+                })),
+                ..Default::default()
+            })
+            .map(|command| command.action)
+        };
+        let point = api::Vector3 {
+            x: 5.0,
+            y: 1.0,
+            z: 71.0,
+        };
+        assert_eq!(
+            decode(Some(point), 255),
+            Some(bot::BotAction::AimStrategic {
+                point: [5.0, 1.0, 71.0],
+                zoom: 255,
+            })
+        );
+        assert!(decode(None, 40).is_none());
+        assert!(
+            decode(
+                Some(api::Vector3 {
+                    y: f32::NAN,
+                    ..point
+                }),
+                40
+            )
+            .is_none()
+        );
+        assert!(decode(Some(point), 256).is_none());
     }
 }

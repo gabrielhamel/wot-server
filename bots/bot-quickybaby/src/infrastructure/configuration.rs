@@ -5,6 +5,15 @@ use crate::domain::Settings;
 #[derive(Args)]
 #[command(next_help_heading = "Bot AI")]
 pub(crate) struct SettingsArgs {
+    /// Maximum distance from the nearest ally before regrouping, in metres.
+    #[arg(long = "ally-distance-metres", default_value_t = 65.0, value_parser = nonnegative)]
+    pub(crate) ally_distance: f32,
+    /// Maximum distance in metres to pursue an enemy that cannot be engaged in place.
+    #[arg(long = "pursuit-metres", default_value_t = 300.0, value_parser = nonnegative)]
+    pub(crate) pursuit: f32,
+    /// Minimum predicted penetration chance for choosing HE, from zero to one.
+    #[arg(long, default_value_t = 0.8, value_parser = probability)]
+    pub(crate) he_penetration_chance: f32,
     /// Obstacle lookahead in metres.
     #[arg(long = "probe-metres", default_value_t = 10.0, value_parser = nonnegative)]
     pub(crate) probe: f32,
@@ -43,6 +52,9 @@ pub(crate) struct SettingsArgs {
 impl From<SettingsArgs> for Settings {
     fn from(args: SettingsArgs) -> Self {
         Self {
+            he_penetration_chance: args.he_penetration_chance,
+            ally_distance: args.ally_distance,
+            pursuit: args.pursuit,
             probe: args.probe,
             max_grade: args.max_grade,
             waypoint: args.waypoint,
@@ -55,6 +67,15 @@ impl From<SettingsArgs> for Settings {
             fire_speed: args.fire_speed,
             fire_turn: args.fire_turn,
         }
+    }
+}
+
+fn probability(input: &str) -> Result<f32, &'static str> {
+    let value = nonnegative(input)?;
+    if value <= 1.0 {
+        Ok(value)
+    } else {
+        Err("expected a probability between zero and one")
     }
 }
 

@@ -1,4 +1,4 @@
-use glam::{Vec2, Vec3};
+use glam::{EulerRot, Quat, Vec2, Vec3};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -16,7 +16,10 @@ pub(crate) struct RosterEntry {
     pub observer: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Contact {
+    pub appearance: Option<wot_resources::catalog::VehicleAppearance>,
+    pub immobilized: bool,
     pub vehicle: u32,
     pub health: i32,
 }
@@ -28,25 +31,32 @@ pub(crate) struct MinimapContact {
 }
 
 pub(crate) struct OwnVehicle {
+    pub overturn_active: bool,
     pub health: i32,
     pub selected_shell: i32,
+    pub available_shells: Vec<i32>,
     pub loaded_shells: Vec<i32>,
     pub reload_ends_at_ms: Option<u64>,
 }
 
 #[derive(Default)]
 pub(crate) struct Poses {
+    pub teammates: super::TeamView,
     pub tick: u32,
     pub own: Option<Pose>,
     pub visible: Vec<Pose>,
-    pub own_speed_mps: f32,
-    pub own_turn_radians_per_second: f32,
-    pub own_tipped: bool,
-    pub own_shot_origin: Option<Vec3>,
+    pub motion: Option<ObservedMotion>,
+}
+
+#[derive(Default)]
+pub(crate) struct ObservedMotion {
+    pub speed_mps: f32,
+    pub turn_radians_per_second: f32,
 }
 
 #[derive(Default)]
 pub(crate) struct Pose {
+    pub track_half_width: f32,
     pub vehicle: u32,
     pub position: Option<Vec3>,
     pub roll: f32,
@@ -55,10 +65,29 @@ pub(crate) struct Pose {
     pub gun_yaw: f32,
     pub gun_pitch: f32,
     pub aim_points: Vec<Vec3>,
+    pub armor: Option<std::sync::Arc<dyn super::armor::EstimateArmor>>,
 }
 
-#[derive(Default)]
+impl Pose {
+    pub(crate) fn hull_rotation(&self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, self.roll)
+    }
+
+    pub(super) fn muzzle(&self, pivot: Vec3, shot: Vec3, turret_yaw: f32) -> Option<Vec3> {
+        Some(
+            self.position?
+                + self.hull_rotation() * (pivot + Quat::from_rotation_y(turret_yaw) * shot),
+        )
+    }
+
+    pub(crate) fn overturned(&self, vehicle: &OwnVehicle) -> bool {
+        vehicle.overturn_active || (self.hull_rotation() * Vec3::Y).y <= f32::EPSILON
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct Loadout {
+    pub artillery: bool,
     pub gun_yaw_limits: Option<(f32, f32)>,
     pub shell_ranges: Vec<ShellRange>,
     pub gun_min_pitch: Vec<PitchLimit>,
@@ -68,13 +97,52 @@ pub(crate) struct Loadout {
     pub track_half_width: f32,
 }
 
+impl Loadout {
+    pub fn stocked_count(&self, available: &[i32]) -> usize {
+        self.shell_ranges
+            .iter()
+            .filter(|round| available.contains(&round.shell))
+            .count()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ShotOption {
+    pub point: Vec3,
+    pub shell: i32,
+    pub penetration_chance: Option<f32>,
+    pub effective_armor_mm: f32,
+    pub covered_penetration_chance: Vec<Option<f32>>,
+    pub track: bool,
+    pub hull: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ShellFamily {
+    #[default]
+    Unknown,
+    Ap,
+    Heat,
+    He,
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct ShellRange {
+    pub family: ShellFamily,
+    pub penetration_mm: [f32; 2],
+    pub penetration_spread: Option<f32>,
+    pub uniform_penetration: bool,
+    pub ricochet_cos: f32,
+    pub obstacle_damage_hp: u32,
+    pub obstacle_penetration: bool,
+    pub obstacle_penetration_loss_mm: f32,
     pub shell: i32,
     pub metres: f32,
     pub speed_mps: f32,
     pub gravity_mps2: f32,
 }
 
+#[derive(Clone)]
 pub(crate) struct PitchLimit {
     pub yaw_fraction: f32,
     pub radians: f32,

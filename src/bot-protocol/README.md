@@ -1,7 +1,19 @@
 # Bot protocol
 
-This crate generates Rust client and server types from
-[bot.proto](bot.proto). The schema is the published Battles gRPC wire
-contract. Other languages can generate clients from the same schema.
-Battles maps the wire types to its own commands and observations at the
-transport boundary. See the [bot control guide](../../docs/bot-control.md).
+This crate generates Rust client and server types for the published Battles
+gRPC contract. Other languages can generate clients from the same
+[Protobuf schema](bot.proto).
+
+The server and connectors use the current schema together. Remove obsolete
+fields outright. Their field numbers are available for reuse.
+
+The server sends the selected arena type, own vehicle and installed item IDs,
+the roster and live observations available to that player. Drawn vehicles
+expose their rendered module IDs. Minimap contacts carry position and reported
+HP. The seat also receives the native scenery changes it can observe.
+
+Connectors resolve all catalog data from local game resources. The arena ID
+selects the map geometry, bounds and spawns. The vehicle, chassis, turret, gun
+and shell IDs select the vehicle geometry, gun limits and shell ballistics.
+An SPG can send a world-space aim point and native observer zoom byte with
+`aim_strategic`. See the [bot control guide](../../docs/bot-control.md).

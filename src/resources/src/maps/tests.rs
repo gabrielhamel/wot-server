@@ -4,8 +4,7 @@ use glam::Affine3A;
 use std::fs;
 use std::io::Write;
 
-#[test]
-fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Result<()> {
+fn flat_map() -> Result<tempfile::TempDir> {
     let directory = tempfile::tempdir()?;
     let map = directory.path().join("res/spaces/test");
     let models = directory.path().join("res/collision-models");
@@ -33,6 +32,14 @@ fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Re
         map.join("terrain/ffff0000.hmp"),
     )?;
 
+    Ok(directory)
+}
+
+#[test]
+fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Result<()> {
+    let directory = flat_map()?;
+    let map = directory.path().join("res/spaces/test");
+    let models = directory.path().join("res/collision-models");
     let mut placement = b"WCP2".to_vec();
     for field in [7u32, 1, u32::MAX] {
         placement.extend(field.to_le_bytes());
@@ -81,5 +88,184 @@ fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Re
 
     fs::write(mesh_path, b"truncated")?;
     assert!(MapGeometry::load(&resources, "spaces/test", 7).is_err());
+    Ok(())
+}
+
+fn layered_map(walls: &[(f32, u32, u32, u32)]) -> Result<MapGeometry> {
+    let directory = flat_map()?;
+    let map = directory.path().join("res/spaces/test");
+    let models = directory.path().join("res/collision-models");
+    let mut placements = b"WCP2".to_vec();
+    for (index, &(z, flags, native, part)) in walls.iter().enumerate() {
+        let model = index as u32;
+        for field in [model, 1, native] {
+            placements.extend(field.to_le_bytes());
+        }
+        let transform = Affine3A::from_translation(Vec3::Z * z);
+        for coordinate in transform.to_cols_array() {
+            placements.extend(coordinate.to_le_bytes());
+        }
+        let mut mesh = b"WCM5".to_vec();
+        let hp = if part == 0 { 0 } else { 5 };
+        for field in [19u32, flags, part, hp, 0] {
+            mesh.extend(field.to_le_bytes());
+        }
+        for coordinate in [0.0f32, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 15.0, 0.0] {
+            mesh.extend(coordinate.to_le_bytes());
+        }
+        fs::write(models.join(format!("{model:08x}.mesh")), mesh)?;
+    }
+    fs::write(map.join("collision.bin"), placements)?;
+    let bundle = ResourceBundle::open(directory.path())?;
+    MapGeometry::load(&bundle, "spaces/test", 7)
+}
+
+#[test]
+fn shots_and_driving_distinguish_breakable_scenery_from_a_solid_wall_behind_it() -> Result<()> {
+    use collision::{Object, RETAIN_VEHICLE_WALL, SHELLS_PASS, VEHICLES_PASS};
+    let map = layered_map(&[
+        (20.0, 0, 211, 2),
+        (16.0, 0, 147, 1),
+        (15.0, 0, 147, 1),
+        (25.0, VEHICLES_PASS, 300, 0),
+        (30.0, SHELLS_PASS | RETAIN_VEHICLE_WALL, 400, 1),
+        (40.0, 0, 500, 0),
+    ])?;
+    let origin = Vec3::new(10.0, 1.0, 10.0);
+    let at = |z| Vec3::new(10.0, 1.0, z);
+    let drive = |end: Vec3, all_destroyed: bool| {
+        map.vehicle_path(origin.xz(), end.xz(), 0.5, 1.0, |_| all_destroyed)
+    };
+    let ShotPath::Breakable(hits) = map.shot_path(origin, at(21.0), |_| false) else {
+        panic!("expected both doors, with repeated faces deduplicated")
+    };
+    assert_eq!(
+        hits.iter()
+            .map(|hit| (
+                hit.fragment.object,
+                hit.fragment.part,
+                hit.fragment.health,
+                hit.distance
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Object::Native(147), 1, 5, 5.0),
+            (Object::Native(211), 2, 5, 10.0)
+        ]
+    );
+    let skip_first = |fragment: collision::Fragment| fragment.same_part(hits[0].fragment);
+    assert_eq!(
+        map.shot_path(origin, at(21.0), skip_first),
+        ShotPath::Breakable(vec![hits[1]])
+    );
+    assert_eq!(
+        map.vehicle_path(origin.xz(), at(21.0).xz(), 0.5, 1.0, skip_first),
+        VehiclePath::Breakable(hits[1])
+    );
+    assert_eq!(drive(at(21.0), false), VehiclePath::Breakable(hits[0]));
+    assert_eq!(drive(at(26.0), true), VehiclePath::Clear);
+    assert_eq!(
+        map.shot_path(origin, at(25.0), |_| false),
+        ShotPath::Blocked,
+        "a solid at an arc segment endpoint blocks the entire shot"
+    );
+    assert_eq!(drive(at(30.0), false), VehiclePath::Blocked);
+    assert_eq!(
+        drive(at(30.0), true),
+        VehiclePath::Blocked,
+        "vehicle walls survive destruction"
+    );
+    assert_eq!(
+        map.shot_path(at(26.0), at(35.0), |_| false),
+        ShotPath::Clear
+    );
+    assert_eq!(map.shot_path(origin, at(43.0), |_| true), ShotPath::Blocked);
+    assert_eq!(
+        map.shot_path(origin, Vec3::new(10.0, -0.5, 23.0), |_| false),
+        ShotPath::Blocked
+    );
+    assert_eq!(
+        map.shot_path(at(99.0), at(103.0), |_| true),
+        ShotPath::Blocked,
+        "unknown terrain"
+    );
+    Ok(())
+}
+
+#[test]
+fn fragment_budget_counts_distinct_objects_across_the_whole_segment() -> Result<()> {
+    let walls = (1..=34)
+        .rev()
+        .map(|i| (10.0 + i as f32, 0, i, 1))
+        .collect::<Vec<_>>();
+    let map = layered_map(&walls)?;
+    let origin = Vec3::new(10.0, 2.0, 10.0);
+    let shot = |distance| map.shot_path(origin, origin + Vec3::Z * distance, |_| false);
+    for n in [9, 32] {
+        assert!(
+            matches!(shot(n as f32 + 0.1), ShotPath::Breakable(hits) if hits.len() == n && hits.windows(2).all(|pair| pair[0].distance < pair[1].distance))
+        );
+    }
+    assert_eq!(shot(33.1), ShotPath::Blocked);
+    Ok(())
+}
+
+#[test]
+fn verified_standing_tree_blocks_only_the_driving_probe_until_it_falls() -> Result<()> {
+    use collision::{Object, TREE_PART};
+    let directory = flat_map()?;
+    let map = directory.path().join("res/spaces/test");
+    fs::write(map.join("collision.bin"), b"WCP2")?;
+    let mut trees = b"WCT2".to_vec();
+    trees.extend(123u32.to_le_bytes());
+    trees.extend(6u32.to_le_bytes());
+    for coordinate in [10.0_f32, 0.0, 15.0, 1.0, 9.0] {
+        trees.extend(coordinate.to_le_bytes());
+    }
+    fs::write(map.join("trees.bin"), trees)?;
+    let bundle = ResourceBundle::open(directory.path())?;
+    let geometry = MapGeometry::load(&bundle, "spaces/test", 7)?;
+    let start = Vec3::new(10.0, 1.0, 10.0);
+    let end = Vec3::new(10.0, 1.0, 20.0);
+    assert_eq!(geometry.shot_path(start, end, |_| false), ShotPath::Clear);
+    let VehiclePath::Breakable(tree) =
+        geometry.vehicle_path(start.xz(), end.xz(), 0.5, 1.0, |_| false)
+    else {
+        panic!("standing trunk must be a vehicle contact")
+    };
+    assert_eq!(
+        (
+            tree.fragment.object,
+            tree.fragment.part,
+            tree.fragment.health
+        ),
+        (Object::Native(123), TREE_PART, 6)
+    );
+    assert_eq!(
+        geometry.vehicle_path(start.xz(), end.xz(), 0.5, 1.0, |part| tree
+            .fragment
+            .same_part(part)),
+        VehiclePath::Clear
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the Munich replay map"]
+fn munich_replay_fragile_is_a_driving_contact_in_the_resource_map() -> Result<()> {
+    let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+    let bundle = ResourceBundle::open(std::path::Path::new(&root))?;
+    let map = MapGeometry::load(&bundle, "spaces/17_munchen", 17)?;
+    let start = Vec2::new(-44.44263, -89.506325);
+    let (sin, cos) = 0.5797657_f32.sin_cos();
+    let end = start + Vec2::new(sin, cos) * 9.0;
+    let VehiclePath::Breakable(hit) = map.vehicle_path(start, end, 0.65, 1.25, |_| false) else {
+        panic!("expected a breakable obstruction on the Munich replay approach");
+    };
+    assert_eq!(hit.fragment.part, 1);
+    assert!(matches!(
+        map.vehicle_path(start, end, 0.65, 1.25, |_| true),
+        VehiclePath::Clear
+    ));
     Ok(())
 }

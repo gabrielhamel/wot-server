@@ -127,42 +127,10 @@ impl Entrant {
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
-        let performance = self.vehicle.performance.as_ref();
         crate::application::bots::BotLoadout {
             vehicle_type_id: self.vehicle.vehicle_type_id,
-            descriptor: self.vehicle.descriptor.clone(),
             fittings: self.vehicle.fittings.clone(),
             outfit: self.vehicle.outfits.for_season(self.season).to_vec(),
-            crew_size: u32::try_from(self.vehicle.crew_size).unwrap_or_default(),
-            gun_yaw_limits: performance.and_then(|value| value.gun.yaw_limits),
-            gun_min_pitch: performance.map_or_else(Vec::new, |value| value.gun.min_pitch.clone()),
-            gun_max_pitch: performance.map_or_else(Vec::new, |value| value.gun.max_pitch.clone()),
-            gun_pivot: performance
-                .and_then(|value| value.turret_pivot)
-                .unwrap_or(Vec3::Y * self.parameters.fallback_turret_height_metres)
-                .to_array(),
-            shot_position: performance
-                .and_then(|value| value.gun.shot_position)
-                .unwrap_or_default()
-                .to_array(),
-            track_half_width: performance.map_or(1.0, |value| value.mobility.track_half_width),
-            shell_ranges: performance.map_or_else(Vec::new, |value| {
-                self.vehicle
-                    .ammunition
-                    .iter()
-                    .filter_map(|(id, _)| {
-                        let gun = &value.gun;
-                        let shell = gun.shell_ballistics.get(id)?;
-                        let range = gun.shell_ranges.get(id)?.min(shell.damage_limited_range);
-                        Some((
-                            *id,
-                            range,
-                            self.parameters.shell_velocity_mps(shell.speed),
-                            shell.gravity,
-                        ))
-                    })
-                    .collect()
-            }),
         }
     }
 
@@ -229,6 +197,7 @@ struct Participant {
     avatar_id: u32,
     name: String,
     vehicle_type_id: Option<i64>,
+    appearance: Option<wot_resources::catalog::VehicleAppearance>,
     roster_row: usize,
     team: u8,
     entry: Option<Arc<ArenaEntry>>,
@@ -612,6 +581,9 @@ impl BattleRuntime {
                         avatar_id: player.avatar_id,
                         name: player.name.clone(),
                         vehicle_type_id: player.vehicle.vehicle_type_id,
+                        appearance: wot_resources::catalog::VehicleAppearance::from_descriptor(
+                            &player.vehicle.descriptor,
+                        ),
                         roster_row,
                         team: player.team,
                         entry: player
@@ -1098,7 +1070,7 @@ impl BattleSimulation {
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
             }
-            battle.publish_bot_observations(delivery, now, &movement);
+            battle.publish_bot_observations(delivery, self.wire.as_deref(), now, &movement);
             let movement: Vec<_> = movement
                 .into_iter()
                 .map(|(entity_id, command)| {
@@ -1209,7 +1181,7 @@ impl BattleSimulation {
         }
         if connected == 0 {
             let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, now, outcome);
+            battle.finish_bots(delivery, self.wire.as_deref(), now, outcome);
             self.active.remove(&id);
         } else if battle
             .players
@@ -1243,7 +1215,7 @@ impl BattleSimulation {
             .all(|player| player.entry.is_none() || player.departed)
         {
             let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, Instant::now(), outcome);
+            battle.finish_bots(delivery, self.wire.as_deref(), Instant::now(), outcome);
             self.active.remove(&id);
         } else {
             if let Some(wire) = &self.wire {

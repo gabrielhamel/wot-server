@@ -21,6 +21,25 @@ pinning a game build or a resource image digest. Keep setup and support
 documentation version-neutral. Record exact versions in historical research,
 validation evidence and notes about breaking client changes.
 
+## Bot knowledge and player parity
+
+A bot must never know more about a battle than a player in the same seat.
+Enforce this at the Battles connector boundary, including the in-process API,
+so every connector receives only information available to that player. Match
+the native recipient, visibility, precision, timing and lifetime of live
+observations. Reattachment must follow the same rules as entering the arena.
+Keep observations isolated across battles and opposing teams. Allies may
+coordinate using information they could observe and communicate as players.
+
+Send the selected arena, vehicle, module and shell identifiers. Resolve all
+information available from public game-client resources inside the connector.
+This applies even when the native client also receives the catalog value.
+Bots may infer tactics from those resources and their own observations. Compute estimates in the controller. Keep hidden enemy
+state, unseen events, server RNG, authoritative hit probabilities and private
+scenery durability inside the simulation. For each new observation, identify
+its native player-facing source and add regression coverage for who can and
+cannot receive it. See [bot control](docs/bot-control.md).
+
 ## Research workspace
 
 The workspace uses the server project, four reference submodules, and a supplied

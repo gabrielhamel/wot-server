@@ -203,9 +203,28 @@ submission to delivery. Registration uses its own trace across
 `bot.register` and `battles.bot.register`. See [Bot control](bot-control.md#trace-propagation)
 for the wire contract.
 
+The decision span records the vehicle role and, when a shot is chosen, its
+shell and intended effect. A qualifying local armor estimate adds its conditional
+penetration probability. `bot.load_visible_model` identifies the public
+parts used for a model lookup. `bot.load_ammunition` records the first local
+lookup for an equipped gun and counts the stocked shell types it resolved.
+Both report `loaded` or `unavailable`. Switching
+ammunition and aiming in strategic view follow the ordinary command trace.
+
+When a seat witnesses a native destruction, `battles.bot.scenery` parents
+`battles.bot.delivery`. The W3C parent in the message continues that trace
+through the connector's `bot.observe_scenery`. A break observed at the time
+of destruction retains the native `battles.scenery` cause. Later observations
+follow the seat’s current projection. A decision reports whether the bot is
+driving through a destructible and how many fragments the chosen shell meets.
+A shot spent removing cover carries the intent `clear_cover`.
+
 The connector and server initialize OTLP and propagate W3C parents through the
 shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry
-load shared by seats on the same active map variant. Resource-reader warnings
+load shared by seats on the same active map variant. The connector resolves the
+variant from the public arena ID. Its `bot.load_ammunition` span records whether
+the mounted vehicle parts supplied the gun geometry and how many carried shell
+types have usable local ballistics. Resource-reader warnings
 and exporter diagnostics follow the owning process's log filter.
 
 | QuickyBaby metric | Unit | Meaning |

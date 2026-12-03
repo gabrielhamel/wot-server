@@ -12,7 +12,10 @@ mod ramming;
 mod simultaneous_ramming;
 mod spectator_hud;
 use crate::{
-    application::BattleParticipant,
+    application::{
+        BattleParticipant,
+        bots::{BotCombatEvent, BotDevice, BotDeviceChange},
+    },
     domain::round::RoundWinner,
     infrastructure::{
         avatar::ShotResult,
@@ -143,7 +146,7 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
         .unwrap();
 }
 
-fn prepare_projectile_battle(
+pub(super) fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
     last_bot: Option<crate::contract::BotBehavior>,
@@ -261,6 +264,7 @@ struct ImpactDelivery {
     auto_aim_losses: Vec<(ParticipantId, u8)>,
     reject_auto_aim_loss: Option<ParticipantId>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
+    device_changes: Vec<(ParticipantId, BotDevice, BotDeviceChange, Option<u32>)>,
     impacts: Vec<(ParticipantId, Vec<ScriptValue>)>,
     reject_nrl_node: Option<[u8; 2]>,
     positions: Option<BattlePositions>,
@@ -269,6 +273,18 @@ struct ImpactDelivery {
 impl ArenaDelivery for ImpactDelivery {
     fn observer_huds(&mut self) -> &mut delivery::ObserverHuds {
         &mut self.observer_huds
+    }
+
+    fn bot_combat(&mut self, recipient: ParticipantId, event: BotCombatEvent) {
+        if let BotCombatEvent::DeviceChanged {
+            device,
+            change,
+            attacker,
+        } = event
+        {
+            self.device_changes
+                .push((recipient, device, change, attacker));
+        }
     }
 
     fn disconnect(&mut self, participant: ParticipantId) {
@@ -997,6 +1013,7 @@ pub(super) fn profile() -> VehiclePerformance {
             .to_vec(),
     };
     VehiclePerformance {
+        artillery: false,
         forward_speed: 10.0,
         reverse_speed: 5.0,
         hull_traverse: 1.0,
@@ -1121,6 +1138,13 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
     use wot_shared_kernel::{ArmorDevice, DeviceHealth};
 
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    let shooter_id = battle.players[&SHOOTER].vehicle.entity_id;
+    assert!(
+        battle.players[&VICTIM]
+            .visible_vehicles
+            .contains(&shooter_id)
+    );
+    let left_and_right = [BotDevice::LeftTrack, BotDevice::RightTrack];
     let extras = wire.track_extras;
     let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
     target.position = Vec3::new(8.0, 0.0, 0.0);
@@ -1249,6 +1273,15 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
                 assert_eq!(row["damageIndex"], ScriptValue::UInt8(damage_code));
                 assert_eq!(row["entityID"], ScriptValue::Int32(12));
             }
+            let change = if damage_code == 3 {
+                BotDeviceChange::Damaged
+            } else {
+                BotDeviceChange::Broken
+            };
+            assert_eq!(
+                std::mem::take(&mut delivery.device_changes),
+                left_and_right.map(|device| (VICTIM, device, change, Some(shooter_id)))
+            );
             let target = &battle.players[&VICTIM].tank;
             assert_eq!(target.condition.immobilized(), damage_code == 4);
             assert_eq!(target.health, if damage_code == 3 { 99 } else { 98 });
@@ -1314,6 +1347,13 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
                 triangle.plate.thickness_mm = 200.0;
             }
         }
+        let repair_deadlines = |battle: &Battle| {
+            battle
+                .bot_state(&battle.players[&VICTIM], None)
+                .own
+                .device_repairs_end_at_ms
+        };
+        let original = repair_deadlines(&battle);
         delivery.track_updates.clear();
         now += Duration::from_millis(300);
         assert_eq!(
@@ -1324,6 +1364,10 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
         battle.advance_projectiles(&mut delivery, &wire, id, now);
         assert_eq!(battle.players[&VICTIM].tank.health, 98);
         assert!(property_updates(&delivery, "vehicleDamageInfoList").is_empty());
+        assert!(delivery.device_changes.is_empty());
+        let restarted = repair_deadlines(&battle);
+        assert!(restarted[0].unwrap() > original[0].unwrap());
+        assert_eq!(restarted[1..], original[1..]);
         assert!(public_updates(&delivery).is_empty());
         let timers = property_updates(&delivery, "destroyedDevicesIsRepairing");
         assert_eq!(timers.len(), 1);
@@ -1351,6 +1395,16 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             assert_eq!(rows[0].len(), 1);
             assert_eq!(rows[0][0]["extraIndex"], ScriptValue::UInt8(extras[side]));
             assert_eq!(rows[0][0]["damageIndex"], ScriptValue::UInt8(15));
+            assert_eq!(rows[0][0]["entityID"], ScriptValue::Int32(0));
+            assert_eq!(
+                std::mem::take(&mut delivery.device_changes),
+                [(
+                    VICTIM,
+                    left_and_right[side],
+                    BotDeviceChange::RepairedCritical,
+                    None
+                )]
+            );
             assert_eq!(
                 public_updates(&delivery),
                 [(SHOOTER, state.clone()), (VICTIM, state)]

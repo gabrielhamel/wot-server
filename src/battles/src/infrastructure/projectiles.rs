@@ -36,7 +36,7 @@ const DIRECT_PROJECTILE: u32 = 1 << 20;
 const RICOCHET_PROJECTILE: u32 = 1 << 23;
 mod flight;
 pub(super) use flight::Projectiles;
-const MAX_OBSTACLES_PIERCED: u8 = 8;
+use wot_shared_kernel::MAX_OBSTACLES_PIERCED;
 const MAX_SCENE_SCREENS: u8 = 8;
 
 struct Impact {
@@ -234,20 +234,14 @@ impl Battle {
                 continue;
             }
             let result = (|| -> Result<()> {
-                if self
-                    .viewpoint(participant)
-                    .sees_tracer(&shot, participant.visible_vehicles.contains(&entity_id))
-                {
+                if self.shows_tracer_to(participant, &shot, entity_id) {
                     wire.show_tracer(delivery, peer, entity_id, shot_id, &shot)?;
                     tracer_peers.push(peer);
                 }
                 if participant.visible_vehicles.contains(&entity_id) {
                     delivery.bot_combat(
                         peer,
-                        crate::application::bots::BotCombatEvent::ShotFired {
-                            vehicle: entity_id,
-                            shell_effect: shot.effects.kind,
-                        },
+                        crate::application::bots::BotCombatEvent::ShotFired { vehicle: entity_id },
                     );
                     delivery.arena_vehicle_method(
                         peer,
@@ -334,20 +328,11 @@ impl Battle {
             }
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
-                    let amount = shot
-                        .ballistics
-                        .obstacle_damage
-                        .unwrap_or(f32::from(shot.damage)) as u32;
+                    let amount = shot.ballistics.obstacle_damage_hp(shot.damage);
                     let broken = self.obstacles.damage(fragment, amount);
                     let loss = shot.ballistics.obstacle_penetration_loss;
                     if self.obstacles.remaining_health(fragment) == 0
-                        && matches!(
-                            shot.ballistics.kind,
-                            ShellKind::HighExplosive {
-                                obstacle_penetration: true,
-                                ..
-                            }
-                        )
+                        && shot.ballistics.penetrates_obstacles()
                         && shot.penetration_at(distance) > loss
                         && obstacles_pierced < MAX_OBSTACLES_PIERCED
                         && let Some(mut onward) =
@@ -857,7 +842,7 @@ impl Battle {
                 for (&peer, _) in self.players.iter().filter(|(_, player)| {
                     let viewpoint = self.viewpoint(player);
                     player.entered
-                        && viewpoint.sees_tracer(&shot, player.visible_vehicles.contains(&attacker))
+                        && self.shows_tracer_to(player, &shot, attacker)
                         && (viewpoint.vehicle.entity_id != attacker
                             || vehicle_hit
                                 .as_ref()
@@ -967,6 +952,15 @@ impl Battle {
             self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed);
         }
         (continuation.is_some(), collision_changed)
+    }
+}
+
+impl Battle {
+    fn shows_tracer_to(&self, recipient: &Participant, shot: &Shot, shooter: u32) -> bool {
+        let visible = recipient.visible_vehicles.contains(&shooter);
+        // A rendered tracer can cross the screen without revealing its shooter's identity or muzzle.
+        (recipient.entry.is_some() || visible)
+            && self.viewpoint(recipient).sees_tracer(shot, visible)
     }
 }
 

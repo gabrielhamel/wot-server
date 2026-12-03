@@ -14,8 +14,15 @@ extensions, decodes files, and exposes immutable game data.
 
 The three reader families are Cargo features. Opening a bundle reads the manifest.
 Callers load map geometry and vehicle templates on demand. QuickyBaby's map
-view loads elevation and solid scenery for the assigned gameplay variant. Its
-line-of-fire probe samples terrain at metre intervals up to 65,536 metres.
+view loads elevation, scenery and verified standing trees for the assigned
+gameplay variant. Its vehicle probe checks the center and both tracks for
+excessive grades, solid walls and intact breakable parts. Vehicle-pass faces
+are traversable and retained vehicle walls continue to block after destruction.
+Its projectile probe respects shell-pass faces, samples terrain at metre
+intervals up to 65,536 metres per segment, and reports up to 32 ordered
+distinct intact fragments by native object or placement and part. Solid cover,
+missing elevation or exceeding the fragment budget blocks the segment.
+Both probes accept a caller's per-battle destruction state.
 Battles also loads surface materials, water and vegetation for the simulation. Packed XML and gettext
 codecs are also available to offline tools that work on the original game data.
 
@@ -34,8 +41,14 @@ encodes those IDs as compact descriptors and applies its research and pricing
 rules.
 
 Resources resolves crew price groups, vehicle components, shell effect indices,
-armor face data and translation catalogs. Accounts uses these facts to choose
-available offers, grant limits, garage defaults and equipped battle profiles.
+armor face data and translation catalogs. Its stock combat model reader joins extracted
+collision faces to client material definitions and reads shell ballistics from
+the mounted gun and national shell catalog. A local gun shot definition may
+override the shared gun's maximum distance, speed and gravity for a particular
+shell. Accounts and QuickyBaby also share the readers for gun yaw and pitch
+limits, turret and muzzle offsets, and chassis carrying points. Accounts uses
+the catalog to choose available offers, grant limits, garage defaults and
+equipped battle profiles.
 
 ## Glossary
 

@@ -1,5 +1,4 @@
 mod account;
-mod battle_armor;
 mod battle_mobility;
 mod battle_performance;
 mod battle_readiness;
@@ -64,7 +63,7 @@ pub struct GarageCatalog {
     cosmetics: cosmetic_catalog::CosmeticCatalog,
     shell_prices: BTreeMap<i32, ShellPrice>,
     shell_effects: shell_effects::ShellEffectCatalog,
-    battle_armor: battle_armor::ArmorMaterials,
+    battle_armor: wot_resources::catalog::CombatModels,
     equipment: crate::EquipmentRules,
     equipment_grants: equipment::EquipmentGrantCatalog,
     battle_mobility: battle_mobility::BattleMobility,
@@ -359,7 +358,7 @@ impl GarageCatalog {
                 }
             });
         let shell_effects = shell_effects::ShellEffectCatalog::load(&fs)?;
-        let battle_armor = battle_armor::ArmorMaterials::load(&fs)?;
+        let battle_armor = wot_resources::catalog::CombatModels::load(&fs)?;
         let mut catalog = Self {
             templates: RwLock::new(HashMap::new()),
             offers,

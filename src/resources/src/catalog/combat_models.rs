@@ -1,22 +1,43 @@
-use super::battle_performance::collision_bounds;
+//! Stock client vehicle collision models, materials and ammunition definitions.
+
+use crate::ResourceBundle;
+use crate::pxml::{Element, Value};
 use anyhow::{Context, Result};
+use glam::Vec3;
 use std::{collections::BTreeMap, sync::Arc};
-use wot_resources::ResourceBundle;
-use wot_resources::pxml::{Element, Value};
 use wot_shared_kernel::{
     ArmorDevice, ArmorMesh, ArmorPlate, ArmorTriangle, Device, DeviceHealth, EngineCompartment,
     ExplosiveShell, ShellBallistics, ShellKind, ShellStun, shell_zero_distance,
 };
 
-pub(super) struct ArmorMaterials {
+pub fn collision_model<'a>(local: Option<&'a Element>, base: &'a Element) -> Option<&'a str> {
+    local
+        .and_then(|part| part.get_child_value_at(&["hitTester", "collisionModelClient"]))
+        .or_else(|| base.get_child_value_at(&["hitTester", "collisionModelClient"]))
+        .and_then(Value::as_string)
+        .and_then(|path| path.trim().strip_suffix(".model"))
+}
+
+pub fn collision_bounds(
+    fs: &ResourceBundle,
+    local: Option<&Element>,
+    base: &Element,
+) -> anyhow::Result<Option<[Vec3; 2]>> {
+    let Some(model) = collision_model(local, base) else {
+        return Ok(None);
+    };
+    Ok(fs.vehicle_collision_bounds(model)?)
+}
+
+pub struct CombatModels {
     materials: BTreeMap<String, (u32, Element)>,
     projectile_speed_factor: f32,
     explosion_factors: [f32; 4],
     stun_defaults: [f32; 5],
 }
 
-impl ArmorMaterials {
-    pub(super) fn load(fs: &ResourceBundle) -> Result<Self> {
+impl CombatModels {
+    pub fn load(fs: &ResourceBundle) -> Result<Self> {
         let Some(definitions) = fs.armor_definitions()? else {
             return Ok(Self {
                 materials: BTreeMap::new(),
@@ -33,13 +54,13 @@ impl ArmorMaterials {
         })
     }
 
-    pub(super) fn mesh(
+    pub fn mesh(
         &self,
         fs: &ResourceBundle,
         local: Option<&Element>,
         base: &Element,
     ) -> Result<Option<Arc<ArmorMesh>>> {
-        let Some(path) = super::battle_performance::collision_model(local, base) else {
+        let Some(path) = collision_model(local, base) else {
             return Ok(None);
         };
         if self.materials.is_empty() {
@@ -188,7 +209,7 @@ impl ArmorMaterials {
         })
     }
 
-    pub(super) fn shell_ballistics(
+    pub fn shell_ballistics(
         &self,
         local: Option<&Element>,
         shared: Option<&Element>,
@@ -387,7 +408,7 @@ fn device_kind(name: &str, id: u32) -> Option<Device> {
     })
 }
 
-pub(super) fn read_device_health(local: Option<&Element>, base: &Element) -> Option<DeviceHealth> {
+pub fn read_device_health(local: Option<&Element>, base: &Element) -> Option<DeviceHealth> {
     let number = |key| {
         local
             .and_then(|l| l.get_child_float(key))
@@ -408,13 +429,39 @@ pub(super) fn read_device_health(local: Option<&Element>, base: &Element) -> Opt
     })
 }
 
+pub fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> Option<f32> {
+    let distance = local
+        .and_then(|shot| shot.get_child_value("maxDistance"))
+        .or_else(|| shared.and_then(|shot| shot.get_child_value("maxDistance")))?
+        .as_float()?;
+    (distance > 0.0 && distance <= 10_000.0).then_some(distance)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn shell_range_uses_the_mounted_gun_override_and_inherits_missing_fields() {
+        let shot = |metres| {
+            let mut element = Element::new();
+            element.add_children("maxDistance", Value::Integer(metres));
+            element
+        };
+        let shared = shot(900);
+        assert_eq!(shell_range(Some(&shot(500)), Some(&shared)), Some(500.0));
+        assert_eq!(
+            shell_range(Some(&Element::new()), Some(&shared)),
+            Some(900.0)
+        );
+        assert_eq!(shell_range(Some(&shot(0)), Some(&shared)), None);
+        assert_eq!(shell_range(Some(&shot(10_001)), None), None);
+        assert_eq!(shell_range(None, None), None);
+    }
+
+    #[test]
     fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
-        let materials = ArmorMaterials {
+        let materials = CombatModels {
             materials: BTreeMap::new(),
             projectile_speed_factor: 0.5,
             explosion_factors: [0.0; 4],
@@ -441,5 +488,49 @@ mod tests {
             .shell_ballistics(Some(&local_shot), Some(&shared_shot), &shell, false)
             .unwrap();
         assert_eq!((overridden.speed, overridden.gravity), (400.0, 4.0));
+    }
+}
+
+pub fn shell_damage(
+    local_shot: Option<&Element>,
+    shared_shot: Option<&Element>,
+    shell: &Element,
+) -> Option<u16> {
+    let path = ["damage", "armor"];
+    let value = local_shot
+        .and_then(|shot| shot.get_child_value_at(&path))
+        .or_else(|| shared_shot.and_then(|shot| shot.get_child_value_at(&path)))
+        .or_else(|| shell.get_child_value_at(&path))?;
+    // The optional second value is nominal damage at range. The first is the
+    // midpoint of the ordinary random damage bounds at short range.
+    let damage = value
+        .as_vec2()
+        .map(|pair| pair.x)
+        .or_else(|| value.as_float())?;
+    let midpoint = damage.round();
+    (damage >= 0.0 && midpoint <= f32::from(u16::MAX)).then_some(midpoint as u16)
+}
+
+#[cfg(test)]
+mod nominal_damage_tests {
+    use super::*;
+    #[test]
+    fn shell_damage_prefers_gun_overrides_and_uses_nominal_short_range_damage() {
+        fn definition(armor: Value) -> Element {
+            let mut damage = Element::new();
+            damage.add_children("armor", armor);
+            let mut definition = Element::new();
+            definition.add_children("damage", Value::Element(Box::new(damage)));
+            definition
+        }
+
+        let shell = definition(Value::Integer(90));
+        let shared = definition(Value::Integer(100));
+        let local = definition(Value::String("125 80".into()));
+        assert_eq!(shell_damage(None, None, &shell), Some(90));
+        assert_eq!(shell_damage(None, Some(&shared), &shell), Some(100));
+        assert_eq!(shell_damage(Some(&local), Some(&shared), &shell), Some(125));
+        let invalid = definition(Value::Integer(-1));
+        assert_eq!(shell_damage(Some(&invalid), Some(&shared), &shell), None);
     }
 }

@@ -28,10 +28,12 @@ message Command {
     Empty reload = 10;
     bool server_gun_marker = 11;
     Empty leave_battle = 12;
+    StrategicAim aim_strategic = 14;
   }
 }
 message Empty {}
 message Vector3 { float x = 1; float y = 2; float z = 3; }
+message StrategicAim { Vector3 point = 1; uint32 zoom = 2; }
 message Angles { float yaw = 1; float pitch = 2; }
 enum Throttle { NEUTRAL = 0; FORWARD = 1; REVERSE = 2; }
 enum Steering { STRAIGHT = 0; LEFT = 1; RIGHT = 2; }
@@ -53,36 +55,31 @@ message ServerMessage {
     Combat combat = 7;
     BattleEnded battle_ended = 8;
     SeatClosed seat_closed = 9;
+    SceneryChanged scenery_changed = 10;
   }
+}
+message SceneryChanged {
+  uint32 tick = 1;
+  repeated DestroyedFragment fragments = 2;
+  optional string traceparent = 3;
+}
+// A rendered AreaDestructibles record for a native object and part.
+message DestroyedFragment {
+  uint32 native = 1;
+  uint32 part = 2;
 }
 message Registered { string session_id = 1; }
 message BattleStarted {
   sint32 map_id = 1;
-  string map_resource = 2;
   State state = 3;
   Poses poses = 4;
   Loadout loadout = 5;
-  MapLayout layout = 6;
-}
-message MapLayout {
-  Vector3 min = 1;
-  Vector3 max = 2;
-  repeated Vector3 team_spawns = 3;
+  repeated DestroyedFragment destroyed_fragments = 7;
 }
 message Loadout {
   optional int64 vehicle_type_id = 1;
-  bytes vehicle_descriptor = 2;
   bytes outfit = 3;
-  uint32 crew_size = 4;
-  optional float gun_yaw_min = 5;
-  optional float gun_yaw_max = 6;
-  repeated ShellRange shell_ranges = 7;
   InstalledFittings fittings = 8;
-  repeated PitchLimit gun_min_pitch = 9;
-  repeated PitchLimit gun_max_pitch = 10;
-  Vector3 gun_pivot = 11;
-  Vector3 shot_position = 12;
-  float track_half_width = 13;
 }
 message InstalledFittings {
   optional sint32 chassis = 1;
@@ -95,8 +92,6 @@ message InstalledFittings {
   repeated sint32 consumables = 8;
   optional sint32 directive = 9;
 }
-message ShellRange { sint32 shell = 1; float metres = 2; float speed_mps = 3; float gravity_mps2 = 4; }
-message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {
   uint64 request_id = 1;
   optional uint32 tick = 2;
@@ -109,7 +104,7 @@ message SeatClosed { string outcome = 1; }
 enum RoundPhase { LOADING = 0; COUNTDOWN = 1; ACTIVE = 2; FINISHED = 3; }
 message State {
   RoundPhase phase = 1;
-  uint64 phase_ends_at_ms = 2;
+  optional uint64 phase_ends_at_ms = 2;
   repeated RosterEntry roster = 3;
   OwnVehicle own = 4;
   repeated VehicleContact visible = 5;
@@ -117,13 +112,26 @@ message State {
 }
 message RosterEntry {
   uint32 vehicle = 1;
+  // Assigned combat vehicle. Observer seats have no combat vehicle.
   optional int64 vehicle_type_id = 2;
   string name = 3;
   uint32 team = 4;
   bool ready = 5;
-  bool observer = 6;
 }
-message VehicleContact { uint32 vehicle = 1; sint32 health = 2; repeated bool broken_tracks = 3; bool on_fire = 4; }
+message VehicleContact {
+  uint32 vehicle = 1;
+  sint32 health = 2;
+  repeated bool broken_tracks = 3;
+  bool on_fire = 4;
+  VehicleAppearance appearance = 5;
+}
+message VehicleAppearance {
+  uint32 nation = 1;
+  uint32 type_id = 2;
+  uint32 chassis = 3;
+  uint32 turret = 4;
+  uint32 gun = 5;
+}
 message MinimapContact { uint32 vehicle = 1; sint32 x_metres = 2; sint32 z_metres = 3; sint32 health = 4; }
 message Shells { sint32 shell = 1; uint32 remaining = 2; uint32 loaded = 3; }
 message Timer { optional uint64 ends_at_ms = 1; }
@@ -152,27 +160,20 @@ message Pose {
   float yaw = 5;
   float gun_yaw = 6;
   float gun_pitch = 7;
-  repeated Vector3 aim_points = 8;
 }
 message GunMarker {
   Vector3 origin = 1;
   Vector3 direction = 2;
-  float projectile_speed = 3;
-  float dispersion_radians = 4;
 }
+message TrackMotion { float left_mps = 1; float right_mps = 2; float relative_rpm = 3; }
 message Poses {
   uint32 tick = 1;
   Pose own = 2;
-  repeated float own_track_speeds_mps = 3;
-  uint32 own_engine_gear = 4;
-  float own_engine_relative_rpm = 5;
+  TrackMotion own_track_motion = 3;
+  optional uint32 own_engine_gear = 4;
   Angles own_fixed_aim = 6;
   repeated Pose visible = 7;
   GunMarker gun_marker = 8;
-  float own_speed_mps = 9;
-  float own_turn_radians_per_second = 10;
-  bool own_tipped = 11;
-  Vector3 own_shot_origin = 12;
 }
 message Combat {
   uint32 tick = 1;
@@ -183,18 +184,16 @@ message Combat {
     DeviceChanged device_changed = 5;
     HitDirection hit_direction = 6;
     Tracer tracer = 7;
-    ProjectileEnded projectile_ended = 8;
     ShotResult shot_result = 9;
     Damage damage = 10;
   }
 }
 enum Device { LEFT_TRACK = 0; RIGHT_TRACK = 1; ENGINE = 2; FUEL_TANK = 3; }
-enum DeviceChange { DAMAGED = 0; BROKEN = 1; REPAIR_RESTARTED = 2; REPAIRED_CRITICAL = 3; REPAIRED = 4; }
-message ShotFired { uint32 vehicle = 1; uint32 shell_effect = 2; }
+enum DeviceChange { DAMAGED = 0; BROKEN = 1; REPAIRED_CRITICAL = 3; REPAIRED = 4; }
+message ShotFired { uint32 vehicle = 1; }
 message HealthChanged { uint32 vehicle = 1; sint32 previous = 2; sint32 health = 3; optional uint32 attacker = 4; uint32 reason = 5; }
 message DeviceChanged { Device device = 1; DeviceChange change = 2; optional uint32 attacker = 3; }
 message HitDirection { float yaw = 1; optional uint32 attacker = 2; uint32 damage = 3; uint32 criticals = 4; bool blocked = 5; bool explosive = 6; uint32 victim = 7; }
-message Tracer { uint32 shooter = 1; sint32 id = 2; bool ricochet = 3; Vector3 start = 4; Vector3 velocity = 5; float gravity = 6; float range = 7; }
-message ProjectileEnded { sint32 id = 1; Vector3 endpoint = 2; bool exploded = 3; }
+message Tracer { uint32 shooter = 1; Vector3 start = 4; Vector3 direction = 5; }
 message ShotResult { uint32 vehicle = 1; uint32 hit_flags = 2; }
 message Damage { uint32 vehicle = 1; uint32 damage = 2; bool received = 3; uint32 reason = 4; }

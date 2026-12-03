@@ -90,11 +90,35 @@ listener alongside the gateway and inspects command and notification traces.
 
 The admin battle E2E stages QuickyBaby beside the server's full resource bundle.
 It launches the executable from an empty working directory with only
-`--endpoint`, assigns two seats on one map and checks that both send drive commands
-after a single map load. A local OTLP collector verifies the registration log,
-command metrics and request-to-response traces, including a server-side rejection.
-A separate gRPC fixture supplies an aligned, visible target and checks that the
-packaged connector sends a fire command using the bundled map geometry.
+`--endpoint`, assigns three seats across two teams on one map and checks that
+each sends drive commands after a single map load. The decision traces verify
+that the two allied seats see each other and the opposing seat has no connector
+teammate. A local OTLP collector verifies the registration log, command metrics
+and request-to-response traces, including a server-side rejection.
+The admin E2E compares a spotted vehicle’s rendered appearance with its native
+creation record and checks a second seat whose enemy is outside visibility.
+Resource-backed projectile tests verify that an unspotted shooter’s exact tracer
+origin and identity stay hidden while the victim still receives damage feedback.
+The Game Resources appearance tests vary private engine, fuel tank, radio and
+equipment and verify that the five public model identifiers stay identical.
+
+The E2E suite also loads the stock T1 Cunningham armor model in QuickyBaby and
+checks exposed hull and track shots. A per-seat scenery regression verifies which
+breaks the bot can see on entry, behind cover and after moving into range.
+
+A separate gRPC fixture gives two allied seats a nearby full-health enemy and
+a more distant low-health enemy. The wounded enemy starts beyond both guns’
+catalog ranges. Both seats resolve their gun geometry and shell ballistics
+from their equipped module IDs. After the enemy moves within reach, the fixture
+checks ordinary and strategic aim at that enemy and waits for loaded ammunition
+before firing. Resource-backed observer tests check native strategic camera
+delivery and the return to the follow camera on detach. The cover fixture checks that a permanent wall behind a
+breakable blocks fire, then exercises a clearing shot and a follow-up against
+the exposed enemy after the seat observes a native break. Server projectile
+tests also cover a round that destroys the fragment and hits the enemy during
+the same flight. Map tests exercise solid geometry behind destructibles and
+the Munich replay approach to crushable scenery. [Packaged connector fixtures](../tests/support/quickybaby_firing.rs)
+
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::spotting::Combatant;
 use glam::Quat;
 
 use wot_resources::maps::collision::foliage_cell as cell;
@@ -20,8 +19,8 @@ impl Scenery {
     pub(in crate::infrastructure) fn foliage_cover(
         &self,
         parameters: &BattleParameters,
-        observer: &Combatant,
-        target: &Combatant,
+        observer: Vec3,
+        firing_target: Option<Vec3>,
         origin: Vec3,
         direction: Vec3,
         range: f32,
@@ -48,7 +47,7 @@ impl Scenery {
                         continue;
                     };
                     let foot = Vec3::from(plant.model_to_world.translation);
-                    if observer.position.distance_squared(foot) <= nearby {
+                    if observer.distance_squared(foot) <= nearby {
                         continue;
                     }
                     let mut bounds = plant.bounds;
@@ -77,7 +76,9 @@ impl Scenery {
                     } else {
                         parameters.spotting_leafy_cover
                     };
-                    if target.firing && target.position.distance_squared(foot) <= nearby {
+                    if firing_target
+                        .is_some_and(|position| position.distance_squared(foot) <= nearby)
+                    {
                         strongest_nearby = strongest_nearby.max(factor);
                     } else {
                         ordinary += factor;
@@ -119,27 +120,21 @@ mod tests {
         let mut scene = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_foliage(
             foliage,
         ))));
-        let combatant = |position| Combatant {
-            entity: 0,
-            team: 0,
-            position,
-            geometry: None,
-            view_range: 0.0,
-            radio_range: 0.0,
-            concealment: 0.0,
-            firing: false,
-        };
-        let observer = combatant(Vec3::ZERO);
-        let mut target = combatant(Vec3::X * 100.0);
         let parameters = BattleParameters::default();
-        let cover = |scene: &Scenery, target: &Combatant| {
-            scene.foliage_cover(&parameters, &observer, target, Vec3::Y, Vec3::X, 100.0)
+        let cover = |scene: &Scenery, firing_target| {
+            scene.foliage_cover(
+                &parameters,
+                Vec3::ZERO,
+                firing_target,
+                Vec3::Y,
+                Vec3::X,
+                100.0,
+            )
         };
-        assert_eq!(cover(&scene, &target), 0.0);
+        assert_eq!(cover(&scene, None), 0.0);
         scene.record_fallen_crown(native, 0.0, std::f32::consts::FRAC_PI_2);
-        assert_eq!(cover(&scene, &target), 0.5);
-        target.firing = true;
-        assert_eq!(cover(&scene, &target), 0.15);
+        assert_eq!(cover(&scene, None), 0.5);
+        assert_eq!(cover(&scene, Some(Vec3::X * 100.0)), 0.15);
     }
 
     #[test]
@@ -167,24 +162,18 @@ mod tests {
         let scene = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_foliage(
             foliage,
         ))));
-        let vehicle = |position, firing| Combatant {
-            entity: 0,
-            team: 0,
-            position,
-            firing,
-            geometry: None,
-            view_range: 0.0,
-            radio_range: 0.0,
-            concealment: 0.0,
-        };
         let parameters = BattleParameters::default();
-        let observer = vehicle(Vec3::ZERO, false);
-        let standing = vehicle(Vec3::X * 100.0, false);
-        let firing = vehicle(Vec3::X * 100.0, true);
-        let cover = |target| {
-            scene.foliage_cover(&parameters, &observer, target, Vec3::ZERO, Vec3::X, 100.0)
+        let cover = |firing_target| {
+            scene.foliage_cover(
+                &parameters,
+                Vec3::ZERO,
+                firing_target,
+                Vec3::ZERO,
+                Vec3::X,
+                100.0,
+            )
         };
-        assert_eq!(cover(&standing), 0.8);
-        assert!((cover(&firing) - 0.65).abs() < 0.0001);
+        assert_eq!(cover(None), 0.8);
+        assert!((cover(Some(Vec3::X * 100.0)) - 0.65).abs() < 0.0001);
     }
 }

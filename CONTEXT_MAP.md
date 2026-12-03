@@ -55,7 +55,12 @@ owns discovery, extension lookup, file decoding and read-only geometry queries.
 Accounts uses its catalog readers to build garage projections. Platform builds the
 Mercury ABI from ordered script definitions for Player Sessions. Battles uses the
 arena catalog and immutable map geometry to build each simulation. QuickyBaby
-opens the same geometry locally for its steering and shot checks.
+resolves the selected arena ID to its local bounds, spawns and geometry for
+steering and shot checks. Equipped module IDs select the track width, gun limits
+and muzzle offset in the same catalog. Game Resources
+decodes client armor meshes and stock ammunition into Shared Kernel types for
+Accounts and QuickyBaby. The controller resolves a spotted vehicle’s rendered
+components and estimates hits using its own observations.
 
 [Battles](src/battles/README.md) owns live arenas, round phases, participants,
 vehicle simulation, projectile flight and native battle replication. Player Sessions submits a

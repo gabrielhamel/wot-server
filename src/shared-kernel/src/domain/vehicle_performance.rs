@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub struct VehiclePerformance {
+    pub artillery: bool,
     pub forward_speed: f32,
     pub reverse_speed: f32,
     pub hull_traverse: f32,
@@ -199,6 +200,14 @@ pub struct ArmorPlate {
     pub device: Option<ArmorDevice>,
 }
 
+impl ArmorPlate {
+    pub fn effective_thickness_mm(self, incidence_cos: f32, normalization: f32) -> f32 {
+        let cosine = if self.angled { incidence_cos } else { 1.0 };
+        let angle = (cosine.clamp(0.0, 1.0).acos() - normalization).max(0.0);
+        self.thickness_mm / angle.cos().max(0.00001)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum ShellKind {
     ArmorPiercing,
@@ -232,6 +241,25 @@ pub struct ShellBallistics {
     pub trace_ricochet: bool,
     pub obstacle_damage: Option<f32>,
     pub obstacle_penetration_loss: f32,
+}
+
+/// Maximum number of scenery fragments a game projectile may pass through.
+pub const MAX_OBSTACLES_PIERCED: u8 = 8;
+
+impl ShellBallistics {
+    pub fn obstacle_damage_hp(self, nominal_damage: u16) -> u32 {
+        self.obstacle_damage.unwrap_or(f32::from(nominal_damage)) as u32
+    }
+
+    pub fn penetrates_obstacles(self) -> bool {
+        matches!(
+            self.kind,
+            ShellKind::HighExplosive {
+                obstacle_penetration: true,
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

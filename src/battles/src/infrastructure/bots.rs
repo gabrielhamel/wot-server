@@ -243,6 +243,10 @@ pub(super) struct BotPeer {
     sequence: u64,
     last_request: Option<u64>,
     state: Option<BotState>,
+    pub(super) scenery: scenery::SceneryView,
+    pub(super) track_motion: Option<crate::application::bots::BotTrackMotion>,
+    pub(super) engine_gear: Option<u8>,
+    pub(super) phase_ends_at_ms: Option<u64>,
     stopped: bool,
     battle: u32,
     bot: BotId,
@@ -263,6 +267,10 @@ impl BotPeer {
                 sequence: 0,
                 last_request: None,
                 state: None,
+                scenery: Default::default(),
+                track_motion: None,
+                engine_gear: None,
+                phase_ends_at_ms: None,
                 stopped: false,
                 battle,
                 bot,
@@ -299,6 +307,7 @@ impl BotPeer {
             BotEvent::State { tick, .. } => ("state", *tick),
             BotEvent::Poses(poses) => ("poses", poses.tick),
             BotEvent::Combat { tick, .. } => ("combat", *tick),
+            BotEvent::SceneryChanged { tick, .. } => ("scenery_changed", *tick),
             BotEvent::BattleEnded { tick, .. } => ("battle_ended", *tick),
         };
         let request_id = match &event {
@@ -413,10 +422,7 @@ impl BattleSimulation {
             .bot_loadout
             .clone()
             .ok_or(BotControlError::BotUnavailable)?;
-        viewer.reset_bot_input();
-        viewer.visible_vehicles.clear();
-        viewer.minimap_positions.clear();
-        viewer.entered = true;
+        battle.reset_bot_controller(delivery, self.wire.as_deref(), id, true);
         let viewer = battle
             .players
             .get(&id)
@@ -431,18 +437,21 @@ impl BattleSimulation {
             .get(&id)
             .ok_or(BotControlError::BotUnavailable)?;
         let (mut peer, connection) = BotPeer::new(battle_id, bot, battle.started_at);
-        let state = battle.bot_state(viewer);
+        let tick = battle.ticks(now);
+        peer.phase_ends_at_ms =
+            wire::PeriodClock::at(&battle.round, tick, now).playing_deadline_ms();
+        let state = battle.bot_state(viewer, peer.phase_ends_at_ms);
         peer.state = Some(state.clone());
+        let poses = battle.bot_poses(viewer, &peer, tick);
+        let destroyed_fragments = battle.visible_scenery(viewer, &mut peer.scenery, None);
         peer.send(BotEvent::Snapshot(Box::new(BotSnapshot {
             battle_id,
             bot_id: bot,
             map_id: battle.arena_type,
-            map_resource: battle.map.geometry.clone(),
+            destroyed_fragments,
             state,
-            poses: battle.bot_poses(viewer, battle.ticks(now)),
+            poses,
             loadout,
-            bounds: battle.map.bounds.map(|point| point.to_array()),
-            team_spawns: battle.map.spawns.map(|point| point.to_array()),
         })));
         delivery.bots.insert(id, peer);
         Ok(connection)
@@ -488,10 +497,7 @@ impl BattleSimulation {
                 "left_arena"
             }
         };
-        let outcome = match outcome {
-            "launched" => "fired",
-            outcome => outcome,
-        };
+        let outcome = command_result(input.command.action, outcome);
         request.record("output.outcome", outcome);
         if let Some(peer) = delivery.bot(id) {
             peer.send(BotEvent::CommandResult {
@@ -507,22 +513,44 @@ impl BattleSimulation {
     }
 
     pub(super) fn reap_bots(&mut self, delivery: &mut delivery::QueuedDelivery) {
-        delivery.bots.retain(|id, peer| {
-            if !peer.closed() {
-                return true;
+        let mut closed = Vec::new();
+        delivery.bots.retain(|&id, peer| {
+            if peer.closed() {
+                closed.push((peer.battle, id));
+                false
+            } else {
+                true
             }
-            if let Some(player) = self
-                .active
-                .get_mut(&peer.battle)
-                .and_then(|battle| battle.players.get_mut(id))
-            {
-                player.reset_bot_input();
-                player.entered = false;
-                player.visible_vehicles.clear();
-                player.minimap_positions.clear();
-            }
-            false
         });
+        for (battle_id, id) in closed {
+            if let Some(battle) = self.active.get_mut(&battle_id) {
+                battle.reset_bot_controller(delivery, self.wire.as_deref(), id, false);
+            }
+        }
+    }
+}
+
+impl Battle {
+    fn reset_bot_controller(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
+        id: ParticipantId,
+        entered: bool,
+    ) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.entered = entered;
+        player.visible_vehicles.clear();
+        player.minimap_positions.clear();
+        player.reset_bot_input();
+        let vehicle = player.vehicle.entity_id;
+        if player.remote_camera.take().is_some()
+            && let Some(wire) = wire
+        {
+            self.end_driver_camera(delivery, wire, vehicle);
+        }
     }
 }
 
@@ -543,11 +571,44 @@ pub(super) fn battle_tick(started: Instant, now: Instant) -> u32 {
     u32::try_from(ticks).unwrap_or(u32::MAX)
 }
 
+fn command_result(action: BotAction, outcome: &'static str) -> &'static str {
+    match (action, outcome) {
+        (BotAction::Fire, "launched") => "fired",
+        // An observer's camera delivery can fail after the driver's aim has succeeded.
+        (BotAction::AimStrategic { .. }, "delivery_failed") => "accepted",
+        (
+            _,
+            "accepted"
+            | "stale_request"
+            | "left_arena"
+            | "round_inactive"
+            | "vehicle_unavailable"
+            | "vehicle_overturned"
+            | "invalid_aim"
+            | "invalid_flags"
+            | "auto_aim_active"
+            | "strategic_aim_unavailable"
+            | "gun_disabled"
+            | "shell_selected"
+            | "shell_queued"
+            | "shell_change_started"
+            | "shell_unavailable"
+            | "manual_reload_unavailable"
+            | "magazine_full"
+            | "reload_started"
+            | "reloading"
+            | "empty",
+        ) => outcome,
+        _ => "unavailable",
+    }
+}
+
 impl BotAction {
     fn name(self) -> &'static str {
         match self {
             Self::Drive(_) => "drive",
             Self::AimWorld(_) => "aim_world",
+            Self::AimStrategic { .. } => "aim_strategic",
             Self::AimRelative(_) => "aim_relative",
             Self::AimAngles { .. } => "aim_angles",
             Self::Fire => "fire",
@@ -589,6 +650,13 @@ impl BotAction {
                 )
             }
             Self::AimWorld(point) => (VehicleCommand::AimWorld(point.into()), 1),
+            Self::AimStrategic { point, zoom } => (
+                VehicleCommand::AimStrategic {
+                    point: point.into(),
+                    zoom,
+                },
+                2,
+            ),
             Self::AimRelative(offset) => (VehicleCommand::AimRelative(offset.into()), 1),
             Self::AimAngles { yaw, pitch } => (VehicleCommand::AimAngles { yaw, pitch }, 2),
             Self::Fire => (VehicleCommand::Shoot, 0),
@@ -618,6 +686,23 @@ impl BotAction {
 mod tests {
     use super::*;
     use crate::application::bots::{BotPose, BotPoses};
+
+    #[test]
+    fn command_replies_expose_only_the_seats_own_outcome() {
+        for reason in [
+            "projectile_queue_full",
+            "shell_ballistics_unavailable",
+            "delivery_failed",
+        ] {
+            assert_eq!(command_result(BotAction::Fire, reason), "unavailable");
+        }
+        let aim = BotAction::AimStrategic {
+            point: [0.0; 3],
+            zoom: 40,
+        };
+        assert_eq!(command_result(aim, "delivery_failed"), "accepted");
+        assert_eq!(command_result(BotAction::Fire, "launched"), "fired");
+    }
 
     #[tokio::test]
     async fn damage_feedback_reaches_the_bot_with_the_originating_trace() {
@@ -675,7 +760,7 @@ mod tests {
             assert_eq!(
                 event,
                 BotCombatEvent::Damage {
-                    vehicle: 57,
+                    vehicle: if received { 0 } else { 57 },
                     damage: 319,
                     received,
                     reason
@@ -750,16 +835,10 @@ mod tests {
                     yaw: 0.0,
                     gun_yaw: 0.0,
                     gun_pitch: 0.0,
-                    aim_points: [None; 2],
                 },
-                own_track_speeds_mps: [0.0; 2],
-                own_engine_gear: 0,
-                own_engine_relative_rpm: 0.0,
+                own_track_motion: None,
+                own_engine_gear: None,
                 own_fixed_aim: None,
-                own_speed_mps: 0.0,
-                own_turn_radians_per_second: 0.0,
-                own_tipped: false,
-                own_shot_origin: [0.0; 3],
                 visible: Vec::new(),
                 gun_marker: None,
             }));

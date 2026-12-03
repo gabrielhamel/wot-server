@@ -1,31 +1,13 @@
 use glam::Vec3;
 use std::collections::BTreeMap;
-use wot_resources::ResourceBundle;
 use wot_resources::pxml::{Element, Value};
 use wot_shared_kernel::{
     ArmorMesh, Device, GunLoading, GunPerformance, Mobility, ShellEffects, TrackDamageProfile,
     Wheel, WheelDimensions,
 };
 
-pub(super) fn collision_model<'a>(
-    local: Option<&'a Element>,
-    base: &'a Element,
-) -> Option<&'a str> {
-    field(local, base, &["hitTester", "collisionModelClient"])
-        .and_then(Value::as_string)
-        .and_then(|path| path.trim().strip_suffix(".model"))
-}
-
-pub(super) fn collision_bounds(
-    fs: &ResourceBundle,
-    local: Option<&Element>,
-    base: &Element,
-) -> anyhow::Result<Option<[Vec3; 2]>> {
-    let Some(model) = collision_model(local, base) else {
-        return Ok(None);
-    };
-    Ok(fs.vehicle_collision_bounds(model)?)
-}
+use wot_resources::catalog::{GunGeometry, track_carrying_point};
+pub(super) use wot_resources::catalog::{collision_bounds, module_vector as vector};
 
 pub(super) fn speed_limits(vehicle: &Element) -> Option<[f32; 2]> {
     let speed = vehicle.get_child_element("speedLimits")?;
@@ -76,10 +58,7 @@ pub(super) fn mobility(
             mobility.rolling_friction[index] = friction;
         }
     }
-    if let Some(point) = field(local, base, &["topRightCarryingPoint"])
-        .and_then(Value::as_vec2)
-        .filter(|point| (0.1..=5.0).contains(&point.x))
-    {
+    if let Some(point) = track_carrying_point(local, base) {
         mobility.track_half_width = point.x;
         if (0.5..=10.0).contains(&point.y) {
             mobility.track_half_length = point.y;
@@ -196,7 +175,7 @@ fn general_wheels(wheels: &Element, physics: Option<&Element>) -> Vec<Wheel> {
     axles.dedup_by(|a, b| (*a - *b).abs() < 0.1);
     let angles = physics
         .and_then(|element| element.get_child_value("axleSteeringAngles"))
-        .and_then(floats)
+        .and_then(Value::as_float_list)
         .unwrap_or_default();
     indexed
         .into_iter()
@@ -224,13 +203,7 @@ pub(super) fn gun(
     shell_ranges: BTreeMap<i32, f32>,
     shell_effects: BTreeMap<i32, ShellEffects>,
 ) -> Option<GunPerformance> {
-    let yaw_limits = field(local, base, &["turretYawLimits"])
-        .and_then(Value::as_vec2)
-        .filter(|yaw| yaw.is_finite() && yaw.x <= yaw.y)
-        .filter(|yaw| yaw.x > -179.0 || yaw.y < 179.0)
-        .map(|yaw| [yaw.x.to_radians(), yaw.y.to_radians()]);
-    let min_pitch = pitch_curve(field(local, base, &["pitchLimits", "minPitch"])?)?;
-    let max_pitch = pitch_curve(field(local, base, &["pitchLimits", "maxPitch"])?)?;
+    let geometry = GunGeometry::read(local, base, gun_position)?;
     let capacity = field(local, base, &["clip", "count"])
         .and_then(Value::as_integer)
         .unwrap_or(1);
@@ -241,7 +214,8 @@ pub(super) fn gun(
         0.0
     };
     let autoreload_times = match field(local, base, &["autoreload", "reloadTime"]) {
-        Some(value) => floats(value)?
+        Some(value) => value
+            .as_float_list()?
             .into_iter()
             .map(positive)
             .collect::<Option<Vec<_>>>()?,
@@ -250,15 +224,14 @@ pub(super) fn gun(
     Some(GunPerformance {
         turret_traverse,
         gun_traverse: traverse(local, base).unwrap_or(0.0),
-        yaw_limits,
-        min_pitch,
-        max_pitch,
+        yaw_limits: geometry.yaw_limits,
+        min_pitch: geometry.min_pitch,
+        max_pitch: geometry.max_pitch,
         aiming_time: positive(number(local, base, "aimingTime")?)?,
         base_dispersion_angle: number(local, base, "shotDispersionRadius")
             .and_then(non_negative)
             .map(|radius| (radius / 100.0).atan()),
-        shot_position: gun_position
-            .map(|position| position + vector(local, base, "shotOffset").unwrap_or(Vec3::ZERO)),
+        shot_position: geometry.shot_position,
         loading: GunLoading {
             capacity,
             reload_time: positive(number(local, base, "reloadTime")?)?,
@@ -275,40 +248,6 @@ pub(super) fn gun(
     })
 }
 
-pub(super) fn vector(local: Option<&Element>, base: &Element, name: &str) -> Option<Vec3> {
-    field(local, base, &[name])
-        .and_then(Value::as_vec3)
-        .filter(|value| value.is_finite())
-}
-
-pub(super) fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> Option<f32> {
-    let distance = local
-        .and_then(|shot| shot.get_child_value("maxDistance"))
-        .or_else(|| shared.and_then(|shot| shot.get_child_value("maxDistance")))?
-        .as_float()?;
-    (distance > 0.0 && distance <= 10_000.0).then_some(distance)
-}
-
-pub(super) fn shell_damage(
-    local_shot: Option<&Element>,
-    shared_shot: Option<&Element>,
-    shell: &Element,
-) -> Option<u16> {
-    let path = ["damage", "armor"];
-    let value = local_shot
-        .and_then(|shot| shot.get_child_value_at(&path))
-        .or_else(|| shared_shot.and_then(|shot| shot.get_child_value_at(&path)))
-        .or_else(|| shell.get_child_value_at(&path))?;
-    // The optional second value is nominal damage at range. The first is the
-    // midpoint of the ordinary random damage bounds at short range.
-    let damage = value
-        .as_vec2()
-        .map(|pair| pair.x)
-        .or_else(|| value.as_float())?;
-    let midpoint = damage.round();
-    (damage >= 0.0 && midpoint <= f32::from(u16::MAX)).then_some(midpoint as u16)
-}
-
 fn field<'a>(local: Option<&'a Element>, base: &'a Element, path: &[&str]) -> Option<&'a Value> {
     local
         .and_then(|element| element.get_child_value_at(path))
@@ -317,35 +256,6 @@ fn field<'a>(local: Option<&'a Element>, base: &'a Element, path: &[&str]) -> Op
 
 fn number(local: Option<&Element>, base: &Element, name: &str) -> Option<f32> {
     field(local, base, &[name])?.as_float()
-}
-
-fn floats(value: &Value) -> Option<Vec<f32>> {
-    if let Some(vector) = value.as_vector() {
-        Some(vector.iter().copied().collect())
-    } else if let Some(text) = value.as_string() {
-        text.split_whitespace()
-            .map(|word| word.parse().ok())
-            .collect()
-    } else {
-        Some(vec![value.as_float()?])
-    }
-}
-
-fn pitch_curve(value: &Value) -> Option<Vec<(f32, f32)>> {
-    let values = floats(value)?;
-    let (pairs, remainder) = values.as_chunks::<2>();
-    if !remainder.is_empty() || pairs.len() < 2 {
-        return None;
-    }
-    let points = pairs
-        .iter()
-        .map(|&[yaw, pitch]| (yaw, pitch.to_radians()))
-        .collect::<Vec<_>>();
-    (points
-        .iter()
-        .all(|(yaw, pitch)| yaw.is_finite() && pitch.is_finite())
-        && points.windows(2).all(|pair| pair[0].0 < pair[1].0))
-    .then_some(points)
 }
 
 fn non_negative(value: f32) -> Option<f32> {
@@ -364,26 +274,6 @@ mod tests {
     use wot_resources::ResourceBundle;
 
     #[test]
-    fn shell_damage_prefers_gun_overrides_and_uses_nominal_short_range_damage() {
-        fn definition(armor: Value) -> Element {
-            let mut damage = Element::new();
-            damage.add_children("armor", armor);
-            let mut definition = Element::new();
-            definition.add_children("damage", Value::Element(Box::new(damage)));
-            definition
-        }
-
-        let shell = definition(Value::Integer(90));
-        let shared = definition(Value::Integer(100));
-        let local = definition(Value::String("125 80".into()));
-        assert_eq!(shell_damage(None, None, &shell), Some(90));
-        assert_eq!(shell_damage(None, Some(&shared), &shell), Some(100));
-        assert_eq!(shell_damage(Some(&local), Some(&shared), &shell), Some(125));
-        let invalid = definition(Value::Integer(-1));
-        assert_eq!(shell_damage(Some(&invalid), Some(&shared), &shell), None);
-    }
-
-    #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn reads_equipped_battle_performance_from_the_client_bundle() {
         let resource_dir = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
@@ -400,6 +290,7 @@ mod tests {
         };
 
         let t1 = performance("usa:A01_T1_Cunningham");
+        assert!(!t1.artillery);
         assert!(t1.armor.iter().all(Option::is_some));
         let hull = &t1.armor[1].as_ref().unwrap().mesh;
         if has_visuals {
@@ -438,6 +329,7 @@ mod tests {
             matches!(shell.kind, wot_shared_kernel::ShellKind::ArmorPiercing) && shell.gravity > 0.0
         }));
         let artillery = performance("usa:A18_M41");
+        assert!(artillery.artillery);
         assert!(artillery.gun.shell_ballistics.values().any(|shell| {
             shell.gravity > 0.0
                 && shell
@@ -453,6 +345,7 @@ mod tests {
         assert_eq!(t1.gun.shell_ballistics.len(), t1.gun.shell_damage.len());
 
         let su85 = performance("ussr:R02_SU-85");
+        assert!(!su85.artillery);
         assert!(su85.gun.turret_traverse > 0.0);
         let [left, right] = su85.gun.yaw_limits.unwrap();
         assert!(left < 0.0 && right > 0.0 && right - left < std::f32::consts::PI);

@@ -15,6 +15,12 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 | `infrastructure/player_access.rs` | Role-aware account and session access, serialized role changes and session revocation. |
 | `infrastructure/client/` | Anti-corruption layer mapping the [Game Resources catalog](../resources/) into garage rules and account/shop cache formats. These wire models are not account domain models. |
 
+The battle loadout adapter uses Game Resources' stock armor meshes and shell
+definitions when it projects the equipped vehicle's performance. Accounts
+applies the player's equipment, crew and loadout modifiers.
+[Equipped battle profile](src/infrastructure/client/battle_performance.rs) ·
+[Stock combat catalog](../resources/src/catalog/combat_models.rs)
+
 Runtime consumers import the context's [published contract](src/contract.rs).
 Game authentication returns an opaque `AccountView` with identity and revision
 accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and

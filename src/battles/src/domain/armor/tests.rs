@@ -243,6 +243,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
         100,
         vec![],
         Some(VehiclePerformance {
+            artillery: false,
             forward_speed: 12.0,
             reverse_speed: 5.0,
             hull_traverse: 0.5,

@@ -26,7 +26,47 @@ impl From<DamageFeedback> for BotCombatEvent {
 }
 
 impl BotPeer {
-    pub(in super::super) fn send_combat(&mut self, event: BotCombatEvent) {
+    pub(in super::super) fn send_scenery(
+        &mut self,
+        tick: u32,
+        fragments: Vec<crate::application::bots::BotDestroyedFragment>,
+    ) {
+        let span = tracing::info_span!(
+            "battles.bot.scenery",
+            ddd.bounded_context.name = "battles",
+            input.battle.id = self.battle,
+            input.entity_id = self.bot.0,
+            input.arena.tick = tick,
+            output.scenery.fragments.count = fragments.len(),
+        );
+        span.in_scope(|| self.send(BotEvent::SceneryChanged { tick, fragments }));
+    }
+
+    pub(in super::super) fn send_combat(&mut self, mut event: BotCombatEvent) {
+        let identified = |vehicle| {
+            vehicle == self.bot.0
+                || self.state.as_ref().is_some_and(|state| {
+                    state
+                        .visible
+                        .iter()
+                        .any(|contact| contact.vehicle == vehicle)
+                })
+        };
+        match &mut event {
+            BotCombatEvent::HealthChanged { attacker, .. }
+            | BotCombatEvent::DeviceChanged { attacker, .. }
+            | BotCombatEvent::HitDirection { attacker, .. } => {
+                *attacker = attacker.filter(|&vehicle| identified(vehicle));
+            }
+            BotCombatEvent::Damage {
+                vehicle,
+                received: true,
+                ..
+            } if !identified(*vehicle) => {
+                *vehicle = 0;
+            }
+            _ => {}
+        }
         self.send(BotEvent::Combat {
             tick: self.tick(Instant::now()),
             event,
@@ -37,8 +77,9 @@ impl BotPeer {
 impl Participant {
     fn bot_contact(&self) -> BotVehicleContact {
         BotVehicleContact {
+            appearance: self.appearance,
             vehicle: self.vehicle.entity_id,
-            health: self.tank.health,
+            health: self.visible_health(),
             broken_tracks: TRACKS.map(|track| self.tank.condition.disabled(track)),
             on_fire: self.active_fire.is_some(),
         }
@@ -46,7 +87,7 @@ impl Participant {
 
     fn bot_pose(&self) -> BotPose {
         let [roll, pitch, yaw] = self.vehicle.direction.to_array();
-        let [gun_yaw, gun_pitch] = self.tank.gun_angles();
+        let [gun_yaw, gun_pitch] = self.tank.public_gun_angles();
         BotPose {
             vehicle: self.vehicle.entity_id,
             position: self.vehicle.position.to_array(),
@@ -55,18 +96,16 @@ impl Participant {
             yaw,
             gun_yaw,
             gun_pitch,
-            aim_points: [1, 2].map(|part| {
-                let mounted = self.tank.performance.as_ref()?.armor.get(part)?.as_ref()?;
-                let [min, max] = mounted.mesh.bounds;
-                let (position, rotation) = self.tank.armor_pose(part, mounted.offset);
-                Some((position + rotation * ((min + max) * 0.5)).to_array())
-            }),
         }
     }
 }
 
 impl Battle {
-    pub(super) fn bot_state(&self, viewer: &Participant) -> BotState {
+    pub(in super::super) fn bot_state(
+        &self,
+        viewer: &Participant,
+        phase_ends_at_ms: Option<u64>,
+    ) -> BotState {
         let entity = viewer.vehicle.entity_id;
         let deadline_ms = |deadline: Instant| {
             u64::try_from(
@@ -107,7 +146,7 @@ impl Battle {
                 RoundPhase::Battle => BotRoundPhase::Active,
                 RoundPhase::Finished => BotRoundPhase::Finished,
             },
-            phase_ends_at_ms: deadline_ms(self.round.deadline),
+            phase_ends_at_ms,
             roster: roster
                 .into_iter()
                 .map(|player| BotRosterEntry {
@@ -115,12 +154,11 @@ impl Battle {
                     vehicle_type_id: player.vehicle_type_id,
                     name: player.name.clone(),
                     team: player.team,
-                    observer: player.observer,
-                    ready: player.ready && !player.departed,
+                    ready: player.ready,
                 })
                 .collect(),
             own: BotOwnVehicle {
-                health: contact.health,
+                health: viewer.tank.health,
                 max_health: viewer.tank.max_health,
                 shells: viewer
                     .tank
@@ -166,7 +204,7 @@ impl Battle {
         }
     }
 
-    pub(super) fn bot_poses(&self, viewer: &Participant, tick: u32) -> BotPoses {
+    pub(super) fn bot_poses(&self, viewer: &Participant, peer: &BotPeer, tick: u32) -> BotPoses {
         let mut visible = self
             .players
             .values()
@@ -177,31 +215,19 @@ impl Battle {
             .map(Participant::bot_pose)
             .collect::<Vec<_>>();
         visible.sort_unstable_by_key(|pose| pose.vehicle);
-        let (own_engine_gear, own_engine_relative_rpm) = viewer.tank.engine_audio();
-        let (own_speed_mps, own_turn_radians_per_second) = self
-            .physics
-            .bot_motion(ParticipantId::bot(viewer.vehicle.entity_id))
-            .unwrap_or_default();
         BotPoses {
-            own_speed_mps,
-            own_turn_radians_per_second,
-            own_tipped: viewer.tank.is_tipped(),
-            own_shot_origin: viewer.tank.gun_ray().origin.to_array(),
             tick,
             own: viewer.bot_pose(),
-            own_track_speeds_mps: viewer.tank.track_speeds(),
-            own_engine_gear,
-            own_engine_relative_rpm,
+            own_track_motion: peer.track_motion,
+            own_engine_gear: peer.engine_gear,
             own_fixed_aim: viewer.tank.fixed_aim(),
             visible,
             gun_marker: viewer
                 .last_gun_marker
-                .zip(viewer.tank.base_dispersion_angle())
-                .map(|(ray, dispersion_radians)| BotGunMarker {
+                .filter(|_| viewer.entered && (viewer.server_marker || viewer.auto_aim.is_some()))
+                .map(|ray| BotGunMarker {
                     origin: ray.origin.to_array(),
                     direction: ray.direction.to_array(),
-                    projectile_speed: ray.speed,
-                    dispersion_radians,
                 }),
         }
     }
@@ -209,13 +235,14 @@ impl Battle {
     pub(in super::super) fn publish_bot_observations(
         &mut self,
         delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
         now: Instant,
         movement: &[(u32, Span)],
     ) {
         let tick = self.ticks(now);
         if let Some(result) = self.round.outcome() {
             let parent = self.finish_span.clone().unwrap_or_else(Span::current);
-            parent.in_scope(|| self.finish_bots(delivery, now, result));
+            parent.in_scope(|| self.finish_bots(delivery, wire, now, result));
             return;
         }
         for (&id, viewer) in self
@@ -226,7 +253,7 @@ impl Battle {
             let Some(peer) = delivery.bot(id).filter(|peer| !peer.closed()) else {
                 continue;
             };
-            let state = self.bot_state(viewer);
+            let state = self.bot_state(viewer, peer.phase_ends_at_ms);
             let span = movement
                 .iter()
                 .find(|(entity, _)| *entity == viewer.vehicle.entity_id)
@@ -235,6 +262,7 @@ impl Battle {
                 .unwrap_or(&Span::none())
                 .clone();
             span.in_scope(|| {
+                self.publish_visible_scenery(viewer, peer, tick, None);
                 if peer.state.as_ref() != Some(&state) {
                     peer.state = Some(state.clone());
                     peer.send(BotEvent::State {
@@ -242,7 +270,7 @@ impl Battle {
                         state: Box::new(state),
                     });
                 }
-                peer.send(BotEvent::Poses(self.bot_poses(viewer, tick)));
+                peer.send(BotEvent::Poses(self.bot_poses(viewer, peer, tick)));
             });
         }
     }
@@ -250,16 +278,19 @@ impl Battle {
     pub(in super::super) fn finish_bots(
         &mut self,
         delivery: &mut impl ArenaDelivery,
+        wire: Option<&ArenaWire>,
         now: Instant,
         outcome: RoundOutcome,
     ) {
         let (winner_team, reason) = wire::round_outcome_fields(outcome);
         let tick = self.ticks(now);
-        for (&id, player) in self
+        let bots: Vec<_> = self
             .players
-            .iter_mut()
+            .iter()
             .filter(|(_, player)| player.entry.is_none() && player.entered)
-        {
+            .map(|(&id, _)| id)
+            .collect();
+        for id in bots {
             if let Some(peer) = delivery.bot(id) {
                 peer.send(BotEvent::BattleEnded {
                     tick,
@@ -268,8 +299,94 @@ impl Battle {
                 });
             }
             delivery.close_bot(id);
-            player.reset_bot_input();
-            player.entered = false;
+            self.reset_bot_controller(delivery, wire, id, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod scenery_tests;
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::infrastructure::projectile_tests::prepare_projectile_battle;
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+    fn roster_readiness_and_period_timers_follow_the_native_announcements() {
+        let (id, mut battle, _) = prepare_projectile_battle(
+            &[1, 2],
+            Default::default(),
+            Some(crate::contract::BotBehavior::Stationary),
+        );
+        let seat = ParticipantId::bot(22);
+        let other = battle
+            .players
+            .values_mut()
+            .find(|p| p.vehicle.entity_id != 22)
+            .unwrap();
+        other.ready = true;
+        other.departed = true;
+        let other_id = other.vehicle.entity_id;
+        let (outbox, _messages) = mpsc::channel(16);
+        let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        let (peer, original_connection) = BotPeer::new(id, BotId(22), battle.started_at);
+        delivery.bots.insert(seat, peer);
+        battle.players.get_mut(&seat).unwrap().entered = true;
+        battle.round.phase = RoundPhase::Loading;
+        let state = battle.bot_state(
+            &battle.players[&seat],
+            delivery.bots[&seat].phase_ends_at_ms,
+        );
+        assert!(
+            state
+                .roster
+                .iter()
+                .any(|row| row.vehicle == other_id && row.ready)
+        );
+        assert_eq!(state.phase_ends_at_ms, None);
+        for (phase, remaining) in [(RoundPhase::Countdown, 5), (RoundPhase::Battle, 200)] {
+            battle.round.phase = phase;
+            let now = battle.started_at + TICK * 5 + Duration::from_millis(7);
+            battle.round.deadline = now + Duration::from_secs(remaining);
+            battle.publish_period(&mut delivery, id, now);
+            let expected = 5 * TICK.as_millis() as u64 + remaining * 1000;
+            assert_eq!(delivery.bots[&seat].phase_ends_at_ms, Some(expected));
+            battle.round.deadline += Duration::from_secs(1);
+            let state = battle.bot_state(
+                &battle.players[&seat],
+                delivery.bots[&seat].phase_ends_at_ms,
+            );
+            assert_eq!(state.phase_ends_at_ms, Some(expected));
+        }
+        let reattached_at = battle.started_at + TICK * 5 + Duration::from_millis(18);
+        battle.round.deadline = reattached_at + Duration::from_secs(12);
+        let mut simulation = BattleSimulation {
+            active: [(id, battle)].into(),
+            engagements: Default::default(),
+            wire: None,
+        };
+        drop(original_connection);
+        let mut connection = simulation
+            .attach_bot(&mut delivery, id, BotId(22), reattached_at)
+            .unwrap();
+        let BotEvent::Snapshot(snapshot) = connection.reliable.try_recv().unwrap().event else {
+            panic!("expected a snapshot on attachment");
+        };
+        let reattached_end = 5 * TICK.as_millis() as u64 + 12_000;
+        assert_eq!(snapshot.state.phase_ends_at_ms, Some(reattached_end));
+        let battle = simulation.active.get_mut(&id).unwrap();
+        battle.round.phase = RoundPhase::Finished;
+        battle.publish_period(&mut delivery, id, battle.started_at + TICK * 6);
+        assert!(
+            battle
+                .bot_state(
+                    &battle.players[&seat],
+                    delivery.bots[&seat].phase_ends_at_ms
+                )
+                .phase_ends_at_ms
+                .is_none()
+        );
     }
 }

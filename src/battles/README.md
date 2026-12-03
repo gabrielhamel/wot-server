@@ -21,7 +21,7 @@ the same Training battle mode and can include bots. Battles
 gives bots a vehicle and a roster row and marks them ready. Bots share the
 player simulation. Stationary seats start idle. An admin can assign seats to
 a connected client through the [gRPC bot contract](../../docs/bot-control.md).
-One connector stream can control seats across multiple arenas.
+One connector stream can control seats across multiple arenas. Each seat sees a spotted vehicle's rendered components, public track condition and native-precision gun angles. The connector computes its own aim estimates.
 The last connected player's departure releases the arena and its bots.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
@@ -113,10 +113,15 @@ replicates penetration marks. The auto-aim lock follows a spotted vehicle's
 hull and updates the aiming point before launch. See [projectile
 flight](../../docs/battle-mechanics.md#projectile-flight).
 
-The simulation selects damage feedback recipients using the attacker's visibility
-of the damaged vehicle. The victim receives the attacker's entity ID and a
-visible hit gives the attacker the victim's entity ID. Both the Mercury damage
-log and the bot connector project this observation into their own formats.
+The shooter receives damage feedback about visible victims. The bot projection
+identifies an attacker to the victim only when that seat can already identify
+the other vehicle. A visible muzzle flash identifies the firing vehicle. A
+visible tracer launch carries its muzzle position and unit direction.
+[Bot combat observations](src/infrastructure/bots/observations.rs)
+
+Battles projects native scenery destruction to each living seat using draw range and
+sightlines to the rendered part. The initial snapshot and subsequent updates
+identify the native object and part. [Bot control](../../docs/bot-control.md#map-alignment-and-visibility)
 
 | Term | Meaning |
 | --- | --- |

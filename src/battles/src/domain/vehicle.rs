@@ -546,31 +546,47 @@ impl Tank {
     }
 
     pub fn packed_gun_angles(&self) -> u16 {
+        self.pack_gun_angles(self.absolute_gun_pitch_bounds())
+    }
+
+    pub fn public_gun_angles(&self) -> [f32; 2] {
+        let bounds @ [min, max] = self.absolute_gun_pitch_bounds();
+        let packed = self.pack_gun_angles(bounds);
+        [
+            std::f32::consts::TAU * f32::from(packed >> 6) / 1024.0 - std::f32::consts::PI,
+            min + f32::from(packed & 63) / 63.0 * (max - min),
+        ]
+    }
+
+    fn pack_gun_angles(&self, [min, max]: [f32; 2]) -> u16 {
         let yaw = (((self.gun_yaw + std::f32::consts::PI) / std::f32::consts::TAU * 1024.0).round()
             as u16)
             & 1023;
-        let pitch = self.performance.as_ref().map_or(0, |vehicle| {
-            let min = vehicle
-                .gun
-                .min_pitch
+        let pitch = if max > min {
+            (((self.gun_pitch - min) / (max - min)).clamp(0.0, 1.0) * 63.0).round() as u16
+        } else {
+            0
+        };
+        yaw << 6 | pitch
+    }
+
+    fn absolute_gun_pitch_bounds(&self) -> [f32; 2] {
+        let Some(profile) = &self.performance else {
+            return [0.0; 2];
+        };
+        let gun = &profile.gun;
+        [
+            gun.min_pitch
                 .iter()
                 .map(|&(_, pitch)| pitch)
                 .reduce(f32::min)
-                .unwrap_or(0.0);
-            let max = vehicle
-                .gun
-                .max_pitch
+                .unwrap_or(0.0),
+            gun.max_pitch
                 .iter()
                 .map(|&(_, pitch)| pitch)
                 .reduce(f32::max)
-                .unwrap_or(0.0);
-            if max > min {
-                (((self.gun_pitch - min) / (max - min)).clamp(0.0, 1.0) * 63.0).round() as u16
-            } else {
-                0
-            }
-        });
-        yaw << 6 | pitch
+                .unwrap_or(0.0),
+        ]
     }
 
     pub fn fire(&mut self, now: Instant, body_supported: bool) -> Result<Shot, &'static str> {
@@ -920,6 +936,7 @@ mod tests {
             100,
             ammo,
             Some(VehiclePerformance {
+                artillery: false,
                 forward_speed: 12.0,
                 reverse_speed: 4.0,
                 hull_traverse: 0.8,
@@ -1412,6 +1429,24 @@ mod tests {
                 .longitudinal_acceleration
                 > 0.0
         );
+    }
+
+    #[test]
+    fn public_gun_angles_match_the_native_packed_property() {
+        let mut tank = tank(vec![]);
+        tank.gun_yaw = 0.75;
+        tank.gun_pitch = -0.07;
+        let packed = tank.packed_gun_angles();
+        assert_eq!(packed >> 6, 634);
+        assert_eq!(packed & 63, 35);
+        let [yaw, pitch] = tank.public_gun_angles();
+        assert!(
+            (yaw - (std::f32::consts::TAU * 634.0 / 1024.0 - std::f32::consts::PI)).abs() < 1e-6
+        );
+        assert!((pitch - (-0.4 + (35.0 / 63.0) * 0.6)).abs() < 1e-6);
+        tank.gun_yaw += 0.0001;
+        tank.gun_pitch += 0.0001;
+        assert_eq!(tank.public_gun_angles(), [yaw, pitch]);
     }
 
     #[test]

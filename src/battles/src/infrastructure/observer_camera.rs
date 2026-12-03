@@ -18,6 +18,18 @@ wot_platform::script_dict! {
     }
 }
 
+impl RemoteCamera {
+    pub(super) fn strategic(time: f64, shot_point: Vec3, zoom: u8) -> Self {
+        // CTRL_MODES.index(CTRL_MODE_NAME.STRATEGIC) in the client.
+        Self {
+            time,
+            shot_point,
+            zoom,
+            mode: 1,
+        }
+    }
+}
+
 impl From<CameraData> for RemoteCamera {
     fn from(sample: CameraData) -> Self {
         Self {

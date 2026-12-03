@@ -4,9 +4,8 @@ use opentelemetry::Context;
 use tokio::time::Instant;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-use crate::application::Metrics;
+use crate::application::{COMMAND_TIMEOUT, Metrics};
 
-pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const MAX_PENDING_COMMANDS: usize = 1024;
 type RequestKey = (u32, u32, u64);
 

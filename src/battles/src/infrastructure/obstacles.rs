@@ -16,12 +16,23 @@ pub(super) use physics::SceneryColliders;
 #[derive(Default)]
 pub(super) struct Obstacles {
     geometry: ObstacleGeometry,
+    native_instances: HashMap<u32, Option<usize>>,
     physics: std::sync::OnceLock<Result<Arc<physics::PhysicsGeometry>, String>>,
 }
 impl Obstacles {
     fn new(geometry: ObstacleGeometry) -> Self {
+        let mut native_instances = HashMap::new();
+        for (index, instance) in geometry.instances().iter().enumerate() {
+            if let Some(native) = instance.native {
+                native_instances
+                    .entry(native)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(index));
+            }
+        }
         Self {
             geometry,
+            native_instances,
             physics: Default::default(),
         }
     }
@@ -53,12 +64,20 @@ pub(super) struct Breakage {
 }
 
 pub(super) const FRAGILE_PART: u32 = 1;
+type PartKey = (Object, u32);
+
 #[derive(Default)]
-struct Damage(HashMap<(Object, u32), u32>);
+struct Damage {
+    parts: HashMap<PartKey, u32>,
+}
 
 impl Damage {
     fn destroyed(&self, fragment: Fragment) -> bool {
-        self.0.get(&(fragment.object, fragment.part)) == Some(&0)
+        self.parts.get(&(fragment.object, fragment.part)) == Some(&0)
+    }
+
+    fn set(&mut self, key: PartKey, health: u32) -> bool {
+        self.parts.insert(key, health) != Some(health)
     }
 }
 
@@ -103,9 +122,25 @@ impl Scenery {
         })
     }
 
+    pub(super) fn fragment_point(&self, native: u32, part: u32) -> Option<Vec3> {
+        let index = (*self.geometry.native_instances.get(&native)?)?;
+        let instance = self.geometry.instances().get(index)?;
+        let mesh = self.geometry.meshes().get(instance.mesh)?;
+        let face = mesh
+            .triangles
+            .iter()
+            .find(|triangle| triangle.fragment.is_some_and(|(id, _, _)| id == part))?;
+        let [a, b, c] = face.vertices;
+        let point = instance
+            .world_to_model
+            .inverse()
+            .transform_point3((a + b + c) / 3.0);
+        point.is_finite().then_some(point)
+    }
+
     pub fn remaining_health(&self, fragment: Fragment) -> u32 {
         self.damage
-            .0
+            .parts
             .get(&(fragment.object, fragment.part))
             .copied()
             .unwrap_or(fragment.health)
@@ -115,14 +150,13 @@ impl Scenery {
         if amount == 0 {
             return Vec::new();
         }
-        let health = self
-            .damage
-            .0
-            .entry((fragment.object, fragment.part))
-            .or_insert(fragment.health);
-        let was_intact = *health != 0;
-        *health = health.saturating_sub(amount);
-        if !was_intact || *health != 0 {
+        let health = self.remaining_health(fragment);
+        if health == 0 {
+            return Vec::new();
+        }
+        let remaining = health.saturating_sub(amount);
+        self.damage.set((fragment.object, fragment.part), remaining);
+        if remaining > 0 {
             return Vec::new();
         }
 
@@ -139,7 +173,7 @@ impl Scenery {
             let offset = cascade.trailing_zeros();
             cascade &= cascade - 1;
             let part = FIRST_MODULE + offset;
-            if self.damage.0.insert((fragment.object, part), 0) != Some(0) {
+            if self.damage.set((fragment.object, part), 0) {
                 broken.push(Breakage { native, part });
             }
         }
@@ -376,7 +410,7 @@ mod tests {
                     assert_eq!(broken.len(), 1 + fragment.cascade.count_ones() as usize);
                     for broken in broken {
                         assert!(matches!(fragment.object, Object::Native(id) if Some(id) == broken.native));
-                        assert_eq!(scene.damage.0.get(&(fragment.object, broken.part)), Some(&0));
+                        assert!(scene.damage.destroyed(Fragment { part: broken.part, ..fragment }));
                         assert!(scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX).is_empty());
                     }
                     Some((origin, -normal, fragment))

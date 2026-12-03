@@ -1,5 +1,4 @@
 use super::{
-    battle_armor::{ArmorMaterials, read_device_health},
     battle_performance,
     item_defs::{self, VehicleDef},
     item_prices::ItemPrices,
@@ -19,7 +18,7 @@ use std::{
 use wot_resources::pxml::Element;
 use wot_resources::{
     ResourceBundle,
-    catalog::{VehicleModuleIndex, VehicleSection},
+    catalog::{CombatModels, VehicleModuleIndex, VehicleSection, read_device_health},
 };
 use wot_shared_kernel::{
     ArmorMesh, Device, DeviceHealth, GunPerformance, Mobility, MountedArmor, VehiclePerformance,
@@ -35,6 +34,7 @@ pub(super) struct VehicleModules {
     pub(super) shell_name_keys: BTreeMap<i32, String>,
     exterior_slots: BTreeMap<(i32, i32), VehicleCosmeticSlots>,
     chassis_exteriors: BTreeMap<i32, ChassisExterior>,
+    artillery: bool,
     speed_limits: Option<[f32; 2]>,
     hull_traverse: BTreeMap<i32, f32>,
     chassis_mobility: BTreeMap<i32, Mobility>,
@@ -135,6 +135,7 @@ impl VehicleModules {
         .filter_map(|(kind, device)| Some((device, *self.devices.get(modules.get(&kind)?)?)))
         .collect();
         Some(VehiclePerformance {
+            artillery: self.artillery,
             forward_speed,
             reverse_speed,
             hull_traverse: traverse,
@@ -219,7 +220,7 @@ impl VehicleModules {
         prices: &ItemPrices,
         shell_prices: &BTreeMap<i32, ShellPrice>,
         effects: &super::shell_effects::ShellEffectCatalog,
-        armor: &ArmorMaterials,
+        armor: &CombatModels,
     ) -> Result<Self> {
         let source = fs
             .vehicle_catalog_by_name(nation, name)
@@ -257,6 +258,7 @@ impl VehicleModules {
             .and_then(|hull| hull.get_child_integer("maxHealth"));
         let speed_limits = battle_performance::speed_limits(&vehicle);
         let tags = modules.vehicle_tags(name);
+        let artillery = tags.split_whitespace().any(|tag| tag == "SPG");
         let wheeled = tags.split_whitespace().any(|tag| tag == "wheeledVehicle");
         let track_lock = !wheeled
             && tags
@@ -284,10 +286,7 @@ impl VehicleModules {
         };
         let turret_position = vehicle
             .get_child_element("hull")
-            .and_then(|hull| hull.get_child_element("turretPositions"))
-            .and_then(|positions| positions.iter_children_all().next())
-            .and_then(|(_, value)| value.as_vec3())
-            .filter(|position| position.is_finite());
+            .and_then(wot_resources::catalog::turret_position);
         let mut gun_performance = BTreeMap::new();
         let mut training_health = BTreeMap::new();
         let mut turret_vision = BTreeMap::new();
@@ -588,19 +587,17 @@ impl VehicleModules {
                             let local = local_shots.and_then(|s| s.get_child_element(name));
                             let shared = shared_shots.and_then(|s| s.get_child_element(name));
                             if let Some(damage) =
-                                battle_performance::shell_damage(local, shared, shell)
+                                wot_resources::catalog::shell_damage(local, shared, shell)
                             {
                                 shell_damage.insert(shell_id, damage);
                             }
-                            if let Some(range) = battle_performance::shell_range(local, shared) {
+                            if let Some(range) = wot_resources::catalog::shell_range(local, shared)
+                            {
                                 shell_ranges.insert(shell_id, range);
                             }
-                            if let Some(profile) = armor.shell_ballistics(
-                                local,
-                                shared,
-                                shell,
-                                tags.split_whitespace().any(|tag| tag == "SPG"),
-                            ) {
+                            if let Some(profile) =
+                                armor.shell_ballistics(local, shared, shell, artillery)
+                            {
                                 ballistics.insert(shell_id, profile);
                             }
                             if let Some(effect) = effects.resolve(local.or(shared), shell) {
@@ -700,6 +697,7 @@ impl VehicleModules {
             turret_armor,
             turret_bounds,
             gun_armor,
+            artillery,
             speed_limits,
             hull_traverse,
             chassis_mobility,

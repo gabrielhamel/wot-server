@@ -18,5 +18,5 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 wot-bot-protocol.workspace = true
 wot-telemetry.workspace = true
-wot-resources = { workspace = true, features = ["maps"] }
+wot-resources = { workspace = true, features = ["maps","catalog"] }
 wot-shared-kernel.workspace = true

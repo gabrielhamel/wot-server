@@ -5,6 +5,9 @@ use glam::{Affine3A, Vec3};
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 
+mod paths;
+pub use paths::{FragmentHit, ShotPath, VehiclePath};
+use paths::{RayHits, RayKind};
 mod foliage;
 pub use foliage::{Foliage, Plant, foliage_cell};
 mod trees;
@@ -26,7 +29,7 @@ pub struct ObstacleHit {
     pub fragment: Option<Fragment>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fragment {
     pub object: Object,
     pub part: u32,
@@ -40,7 +43,7 @@ impl Fragment {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Object {
     Placement(u32),
     Native(u32),
@@ -92,7 +95,7 @@ impl ObstacleGeometry {
         Self::read(resources, geometry, arena_type, true)
     }
 
-    pub(super) fn load_projectile_obstacles(
+    pub(super) fn load_navigation_obstacles(
         resources: &ResourceBundle,
         geometry: &str,
         arena_type: i32,
@@ -104,7 +107,7 @@ impl ObstacleGeometry {
         resources: &ResourceBundle,
         geometry: &str,
         arena_type: i32,
-        include_vegetation: bool,
+        include_foliage: bool,
     ) -> Result<Self> {
         let path = format!("{geometry}/collision.bin");
         if !resources.has_file(&path) {
@@ -178,11 +181,9 @@ impl ObstacleGeometry {
                 });
             }
         }
-        let (trees, foliage) = if include_vegetation {
-            (
-                trees::Trees::load(resources, geometry, &mut meshes, &mut instances)?,
-                foliage::Foliage::load(resources, geometry)?,
-            )
+        let trees = trees::Trees::load(resources, geometry, &mut meshes, &mut instances)?;
+        let foliage = if include_foliage {
+            foliage::Foliage::load(resources, geometry)?
         } else {
             Default::default()
         };
@@ -198,24 +199,26 @@ impl ObstacleGeometry {
         })
     }
 
-    fn intersection(
+    fn intersections<H: RayHits>(
         &self,
         origin: Vec3,
         direction: Vec3,
         range: f32,
-        projectile: bool,
+        kind: RayKind,
         destroyed: &impl Fn(Fragment) -> bool,
-    ) -> Option<ObstacleHit> {
-        let mut nearest = None;
-        self.index.as_ref()?.intersect(
-            &self.instances,
-            (&self.meshes, destroyed, projectile),
-            origin,
-            direction,
-            range,
-            &mut nearest,
-        );
-        nearest
+        mut hits: H,
+    ) -> H {
+        if let Some(index) = &self.index {
+            index.intersect(
+                &self.instances,
+                (&self.meshes, destroyed, kind),
+                origin,
+                direction,
+                range,
+                &mut hits,
+            );
+        }
+        hits
     }
 }
 
@@ -362,56 +365,60 @@ impl CollisionIndex {
     fn intersect(
         &self,
         instances: &[Instance],
-        geometry: (&[Mesh], &impl Fn(Fragment) -> bool, bool),
+        geometry: (&[Mesh], &impl Fn(Fragment) -> bool, RayKind),
         origin: Vec3,
         direction: Vec3,
         range: f32,
-        nearest: &mut Option<ObstacleHit>,
+        hits: &mut impl RayHits,
     ) {
-        let limit = nearest.map_or(range, |hit| hit.distance);
-        if !self.bounds.intersects(origin, direction, limit) {
+        let limit = hits.limit(range);
+        if limit <= 0.0 || !self.bounds.intersects(origin, direction, limit) {
             return;
         }
         if let Some([left, right]) = &self.children {
             let (left_instances, right_instances) = instances.split_at(left.count);
-            left.intersect(left_instances, geometry, origin, direction, range, nearest);
-            right.intersect(right_instances, geometry, origin, direction, range, nearest);
+            left.intersect(left_instances, geometry, origin, direction, range, hits);
+            right.intersect(right_instances, geometry, origin, direction, range, hits);
             return;
         }
 
         for instance in instances {
-            let limit = nearest.map_or(range, |hit| hit.distance);
-            if (geometry.2 && instance.shells_pass)
+            let limit = hits.limit(range);
+            if (geometry.2 == RayKind::Projectile && instance.shells_pass)
                 || !instance.bounds.intersects(origin, direction, limit)
             {
                 continue;
             }
             let local_origin = instance.world_to_model.transform_point3(origin);
             let local_direction = instance.world_to_model.transform_vector3(direction);
-            let (meshes, destroyed, projectile) = geometry;
+            let (meshes, destroyed, kind) = geometry;
             for triangle in &meshes[instance.mesh].triangles {
-                let pass_mask = if projectile {
-                    SHELLS_PASS
-                } else {
-                    SHELLS_PASS | VEHICLES_PASS
-                };
+                let pass_mask = kind.pass_mask();
                 if triangle.pass_flags & pass_mask == pass_mask {
                     continue;
                 }
-                let fragment = triangle.fragment(instance);
-                if fragment.is_some_and(|part| part.part == TREE_PART)
+                let Some(distance) = triangle
+                    .intersect(local_origin, local_direction)
+                    .filter(|&distance| hits.accepts_distance(distance, range))
+                else {
+                    continue;
+                };
+                let mut fragment = triangle.fragment(instance);
+                if kind == RayKind::Vehicle && triangle.pass_flags & RETAIN_VEHICLE_WALL != 0 {
+                    fragment = None;
+                }
+                if fragment.is_some_and(|part| kind != RayKind::Vehicle && part.part == TREE_PART)
                     || fragment.is_some_and(destroyed)
                 {
                     continue;
                 }
-                if let Some(distance) = triangle.intersect(local_origin, local_direction)
-                    && distance < nearest.map_or(range, |hit| hit.distance)
-                {
-                    *nearest = Some(ObstacleHit {
-                        distance,
-                        material: triangle.material,
-                        fragment,
-                    });
+                hits.record(ObstacleHit {
+                    distance,
+                    fragment,
+                    material: triangle.material,
+                });
+                if hits.limit(range) <= 0.0 {
+                    return;
                 }
             }
         }
@@ -593,7 +600,14 @@ impl ObstacleGeometry {
         range: f32,
         destroyed: impl Fn(Fragment) -> bool,
     ) -> Option<ObstacleHit> {
-        self.intersection(origin, direction, range, true, &destroyed)
+        self.intersections(
+            origin,
+            direction,
+            range,
+            RayKind::Projectile,
+            &destroyed,
+            None,
+        )
     }
     pub fn blocks_sight(
         &self,
@@ -602,7 +616,7 @@ impl ObstacleGeometry {
         range: f32,
         destroyed: impl Fn(Fragment) -> bool,
     ) -> bool {
-        self.intersection(origin, direction, range, false, &destroyed)
+        self.intersections(origin, direction, range, RayKind::Sight, &destroyed, None)
             .is_some()
     }
 }

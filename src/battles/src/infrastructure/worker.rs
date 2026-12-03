@@ -438,7 +438,7 @@ impl BattleSimulation {
                 .round
                 .outcome()
                 .unwrap_or(super::RoundOutcome::TimeLimit);
-            battle.finish_bots(delivery, Instant::now(), result);
+            battle.finish_bots(delivery, self.wire.as_deref(), Instant::now(), result);
             let participants: Vec<_> = battle
                 .players
                 .into_iter()

@@ -1,4 +1,7 @@
 pub(crate) struct Settings {
+    pub(crate) he_penetration_chance: f32,
+    pub(crate) ally_distance: f32,
+    pub(crate) pursuit: f32,
     pub(crate) probe: f32,
     pub(crate) max_grade: f32,
     pub(crate) waypoint: f32,

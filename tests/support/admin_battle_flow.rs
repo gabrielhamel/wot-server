@@ -224,7 +224,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, bot_shell_speed) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -594,12 +594,35 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let BotEvent::Snapshot(snapshot) = next_bot_event(&runtime, &mut controller).unwrap() else {
             panic!("bot snapshot must arrive first");
         };
+        let contact = snapshot.state.visible.iter().find(|contact| contact.vehicle == own)
+            .expect("visible player has a bot contact");
+        let visible_parts = wot_resources::catalog::VehicleAppearance::from_descriptor(&descriptor)
+            .expect("native creation carries the rendered vehicle parts");
+        assert_eq!(contact.appearance, Some(visible_parts));
+        let mut private_variant = descriptor.clone();
+        let modules = 2 + usize::from(descriptor[0] & 2 != 0);
+        // Same rendered model with different engine, fuel tank and radio identifiers.
+        for byte in &mut private_variant[modules + 2..modules + 8] {
+            *byte ^= 0x7f;
+        }
+        assert_eq!(contact.appearance, wot_resources::catalog::VehicleAppearance::from_descriptor(&private_variant));
         assert_eq!(snapshot.bot_id, controlled);
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
-        assert!(resources.has_terrain(&snapshot.map_resource));
-        let bot_shell_speed = snapshot.loadout.shell_ranges.iter()
-            .find(|(shell, ..)| *shell == snapshot.state.own.selected_shell).unwrap().2;
+        let map = resources.arena_definitions().unwrap().into_iter()
+            .find(|map| map.id == snapshot.map_id).unwrap().layout.unwrap();
+        assert!(resources.has_terrain(&map.geometry));
+        let selected = snapshot.state.own.selected_shell;
+        let fitted = serde_json::from_value(battle["bots"][0]["loadout"].clone()).unwrap();
+        let vehicle = garage.custom_battle_vehicle(&fitted, None).unwrap().unwrap();
+        let stock_speed = vehicle.performance.gun.shell_ballistics[&selected].speed;
+        assert!(stock_speed > 0.0);
+        assert_eq!(snapshot.loadout.fittings.gun, vehicle.fittings.gun);
+        assert!(vehicle.ammunition.iter().any(|&(shell, count)| shell == selected && count > 0));
+        let velocity_multiplier = battle["parameters"]["shell_velocity_multiplier"].as_f64().unwrap() as f32;
+        let expected_launch_speed = stock_speed * velocity_multiplier;
+        assert!(snapshot.poses.own_track_motion.is_none());
+        assert!(snapshot.poses.own_engine_gear.is_none());
         let start = glam::Vec3::from_array(snapshot.poses.own.position);
         let issue = |controller: &mut BotSession, request_id, action| {
             controller.try_command(BotCommand { request_id, action }).unwrap();
@@ -621,13 +644,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         wait_bot_event(&runtime, &mut controller, |event| {
             matches!(event, BotEvent::Poses(poses)
                 if glam::Vec3::from_array(poses.own.position).distance(start) > 0.2
+                    && poses.own_track_motion.is_some()
                     && (poses.own.gun_yaw - 0.05).abs() < 0.001)
         });
         assert_eq!(issue(&mut controller, 6, BotAction::Drive(DriveInput::default())), "accepted");
         controller.try_command(BotCommand { request_id: 7, action: BotAction::Fire }).unwrap();
         let mut shot = false;
+        let mut tracer = false;
         wait_bot_event(&runtime, &mut controller, |event| match event {
-            BotEvent::Combat { event: BotCombatEvent::ShotFired { vehicle, .. }, .. } => {
+            BotEvent::Combat { event: BotCombatEvent::Tracer { shooter, direction, .. }, .. } => {
+                assert_eq!(*shooter, controlled.0);
+                assert!((glam::Vec3::from_array(*direction).length() - 1.0).abs() < 1e-5);
+                tracer = true;
+                false
+            }
+            BotEvent::Combat { event: BotCombatEvent::ShotFired { vehicle }, .. } => {
                 assert_eq!(*vehicle, controlled.0);
                 shot = true;
                 false
@@ -638,13 +669,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             }
             _ => false,
         });
-        assert!(shot);
+        assert!(shot && tracer);
         peer.until(&script, |p| p.vehicle_methods.iter().any(|(entity, name, _)| {
             *entity == controlled.0 && name == "showShooting"
         }));
         drop(controller);
         let mut controller = runtime.block_on(bot_control.attach(arena_id, controlled)).unwrap();
-        assert!(matches!(next_bot_event(&runtime, &mut controller), Some(BotEvent::Snapshot(_))));
+        assert!(matches!(next_bot_event(&runtime, &mut controller),
+            Some(BotEvent::Snapshot(snapshot)) if snapshot.poses.own_track_motion.is_none()
+                && snapshot.poses.own_engine_gear.is_none()));
 
         let own_position = peer.positions[&own];
         peer.cell_command(&script, "vehicle_moveWith", vec![Value::UInt8(1)]);
@@ -751,9 +784,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(observed_state.roster.iter().any(|entry| entry.vehicle == styled_vehicle));
         assert!(observed_state.visible.is_empty());
         let loadout = snapshot.loadout.unwrap();
-        assert!(!loadout.vehicle_descriptor.is_empty());
+        assert!(loadout.vehicle_type_id.is_some());
         assert!(loadout.fittings.unwrap().gun.is_some());
-        assert_eq!(snapshot.layout.unwrap().team_spawns.len(), 2);
+        assert_eq!(snapshot.map_id, arena);
         let queue = |seat, request_id, action| {
             grpc_commands.blocking_send(bot_api::ClientMessage {
                 message: Some(client_message::Message::Command(bot_api::Command {
@@ -967,6 +1000,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "players": [{"account_id": traced_player, "team": 1, "inventory_id": 1}],
             "bots": [
                 {"team": 1, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}},
+                {"team": 1, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}},
                 {"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}
             ],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
@@ -976,8 +1010,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.enable_entities();
         traced_peer.until(&script, |p| p.arena_roster.is_some());
         traced_peer.command(&script, "setClientReady", vec![]);
-        traced_peer.until_with_diagnostics(&script, |_| connector.pending_export().is_none(),
-            |_| format!(" (waiting for {})", connector.pending_export().unwrap_or_default()));
+        let traced_arena = u32::try_from(traced["battle_id"].as_u64().unwrap()).unwrap();
+        let seats = runtime.block_on(bot_control.list(traced_arena)).unwrap();
+        assert_eq!(seats.len(), 3);
+        let expected_peers: Vec<_> = seats.iter().map(|seat| {
+            let peers = seats.iter().filter(|other| other.team == seat.team && other.id != seat.id).count();
+            (seat.id.0, u32::try_from(peers).unwrap())
+        }).collect();
+        traced_peer.until_with_diagnostics(&script, |_| connector.pending_export(&expected_peers).is_none(),
+            |_| format!(" (waiting for {})", connector.pending_export(&expected_peers).unwrap_or_default()));
         let connector_spans = connector.spans();
         traced_peer.command(&script, "leaveArena", vec![]);
         traced_peer.until(&script, |p| p.resets == 2);
@@ -1063,7 +1104,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, bot_shell_speed)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0))
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1264,13 +1305,22 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         Some("200")
     );
     verify_connector_traces(&connector_spans, &spans);
-    let bot_command = spans
-        .iter()
-        .find(|span| {
-            span.name == "battles.bot.command"
-                && get(span, "input.request_id").as_deref() == Some("7")
-        })
-        .unwrap();
+    let (battle, vehicle) = controlled_seat;
+    let seat_command = |request: &str, action: &str| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.bot.command"
+                    && get(span, "input.battle.id") == Some(battle.to_string())
+                    && get(span, "input.entity_id") == Some(vehicle.to_string())
+                    && get(span, "input.request_id").as_deref() == Some(request)
+                    && get(span, "input.bot.action").as_deref() == Some(action)
+            })
+            .unwrap_or_else(|| {
+                panic!("missing {action} request {request} for seat {battle}/{vehicle}")
+            })
+    };
+    let bot_command = seat_command("7", "fire");
     assert_eq!(get(bot_command, "output.outcome").as_deref(), Some("fired"));
     let bot_control = spans
         .iter()
@@ -1291,7 +1341,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .unwrap()
             .parse::<f32>()
             .unwrap(),
-        bot_shell_speed
+        expected_launch_speed
     );
     assert!(spans.iter().any(|span| {
         span.name == "battles.bot.delivery"
@@ -1305,11 +1355,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             && get(span, "input.bot.event").as_deref() == Some("command_result")
             && get(span, "output.outcome").as_deref() == Some("delivered")
     }));
-    assert!(spans.iter().any(|span| {
-        span.name == "battles.bot.command"
-            && get(span, "input.request_id").as_deref() == Some("2")
-            && get(span, "output.outcome").as_deref() == Some("invalid_aim")
-    }));
+    assert_eq!(
+        get(seat_command("2", "aim_world"), "output.outcome").as_deref(),
+        Some("invalid_aim")
+    );
     let closed = spans
         .iter()
         .find(|span| {
