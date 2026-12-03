@@ -185,6 +185,7 @@ impl Participant {
         lock.span.record("output.outcome", outcome);
         self.pending_aim = None;
         self.last_gun_marker = None;
+        self.pending_marker = None;
         let [yaw, pitch] = self.tank.gun_angles();
         self.tank.aim_at(Aim::HullAngles { yaw, pitch });
         Some(lock)

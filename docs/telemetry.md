@@ -492,7 +492,13 @@ native identities records `no_native_identity`. A queue error marks the span
 as failed and disconnects the affected peer.
 
 `battles.prepare` records the effective friendly fire switch and turret rotation
-speed multiplier. On a shoot command, `battles.shot` records whether the
+speed multiplier. Loadout projection records fitted aim time, the three motion coefficients and both
+equipment dispersion factors. Preparation records radial standard deviation, bullseye radius and retention,
+and injured gunner efficiency selected for this battle. A successful `battles.shot`
+records the pre-shot dispersion and the actual angular deviation at launch.
+With Combat RNG disabled both measurements are zero. A rejected reload records
+its outcome before sampling. The owner gun-marker replication records its current
+dispersion as bloom changes. On a shoot command, `battles.shot` records whether the
 roof is down and supported by the world. That contact rejects the command
 with `vehicle_overturned` before ammunition is consumed. A shell stopped by
 a wreck or a protected teammate records `vehicle_contact` as its terminal event,

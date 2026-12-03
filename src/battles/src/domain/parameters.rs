@@ -213,6 +213,7 @@ battle_parameters! {
         weight_multiplier: f32 = 1.0, f32::from_bits(1), f32::MAX, false, "Weight multiplier";
         friendly_fire: bool = 0, 0, 1, true, "Friendly fire", ParameterControl::Switch;
         combat_rng: bool = 1, 0, 1, true, "Combat RNG", ParameterControl::Switch;
+        injured_gunner_efficiency: f32 = 0.57, f32::from_bits(1), f32::MAX, false, "Injured gunner efficiency";
         disable_module_damage: bool = 0, 0, 1, true, "Disable module damage", ParameterControl::Switch;
     }
     "Round timing" {
@@ -311,6 +312,9 @@ battle_parameters! {
         ramming_armor_absorption_per_mm: f32 = 1.1, 0.0, f32::MAX, false, "Ramming damage absorbed by armor (HP per mm)";
     }
     "Aiming" {
+        shot_radial_standard_deviation: f32 = 0.5, 0.0, f32::MAX, false, "Shot spread standard deviation (fraction of reticle radius)";
+        shot_bullseye_radius_fraction: f32 = 0.1, 0.0, 1.0, false, "Bullseye radius (fraction of reticle radius)";
+        shot_bullseye_retention: f32 = 0.625, 0.0, 1.0, false, "Fraction of bullseye shots kept in the center";
         auto_aim_turret_offset_factor: f32 = 0.5, -f32::MAX, f32::MAX, false, "Auto-aim turret offset multiplier";
         auto_aim_longitudinal_limit: f32 = 0.2, 0.0, f32::MAX, false, "Auto-aim longitudinal offset limit (hull lengths)";
     }

@@ -2482,8 +2482,9 @@ fn assert_gun_marker(
     assert!((velocity.length() - speed).abs() < 0.01 && dispersion > 0.0);
     assert!(markers(guest).is_empty());
 
-    let marker_count = markers(host).len();
     host.cell_command(script, "setServerMarker", vec![Value::UInt8(0)]);
+    host.observe_consecutive_arena_ticks(script, 2);
+    let marker_count = markers(host).len();
     let reached = aim(host, -yaw);
     host.until(script, reached);
     assert_eq!(markers(host).len(), marker_count);
@@ -2537,7 +2538,10 @@ fn wait_for_gun_marker_at(
     );
 }
 
-fn gun_markers(peer: &Peer, script: &ScriptDispatch) -> Vec<(glam::Vec3, glam::Vec3, f32)> {
+pub(super) fn gun_markers(
+    peer: &Peer,
+    script: &ScriptDispatch,
+) -> Vec<(glam::Vec3, glam::Vec3, f32)> {
     use wot_platform::mercury::net::codec::Codec;
     let (_, schema) = script.entity_from_name("GunMarkerComponent").unwrap();
     let (index, property) = schema
@@ -2782,6 +2786,12 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                 "output.mobility.power_watts_per_kg",
                 "output.mobility.forward_speed_mps",
                 "output.mobility.reverse_speed_mps",
+                "output.gun.aiming_time_seconds",
+                "output.gun.dispersion_movement",
+                "output.gun.dispersion_hull_rotation",
+                "output.gun.dispersion_turret_rotation",
+                "output.gun.dispersion_multiplier",
+                "output.gun.dispersion_additive_multiplier",
             ]
             .into_iter()
             .all(|key| {
@@ -2953,6 +2963,16 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         .find(|s| s.name == "battles.shot" && has(s, "output.outcome", "penetrated"))
         .expect("training hit");
     assert!(has(hit, "ddd.bounded_context.name", "battles"));
+    assert!(has(hit, "input.battle.combat_rng", "true"));
+    let dispersion: f32 = attribute(hit, "input.gun.dispersion_radians")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let deviation: f32 = attribute(hit, "output.shot.deviation_radians")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(dispersion > 0.0 && (0.0..=dispersion + f32::EPSILON).contains(&deviation));
     assert!(has(hit, "input.shell.damage", &shell_damage.to_string()));
     assert!(has(
         hit,

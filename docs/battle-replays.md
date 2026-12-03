@@ -993,11 +993,13 @@ confirms the selected Vehicle property and owner component routes.
 Training sends live packed angles as standalone Vehicle property updates
 and uses the current resource definitions for their index and size. It attaches
 the gun marker component to the owner's Vehicle node, then sends changed
-marker values to that owner when the setting is enabled. The marker uses the
-same launch origin and direction as the Training shot, the Training tracer
-speed, and the configured gun's base dispersion angle. The client projects
-the server marker using its own collision and trajectory logic. Training
-uses the loaded shell's gravity for the server gun pose and the tracer.
+marker values to that owner when the setting is enabled. The marker follows
+the center of the gun's aim with the loaded shell's speed and the gun's
+current dispersion, including bloom and recovery. The client projects that
+marker using its own collision and trajectory logic. Training samples the
+launch direction inside the current circle when Combat RNG is enabled and
+uses the center direction when it is disabled. The tracer uses the resulting
+initial velocity and the loaded shell's gravity.
 
 The Ensk recording from 22:15 Paris time on 2026-11-21 (SHA-256
 `550f08b6bc8d074798108d109bdbbeaf2adee2d9a865c844dcd467373c590691`)
@@ -1053,6 +1055,43 @@ endpoints support a curved flight for both tanks. The replay clocks measure
 message playback timing. A controlled bidirectional capture is still needed
 to compare the client's selected aim point, gun pitch and server launch on
 the same shot.
+
+### Dispersion after firing
+
+The same Mines recording contains 6,983 type-`0x1a` aiming records with
+60-byte payloads. Interpret the payload as 15 little-endian `f32` values.
+The vector at byte 20 is consistent with the world-space gun marker position.
+The float at byte 12 behaves like its diameter in metres. This interpretation
+follows the changes around the recorder's shot below and the values the
+client saves for playback. [Client replay writer](references/wot-src/sources/res/scripts/client/BattleReplay.py)
+
+| Replay clock (s) | Inflated record offset | Observation |
+| ---: | ---: | --- |
+| 340.170 | 5603347 | Marker diameter 3.525 m at a range of 445.63 m. |
+| 340.270 | 5603451 | `showTracer` for entity 9029, shot 1608261. |
+| 340.270 | 5604529 | Marker diameter increases to 11.765 m. |
+| 340.370 | 5605671 | Marker diameter contracts to 11.333 m. |
+| 340.470 | 5607014 | Marker diameter contracts to 10.916 m. |
+
+The marker position varies by less than 1 mm across these samples. Projecting
+the tracer along its recorded velocity and gravity to the pre-shot marker's
+horizontal range puts it 0.435 m from the center, inside the 1.762 m pre-shot
+radius. The two successive diameter ratios of 0.9632 per 0.1 s correspond
+to an exponential recovery time of 2.67 s. Measuring the distribution of
+launch directions would require many shots with known server aim.
+
+The installed EU client's `scripts.pkg` from `v.2.4.2.1 #1011`
+(`WorldOfTanks.exe` SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
+corroborates that recovery shape. In `scripts/client/Avatar.pyc`,
+`getOwnVehicleShotDispersionAngle` (lines 3293–3360) decays the previous
+factor by `exp(-elapsed / aimingTime)` down to the current movement and
+firing floor. In `VehicleGunRotator.pyc`, `__getGunMarkerInfo` (lines
+1001–1007) computes diameter as twice the range times the dispersion angle.
+The same gun rotator stores the turret and gun rotation limits received in
+`targetingInfo` (lines 266–267). It multiplies these limits by frame time for
+yaw and pitch (lines 674–676 and 914). Training sends the effective rates
+when stun, impact injuries or first aid change traverse.
 
 ## Ramming in the Mines replay
 

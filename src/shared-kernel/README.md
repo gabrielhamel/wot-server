@@ -21,6 +21,7 @@ Battles and QuickyBaby share the game’s trajectory solver, ray intersections w
 | Battle fittings | Installed modules, equipment, consumables and directive at arena launch. |
 | Battle outfits | Encoded appearances for an equipped vehicle for winter, summer and desert arenas. |
 | Vehicle performance | Base speed limits in metres per second, traverse rates in radians per second, gun arcs in radians, reload times in seconds, chassis-local wheel centres and dimensions in metres, turret-local collision bounds, armor meshes, optional engine compartment anchors, ramming damage and armor protection factors, and module health for the equipped vehicle. |
+| Gun dispersion | The mounted gun's fully aimed angle in radians, aiming time in seconds and factors for hull speed (m/s), hull and turret traverse (rad/s), firing and gun damage. Accounts also identifies which crew hitbox materials represent gunners so Battles can apply injuries to the correct seats. |
 
 Only add a concept when several contexts agree on its meaning and invariants.
 Review changes with all consumers. HTTP and XMPP parse their own wire forms,

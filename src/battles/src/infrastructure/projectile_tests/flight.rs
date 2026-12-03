@@ -4,12 +4,20 @@ use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
 use opentelemetry_sdk::trace::SpanData;
 
-fn flight_battle(target_x: f32) -> (u32, Battle, Arc<ArenaWire>) {
+pub(super) fn flight_battle(target_x: f32) -> (u32, Battle, Arc<ArenaWire>) {
     flight_battle_with_teams(target_x, &[1, 2])
 }
 
 fn flight_battle_with_teams(target_x: f32, teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
-    let (id, mut battle, wire) = projectile_battle(teams);
+    flight_battle_with_parameters(target_x, teams, BattleParameters::default())
+}
+
+fn flight_battle_with_parameters(
+    target_x: f32,
+    teams: &[u8],
+    parameters: BattleParameters,
+) -> (u32, Battle, Arc<ArenaWire>) {
+    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
     let gun = &mut battle
         .players
         .get_mut(&SHOOTER)
@@ -128,6 +136,116 @@ fn field(span: &SpanData, key: &str) -> String {
         .unwrap()
         .value
         .to_string()
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn combat_rng_controls_shot_deviation_from_command_through_impact() {
+    for rng_enabled in [false, true] {
+        let spans = record_flight(|| {
+            let parameters = BattleParameters::from_overrides(
+                &[("combat_rng".into(), f64::from(rng_enabled))].into(),
+            )
+            .unwrap();
+            let (id, mut battle, wire) = flight_battle_with_parameters(10.0, &[1, 2], parameters);
+            let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+            tank.performance.as_mut().unwrap().gun.base_dispersion_angle = Some(0.06);
+            tank.aim_at(crate::domain::vehicle::Aim::HullAngles {
+                yaw: 0.1,
+                pitch: 0.25,
+            });
+            tank.advance_gun(1.0);
+            let center = tank.gun_ray();
+            let mut delivery = ImpactDelivery::default();
+            let request = tracing::info_span!("test.shoot_command");
+            let now = battle.started_at;
+            fastrand::seed(43);
+            for expected in ["launched", "reloading"] {
+                let outcome = request.in_scope(|| {
+                    battle.control(
+                        &mut delivery,
+                        &wire,
+                        id,
+                        VehicleControl {
+                            participant: SHOOTER,
+                            entity_id: 11,
+                            method: "vehicle_shoot".into(),
+                            argument_count: 0,
+                            command: VehicleCommand::Shoot,
+                        },
+                        now,
+                        &request,
+                    )
+                });
+                assert_eq!(outcome, expected);
+            }
+            let &[(start, velocity)] = delivery.tracer_paths.as_slice() else {
+                panic!("expected one tracer");
+            };
+            assert_eq!(start, center.origin);
+            assert!((velocity.length() - center.speed).abs() < 0.001);
+            if rng_enabled {
+                assert_ne!(velocity, center.direction * center.speed);
+                let direction = velocity.normalize();
+                let slope =
+                    direction.cross(center.direction).length() / direction.dot(center.direction);
+                assert!(slope > 0.0 && slope <= 0.06);
+            } else {
+                assert_eq!(velocity, center.direction * center.speed);
+            }
+            battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(2));
+            let &[impact] = delivery.ground_impacts.as_slice() else {
+                panic!("expected one impact on the ground");
+            };
+            assert!(impact.abs_diff_eq(start - velocity * (start.y / velocity.y), 0.02));
+        });
+        let request = spans
+            .iter()
+            .find(|s| s.name == "test.shoot_command")
+            .unwrap();
+        for (command_outcome, shot_outcome) in
+            [("launched", "ground_impact"), ("reloading", "reloading")]
+        {
+            let control = spans
+                .iter()
+                .find(|s| {
+                    s.name == "battles.control" && field(s, "output.outcome") == command_outcome
+                })
+                .unwrap();
+            assert_eq!(control.parent_span_id, request.span_context.span_id());
+            let shot = spans
+                .iter()
+                .find(|s| {
+                    s.name == "battles.shot" && s.parent_span_id == control.span_context.span_id()
+                })
+                .unwrap();
+            assert_eq!(field(shot, "output.outcome"), shot_outcome);
+            assert_eq!(
+                field(shot, "input.battle.combat_rng"),
+                rng_enabled.to_string()
+            );
+            if command_outcome == "launched" {
+                let dispersion: f32 = field(shot, "input.gun.dispersion_radians").parse().unwrap();
+                let deviation: f32 = field(shot, "output.shot.deviation_radians")
+                    .parse()
+                    .unwrap();
+                assert_eq!(dispersion, if rng_enabled { 0.06 } else { 0.0 });
+                assert_eq!(deviation > 0.0, rng_enabled);
+                for delivery in ["test.tracer_delivery", "test.scene_impact_delivery"] {
+                    assert!(
+                        spans.iter().any(|s| s.name == delivery
+                            && s.parent_span_id == shot.span_context.span_id())
+                    );
+                }
+            } else {
+                assert!(
+                    shot.attributes
+                        .iter()
+                        .all(|field| field.key.as_str() != "output.shot.deviation_radians")
+                );
+            }
+        }
+    }
 }
 
 #[test]

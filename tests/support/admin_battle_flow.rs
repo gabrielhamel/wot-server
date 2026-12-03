@@ -35,6 +35,7 @@ use wot_player_sessions::{Gateway, GatewayConfig};
 
 #[path = "quickybaby_trace.rs"]
 mod quickybaby_trace;
+use super::training_room_flow::gun_markers;
 use quickybaby_trace::{TracedConnector, verify_connector_traces};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -276,6 +277,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(switch["control"], "switch");
             assert_eq!(switch["default"], 0.0);
         }
+        let rng = parameters.iter().find(|p| p["key"] == "combat_rng").unwrap();
+        assert_eq!(rng["control"], "switch");
+        assert_eq!(rng["default"], 1.0);
+        for (key, default, min, max) in [
+            ("shot_radial_standard_deviation", 0.5, 0.0, f64::from(f32::MAX)),
+            ("shot_bullseye_radius_fraction", 0.1, 0.0, 1.0),
+            ("shot_bullseye_retention", 0.625, 0.0, 1.0),
+            ("injured_gunner_efficiency", 0.57, f64::from(f32::from_bits(1)), f64::from(f32::MAX)),
+        ] {
+            let field = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(field["control"], "number");
+            assert_eq!(field["default"], default);
+            assert_eq!(field["min"], min);
+            assert_eq!(field["max"], max);
+        }
         for key in ["hull_rotation_speed_multiplier", "turret_rotation_speed_multiplier", "reload_time_multiplier", "shell_velocity_multiplier"] {
             let multiplier = parameters.iter().find(|p| p["key"] == key).unwrap();
             assert_eq!(multiplier["control"], "number");
@@ -412,6 +428,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"spotting_near_metres": 30}),
             json!({"spotting_system": 2}),
             json!({"combat_rng": 0.5}),
+            json!({"shot_radial_standard_deviation": -0.5}),
+            json!({"shot_bullseye_radius_fraction": 1.5}),
+            json!({"shot_bullseye_retention": -0.1}),
+            json!({"injured_gunner_efficiency": 0}),
             json!({"weight_multiplier": 0}),
             json!({"horsepower_multiplier": -1}),
             json!({"hull_rotation_speed_multiplier": -1}),
@@ -443,6 +463,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "regeneration_delay_seconds": 4,
             "weight_multiplier": 1.25,
             "combat_rng": 0,
+            "shot_radial_standard_deviation": 0.75,
+            "shot_bullseye_radius_fraction": 0.25,
+            "shot_bullseye_retention": 0.5,
+            "injured_gunner_efficiency": 0.375,
             "gravity_mps2": 31.0,
             "track_step_height_scale": 0.75,
             "track_repair_time_scale": 12.125,
@@ -684,10 +708,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.positions[&own].distance(own_position) > 0.2);
         let movement_frames = peer.observe_consecutive_arena_ticks(&script, 5);
         assert_eq!(peer.vehicle_position_frames[&own] - movement_frames.vehicles[&own], 5);
+        peer.cell_command(&script, "setServerMarker", vec![Value::UInt8(1)]);
+        peer.until(&script, |p| !gun_markers(p, &script).is_empty());
+        assert_eq!(gun_markers(&peer, &script).last().unwrap().2, 0.0);
         peer.cell_command(&script, "vehicle_shoot", vec![]);
         peer.until(&script, |p| p.vehicle_methods.iter().any(|(entity, name, _)| {
             *entity == own && name == "showShooting"
         }));
+        let (_, tracer) = peer.methods.iter().find(|(name, args)| {
+            name == "showTracer" && args[0].as_i64() == Some(i64::from(own))
+        }).expect("the moving shooter receives its own tracer");
+        let (Value::Vector3(start), Value::Vector3(velocity)) = (&tracer[7], &tracer[8]) else {
+            panic!("expected native tracer launch vectors");
+        };
+        assert!(gun_markers(&peer, &script).contains(&(*start, *velocity, 0.0)),
+            "a centered launch must reproduce the moving gun marker's origin and velocity");
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 2);
         let BotEvent::BattleEnded { winner_team, reason, .. } =
@@ -1306,6 +1341,42 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
     verify_connector_traces(&connector_spans, &spans);
     let (battle, vehicle) = controlled_seat;
+    let player_shot_control = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.control"
+                && get(span, "input.battle.id") == Some(battle.to_string())
+                && get(span, "rpc.method").as_deref() == Some("vehicle_shoot")
+                && spans.iter().any(|request| {
+                    request.name == "game.cell_command"
+                        && request.span_context.span_id() == span.parent_span_id
+                        && get(request, "rpc.method").as_deref() == Some("vehicle_shoot")
+                })
+        })
+        .expect("native shoot command reached the arena");
+    let player_shot = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.shot"
+                && span.parent_span_id == player_shot_control.span_context.span_id()
+        })
+        .unwrap();
+    assert_eq!(
+        get(player_shot, "input.battle.combat_rng").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        get(player_shot, "input.gun.dispersion_radians").as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        get(player_shot, "output.shot.deviation_radians").as_deref(),
+        Some("0")
+    );
+    assert!(spans.iter().any(|span| span.name == "mercury.response"
+        && span.parent_span_id == player_shot.span_context.span_id()
+        && get(span, "rpc.method").as_deref() == Some("showTracer")
+        && get(span, "output.delivery").as_deref() == Some("sent")));
     let seat_command = |request: &str, action: &str| {
         spans
             .iter()
@@ -1576,7 +1647,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for span in [launch, handler] {
         assert_eq!(
             get(span, "input.battle.parameters.count").as_deref(),
-            Some("23")
+            Some("27")
         );
     }
     assert!(spans.iter().any(|span| {
@@ -1735,6 +1806,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ("regeneration_delay_seconds", "4"),
         ("weight_multiplier", "1.25"),
         ("combat_rng", "false"),
+        ("shot_radial_standard_deviation", "0.75"),
+        ("shot_bullseye_radius_fraction", "0.25"),
+        ("shot_bullseye_retention", "0.5"),
+        ("injured_gunner_efficiency", "0.375"),
         ("fall.safe_speed_mps", "11"),
         ("fall.crew_injury_threshold_percent", "35"),
         ("ramming.damage_per_kilojoule", "0.25"),

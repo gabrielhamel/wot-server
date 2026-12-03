@@ -61,34 +61,31 @@ pub(super) fn load(resources: &ResourceBundle) -> Result<HashMap<u16, Consumable
 }
 
 pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, u8>> {
-    let material = resources
-        .material_kinds()?
-        .context("Missing material kinds")?;
+    let armor = resources
+        .armor_definitions()?
+        .context("Missing vehicle materials")?;
     let vehicle = resources.vehicle_defaults()?;
     let extras = vehicle
         .get_child_element("extras")
         .context("Missing vehicle extras")?;
     let mut indices = HashMap::new();
-    for (_, value) in material.iter_children_all() {
-        let Some(entry) = value.as_element() else {
+    for (id, material) in armor.materials.values() {
+        let Some(extra) = material.get_child_string("extra") else {
             continue;
         };
-        let (Some(id), Some(name)) = (
-            entry
-                .get_child_integer("id")
-                .and_then(|id| u32::try_from(id).ok()),
-            entry.get_child_string("desc"),
-        ) else {
-            continue;
-        };
-        let extra = format!("{}Health", name.trim());
-        if let Some((index, _)) = extras
-            .iter_children_all()
-            .enumerate()
-            .find(|(_, (name, _))| name == &extra)
+        if let Some((index, _)) =
+            extras
+                .iter_children_all()
+                .enumerate()
+                .find(|(_, (name, value))| {
+                    name == extra
+                        && value
+                            .as_element()
+                            .is_some_and(|entry| entry.get_child_string("tankmanRole").is_some())
+                })
             && let Ok(index) = u8::try_from(index + 1)
         {
-            indices.insert(id, index);
+            indices.insert(*id, index);
         }
     }
     Ok(indices)
@@ -163,7 +160,9 @@ impl Battle {
             stunned: player.pending_stun.is_some(),
             on_fire: player.active_fire.is_some(),
         };
-        let activation = match player.tank.activate_consumable(id, active, now) {
+        let activation = match player
+            .track_targeting_change(None, |tank| tank.activate_consumable(id, active, now))
+        {
             Ok(activation) => activation,
             Err(ConsumableRejection::VehicleUnavailable) => return Ok("vehicle_unavailable"),
             Err(ConsumableRejection::NotInstalled) => return Ok("consumable_unavailable"),

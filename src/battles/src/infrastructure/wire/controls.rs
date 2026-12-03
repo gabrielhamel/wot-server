@@ -667,7 +667,6 @@ impl ArenaWire {
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        let gun = tank.performance.as_ref().map(|profile| &profile.gun);
         let (now, arena_time) = clock;
         let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
         let damage = parked::device_states(tank);
@@ -714,28 +713,28 @@ impl ArenaWire {
                 ],
             )?,
         );
-        fields.insert(
-            "targetingInfo",
-            dict(
-                property_type(component, "targetingInfo")?,
-                [
-                    (
-                        "maxTurretRotationSpeed",
-                        WireValue::Float32(gun.map_or(0.0, |gun| gun.turret_traverse)),
-                    ),
-                    (
-                        "maxGunRotationSpeed",
-                        WireValue::Float32(gun.map_or(0.0, |gun| gun.gun_traverse)),
-                    ),
-                    ("shotDispMultiplierFactor", WireValue::Float32(1.0)),
-                    (
-                        "aimingTime",
-                        WireValue::Float32(gun.map_or(0.0, |gun| gun.aiming_time)),
-                    ),
-                ],
-            )?,
-        );
+        fields.insert("targetingInfo", targeting_info(component, tank)?);
         component_tree(component, self.own_vehicle_nrl_type, vehicle, node, fields)
+    }
+
+    pub(in super::super) fn publish_targeting_info(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        tank: &Tank,
+        driver_entered: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        self.publish_vehicle_hud_properties(
+            delivery,
+            client,
+            component,
+            Fields::from([("targetingInfo", targeting_info(component, tank)?)]),
+            driver_entered,
+        )
     }
 
     #[tracing::instrument(name = "battles.overturn_recovery", skip_all, fields(
@@ -1317,6 +1316,41 @@ pub(in super::super) fn pack_wheel_steering(angle: f32) -> u8 {
     (angle * 255.0 / std::f32::consts::PI + 127.5)
         .round()
         .clamp(0.0, 255.0) as u8
+}
+
+fn targeting_info(component: &EntityDispatch, tank: &Tank) -> Result<WireValue> {
+    let profile = tank.performance.as_ref();
+    let gun = profile.map(|p| &p.gun);
+    let [yaw, pitch] = tank.gun_angles();
+    let [turret_rate, gun_rate] = tank.traverse_rates();
+    let values = [
+        ("turretYaw", yaw),
+        ("gunPitch", pitch),
+        ("maxTurretRotationSpeed", turret_rate),
+        ("maxGunRotationSpeed", gun_rate),
+        ("shotDispMultiplierFactor", tank.dispersion_multiplier()),
+        (
+            "gunShotDispersionFactorsTurretRotation",
+            gun.map_or(0.0, |gun| gun.dispersion_turret_rotation),
+        ),
+        (
+            "chassisShotDispersionFactorsMovement",
+            profile.map_or(0.0, |p| p.mobility.dispersion_movement),
+        ),
+        (
+            "chassisShotDispersionFactorsRotation",
+            profile.map_or(0.0, |p| p.mobility.dispersion_rotation),
+        ),
+        (
+            "gunShotDispersionFactorsAfterShot",
+            gun.map_or(0.0, |gun| gun.dispersion_after_shot),
+        ),
+        ("aimingTime", tank.aiming_time()),
+    ];
+    dict(
+        property_type(component, "targetingInfo")?,
+        values.map(|(key, value)| (key, WireValue::Float32(value))),
+    )
 }
 
 fn gun_marker_value(ty: &Ty, ray: GunRay, dispersion: f32) -> Result<WireValue> {
