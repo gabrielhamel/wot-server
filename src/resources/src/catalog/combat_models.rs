@@ -429,9 +429,35 @@ pub fn read_device_health(local: Option<&Element>, base: &Element) -> Option<Dev
     })
 }
 
+pub fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> Option<f32> {
+    let distance = local
+        .and_then(|shot| shot.get_child_value("maxDistance"))
+        .or_else(|| shared.and_then(|shot| shot.get_child_value("maxDistance")))?
+        .as_float()?;
+    (distance > 0.0 && distance <= 10_000.0).then_some(distance)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_range_uses_the_mounted_gun_override_and_inherits_missing_fields() {
+        let shot = |metres| {
+            let mut element = Element::new();
+            element.add_children("maxDistance", Value::Integer(metres));
+            element
+        };
+        let shared = shot(900);
+        assert_eq!(shell_range(Some(&shot(500)), Some(&shared)), Some(500.0));
+        assert_eq!(
+            shell_range(Some(&Element::new()), Some(&shared)),
+            Some(900.0)
+        );
+        assert_eq!(shell_range(Some(&shot(0)), Some(&shared)), None);
+        assert_eq!(shell_range(Some(&shot(10_001)), None), None);
+        assert_eq!(shell_range(None, None), None);
+    }
 
     #[test]
     fn direct_fire_shells_scale_inherited_and_overridden_gravity() {

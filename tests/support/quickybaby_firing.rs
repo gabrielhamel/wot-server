@@ -1,5 +1,8 @@
 use super::PackagedBot;
-use std::time::Duration;
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Request, Response, Status, Streaming};
@@ -139,12 +142,21 @@ impl RangeSeat {
     }
 
     fn aim_at(&mut self, point: api::Vector3) {
-        let target = self.poses.visible[0].position.unwrap();
-        assert!(
-            (target.x - point.x).abs() < 4.0 && (point.z - target.z).abs() < 4.0,
-            "both teammates should aim at the farther, lower-HP vehicle: {point:?}"
-        );
+        let close = |target: api::Vector3| {
+            (target.x - point.x).abs() < 4.0 && (point.z - target.z).abs() < 4.0
+        };
         follow_aim(self.poses.own.as_mut().unwrap(), point);
+        if close(self.poses.visible[1].position.unwrap()) {
+            assert!(!self.aimed, "returned to the full-HP target");
+            self.poses.visible[0].position.as_mut().unwrap().z = 150.0;
+            return;
+        }
+        let target = self.poses.visible[0].position.unwrap();
+        assert_eq!(target.z, 150.0, "aimed at an enemy beyond this gun's range");
+        assert!(
+            close(target),
+            "expected the farther, lower-HP vehicle once it was within range: {point:?}"
+        );
         self.aimed = true;
         self.reload_at.get_or_insert(self.poses.tick + 3);
     }
@@ -154,26 +166,70 @@ fn follow_aim(own: &mut api::Pose, point: api::Vector3) {
     let origin = own.position.unwrap();
     let (x, y, z) = (point.x - origin.x, point.y - origin.y, point.z - origin.z);
     own.gun_yaw = x.atan2(z);
-    own.gun_pitch = -y.atan2(x.hypot(z));
+    let round = &range_vehicle(own.vehicle).ballistics;
+    own.gun_pitch = -wot_shared_kernel::ballistics::projectile_elevation(
+        x.hypot(z),
+        y,
+        round.speed,
+        round.gravity,
+    );
 }
 
-fn stock_vehicle(name: &str) -> wot_resources::catalog::StockVehicle {
-    let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-    wot_resources::ResourceBundle::open(std::path::Path::new(&path))
-        .unwrap()
-        .stock_vehicle("usa", name)
-        .unwrap()
+struct RangeVehicle {
+    stock: wot_resources::catalog::StockVehicle,
+    shell: i32,
+    ballistics: wot_shared_kernel::ShellBallistics,
+    range_metres: f32,
+}
+
+fn range_vehicle(bot_id: u32) -> &'static RangeVehicle {
+    use wot_accounts::test_support::{GarageCatalog, garage_queries};
+    static VEHICLES: LazyLock<[RangeVehicle; 2]> = LazyLock::new(|| {
+        let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = wot_resources::ResourceBundle::open(std::path::Path::new(&path)).unwrap();
+        let names = ["A01_T1_Cunningham", "A18_M41"];
+        let keys = names.map(|name| format!("usa:{name}"));
+        let garage = garage_queries(Arc::new(
+            GarageCatalog::load(resources.clone(), &keys).unwrap(),
+        ));
+        names.map(|name| {
+            let stock = resources.stock_vehicle("usa", name).unwrap();
+            let compact =
+                |id: u16, item| (i32::from(id) << 8) | (i32::from(stock.nation) << 4) | item;
+            let shell = compact(stock.shells.first().unwrap().0, 10);
+            let loadout =
+                serde_json::from_value(serde_json::json!({ "vehicle": compact(stock.type_id, 1) }))
+                    .unwrap();
+            let equipped = garage
+                .custom_battle_vehicle(&loadout, None)
+                .unwrap()
+                .unwrap();
+            let ballistics = equipped.performance.gun.shell_ballistics[&shell];
+            let range_metres =
+                equipped.performance.gun.shell_ranges[&shell].min(ballistics.damage_limited_range);
+            RangeVehicle {
+                stock,
+                shell,
+                ballistics,
+                range_metres,
+            }
+        })
+    });
+    &VEHICLES[usize::from(bot_id == 12)]
+}
+
+fn distant_target_z() -> f32 {
+    range_vehicle(10)
+        .range_metres
+        .max(range_vehicle(12).range_metres)
+        + 10.0
 }
 
 fn assignment(bot_id: u32) -> api::BattleStarted {
-    let target = stock_vehicle("A01_T1_Cunningham");
-    let stock = if bot_id == 12 {
-        stock_vehicle("A18_M41")
-    } else {
-        stock_vehicle("A01_T1_Cunningham")
-    };
+    let target = &range_vehicle(10).stock;
+    let RangeVehicle { stock, shell, .. } = range_vehicle(bot_id);
+    let shell = *shell;
     let compact = |id: u16, item| (i32::from(id) << 8) | (i32::from(stock.nation) << 4) | item;
-    let shell = compact(stock.shells.first().unwrap().0, 10);
     let roster = [(10, 1), (12, 1), (11, 2), (13, 2)]
         .into_iter()
         .map(|(vehicle, team)| api::RosterEntry {
@@ -195,7 +251,7 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
             max: Some(api::Vector3 {
                 x: 100.0,
                 y: 0.0,
-                z: 100.0,
+                z: distant_target_z() + 10.0,
             }),
             team_spawns: vec![api::Vector3::default(); 2],
         }),
@@ -245,12 +301,6 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
             }],
             gun_pivot: Some(api::Vector3::default()),
             shot_position: Some(api::Vector3::default()),
-            shell_ranges: vec![api::ShellRange {
-                shell,
-                metres: 100.0,
-                speed_mps: 200.0,
-                ..Default::default()
-            }],
             ..Default::default()
         }),
         ..Default::default()
@@ -265,7 +315,7 @@ fn aligned_poses(bot_id: u32) -> api::Poses {
     };
     let target = api::Vector3 {
         x: 0.0,
-        z: 30.0,
+        z: distant_target_z(),
         ..origin
     };
     let closer = api::Vector3 { z: 10.0, ..origin };
@@ -337,7 +387,7 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
     .expect("connector must finish exporting after the server closes the stream");
     let exported = exported.lock().unwrap();
     let spans = &exported.spans;
-    let target = stock_vehicle("A01_T1_Cunningham");
+    let target = &range_vehicle(10).stock;
     let model_loads: Vec<_> = spans
         .iter()
         .filter(|s| s.name == "bot.load_visible_model")
@@ -363,8 +413,7 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
         assert_eq!(unsigned_attribute(model, field), Some(value), "{field}");
     }
     for seat in seats {
-        let own_loadout = assignment(seat.bot_id).loadout.unwrap();
-        let shell = u32::try_from(own_loadout.shell_ranges[0].shell).unwrap();
+        let shell = u32::try_from(range_vehicle(seat.bot_id).shell).unwrap();
         let ammunition = spans
             .iter()
             .find(|s| {

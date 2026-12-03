@@ -117,7 +117,9 @@ grade. A mobile bot drives straight through crushable scenery on its route.
 If it pushes against a fragment without making enough progress, it reverses
 and looks for a detour. Solid foundations and nearby vehicles still block the
 route. Each seat tracks the native scenery destruction it has observed. It can stall
-in enclosed terrain or on routes that require a long detour. The bot waits for
+in enclosed terrain or on routes that require a long detour. The bot reads the fitted gun’s shot definitions from the local client resources
+and matches them to the shell IDs in its ammunition inventory. Each match supplies
+the effective range, muzzle velocity and gravity used for aiming. It waits for
 its selected shell to load and for the gun and hull to settle before firing.
 It also checks its shot path against visible teammates, using each ally’s
 locally estimated dimensions and hull and turret centres for clearance.

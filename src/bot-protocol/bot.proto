@@ -90,7 +90,6 @@ message Loadout {
   uint32 crew_size = 4;
   optional float gun_yaw_min = 5;
   optional float gun_yaw_max = 6;
-  repeated ShellRange shell_ranges = 7;
   InstalledFittings fittings = 8;
   repeated PitchLimit gun_min_pitch = 9;
   repeated PitchLimit gun_max_pitch = 10;
@@ -108,12 +107,6 @@ message InstalledFittings {
   repeated sint32 equipment = 7;
   repeated sint32 consumables = 8;
   optional sint32 directive = 9;
-}
-message ShellRange {
-  sint32 shell = 1;
-  float metres = 2;
-  float speed_mps = 3;
-  float gravity_mps2 = 4;
 }
 message PitchLimit { float yaw_fraction = 1; float radians = 2; }
 message CommandResult {

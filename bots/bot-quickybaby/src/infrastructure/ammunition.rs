@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use wot_resources::{
     NATIONS, ResourceBundle,
-    catalog::{CombatModels, VehicleSection, shell_damage},
+    catalog::{CombatModels, VehicleSection, shell_damage, shell_range},
 };
-use wot_shared_kernel::{ShellBallistics, ShellKind};
+use wot_shared_kernel::ShellKind;
 
-use crate::domain::{Loadout, ShellFamily};
+use crate::domain::{Loadout, ShellFamily, ShellRange};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct EquippedGun {
@@ -71,13 +71,42 @@ impl EquippedGun {
             .into_iter()
             .flat_map(|shots| shots.iter_children_all())
         {
-            let (id, shell) = modules.shell(name)?;
+            let Ok((id, shell)) = modules.shell(name) else {
+                continue;
+            };
             let local = local.and_then(|shots| shots.get_child_element(name));
             let shared = shared.and_then(|shots| shots.get_child_element(name));
-            if let Some(profile) = models.shell_ballistics(local, shared, shell, stock.artillery) {
-                let damage = shell_damage(local, shared, shell).unwrap_or_default();
-                stock.rounds.insert(compact(id, 10), (profile, damage));
-            }
+            let Some(metres) = shell_range(local, shared) else {
+                continue;
+            };
+            let Some(profile) = models.shell_ballistics(local, shared, shell, stock.artillery)
+            else {
+                continue;
+            };
+            let damage = shell_damage(local, shared, shell).unwrap_or_default();
+            let shell = compact(id, 10);
+            stock.rounds.insert(
+                shell,
+                ShellRange {
+                    shell,
+                    metres: metres.min(profile.damage_limited_range),
+                    speed_mps: profile.speed,
+                    gravity_mps2: profile.gravity,
+                    family: match profile.kind {
+                        ShellKind::ArmorPiercing => ShellFamily::Ap,
+                        ShellKind::HollowCharge { .. } => ShellFamily::Heat,
+                        ShellKind::HighExplosive { .. } => ShellFamily::He,
+                        ShellKind::Other => ShellFamily::Unknown,
+                    },
+                    penetration_mm: profile.penetration_mm,
+                    penetration_spread: Some(profile.penetration_randomization),
+                    uniform_penetration: profile.uniform_penetration,
+                    ricochet_cos: profile.ricochet_cos,
+                    obstacle_damage_hp: profile.obstacle_damage_hp(damage),
+                    obstacle_penetration: profile.penetrates_obstacles(),
+                    obstacle_penetration_loss_mm: profile.obstacle_penetration_loss,
+                },
+            );
         }
         Ok(stock)
     }
@@ -85,7 +114,7 @@ impl EquippedGun {
 
 pub(super) struct StockAmmunition {
     artillery: bool,
-    rounds: BTreeMap<i32, (ShellBallistics, u16)>,
+    rounds: BTreeMap<i32, ShellRange>,
 }
 
 impl StockAmmunition {
@@ -98,23 +127,6 @@ impl StockAmmunition {
 
     pub(super) fn apply(&self, loadout: &mut Loadout) {
         loadout.artillery = self.artillery;
-        for round in &mut loadout.shell_ranges {
-            let Some(&(profile, damage)) = self.rounds.get(&round.shell) else {
-                continue;
-            };
-            round.family = match profile.kind {
-                ShellKind::ArmorPiercing => ShellFamily::Ap,
-                ShellKind::HollowCharge { .. } => ShellFamily::Heat,
-                ShellKind::HighExplosive { .. } => ShellFamily::He,
-                ShellKind::Other => ShellFamily::Unknown,
-            };
-            round.penetration_mm = profile.penetration_mm;
-            round.penetration_spread = Some(profile.penetration_randomization);
-            round.uniform_penetration = profile.uniform_penetration;
-            round.ricochet_cos = profile.ricochet_cos;
-            round.obstacle_damage_hp = profile.obstacle_damage_hp(damage);
-            round.obstacle_penetration = profile.penetrates_obstacles();
-            round.obstacle_penetration_loss_mm = profile.obstacle_penetration_loss;
-        }
+        loadout.shell_ranges = self.rounds.values().cloned().collect();
     }
 }

@@ -15,7 +15,7 @@ mod vehicles;
 
 pub use appearance::VehicleAppearance;
 pub use combat_models::{
-    CombatModels, collision_bounds, collision_model, read_device_health, shell_damage,
+    CombatModels, collision_bounds, collision_model, read_device_health, shell_damage, shell_range,
 };
 pub use crew::{
     CrewBookDefinition, CrewPassports, CrewSkinDefinition, PassportGroup, SpecialRecruitDefinition,

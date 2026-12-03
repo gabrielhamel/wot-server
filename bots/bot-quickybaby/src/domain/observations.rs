@@ -117,7 +117,7 @@ pub(crate) enum ShellFamily {
     He,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ShellRange {
     pub family: ShellFamily,
     pub penetration_mm: [f32; 2],

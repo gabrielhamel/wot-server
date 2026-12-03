@@ -91,16 +91,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                     crew_size: loadout.crew_size,
                     gun_yaw_min: loadout.gun_yaw_limits.map(|[min, _]| min),
                     gun_yaw_max: loadout.gun_yaw_limits.map(|[_, max]| max),
-                    shell_ranges: loadout
-                        .shell_ranges
-                        .into_iter()
-                        .map(|shell| api::ShellRange {
-                            shell: shell.shell,
-                            metres: shell.metres,
-                            speed_mps: shell.speed_mps,
-                            gravity_mps2: shell.gravity_mps2,
-                        })
-                        .collect(),
                     fittings: Some(api::InstalledFittings {
                         chassis: fittings.chassis,
                         turret: fittings.turret,

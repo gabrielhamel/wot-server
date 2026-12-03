@@ -44,7 +44,7 @@ battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, available ammunition, shell range/speed/gravity, gun mount and limits, initial observations and visible native scenery destruction. |
+| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition IDs and counts, gun mount and limits, initial observations and visible native scenery destruction. |
 | Connector → Server | `Command` | Submit driving, world, strategic or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
 | Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
@@ -88,7 +88,9 @@ metres. The connector estimates speed and turn rate from successive own poses.
 It derives the muzzle from its local mount and pose and checks its own visible
 overturn status and hull orientation before firing.
 
-An assigned seat receives its own vehicle descriptor and inventory. Its shell ranges and speeds come from the equipped gun’s catalog data. Private arena speed multipliers and fallback mount coordinates stay in Battles. The roster follows
+An assigned seat receives its own vehicle descriptor, installed gun and turret IDs, and ammunition inventory. QuickyBaby looks up each shell ID for that gun in its local client resources. It uses the gun-specific maximum distance capped by damage falloff, the stock muzzle velocity and projectile gravity to plan the shot. A shell without a usable local trajectory is skipped.
+
+The roster follows
 the native player's roster rules. A visible contact adds HP, fire status, broken
 tracks and an optional `VehicleAppearance`. Its five identifiers select the nation,
 vehicle type, chassis, turret and gun model. Battles extracts this projection from

@@ -121,20 +121,11 @@ pub struct BotLoadout {
     pub outfit: Vec<u8>,
     pub crew_size: u32,
     pub gun_yaw_limits: Option<[f32; 2]>,
-    pub shell_ranges: Vec<BotShellRange>,
     pub gun_min_pitch: Vec<(f32, f32)>,
     pub gun_max_pitch: Vec<(f32, f32)>,
     pub gun_pivot: Option<[f32; 3]>,
     pub shot_position: [f32; 3],
     pub track_half_width: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BotShellRange {
-    pub shell: i32,
-    pub metres: f32,
-    pub speed_mps: f32,
-    pub gravity_mps2: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

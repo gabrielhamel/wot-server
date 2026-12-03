@@ -127,7 +127,6 @@ impl Entrant {
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
-        use crate::application::bots::BotShellRange;
         let performance = self.vehicle.performance.as_ref();
         crate::application::bots::BotLoadout {
             vehicle_type_id: self.vehicle.vehicle_type_id,
@@ -146,23 +145,6 @@ impl Entrant {
                 .unwrap_or_default()
                 .to_array(),
             track_half_width: performance.map_or(1.0, |value| value.mobility.track_half_width),
-            shell_ranges: performance.map_or_else(Vec::new, |value| {
-                self.vehicle
-                    .ammunition
-                    .iter()
-                    .filter_map(|(id, _)| {
-                        let gun = &value.gun;
-                        let shell = gun.shell_ballistics.get(id)?;
-                        let range = gun.shell_ranges.get(id)?.min(shell.damage_limited_range);
-                        Some(BotShellRange {
-                            shell: *id,
-                            metres: range,
-                            speed_mps: shell.speed,
-                            gravity_mps2: shell.gravity,
-                        })
-                    })
-                    .collect()
-            }),
         }
     }
 

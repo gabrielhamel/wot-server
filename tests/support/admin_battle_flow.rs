@@ -611,13 +611,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(snapshot.map_id, arena);
         assert!(resources.has_terrain(&snapshot.map_resource));
         let selected = snapshot.state.own.selected_shell;
-        let public_speed = snapshot.loadout.shell_ranges.iter()
-            .find(|shell| shell.shell == selected).unwrap().speed_mps;
         let fitted = serde_json::from_value(battle["bots"][0]["loadout"].clone()).unwrap();
         let vehicle = garage.custom_battle_vehicle(&fitted, None).unwrap().unwrap();
         let stock_speed = vehicle.performance.gun.shell_ballistics[&selected].speed;
         assert!(stock_speed > 0.0);
-        assert_eq!(public_speed, stock_speed, "bot sees the equipped shell's stock speed");
+        assert_eq!(snapshot.loadout.fittings.gun, vehicle.fittings.gun);
+        assert!(vehicle.ammunition.iter().any(|&(shell, count)| shell == selected && count > 0));
         let velocity_multiplier = battle["parameters"]["shell_velocity_multiplier"].as_f64().unwrap() as f32;
         let expected_launch_speed = stock_speed * velocity_multiplier;
         let start = glam::Vec3::from_array(snapshot.poses.own.position);

@@ -262,14 +262,6 @@ pub(super) fn vector(local: Option<&Element>, base: &Element, name: &str) -> Opt
         .filter(|value| value.is_finite())
 }
 
-pub(super) fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> Option<f32> {
-    let distance = local
-        .and_then(|shot| shot.get_child_value("maxDistance"))
-        .or_else(|| shared.and_then(|shot| shot.get_child_value("maxDistance")))?
-        .as_float()?;
-    (distance > 0.0 && distance <= 10_000.0).then_some(distance)
-}
-
 fn field<'a>(local: Option<&'a Element>, base: &'a Element, path: &[&str]) -> Option<&'a Value> {
     local
         .and_then(|element| element.get_child_value_at(path))

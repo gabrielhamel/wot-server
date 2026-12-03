@@ -107,9 +107,10 @@ checks exposed hull and track shots. A per-seat scenery regression verifies whic
 breaks the bot can see on entry, behind cover and after moving into range.
 
 A separate gRPC fixture gives two allied seats a nearby full-health enemy and
-a more distant low-health enemy. It checks ordinary and strategic aim at the
-wounded enemy and waits for loaded ammunition before firing. Resource-backed
-observer tests check native strategic camera delivery and the return to the
+a more distant low-health enemy. The wounded enemy starts beyond both guns’
+catalog ranges. After it moves within reach, the fixture checks ordinary and
+strategic aim at that enemy and waits for loaded ammunition before firing.
+Resource-backed observer tests check native strategic camera delivery and the return to the
 follow camera on detach. The cover fixture checks that a permanent wall behind a
 breakable blocks fire, then exercises a clearing shot and a follow-up against
 the exposed enemy after the seat observes a native break. Server projectile

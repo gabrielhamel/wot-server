@@ -43,8 +43,10 @@ rules.
 Resources resolves crew price groups, vehicle components, shell effect indices,
 armor face data and translation catalogs. Its stock combat model reader joins extracted
 collision faces to client material definitions and reads shell ballistics from
-the mounted gun and national shell catalog. Accounts and QuickyBaby use the
-same reader. Accounts uses these facts to choose
+the mounted gun and national shell catalog. A local gun shot definition may
+override the shared gun's maximum distance, speed and gravity for a particular
+shell. Accounts and QuickyBaby use the same readers for these values. Accounts
+uses these facts to choose
 available offers, grant limits, garage defaults and equipped battle profiles.
 
 ## Glossary

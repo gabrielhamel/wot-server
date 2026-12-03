@@ -594,7 +594,8 @@ impl VehicleModules {
                             {
                                 shell_damage.insert(shell_id, damage);
                             }
-                            if let Some(range) = battle_performance::shell_range(local, shared) {
+                            if let Some(range) = wot_resources::catalog::shell_range(local, shared)
+                            {
                                 shell_ranges.insert(shell_id, range);
                             }
                             if let Some(profile) =

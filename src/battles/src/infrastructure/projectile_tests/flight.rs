@@ -99,25 +99,15 @@ fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_t
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn connector_loadout_only_advertises_public_gun_data_with_custom_arena_parameters() {
-    let (_, battle, _) = flight_battle(0.0);
+fn connector_loadout_reports_only_the_equipped_turret_pivot() {
     let mut entrant = Entrant::sample();
-    entrant.parameters.shell_velocity_multiplier = 9.0;
     entrant.parameters.fallback_turret_height_metres = 42.0;
     assert_eq!(entrant.bot_loadout().gun_pivot, None);
-    entrant.vehicle.performance = battle.players[&SHOOTER].tank.performance.clone();
-    let loadout = entrant.bot_loadout();
-    assert_eq!(
-        loadout
-            .shell_ranges
-            .iter()
-            .find(|r| r.shell == 10)
-            .unwrap()
-            .speed_mps,
-        100.0
-    );
-    assert_ne!(loadout.gun_pivot, Some([0.0, 42.0, 0.0]));
+    let pivot = Vec3::new(0.0, 1.5, 0.1);
+    let mut performance = profile();
+    performance.turret_pivot = Some(pivot);
+    entrant.vehicle.performance = Some(performance);
+    assert_eq!(entrant.bot_loadout().gun_pivot, Some(pivot.to_array()));
 }
 
 fn record_flight(run: impl FnOnce()) -> Vec<SpanData> {

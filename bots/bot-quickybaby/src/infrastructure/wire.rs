@@ -113,23 +113,12 @@ impl From<api::Loadout> for domain::Loadout {
         };
         Self {
             gun_yaw_limits: loadout.gun_yaw_min.zip(loadout.gun_yaw_max),
-            artillery: false,
-            shell_ranges: loadout
-                .shell_ranges
-                .into_iter()
-                .map(|shell| domain::ShellRange {
-                    shell: shell.shell,
-                    metres: shell.metres,
-                    speed_mps: shell.speed_mps,
-                    gravity_mps2: shell.gravity_mps2,
-                    ..Default::default()
-                })
-                .collect(),
             gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch_limit).collect(),
             gun_max_pitch: loadout.gun_max_pitch.into_iter().map(pitch_limit).collect(),
             gun_pivot: loadout.gun_pivot.map(vector),
             shot_position: loadout.shot_position.map(vector),
             track_half_width: loadout.track_half_width,
+            ..Default::default()
         }
     }
 }
