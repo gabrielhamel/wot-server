@@ -76,6 +76,7 @@ mod tests {
         let state = api::State {
             phase: api::RoundPhase::Active as i32,
             roster: vec![api::RosterEntry {
+                vehicle_type_id: Some(1),
                 vehicle: entity,
                 team,
                 ready: true,
@@ -94,7 +95,7 @@ mod tests {
         };
         let mut bot = Bot::new(Assignment {
             state: state.into(),
-            map: (1, "test".into()),
+            map_id: 1,
             layout: Layout {
                 bounds: [Vec2::ZERO; 2],
                 spawns: [Vec2::ZERO; 2],

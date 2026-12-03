@@ -44,9 +44,9 @@ battle. Commands can address only seats assigned to the current stream.
 
 | Direction | Message | Behavior |
 | --- | --- | --- |
-| Server → Connector | `BattleStarted` | Sent per assigned seat at activation. Includes map and variant, bounds and team spawn points, initial round phase and clock, roster and team assignment, own vehicle descriptor and seasonal outfit, installed modules, equipment, consumables, directive, crew size, ammunition IDs and counts, gun mount and limits, initial observations and visible native scenery destruction. |
+| Server → Connector | `BattleStarted` | Identifies the selected arena variant, own vehicle, installed fittings and outfit. Includes the public roster, phase, ammunition inventory, initial seat observations and visible scenery destruction. |
 | Connector → Server | `Command` | Submit driving, world, strategic or relative aim, hull-relative gun angles, firing, selecting or queuing ammunition, supported manual reload, gun marker visibility, or leaving the battle. Request IDs strictly increase per seat. |
-| Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. |
+| Server → Connector | `CommandResult` | Echoes the request ID. Includes the processing tick when handled by the worker. A repeated or lower ID receives `stale_request`. `fired` acknowledges the shot. Player-visible impact and damage arrive separately. `busy`, `invalid_command`, and `seat_unavailable` can be returned without a tick. Internal simulation failures produce a generic `unavailable` result. |
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
 | Server → Connector | `Poses` | Player-visible own and contact poses, plus the enabled server gun marker. Intermediate poses may be coalesced. |
 | Server → Connector | `SceneryChanged` | Adds native object/part pairs whose destruction this seat can observe. |
@@ -79,8 +79,9 @@ bots using [`wot_battles::contract::bots`](../src/battles/src/contract.rs).
 
 ## Map alignment and visibility
 
-Use the `map_resource` geometry name to load local resources and `map_id`
-to identify the gameplay variant. Positions are metres in `[x, y, z]`, with
+The server sends the selected native arena type in `map_id`. Resolve the full
+ID in the local arena definitions to find the geometry, bounds and spawns for
+that gameplay variant. Positions are metres in `[x, y, z]`, with
 `y` up. Angles are radians. Hull yaw is zero facing positive `z` and
 increases toward positive `x`. Use Y-X-Z hull rotation order for yaw, pitch and
 roll. Gun angles are relative to the hull. Minimap coordinates are rounded to
@@ -88,10 +89,21 @@ metres. The connector estimates speed and turn rate from successive own poses.
 It derives the muzzle from its local mount and pose and checks its own visible
 overturn status and hull orientation before firing.
 
-An assigned seat receives its own vehicle descriptor, installed gun and turret IDs, and ammunition inventory. QuickyBaby looks up each shell ID for that gun in its local client resources. It uses the gun-specific maximum distance capped by damage falloff, the stock muzzle velocity and projectile gravity to plan the shot. A shell without a usable local trajectory is skipped.
+The assignment identifies the seat’s vehicle, equipped modules, equipment,
+consumables, directive and seasonal outfit. The connector uses the selected
+chassis, turret and gun to load the track width, pivots, muzzle offset and gun
+limits. It matches the shell IDs in the live ammunition inventory to the
+fitted gun’s shot definitions for range, muzzle velocity and gravity. Effective
+range is capped by damage falloff. A seat with an unknown arena or fitted
+vehicle stays idle. QuickyBaby skips individual shells it cannot resolve.
 
-The roster follows
-the native player's roster rules. A visible contact adds HP, fire status, broken
+The native roster supplies names, teams, assigned combat vehicles and avatar
+readiness. Readiness stays set after a player disconnects. Observer seats have
+no assigned combat vehicle type. On attachment and each native period
+announcement, the seat receives the countdown or battle deadline on the arena
+tick clock. Later state updates retain that announced timestamp.
+
+A visible contact adds HP, fire status, broken
 tracks and an optional `VehicleAppearance`. Its five identifiers select the nation,
 vehicle type, chassis, turret and gun model. Battles extracts this projection from
 the native vehicle's `publicInfo.compDescr` when the arena starts. Private fittings
@@ -105,9 +117,14 @@ and 6 bits). The disabled left/right tracks correspond to the same
 [Native vehicle creation](../src/battles/src/infrastructure/wire.rs) ·
 [Spotting projection](../src/battles/src/infrastructure/wire/spotting.rs)
 
-A seat receives an exact tracer launch only when it can identify the shooter
-from its own visible contacts or its own vehicle. Health, device and hit-direction
-feedback leave an unseen attacker's optional ID empty. A received damage event
+Track speeds, relative RPM and gear become available after the corresponding
+native driver update on this attachment. The optional server gun marker carries
+its current origin and direction. A seat
+can observe a tracer’s muzzle position and unit direction when it can see the
+shooter. Ricochet origins and projectile endpoints may be outside the seat’s
+view and are omitted. Health, device and hit-direction
+feedback leave an unseen attacker's optional ID empty. A repeated hit on an
+already broken track updates the driver's repair timer. A received damage event
 uses zero for an unknown vehicle. [Combat projection](../src/battles/src/infrastructure/bots/observations.rs)
 
 Each seat remembers the native scenery changes it can see. The snapshot's

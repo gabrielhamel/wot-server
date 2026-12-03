@@ -9,20 +9,22 @@ use std::{
 const GATE: u32 = 77;
 const TARGET_BEHIND_WALL: u32 = 11;
 const TARGET_BEHIND_GATE: u32 = 13;
-const MAP: &str = "spaces/cover_range";
 const TRACEPARENT: &str = "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01";
 
 fn cover_bundle() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let bundle = directory.path();
     wot_resources::ResourceBundle::write_manifest(bundle, Default::default()).unwrap();
-    let map = bundle.join("res").join(MAP);
+    let map = bundle
+        .join("res")
+        .join(crate::training_room_flow::BATTLE_GEOMETRY);
     let models = bundle.join("res/collision-models");
     fs::create_dir_all(map.join("terrain")).unwrap();
     fs::create_dir_all(&models).unwrap();
     let source = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let public = Path::new(&source).join("res");
     for relative in [
+        "scripts/arena_defs",
         "scripts/item_defs/vehicles/usa",
         "scripts/item_defs/vehicles/common",
         "system/data/material_kinds.xml",
@@ -47,11 +49,12 @@ fn cover_bundle() -> tempfile::TempDir {
 
     // Both lanes cross the same gate. Only the first lane has a solid wall behind it.
     let mut placements = b"WCP2".to_vec();
+    let mode_mask = 1_u32 << (crate::training_room_flow::BATTLE_ARENA_TYPE >> 16);
     for (model, native, part, health, width, z) in [
         (1_u32, GATE, 1, 15, 70.0, 14.0),
         (2, u32::MAX, 0, 0, 25.0, 24.0),
     ] {
-        for field in [model, 1, native] {
+        for field in [model, mode_mask, native] {
             placements.extend(field.to_le_bytes());
         }
         for value in
@@ -235,8 +238,6 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
         .unwrap()
         .unwrap();
     let mut assignment = assignment(10);
-    assignment.map_id = 7;
-    assignment.map_resource = MAP.into();
     let mut state = assignment.state.take().unwrap();
     state.roster.retain(|row| row.vehicle != 12);
     state

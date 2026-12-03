@@ -115,7 +115,8 @@ flight](../../docs/battle-mechanics.md#projectile-flight).
 
 The shooter receives damage feedback about visible victims. The bot projection
 identifies an attacker to the victim only when that seat can already identify
-the other vehicle. An exact tracer launch also requires a visible shooter.
+the other vehicle. A visible muzzle flash identifies the firing vehicle. A
+visible tracer launch carries its muzzle position and unit direction.
 [Bot combat observations](src/infrastructure/bots/observations.rs)
 
 Battles projects native scenery destruction to each living seat using draw range and

@@ -286,10 +286,7 @@ impl VehicleModules {
         };
         let turret_position = vehicle
             .get_child_element("hull")
-            .and_then(|hull| hull.get_child_element("turretPositions"))
-            .and_then(|positions| positions.iter_children_all().next())
-            .and_then(|(_, value)| value.as_vec3())
-            .filter(|position| position.is_finite());
+            .and_then(wot_resources::catalog::turret_position);
         let mut gun_performance = BTreeMap::new();
         let mut training_health = BTreeMap::new();
         let mut turret_vision = BTreeMap::new();

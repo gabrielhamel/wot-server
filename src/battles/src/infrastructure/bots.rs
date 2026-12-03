@@ -244,6 +244,9 @@ pub(super) struct BotPeer {
     last_request: Option<u64>,
     state: Option<BotState>,
     pub(super) scenery: scenery::SceneryView,
+    pub(super) track_motion: Option<crate::application::bots::BotTrackMotion>,
+    pub(super) engine_gear: Option<u8>,
+    pub(super) phase_ends_at_ms: Option<u64>,
     stopped: bool,
     battle: u32,
     bot: BotId,
@@ -265,6 +268,9 @@ impl BotPeer {
                 last_request: None,
                 state: None,
                 scenery: Default::default(),
+                track_motion: None,
+                engine_gear: None,
+                phase_ends_at_ms: None,
                 stopped: false,
                 battle,
                 bot,
@@ -431,21 +437,21 @@ impl BattleSimulation {
             .get(&id)
             .ok_or(BotControlError::BotUnavailable)?;
         let (mut peer, connection) = BotPeer::new(battle_id, bot, battle.started_at);
-        let state = battle.bot_state(viewer);
+        let tick = battle.ticks(now);
+        peer.phase_ends_at_ms =
+            wire::PeriodClock::at(&battle.round, tick, now).playing_deadline_ms();
+        let state = battle.bot_state(viewer, peer.phase_ends_at_ms);
         peer.state = Some(state.clone());
-        let poses = battle.bot_poses(viewer, battle.ticks(now));
+        let poses = battle.bot_poses(viewer, &peer, tick);
         let destroyed_fragments = battle.visible_scenery(viewer, &mut peer.scenery, None);
         peer.send(BotEvent::Snapshot(Box::new(BotSnapshot {
             battle_id,
             bot_id: bot,
             map_id: battle.arena_type,
-            map_resource: battle.map.geometry.clone(),
             destroyed_fragments,
             state,
             poses,
             loadout,
-            bounds: battle.map.bounds.map(|point| point.to_array()),
-            team_spawns: battle.map.spawns.map(|point| point.to_array()),
         })));
         delivery.bots.insert(id, peer);
         Ok(connection)
@@ -491,10 +497,7 @@ impl BattleSimulation {
                 "left_arena"
             }
         };
-        let outcome = match outcome {
-            "launched" => "fired",
-            outcome => outcome,
-        };
+        let outcome = command_result(input.command.action, outcome);
         request.record("output.outcome", outcome);
         if let Some(peer) = delivery.bot(id) {
             peer.send(BotEvent::CommandResult {
@@ -566,6 +569,38 @@ impl Participant {
 pub(super) fn battle_tick(started: Instant, now: Instant) -> u32 {
     let ticks = now.saturating_duration_since(started).as_millis() / TICK.as_millis();
     u32::try_from(ticks).unwrap_or(u32::MAX)
+}
+
+fn command_result(action: BotAction, outcome: &'static str) -> &'static str {
+    match (action, outcome) {
+        (BotAction::Fire, "launched") => "fired",
+        // An observer's camera delivery can fail after the driver's aim has succeeded.
+        (BotAction::AimStrategic { .. }, "delivery_failed") => "accepted",
+        (
+            _,
+            "accepted"
+            | "stale_request"
+            | "left_arena"
+            | "round_inactive"
+            | "vehicle_unavailable"
+            | "vehicle_overturned"
+            | "invalid_aim"
+            | "invalid_flags"
+            | "auto_aim_active"
+            | "strategic_aim_unavailable"
+            | "gun_disabled"
+            | "shell_selected"
+            | "shell_queued"
+            | "shell_change_started"
+            | "shell_unavailable"
+            | "manual_reload_unavailable"
+            | "magazine_full"
+            | "reload_started"
+            | "reloading"
+            | "empty",
+        ) => outcome,
+        _ => "unavailable",
+    }
 }
 
 impl BotAction {
@@ -651,6 +686,23 @@ impl BotAction {
 mod tests {
     use super::*;
     use crate::application::bots::{BotPose, BotPoses};
+
+    #[test]
+    fn command_replies_expose_only_the_seats_own_outcome() {
+        for reason in [
+            "projectile_queue_full",
+            "shell_ballistics_unavailable",
+            "delivery_failed",
+        ] {
+            assert_eq!(command_result(BotAction::Fire, reason), "unavailable");
+        }
+        let aim = BotAction::AimStrategic {
+            point: [0.0; 3],
+            zoom: 40,
+        };
+        assert_eq!(command_result(aim, "delivery_failed"), "accepted");
+        assert_eq!(command_result(BotAction::Fire, "launched"), "fired");
+    }
 
     #[tokio::test]
     async fn damage_feedback_reaches_the_bot_with_the_originating_trace() {
@@ -784,9 +836,8 @@ mod tests {
                     gun_yaw: 0.0,
                     gun_pitch: 0.0,
                 },
-                own_track_speeds_mps: [0.0; 2],
-                own_engine_gear: 0,
-                own_engine_relative_rpm: 0.0,
+                own_track_motion: None,
+                own_engine_gear: None,
                 own_fixed_aim: None,
                 visible: Vec::new(),
                 gun_marker: None,

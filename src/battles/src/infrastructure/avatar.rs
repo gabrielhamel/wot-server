@@ -291,39 +291,84 @@ impl AvatarUpdate {
             }),
             Self::Tracer {
                 shooter,
-                ricochet,
-                id,
+                ricochet: false,
                 start,
                 velocity,
-                gravity,
-                range,
                 ..
             } => Some(BotCombatEvent::Tracer {
                 shooter,
-                ricochet,
-                id,
                 start: start.to_array(),
-                velocity: velocity.to_array(),
-                gravity,
-                range,
+                direction: velocity.try_normalize()?.to_array(),
             }),
-            Self::Impact { id, endpoint, .. } | Self::StopTracer { id, endpoint } => {
-                Some(BotCombatEvent::ProjectileEnded {
-                    id,
-                    endpoint: endpoint.to_array(),
-                    exploded: matches!(self, Self::Impact { .. }),
-                })
-            }
             Self::ShotResults(result) => Some(BotCombatEvent::ShotResult {
                 vehicle: result.vehicleID,
                 hit_flags: result.hitFlags,
             }),
             Self::Arena { .. }
+            | Self::Tracer { ricochet: true, .. }
+            | Self::Impact { .. }
+            | Self::StopTracer { .. }
             | Self::RoundFinished { .. }
             | Self::ContactHealth { .. }
             | Self::BattleEvents(_)
             | Self::AutoAimLost { .. }
             | Self::Viewpoint { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::bots::BotCombatEvent;
+    use glam::Vec3;
+
+    #[test]
+    fn bot_tracer_observes_launch_direction_and_omits_remote_impacts() {
+        let start = Vec3::new(1.0, 3.0, 2.0);
+        let direction = Vec3::new(0.0, 0.6, 0.8);
+        let tracer = |ricochet, speed| AvatarUpdate::Tracer {
+            shooter: 7,
+            id: 33,
+            ricochet,
+            effects: Default::default(),
+            start,
+            velocity: direction * speed,
+            gravity: 9.81,
+            range: 720.0,
+        };
+        for speed in [40., 800.] {
+            let Some(BotCombatEvent::Tracer {
+                shooter,
+                start: observed,
+                direction: ray,
+            }) = tracer(false, speed).bot_combat()
+            else {
+                panic!("expected a tracer launch");
+            };
+            assert_eq!(shooter, 7);
+            assert_eq!(observed, start.to_array());
+            assert!(Vec3::from_array(ray).abs_diff_eq(direction, 1e-6));
+        }
+        let endpoint = Vec3::X * 500.0;
+        assert!(tracer(true, 400.).bot_combat().is_none());
+        assert!(
+            AvatarUpdate::StopTracer { id: 33, endpoint }
+                .bot_combat()
+                .is_none()
+        );
+        assert!(
+            AvatarUpdate::Impact {
+                id: 33,
+                effects: Default::default(),
+                material: 2,
+                endpoint,
+                direction,
+                speed: 500.0,
+                destructibles: vec![0x1302],
+            }
+            .bot_combat()
+            .is_none()
+        );
     }
 }

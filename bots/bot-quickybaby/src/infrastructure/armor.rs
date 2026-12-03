@@ -5,20 +5,14 @@ use std::{collections::HashMap, sync::Arc};
 use tokio::task::JoinSet;
 use wot_resources::{
     NATIONS, ResourceBundle,
-    catalog::{CombatModels, VehicleAppearance, VehicleModule, VehicleSection},
-    pxml::Value,
+    catalog::{
+        CombatModels, VehicleAppearance, VehicleModule, VehicleSection, module_vector,
+        turret_position,
+    },
 };
 use wot_shared_kernel::MountedArmor;
 
 use crate::domain::{Pose, State, armor::StockArmor};
-
-fn vector(part: &VehicleModule<'_>, name: &str) -> Option<Vec3> {
-    part.local
-        .and_then(|local| local.get_child_value(name))
-        .or_else(|| part.base.get_child_value(name))
-        .and_then(Value::as_vec3)
-        .filter(|v| v.is_finite())
-}
 
 fn read(
     appearance: VehicleAppearance,
@@ -51,13 +45,9 @@ fn read(
     let hull = vehicle
         .get_child_element("hull")
         .context("Missing hull model definition")?;
-    let hull_offset = vector(&chassis, "hullPosition").context("Missing hull position")?;
-    let pivot = hull
-        .get_child_element("turretPositions")
-        .and_then(|list| list.iter_children_all().next())
-        .and_then(|(_, v)| v.as_vec3())
-        .filter(|v| v.is_finite())
-        .context("Missing turret position")?;
+    let hull_offset = module_vector(chassis.local, chassis.base, "hullPosition")
+        .context("Missing hull position")?;
+    let pivot = turret_position(hull).context("Missing turret position")?;
     let mesh = |part: &VehicleModule<'_>, offset| -> Result<_> {
         Ok(models
             .mesh(files, part.local, part.base)?
@@ -70,7 +60,7 @@ fn read(
             mesh,
         }),
         mesh(&turret, Vec3::ZERO)?,
-        match vector(&turret, "gunPosition") {
+        match module_vector(turret.local, turret.base, "gunPosition") {
             Some(offset) => mesh(&gun, offset)?,
             None => None,
         },

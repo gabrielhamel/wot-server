@@ -30,10 +30,9 @@ use crate::{
     domain::{Geometry, Poses, Settings},
 };
 
-use super::{ammunition::EquippedGun, pending::PendingCommands, wire};
+use super::{ammunition::EquippedVehicle, pending::PendingCommands, wire};
 
 type SeatKey = (u32, u32);
-type MapKey = (i32, String);
 
 pub(crate) async fn run(
     endpoint: String,
@@ -42,6 +41,13 @@ pub(crate) async fn run(
     settings: Settings,
     metrics: Metrics,
 ) -> Result<()> {
+    let files = resources.clone();
+    let arena_layouts: HashMap<_, _> =
+        tokio::task::spawn_blocking(move || files.arena_definitions())
+            .await??
+            .into_iter()
+            .filter_map(|arena| Some((arena.id, arena.layout?)))
+            .collect();
     let files = resources.clone();
     let stock_models =
         tokio::task::spawn_blocking(move || wot_resources::catalog::CombatModels::load(&files))
@@ -65,8 +71,8 @@ pub(crate) async fn run(
         bots: HashMap::<SeatKey, Bot>::new(),
         metrics: &metrics,
     };
-    let mut maps = HashMap::<MapKey, LoadedMap>::new();
-    let mut ammunition = HashMap::new();
+    let mut maps = HashMap::<i32, LoadedMap>::new();
+    let mut loadouts = HashMap::new();
     let mut scenery = HashMap::<SeatKey, HashSet<(u32, u32)>>::new();
     let mut loaders = JoinSet::new();
     loop {
@@ -94,45 +100,63 @@ pub(crate) async fn run(
                         }
                         let destroyed = std::mem::take(&mut started.destroyed_fragments);
                         let initial_poses = started.poses.take();
-                        let gun = started.loadout.as_ref().and_then(EquippedGun::from_loadout);
-                        let mut assignment = match wire::assignment(started) {
+                        let equipped = started.loadout.as_ref().and_then(EquippedVehicle::from_loadout);
+                        let id = started.map_id;
+                        let Some(layout) = arena_layouts.get(&id) else {
+                            tracing::error!(battle = seat.battle_id, bot = seat.bot_id, input.arena_type_id = id, "Bot arena layout unavailable in client resources");
+                            continue;
+                        };
+                        let mut assignment = match wire::assignment(started, layout) {
                             Ok(assignment) => assignment,
                             Err(_) => {
                                 tracing::error!(battle = seat.battle_id, bot = seat.bot_id, "Invalid battle assignment");
                                 continue;
                             }
                         };
-                        if let (Some(gun), Some(models)) = (gun, stock_models.as_ref()) {
-                            if !ammunition.contains_key(&gun) {
-                                if ammunition.len() >= MAX_SEATS_PER_CONNECTOR {
-                                    ammunition.clear();
-                                }
-                                let files = resources.clone();
-                                let models = models.clone();
-                                let span = tracing::debug_span!("bot.load_ammunition",
-                                    ddd.bounded_context.name = "bot_controller",
-                                    input.battle.id = key.0, input.entity_id = key.1,
-                                    output.shells.count = tracing::field::Empty, output.outcome = tracing::field::Empty);
-                                let worker = span.clone();
-                                let stock = tokio::task::spawn_blocking(move || worker.in_scope(|| gun.read(&files, &models).ok())).await.unwrap_or_else(|error| {
-                                    tracing::error!(parent: &span, %error, "Ammunition catalog loader failed");
-                                    None
-                                });
-                                let stocked = assignment.state.own.as_ref().map_or(&[][..], |own| own.available_shells.as_slice());
-                                span.record("output.shells.count", stock.as_ref().map_or(0, |catalog| catalog.stocked_count(stocked)));
-                                span.record("output.outcome", if stock.is_some() { "loaded" } else { "unavailable" });
-                                ammunition.insert(gun, stock);
+                        let (Some(equipped), Some(models)) = (equipped, stock_models.as_ref()) else {
+                            tracing::warn!(battle = key.0, bot = key.1, "Bot equipment unavailable in client resources");
+                            continue;
+                        };
+                        if !loadouts.contains_key(&equipped) {
+                            if loadouts.len() >= MAX_SEATS_PER_CONNECTOR {
+                                loadouts.clear();
                             }
-                            if let Some(Some(stock)) = ammunition.get(&gun) {
-                                stock.apply(&mut assignment.loadout);
+                            let files = resources.clone();
+                            let models = models.clone();
+                            let span = tracing::debug_span!("bot.load_ammunition",
+                                ddd.bounded_context.name = "bot_controller",
+                                input.battle.id = key.0, input.entity_id = key.1,
+                                output.shells.count = tracing::field::Empty, output.gun_geometry = tracing::field::Empty,
+                                output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
+                            let worker = span.clone();
+                            let stock = tokio::task::spawn_blocking(move || worker.in_scope(|| {
+                                equipped.read(&files, &models)
+                                    .inspect_err(|error| tracing::warn!(%error, "Could not resolve equipped vehicle"))
+                                    .ok()
+                            })).await.unwrap_or_else(|error| {
+                                tracing::error!(parent: &span, %error, "Ammunition catalog loader failed");
+                                None
+                            });
+                            let stocked = assignment.state.own.as_ref().map_or(&[][..], |own| own.available_shells.as_slice());
+                            span.record("output.shells.count", stock.as_ref().map_or(0, |catalog| catalog.stocked_count(stocked)));
+                            span.record("output.gun_geometry", stock.as_ref().is_some_and(|catalog| catalog.gun_pivot.is_some() && catalog.shot_position.is_some()));
+                            span.record("output.outcome", if stock.is_some() { "loaded" } else { "unavailable" });
+                            if stock.is_none() {
+                                span.record("otel.status_code", "ERROR");
                             }
+                            loadouts.insert(equipped, stock);
                         }
-                        if !maps.contains_key(&assignment.map) {
+                        let Some(Some(stock)) = loadouts.get(&equipped) else {
+                            tracing::warn!(battle = key.0, bot = key.1, "Bot vehicle configuration unavailable in client resources");
+                            continue;
+                        };
+                        assignment.loadout = stock.clone();
+                        if !maps.contains_key(&id) {
                             if maps.len() >= MAX_SEATS_PER_CONNECTOR {
                                 tracing::error!(battle = seat.battle_id, bot = seat.bot_id, "Bot map capacity reached");
                                 continue;
                             }
-                            let (id, geometry) = assignment.map.clone();
+                            let geometry = layout.geometry.clone();
                             let resources = resources.clone();
                             let span = tracing::info_span!("bot.load_map", ddd.bounded_context.name = "bot_controller", input.arena_type_id = id, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                             loaders.spawn_blocking(move || span.in_scope(|| {
@@ -142,9 +166,9 @@ pub(crate) async fn run(
                                     span.record("otel.status_code", "ERROR");
                                     tracing::error!("Could not load QuickyBaby map geometry");
                                 }
-                                ((id, geometry), result)
+                                (id, result)
                             }));
-                            maps.insert(assignment.map.clone(), LoadedMap::Loading);
+                            maps.insert(id, LoadedMap::Loading);
                         }
                         scenery.insert(key, destroyed.into_iter().map(|part| (part.native, part.part)).collect());
                         let mut bot = Bot::new(assignment);
@@ -170,7 +194,7 @@ pub(crate) async fn run(
                         let mut poses = Poses::from(poses);
                         poses.teammates = team_view(&seats.bots, key, poses.tick);
                         if let Some(bot) = seats.bots.get_mut(&key)
-                            && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map)
+                            && let Some(LoadedMap::Ready(map)) = maps.get(&bot.assignment.map_id)
                         {
                             let Some(parts) = scenery.get(&key) else { continue };
                             let geometry = BattleGeometry { map: map.as_ref(), scenery: parts };
@@ -186,7 +210,7 @@ pub(crate) async fn run(
                             metrics.seat_changed(-1);
                         }
                         scenery.remove(&key);
-                        maps.retain(|map, loaded| matches!(loaded, LoadedMap::Loading) || seats.bots.values().any(|bot| &bot.assignment.map == map));
+                        maps.retain(|id, loaded| matches!(loaded, LoadedMap::Loading) || seats.bots.values().any(|bot| bot.assignment.map_id == *id));
                     }
                     Message::CommandResult(result) => {
                         let duration = pending.response((key.0, key.1, result.request_id), Instant::now());
@@ -198,7 +222,7 @@ pub(crate) async fn run(
             _ = expiry.tick() => pending.expire(Instant::now()),
             Some(loaded) = loaders.join_next() => {
                 let (key, geometry) = loaded.inspect_err(|_| connection.reason = "map_task_failed")?;
-                if seats.bots.values().any(|bot| bot.assignment.map == key) {
+                if seats.bots.values().any(|bot| bot.assignment.map_id == key) {
                     let geometry = match geometry {
                         Ok(map) => LoadedMap::Ready(Box::new(map)),
                         Err(_) => LoadedMap::Unavailable,
@@ -503,7 +527,7 @@ fn command_reason(value: &str) -> &'static str {
         "loading" => "loading",
         "gun_reloading" => "gun_reloading",
         "empty_ammo" => "empty_ammo",
-        "delivery_failed" => "delivery_failed",
+        "unavailable" => "unavailable",
         _ => "other",
     }
 }

@@ -59,25 +59,15 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
         bot::BotEvent::Snapshot(snapshot) => {
             let bot::BotSnapshot {
                 map_id,
-                map_resource,
                 destroyed_fragments,
                 state,
                 poses,
                 loadout,
-                bounds,
-                team_spawns,
                 ..
             } = *snapshot;
-            let [min, max] = bounds;
-            let horizontal = |[x, z]: [f32; 2]| vector([x, 0.0, z]);
             let fittings = loadout.fittings;
-            let pitch = |(yaw_fraction, radians)| api::PitchLimit {
-                yaw_fraction,
-                radians,
-            };
             Message::BattleStarted(api::BattleStarted {
                 map_id,
-                map_resource,
                 destroyed_fragments: destroyed_fragments
                     .into_iter()
                     .map(destroyed_fragment)
@@ -86,11 +76,7 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                 poses: Some(poses_message(poses)),
                 loadout: Some(api::Loadout {
                     vehicle_type_id: loadout.vehicle_type_id,
-                    vehicle_descriptor: loadout.descriptor,
                     outfit: loadout.outfit,
-                    crew_size: loadout.crew_size,
-                    gun_yaw_min: loadout.gun_yaw_limits.map(|[min, _]| min),
-                    gun_yaw_max: loadout.gun_yaw_limits.map(|[_, max]| max),
                     fittings: Some(api::InstalledFittings {
                         chassis: fittings.chassis,
                         turret: fittings.turret,
@@ -102,16 +88,6 @@ pub(super) fn event(value: bot::BotEvent) -> api::server_message::Message {
                         consumables: fittings.consumables,
                         directive: fittings.directive,
                     }),
-                    gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch).collect(),
-                    gun_max_pitch: loadout.gun_max_pitch.into_iter().map(pitch).collect(),
-                    gun_pivot: loadout.gun_pivot.map(vector),
-                    shot_position: Some(vector(loadout.shot_position)),
-                    track_half_width: loadout.track_half_width,
-                }),
-                layout: Some(api::MapLayout {
-                    min: Some(horizontal(min)),
-                    max: Some(horizontal(max)),
-                    team_spawns: team_spawns.into_iter().map(horizontal).collect(),
                 }),
             })
         }
@@ -176,7 +152,6 @@ fn state_message(value: bot::BotState) -> api::State {
                 name: row.name,
                 team: row.team.into(),
                 ready: row.ready,
-                observer: row.observer,
             })
             .collect(),
         own: Some(own_vehicle(value.own)),
@@ -261,9 +236,12 @@ fn poses_message(value: bot::BotPoses) -> api::Poses {
     api::Poses {
         tick: value.tick,
         own: Some(pose(value.own)),
-        own_track_speeds_mps: value.own_track_speeds_mps.into(),
-        own_engine_gear: value.own_engine_gear.into(),
-        own_engine_relative_rpm: value.own_engine_relative_rpm,
+        own_track_motion: value.own_track_motion.map(|motion| api::TrackMotion {
+            left_mps: motion.speeds_mps[0],
+            right_mps: motion.speeds_mps[1],
+            relative_rpm: motion.relative_rpm,
+        }),
+        own_engine_gear: value.own_engine_gear.map(u32::from),
         own_fixed_aim: value
             .own_fixed_aim
             .map(|[yaw, pitch]| api::Angles { yaw, pitch }),
@@ -271,8 +249,6 @@ fn poses_message(value: bot::BotPoses) -> api::Poses {
         gun_marker: value.gun_marker.map(|marker| api::GunMarker {
             origin: Some(vector(marker.origin)),
             direction: Some(vector(marker.direction)),
-            projectile_speed: marker.projectile_speed,
-            dispersion_radians: marker.dispersion_radians,
         }),
     }
 }
@@ -281,13 +257,7 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
     use api::combat::Event;
     match value {
         bot::BotCombatEvent::SixthSense => Event::SixthSense(api::Empty {}),
-        bot::BotCombatEvent::ShotFired {
-            vehicle,
-            shell_effect,
-        } => Event::ShotFired(api::ShotFired {
-            vehicle,
-            shell_effect: shell_effect.into(),
-        }),
+        bot::BotCombatEvent::ShotFired { vehicle } => Event::ShotFired(api::ShotFired { vehicle }),
         bot::BotCombatEvent::HealthChanged {
             vehicle,
             previous,
@@ -315,7 +285,6 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             let change = match change {
                 bot::BotDeviceChange::Damaged => api::DeviceChange::Damaged,
                 bot::BotDeviceChange::Broken => api::DeviceChange::Broken,
-                bot::BotDeviceChange::RepairRestarted => api::DeviceChange::RepairRestarted,
                 bot::BotDeviceChange::RepairedCritical => api::DeviceChange::RepairedCritical,
                 bot::BotDeviceChange::Repaired => api::DeviceChange::Repaired,
             };
@@ -344,29 +313,12 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
         }),
         bot::BotCombatEvent::Tracer {
             shooter,
-            id,
-            ricochet,
             start,
-            velocity,
-            gravity,
-            range,
+            direction,
         } => Event::Tracer(api::Tracer {
             shooter,
-            id,
-            ricochet,
             start: Some(vector(start)),
-            velocity: Some(vector(velocity)),
-            gravity,
-            range,
-        }),
-        bot::BotCombatEvent::ProjectileEnded {
-            id,
-            endpoint,
-            exploded,
-        } => Event::ProjectileEnded(api::ProjectileEnded {
-            id,
-            endpoint: Some(vector(endpoint)),
-            exploded,
+            direction: Some(vector(direction)),
         }),
         bot::BotCombatEvent::ShotResult { vehicle, hit_flags } => {
             Event::ShotResult(api::ShotResult { vehicle, hit_flags })

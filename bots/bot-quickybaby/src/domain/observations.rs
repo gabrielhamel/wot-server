@@ -85,7 +85,7 @@ impl Pose {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Loadout {
     pub artillery: bool,
     pub gun_yaw_limits: Option<(f32, f32)>,
@@ -95,6 +95,15 @@ pub(crate) struct Loadout {
     pub gun_pivot: Option<Vec3>,
     pub shot_position: Option<Vec3>,
     pub track_half_width: f32,
+}
+
+impl Loadout {
+    pub fn stocked_count(&self, available: &[i32]) -> usize {
+        self.shell_ranges
+            .iter()
+            .filter(|round| available.contains(&round.shell))
+            .count()
+    }
 }
 
 #[derive(Clone)]
@@ -133,6 +142,7 @@ pub(crate) struct ShellRange {
     pub gravity_mps2: f32,
 }
 
+#[derive(Clone)]
 pub(crate) struct PitchLimit {
     pub yaw_fraction: f32,
     pub radians: f32,

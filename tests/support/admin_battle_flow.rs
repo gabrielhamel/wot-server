@@ -609,7 +609,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(snapshot.bot_id, controlled);
         assert_eq!(snapshot.state.visible.len(), 3);
         assert_eq!(snapshot.map_id, arena);
-        assert!(resources.has_terrain(&snapshot.map_resource));
+        let map = resources.arena_definitions().unwrap().into_iter()
+            .find(|map| map.id == snapshot.map_id).unwrap().layout.unwrap();
+        assert!(resources.has_terrain(&map.geometry));
         let selected = snapshot.state.own.selected_shell;
         let fitted = serde_json::from_value(battle["bots"][0]["loadout"].clone()).unwrap();
         let vehicle = garage.custom_battle_vehicle(&fitted, None).unwrap().unwrap();
@@ -619,6 +621,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(vehicle.ammunition.iter().any(|&(shell, count)| shell == selected && count > 0));
         let velocity_multiplier = battle["parameters"]["shell_velocity_multiplier"].as_f64().unwrap() as f32;
         let expected_launch_speed = stock_speed * velocity_multiplier;
+        assert!(snapshot.poses.own_track_motion.is_none());
+        assert!(snapshot.poses.own_engine_gear.is_none());
         let start = glam::Vec3::from_array(snapshot.poses.own.position);
         let issue = |controller: &mut BotSession, request_id, action| {
             controller.try_command(BotCommand { request_id, action }).unwrap();
@@ -640,13 +644,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         wait_bot_event(&runtime, &mut controller, |event| {
             matches!(event, BotEvent::Poses(poses)
                 if glam::Vec3::from_array(poses.own.position).distance(start) > 0.2
+                    && poses.own_track_motion.is_some()
                     && (poses.own.gun_yaw - 0.05).abs() < 0.001)
         });
         assert_eq!(issue(&mut controller, 6, BotAction::Drive(DriveInput::default())), "accepted");
         controller.try_command(BotCommand { request_id: 7, action: BotAction::Fire }).unwrap();
         let mut shot = false;
+        let mut tracer = false;
         wait_bot_event(&runtime, &mut controller, |event| match event {
-            BotEvent::Combat { event: BotCombatEvent::ShotFired { vehicle, .. }, .. } => {
+            BotEvent::Combat { event: BotCombatEvent::Tracer { shooter, direction, .. }, .. } => {
+                assert_eq!(*shooter, controlled.0);
+                assert!((glam::Vec3::from_array(*direction).length() - 1.0).abs() < 1e-5);
+                tracer = true;
+                false
+            }
+            BotEvent::Combat { event: BotCombatEvent::ShotFired { vehicle }, .. } => {
                 assert_eq!(*vehicle, controlled.0);
                 shot = true;
                 false
@@ -657,13 +669,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             }
             _ => false,
         });
-        assert!(shot);
+        assert!(shot && tracer);
         peer.until(&script, |p| p.vehicle_methods.iter().any(|(entity, name, _)| {
             *entity == controlled.0 && name == "showShooting"
         }));
         drop(controller);
         let mut controller = runtime.block_on(bot_control.attach(arena_id, controlled)).unwrap();
-        assert!(matches!(next_bot_event(&runtime, &mut controller), Some(BotEvent::Snapshot(_))));
+        assert!(matches!(next_bot_event(&runtime, &mut controller),
+            Some(BotEvent::Snapshot(snapshot)) if snapshot.poses.own_track_motion.is_none()
+                && snapshot.poses.own_engine_gear.is_none()));
 
         let own_position = peer.positions[&own];
         peer.cell_command(&script, "vehicle_moveWith", vec![Value::UInt8(1)]);
@@ -770,9 +784,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(observed_state.roster.iter().any(|entry| entry.vehicle == styled_vehicle));
         assert!(observed_state.visible.is_empty());
         let loadout = snapshot.loadout.unwrap();
-        assert!(!loadout.vehicle_descriptor.is_empty());
+        assert!(loadout.vehicle_type_id.is_some());
         assert!(loadout.fittings.unwrap().gun.is_some());
-        assert_eq!(snapshot.layout.unwrap().team_spawns.len(), 2);
+        assert_eq!(snapshot.map_id, arena);
         let queue = |seat, request_id, action| {
             grpc_commands.blocking_send(bot_api::ClientMessage {
                 message: Some(client_message::Message::Command(bot_api::Command {

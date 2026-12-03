@@ -12,7 +12,7 @@ mod metrics;
 pub(crate) use metrics::Metrics;
 
 pub(crate) struct Assignment {
-    pub map: (i32, String),
+    pub map_id: i32,
     pub layout: Layout,
     pub loadout: Loadout,
     pub state: State,

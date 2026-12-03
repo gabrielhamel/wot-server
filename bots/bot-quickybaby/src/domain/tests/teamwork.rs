@@ -264,7 +264,7 @@ fn two_connector_seats_converge_on_the_same_known_enemy() {
         bots.insert(
             key,
             Bot::new(Assignment {
-                map: (1, "test".into()),
+                map_id: 1,
                 layout,
                 loadout,
                 state,

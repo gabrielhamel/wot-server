@@ -22,7 +22,7 @@ impl Geometry for FlatMap {
 
 fn assignment() -> Assignment {
     Assignment {
-        map: (1, "test".into()),
+        map_id: 1,
         layout: Layout {
             bounds: [Vec2::splat(-100.0), Vec2::splat(100.0)],
             spawns: [Vec2::ZERO; 2],

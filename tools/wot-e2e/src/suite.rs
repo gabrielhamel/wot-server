@@ -27,17 +27,11 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
     let address = database.start().await?;
     let url = format!("postgresql://wot_test:ci-only@{address}/wot_test");
     for arguments in [
-        &[
-            "-p",
-            "bot-quickybaby",
-            "visible_cunningham_stock_model_has_exposed_plates_and_track_shots",
-            "--",
-            "--ignored",
-        ][..],
+        &["-p", "bot-quickybaby", "--lib", "--", "--ignored"][..],
         &[
             "-p",
             "wot-battles",
-            "publishes_only_native_destruction_visible_to_the_seat",
+            "bots::observations::",
             "--",
             "--ignored",
         ],

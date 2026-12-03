@@ -1,30 +1,22 @@
 use crate::domain::{DriveInput, DriveSpeed, Steering, Throttle};
 use anyhow::{Context, Result};
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Vec2, Vec3};
 use wot_bot_protocol as api;
+use wot_resources::maps::ArenaLayout;
 
 use crate::{application::Assignment, domain};
 
-pub(crate) fn assignment(started: api::BattleStarted) -> Result<Assignment> {
-    let layout = started
-        .layout
-        .context("Bot assignment is missing the map layout")?;
-    let [first, second] = layout.team_spawns.as_slice() else {
-        anyhow::bail!("Bot assignment must contain two team spawns");
-    };
+pub(crate) fn assignment(started: api::BattleStarted, layout: &ArenaLayout) -> Result<Assignment> {
+    started
+        .loadout
+        .context("Bot assignment is missing its loadout")?;
     Ok(Assignment {
-        map: (started.map_id, started.map_resource),
+        map_id: started.map_id,
         layout: domain::Layout {
-            bounds: [
-                vector(layout.min.context("Bot map has no minimum bounds")?).xz(),
-                vector(layout.max.context("Bot map has no maximum bounds")?).xz(),
-            ],
-            spawns: [vector(*first).xz(), vector(*second).xz()],
+            bounds: layout.bounds,
+            spawns: layout.spawns,
         },
-        loadout: started
-            .loadout
-            .context("Bot assignment is missing its loadout")?
-            .into(),
+        loadout: domain::Loadout::default(),
         state: started
             .state
             .context("Bot assignment is missing its initial state")?
@@ -43,7 +35,7 @@ impl From<api::State> for domain::State {
                     vehicle: row.vehicle,
                     team: row.team,
                     ready: row.ready,
-                    observer: row.observer,
+                    observer: row.vehicle_type_id.is_none(),
                 })
                 .collect(),
             own: state.own.map(|own| domain::OwnVehicle {
@@ -101,24 +93,6 @@ impl From<api::Poses> for domain::Poses {
             own: poses.own.map(pose),
             visible: poses.visible.into_iter().map(pose).collect(),
             motion: None,
-        }
-    }
-}
-
-impl From<api::Loadout> for domain::Loadout {
-    fn from(loadout: api::Loadout) -> Self {
-        let pitch_limit = |point: api::PitchLimit| domain::PitchLimit {
-            yaw_fraction: point.yaw_fraction,
-            radians: point.radians,
-        };
-        Self {
-            gun_yaw_limits: loadout.gun_yaw_min.zip(loadout.gun_yaw_max),
-            gun_min_pitch: loadout.gun_min_pitch.into_iter().map(pitch_limit).collect(),
-            gun_max_pitch: loadout.gun_max_pitch.into_iter().map(pitch_limit).collect(),
-            gun_pivot: loadout.gun_pivot.map(vector),
-            shot_position: loadout.shot_position.map(vector),
-            track_half_width: loadout.track_half_width,
-            ..Default::default()
         }
     }
 }

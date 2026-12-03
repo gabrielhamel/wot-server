@@ -45,9 +45,10 @@ armor face data and translation catalogs. Its stock combat model reader joins ex
 collision faces to client material definitions and reads shell ballistics from
 the mounted gun and national shell catalog. A local gun shot definition may
 override the shared gun's maximum distance, speed and gravity for a particular
-shell. Accounts and QuickyBaby use the same readers for these values. Accounts
-uses these facts to choose
-available offers, grant limits, garage defaults and equipped battle profiles.
+shell. Accounts and QuickyBaby also share the readers for gun yaw and pitch
+limits, turret and muzzle offsets, and chassis carrying points. Accounts uses
+the catalog to choose available offers, grant limits, garage defaults and
+equipped battle profiles.
 
 ## Glossary
 

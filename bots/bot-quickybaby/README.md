@@ -2,7 +2,7 @@
 
 QuickyBaby is a standalone gRPC bot connector. It registers one display name
 and coordinates its seats by battle and team. Each tank steers, aims and
-fires from its own observations. It reads map geometry, rendered vehicle models and shell definitions from the packaged client resource bundle through [Game Resources](../../src/resources/README.md).
+fires from its own observations. It resolves the selected arena ID to its bounds, spawns and geometry, and the equipped module IDs to gun limits, mount offsets, track width and shell definitions, using the packaged client resource bundle through [Game Resources](../../src/resources/README.md).
 
 The published image includes the full bundle. For a native installation, place the
 complete extracted `resources/` directory beside `bot-quickybaby`. It can then

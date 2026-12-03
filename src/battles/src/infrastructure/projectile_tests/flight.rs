@@ -99,15 +99,15 @@ fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_t
 }
 
 #[test]
-fn connector_loadout_reports_only_the_equipped_turret_pivot() {
+fn connector_loadout_is_independent_of_vehicle_performance_and_crew_size() {
     let mut entrant = Entrant::sample();
+    let loadout = entrant.bot_loadout();
     entrant.parameters.fallback_turret_height_metres = 42.0;
-    assert_eq!(entrant.bot_loadout().gun_pivot, None);
-    let pivot = Vec3::new(0.0, 1.5, 0.1);
+    entrant.vehicle.crew_size += 1;
     let mut performance = profile();
-    performance.turret_pivot = Some(pivot);
+    performance.turret_pivot = Some(Vec3::new(0.0, 1.5, 0.1));
     entrant.vehicle.performance = Some(performance);
-    assert_eq!(entrant.bot_loadout().gun_pivot, Some(pivot.to_array()));
+    assert_eq!(entrant.bot_loadout(), loadout);
 }
 
 fn record_flight(run: impl FnOnce()) -> Vec<SpanData> {

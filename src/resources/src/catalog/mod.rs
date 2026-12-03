@@ -5,6 +5,7 @@ mod combat_models;
 mod crew;
 mod customization;
 mod effects;
+mod gun_geometry;
 mod items;
 mod localization;
 mod models;
@@ -22,6 +23,7 @@ pub use crew::{
 };
 pub use customization::{CustomizationCatalog, CustomizationItems, CustomizationTable};
 pub use effects::{DamageStickerIds, ShotEffectDefinitions};
+pub use gun_geometry::{GunGeometry, module_vector, track_carrying_point, turret_position};
 pub use items::{ArmorDefinitions, ArtefactFamily, SupplySlotDefinitions};
 pub use localization::TranslationCatalog;
 pub use models::ArmorFace;

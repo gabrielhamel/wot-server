@@ -221,7 +221,10 @@ A shot spent removing cover carries the intent `clear_cover`.
 
 The connector and server initialize OTLP and propagate W3C parents through the
 shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry
-load shared by seats on the same active map variant. Resource-reader warnings
+load shared by seats on the same active map variant. The connector resolves the
+variant from the public arena ID. Its `bot.load_ammunition` span records whether
+the mounted vehicle parts supplied the gun geometry and how many carried shell
+types have usable local ballistics. Resource-reader warnings
 and exporter diagnostics follow the owning process's log filter.
 
 | QuickyBaby metric | Unit | Meaning |

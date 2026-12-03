@@ -96,6 +96,22 @@ impl Range {
 }
 
 #[test]
+fn clear_shots_stop_at_the_stocked_shells_maximum_range() {
+    let mut battle = Range::new();
+    battle.state.own.as_mut().unwrap().available_shells = vec![STRONG_AP];
+    battle.loadout.shell_ranges[0].metres = 40.0;
+    for (distance, within_range) in [(39.9, true), (40.0, true), (40.1, false)] {
+        let target = Vec3::Z * distance;
+        let pose = &mut battle.poses.visible[0];
+        pose.position = Some(target);
+        pose.aim_points = vec![target];
+        let decision = battle.decide();
+        assert_eq!(decision.fire, within_range, "distance {distance}");
+        assert_eq!(decision.aim, within_range.then_some(target));
+    }
+}
+
+#[test]
 fn native_gun_angle_rounding_allows_a_settled_shot_within_the_physical_arc() {
     let mut battle = Range::new();
     let limits = |extreme, local| {

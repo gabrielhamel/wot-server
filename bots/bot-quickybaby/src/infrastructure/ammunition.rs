@@ -1,37 +1,39 @@
-use std::collections::BTreeMap;
-
 use anyhow::{Context, Result};
 use wot_resources::{
     NATIONS, ResourceBundle,
-    catalog::{CombatModels, VehicleSection, shell_damage, shell_range},
+    catalog::{
+        CombatModels, GunGeometry, VehicleSection, module_vector, shell_damage, shell_range,
+        track_carrying_point, turret_position,
+    },
 };
 use wot_shared_kernel::ShellKind;
 
-use crate::domain::{Loadout, ShellFamily, ShellRange};
+use crate::domain::{Loadout, PitchLimit, ShellFamily, ShellRange};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct EquippedGun {
+pub(super) struct EquippedVehicle {
     vehicle: u32,
-    turret: Option<i32>,
-    gun: Option<i32>,
+    chassis: i32,
+    turret: i32,
+    gun: i32,
 }
 
-impl EquippedGun {
+impl EquippedVehicle {
     pub(super) fn from_loadout(loadout: &wot_bot_protocol::Loadout) -> Option<Self> {
         let vehicle = u32::try_from(loadout.vehicle_type_id?).ok()?;
-        let fittings = loadout.fittings.as_ref();
+        if vehicle & 15 != 1 {
+            return None;
+        }
+        let fittings = loadout.fittings.as_ref()?;
         Some(Self {
             vehicle,
-            turret: fittings.and_then(|f| f.turret),
-            gun: fittings.and_then(|f| f.gun),
+            chassis: fittings.chassis?,
+            turret: fittings.turret?,
+            gun: fittings.gun?,
         })
     }
 
-    pub(super) fn read(
-        self,
-        resources: &ResourceBundle,
-        models: &CombatModels,
-    ) -> Result<StockAmmunition> {
+    pub(super) fn read(self, resources: &ResourceBundle, models: &CombatModels) -> Result<Loadout> {
         let nation_id = (self.vehicle >> 4) & 15;
         let nation = NATIONS
             .get(nation_id as usize)
@@ -41,29 +43,51 @@ impl EquippedGun {
             .vehicle_catalog_by_id(nation, id)
             .context("Unknown vehicle")?;
         let modules = source.module_index()?;
-        let mut stock = StockAmmunition {
+        let mut stock = Loadout {
             artillery: modules
                 .vehicle_tags(&name)
                 .split_whitespace()
                 .any(|tag| tag == "SPG"),
-            rounds: BTreeMap::new(),
+            ..Default::default()
         };
         let compact = |id: u16, kind| (i32::from(id) << 8) | ((nation_id as i32) << 4) | kind;
         let definition = source.vehicle(&name)?;
-        let Some(turret) = modules
+        let chassis = modules
+            .mounted_modules(VehicleSection::Chassis, &definition)
+            .flatten()
+            .find(|module| compact(module.id, 2) == self.chassis)
+            .context("Unknown equipped chassis")?;
+        stock.track_half_width = track_carrying_point(chassis.local, chassis.base)
+            .context("Missing equipped chassis width")?
+            .x;
+        stock.gun_pivot = module_vector(chassis.local, chassis.base, "hullPosition")
+            .zip(
+                definition
+                    .get_child_element("hull")
+                    .and_then(turret_position),
+            )
+            .map(|(hull, turret)| hull + turret);
+        let turret = modules
             .mounted_modules(VehicleSection::Turrets, &definition)
             .flatten()
-            .find(|module| Some(compact(module.id, 3)) == self.turret)
-        else {
-            return Ok(stock);
-        };
-        let Some(gun) = modules
+            .find(|module| compact(module.id, 3) == self.turret)
+            .context("Unknown equipped turret")?;
+        let gun = modules
             .turret_guns(&turret)?
             .flatten()
-            .find(|module| Some(compact(module.id, 4)) == self.gun)
-        else {
-            return Ok(stock);
+            .find(|module| compact(module.id, 4) == self.gun)
+            .context("Unknown equipped gun")?;
+        let gun_position = module_vector(turret.local, turret.base, "gunPosition");
+        let geometry =
+            GunGeometry::read(gun.local, gun.base, gun_position).context("Missing gun geometry")?;
+        let pitch_limit = |(yaw_fraction, radians)| PitchLimit {
+            yaw_fraction,
+            radians,
         };
+        stock.shot_position = geometry.shot_position;
+        stock.gun_yaw_limits = geometry.yaw_limits.map(|[min, max]| (min, max));
+        stock.gun_min_pitch = geometry.min_pitch.into_iter().map(pitch_limit).collect();
+        stock.gun_max_pitch = geometry.max_pitch.into_iter().map(pitch_limit).collect();
         let local = gun.local.and_then(|d| d.get_child_element("shots"));
         let shared = gun.shared.and_then(|d| d.get_child_element("shots"));
         for (name, _) in local
@@ -85,48 +109,105 @@ impl EquippedGun {
             };
             let damage = shell_damage(local, shared, shell).unwrap_or_default();
             let shell = compact(id, 10);
-            stock.rounds.insert(
+            stock.shell_ranges.push(ShellRange {
                 shell,
-                ShellRange {
-                    shell,
-                    metres: metres.min(profile.damage_limited_range),
-                    speed_mps: profile.speed,
-                    gravity_mps2: profile.gravity,
-                    family: match profile.kind {
-                        ShellKind::ArmorPiercing => ShellFamily::Ap,
-                        ShellKind::HollowCharge { .. } => ShellFamily::Heat,
-                        ShellKind::HighExplosive { .. } => ShellFamily::He,
-                        ShellKind::Other => ShellFamily::Unknown,
-                    },
-                    penetration_mm: profile.penetration_mm,
-                    penetration_spread: Some(profile.penetration_randomization),
-                    uniform_penetration: profile.uniform_penetration,
-                    ricochet_cos: profile.ricochet_cos,
-                    obstacle_damage_hp: profile.obstacle_damage_hp(damage),
-                    obstacle_penetration: profile.penetrates_obstacles(),
-                    obstacle_penetration_loss_mm: profile.obstacle_penetration_loss,
+                metres: metres.min(profile.damage_limited_range),
+                speed_mps: profile.speed,
+                gravity_mps2: profile.gravity,
+                family: match profile.kind {
+                    ShellKind::ArmorPiercing => ShellFamily::Ap,
+                    ShellKind::HollowCharge { .. } => ShellFamily::Heat,
+                    ShellKind::HighExplosive { .. } => ShellFamily::He,
+                    ShellKind::Other => ShellFamily::Unknown,
                 },
-            );
+                penetration_mm: profile.penetration_mm,
+                penetration_spread: Some(profile.penetration_randomization),
+                uniform_penetration: profile.uniform_penetration,
+                ricochet_cos: profile.ricochet_cos,
+                obstacle_damage_hp: profile.obstacle_damage_hp(damage),
+                obstacle_penetration: profile.penetrates_obstacles(),
+                obstacle_penetration_loss_mm: profile.obstacle_penetration_loss,
+            });
         }
         Ok(stock)
     }
 }
 
-pub(super) struct StockAmmunition {
-    artillery: bool,
-    rounds: BTreeMap<i32, ShellRange>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wot_bot_protocol as api;
 
-impl StockAmmunition {
-    pub(super) fn stocked_count(&self, available: &[i32]) -> usize {
-        self.rounds
-            .keys()
-            .filter(|id| available.contains(id))
-            .count()
-    }
-
-    pub(super) fn apply(&self, loadout: &mut Loadout) {
-        loadout.artillery = self.artillery;
-        loadout.shell_ranges = self.rounds.values().cloned().collect();
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+    fn equipped_vehicle_identifiers_resolve_gun_geometry_and_chassis_from_client_resources() {
+        let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
+        let models = CombatModels::load(&resources).unwrap();
+        let stock = resources.stock_vehicle("ussr", "R02_SU-85").unwrap();
+        let compact = |id: u16, kind| (i32::from(id) << 8) | (i32::from(stock.nation) << 4) | kind;
+        let wire = api::Loadout {
+            vehicle_type_id: Some(i64::from(compact(stock.type_id, 1))),
+            fittings: Some(api::InstalledFittings {
+                chassis: Some(compact(stock.chassis, 2)),
+                turret: Some(compact(stock.turret, 3)),
+                gun: Some(compact(stock.gun, 4)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let equipped = EquippedVehicle::from_loadout(&wire).unwrap();
+        let loadout = equipped.read(&resources, &models).unwrap();
+        let (left, right) = loadout.gun_yaw_limits.unwrap();
+        assert!(left < 0.0 && right > 0.0 && right - left < std::f32::consts::PI);
+        assert!(loadout.gun_min_pitch.len() >= 2 && loadout.gun_max_pitch.len() >= 2);
+        assert!(loadout.gun_pivot.unwrap().length() > 0.0);
+        assert!(loadout.shot_position.unwrap().is_finite());
+        assert!(loadout.track_half_width > 0.0);
+        let (source, _) = resources
+            .vehicle_catalog_by_id("ussr", stock.type_id)
+            .unwrap();
+        let guns = source.section(VehicleSection::Guns).unwrap();
+        let shells = source.section(VehicleSection::Shells).unwrap();
+        let factor = resources
+            .armor_definitions()
+            .unwrap()
+            .unwrap()
+            .projectile_speed_factor;
+        for shell_name in ["_85mm_UBR_365K_SU_85", "_85mm_UBR_365P_SU_85"] {
+            let shot = guns
+                .get_child_value_at(&["shared", "_85mm_D-5S", "shots", shell_name])
+                .unwrap()
+                .as_element()
+                .unwrap();
+            let shell_id = shells
+                .get_child_element(shell_name)
+                .unwrap()
+                .get_child_integer("id")
+                .unwrap();
+            let shell = compact(u16::try_from(shell_id).unwrap(), 10);
+            let round = loadout
+                .shell_ranges
+                .iter()
+                .find(|round| round.shell == shell)
+                .unwrap();
+            assert_eq!(round.metres, shot.get_child_float("maxDistance").unwrap());
+            assert_eq!(
+                round.speed_mps,
+                shot.get_child_float("speed").unwrap() * factor
+            );
+            assert_eq!(
+                round.gravity_mps2,
+                shot.get_child_float("gravity").unwrap() * factor.powi(2)
+            );
+        }
+        assert!(
+            EquippedVehicle {
+                chassis: equipped.gun,
+                ..equipped
+            }
+            .read(&resources, &models)
+            .is_err()
+        );
     }
 }

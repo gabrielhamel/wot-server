@@ -224,6 +224,19 @@ impl Value {
         }
     }
 
+    /// Read a numeric list from a packed vector, whitespace-separated text, or a scalar.
+    pub fn as_float_list(&self) -> Option<Vec<f32>> {
+        if let Some(vector) = self.as_vector() {
+            Some(vector.iter().copied().collect())
+        } else if let Some(text) = self.as_string() {
+            text.split_whitespace()
+                .map(|word| word.parse().ok())
+                .collect()
+        } else {
+            Some(vec![self.as_float()?])
+        }
+    }
+
     /// Try to get this value as a float if possible.
     ///
     /// If the underlying value is not a float vector, then the value may be interpreted

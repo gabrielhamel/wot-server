@@ -104,28 +104,17 @@ pub struct BotSnapshot {
     pub battle_id: u32,
     pub bot_id: BotId,
     pub map_id: i32,
-    pub map_resource: String,
     pub destroyed_fragments: Vec<BotDestroyedFragment>,
     pub state: BotState,
     pub poses: BotPoses,
     pub loadout: BotLoadout,
-    pub bounds: [[f32; 2]; 2],
-    pub team_spawns: [[f32; 2]; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotLoadout {
     pub vehicle_type_id: Option<i64>,
-    pub descriptor: Vec<u8>,
     pub fittings: wot_shared_kernel::BattleFittings,
     pub outfit: Vec<u8>,
-    pub crew_size: u32,
-    pub gun_yaw_limits: Option<[f32; 2]>,
-    pub gun_min_pitch: Vec<(f32, f32)>,
-    pub gun_max_pitch: Vec<(f32, f32)>,
-    pub gun_pivot: Option<[f32; 3]>,
-    pub shot_position: [f32; 3],
-    pub track_half_width: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +124,6 @@ pub struct BotRosterEntry {
     pub name: String,
     pub team: u8,
     pub ready: bool,
-    pub observer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -165,8 +153,8 @@ pub struct BotMinimapContact {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotState {
     pub phase: BotRoundPhase,
-    /// Milliseconds from arena activation on the server's battle clock.
-    pub phase_ends_at_ms: u64,
+    /// Countdown or battle deadline on the arena clock, in milliseconds.
+    pub phase_ends_at_ms: Option<u64>,
     pub roster: Vec<BotRosterEntry>,
     pub own: BotOwnVehicle,
     /// Full sets. A vehicle disappearing from both sets means contact was lost.
@@ -211,17 +199,20 @@ pub struct BotPose {
 pub struct BotGunMarker {
     pub origin: [f32; 3],
     pub direction: [f32; 3],
-    pub projectile_speed: f32,
-    pub dispersion_radians: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BotTrackMotion {
+    pub speeds_mps: [f32; 2],
+    pub relative_rpm: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotPoses {
     pub tick: u32,
     pub own: BotPose,
-    pub own_track_speeds_mps: [f32; 2],
-    pub own_engine_gear: u8,
-    pub own_engine_relative_rpm: f32,
+    pub own_track_motion: Option<BotTrackMotion>,
+    pub own_engine_gear: Option<u8>,
     pub own_fixed_aim: Option<[f32; 2]>,
     pub visible: Vec<BotPose>,
     pub gun_marker: Option<BotGunMarker>,
@@ -239,7 +230,6 @@ pub enum BotDevice {
 pub enum BotDeviceChange {
     Damaged,
     Broken,
-    RepairRestarted,
     RepairedCritical,
     Repaired,
 }
@@ -249,7 +239,6 @@ pub enum BotCombatEvent {
     SixthSense,
     ShotFired {
         vehicle: u32,
-        shell_effect: u8,
     },
     HealthChanged {
         vehicle: u32,
@@ -274,17 +263,8 @@ pub enum BotCombatEvent {
     },
     Tracer {
         shooter: u32,
-        id: i32,
-        ricochet: bool,
         start: [f32; 3],
-        velocity: [f32; 3],
-        gravity: f32,
-        range: f32,
-    },
-    ProjectileEnded {
-        id: i32,
-        endpoint: [f32; 3],
-        exploded: bool,
+        direction: [f32; 3],
     },
     ShotResult {
         vehicle: u32,

@@ -163,21 +163,24 @@ impl RangeSeat {
 }
 
 fn follow_aim(own: &mut api::Pose, point: api::Vector3) {
-    let origin = own.position.unwrap();
-    let (x, y, z) = (point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    own.gun_yaw = x.atan2(z);
-    let round = &range_vehicle(own.vehicle).ballistics;
-    own.gun_pitch = -wot_shared_kernel::ballistics::projectile_elevation(
-        x.hypot(z),
-        y,
-        round.speed,
-        round.gravity,
+    let vector = |point: api::Vector3| glam::Vec3::new(point.x, point.y, point.z);
+    let vehicle = range_vehicle(own.vehicle);
+    let hull = glam::Quat::from_euler(glam::EulerRot::YXZ, own.yaw, own.pitch, own.roll);
+    (own.gun_yaw, own.gun_pitch) = wot_shared_kernel::ballistics::gun_aim_angles(
+        vector(point) - vector(own.position.unwrap()) - hull * vehicle.pivot,
+        hull,
+        vehicle.shot_position,
+        own.gun_yaw,
+        vehicle.ballistics.speed,
+        vehicle.ballistics.gravity,
     );
 }
 
 struct RangeVehicle {
     stock: wot_resources::catalog::StockVehicle,
     shell: i32,
+    pivot: glam::Vec3,
+    shot_position: glam::Vec3,
     ballistics: wot_shared_kernel::ShellBallistics,
     range_metres: f32,
 }
@@ -210,6 +213,8 @@ fn range_vehicle(bot_id: u32) -> &'static RangeVehicle {
             RangeVehicle {
                 stock,
                 shell,
+                pivot: equipped.performance.turret_pivot.unwrap(),
+                shot_position: equipped.performance.gun.shot_position.unwrap_or_default(),
                 ballistics,
                 range_metres,
             }
@@ -234,6 +239,7 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
         .into_iter()
         .map(|(vehicle, team)| api::RosterEntry {
             vehicle,
+            vehicle_type_id: Some(i64::from(compact(range_vehicle(vehicle).stock.type_id, 1))),
             team,
             ready: true,
             ..Default::default()
@@ -241,20 +247,6 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
         .collect();
     api::BattleStarted {
         map_id: crate::training_room_flow::BATTLE_ARENA_TYPE,
-        map_resource: crate::training_room_flow::BATTLE_GEOMETRY.into(),
-        layout: Some(api::MapLayout {
-            min: Some(api::Vector3 {
-                x: -100.0,
-                y: 0.0,
-                z: -100.0,
-            }),
-            max: Some(api::Vector3 {
-                x: 100.0,
-                y: 0.0,
-                z: distant_target_z() + 10.0,
-            }),
-            team_spawns: vec![api::Vector3::default(); 2],
-        }),
         state: Some(api::State {
             phase: api::RoundPhase::Active.into(),
             roster,
@@ -287,20 +279,11 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
         loadout: Some(api::Loadout {
             vehicle_type_id: Some(i64::from(compact(stock.type_id, 1))),
             fittings: Some(api::InstalledFittings {
+                chassis: Some(compact(stock.chassis, 2)),
                 turret: Some(compact(stock.turret, 3)),
                 gun: Some(compact(stock.gun, 4)),
                 ..Default::default()
             }),
-            gun_min_pitch: vec![api::PitchLimit {
-                yaw_fraction: 0.0,
-                radians: -0.5,
-            }],
-            gun_max_pitch: vec![api::PitchLimit {
-                yaw_fraction: 0.0,
-                radians: 0.5,
-            }],
-            gun_pivot: Some(api::Vector3::default()),
-            shot_position: Some(api::Vector3::default()),
             ..Default::default()
         }),
         ..Default::default()
@@ -318,7 +301,7 @@ fn aligned_poses(bot_id: u32) -> api::Poses {
         z: distant_target_z(),
         ..origin
     };
-    let closer = api::Vector3 { z: 10.0, ..origin };
+    let closer = api::Vector3 { z: 65.0, ..origin };
     api::Poses {
         own: Some(api::Pose {
             vehicle: bot_id,
@@ -434,6 +417,10 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
             Some("loaded")
         );
 
+        assert_eq!(
+            attribute(&ammunition.attributes, "output.gun_geometry"),
+            Some(&Value::BoolValue(true))
+        );
         assert_eq!(
             unsigned_attribute(ammunition, "output.shells.count"),
             Some(1),

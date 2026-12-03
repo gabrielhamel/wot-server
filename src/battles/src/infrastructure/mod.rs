@@ -127,24 +127,10 @@ impl Entrant {
     }
 
     fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
-        let performance = self.vehicle.performance.as_ref();
         crate::application::bots::BotLoadout {
             vehicle_type_id: self.vehicle.vehicle_type_id,
-            descriptor: self.vehicle.descriptor.clone(),
             fittings: self.vehicle.fittings.clone(),
             outfit: self.vehicle.outfits.for_season(self.season).to_vec(),
-            crew_size: u32::try_from(self.vehicle.crew_size).unwrap_or_default(),
-            gun_yaw_limits: performance.and_then(|value| value.gun.yaw_limits),
-            gun_min_pitch: performance.map_or_else(Vec::new, |value| value.gun.min_pitch.clone()),
-            gun_max_pitch: performance.map_or_else(Vec::new, |value| value.gun.max_pitch.clone()),
-            gun_pivot: performance
-                .and_then(|value| value.turret_pivot)
-                .map(|pivot| pivot.to_array()),
-            shot_position: performance
-                .and_then(|value| value.gun.shot_position)
-                .unwrap_or_default()
-                .to_array(),
-            track_half_width: performance.map_or(1.0, |value| value.mobility.track_half_width),
         }
     }
 
