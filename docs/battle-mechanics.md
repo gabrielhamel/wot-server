@@ -316,7 +316,7 @@ traverse limits and intervening cover still apply to centered shots.
 
 Admin → Battles keeps named setups and the latest 30 successful launches in
 separate collections in this browser’s local storage. Both store the map,
-duration, simulation parameter values, teams, player seats, bot behaviors and tank
+duration, simulation parameter values, teams, player seats, bot behaviors, connector names and tank
 configurations. Ready garage tanks include their current loadout and any
 admin edits. Saving a draft with an unavailable garage tank retains its
 inventory selection and existing edits. Names are unique ignoring case and

@@ -193,7 +193,9 @@ error and detaches the controller.
 
 The dashboard launch trace carries the count of connector-assigned seats
 through the browser, HTTP handler, gateway and arena preparation. The gRPC
-registration accepts a W3C trace parent. `battles.bot.connect` covers the
+registration accepts a W3C trace parent. Duplicate display names return gRPC
+`ALREADY_EXISTS` and mark `battles.bot.register` as an error with
+`output.outcome=duplicate_name`. `battles.bot.connect` covers the
 registration lifetime and records the disconnect outcome. `battles.bot.assign`
 and snapshot delivery retain the admin launch trace. `battles.bot.submit`
 links gRPC input to the battle command, simulation and command result;
