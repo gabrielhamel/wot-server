@@ -9,6 +9,6 @@ anyhow = "1.0.104"
 byteorder = "1.5"
 clap = { version = "4.6.7", features = ["derive"] }
 roxmltree = "0.20"
-wot-resources.workspace = true
+wot-resources = { workspace = true, features = ["maps"] }
 glam = "0.29"
 thiserror = "1"

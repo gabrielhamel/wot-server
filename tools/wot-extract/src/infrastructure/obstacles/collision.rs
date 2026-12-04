@@ -5,6 +5,9 @@
 //! has one variant, a destructible building one per fragment, `n_wood0_1_5` say.
 
 use glam::Vec3;
+use wot_resources::maps::collision::{
+    DESTROYED_PROJECTILE_COLLISION, RETAIN_VEHICLE_WALL, VEHICLES_PASS,
+};
 
 use super::mesh::compressed_mesh_triangles;
 use super::tagfile::{Node, Tagfile};
@@ -12,6 +15,7 @@ use super::tagfile::{Node, Tagfile};
 pub(super) struct Triangle {
     pub vertices: [Vec3; 3],
     pub material: u32,
+    pub impact_material: u32,
     pub pass_flags: u32,
     pub fragment: Option<super::destructibles::Fragment>,
 }
@@ -58,23 +62,33 @@ pub(super) fn triangles(
                 .strip_prefix("s_")
                 .or_else(|| name.strip_prefix("n_"))
                 .unwrap_or(name);
+            let damaged = name.strip_prefix("c_");
             let (material, flags) = infos
                 .iter()
-                .find(|(part, _, _)| *part == name)
+                .find(|(part, _, _)| *part == damaged.unwrap_or(name))
                 .map_or((0, 0), |&(_, material, flags)| (material, flags));
-            if name.starts_with("c_") || flags & 3 == 3 {
+            if flags & 3 == 3 {
                 continue;
             }
-            let fragment = model.and_then(|model| model.fragment(name, material));
-            let collision_flags = (flags as u32 & 3)
-                | if railway_stock
-                    && flags & 8 != 0
-                    && name.strip_prefix("s_").unwrap_or(name).starts_with("wall_")
-                {
-                    4
-                } else {
-                    0
+            let (fragment, collision_flags) = if damaged.is_some() {
+                let Some(fragment) = model
+                    .and_then(super::destructibles::Model::fragile)
+                    .filter(|_| railway_stock && material != 0)
+                else {
+                    continue;
                 };
+                (
+                    Some(fragment),
+                    (flags as u32 & 3) | VEHICLES_PASS | DESTROYED_PROJECTILE_COLLISION,
+                )
+            } else {
+                let fragment = model.and_then(|model| model.fragment(name, material));
+                let retain = railway_stock
+                    && flags & 8 != 0
+                    && name.strip_prefix("s_").unwrap_or(name).starts_with("wall_");
+                let flags = (flags as u32 & 3) | if retain { RETAIN_VEHICLE_WALL } else { 0 };
+                (fragment, flags)
+            };
             let shape = body.get("shape")?.deref()?;
             if shape.type_name() == "hknpCompressedMeshShape" {
                 let mesh = compressed_mesh_triangles(shape)?;
@@ -87,6 +101,9 @@ pub(super) fn triangles(
                         .map(|vertices| Triangle {
                             vertices,
                             material,
+                            impact_material: fragment
+                                .and_then(|part| part.impact_material)
+                                .unwrap_or(material),
                             pass_flags: collision_flags,
                             fragment,
                         }),

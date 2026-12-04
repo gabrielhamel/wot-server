@@ -26,6 +26,7 @@ pub struct ObstacleGeometry {
 pub struct ObstacleHit {
     pub distance: f32,
     pub material: u32,
+    pub impact_material: u32,
     pub fragment: Option<Fragment>,
 }
 
@@ -53,6 +54,7 @@ pub const FIRST_MODULE: u32 = 73;
 pub const VEHICLES_PASS: u32 = 1;
 pub const SHELLS_PASS: u32 = 2;
 pub const RETAIN_VEHICLE_WALL: u32 = 4;
+pub const DESTROYED_PROJECTILE_COLLISION: u32 = 8;
 const CASCADE_MASK: u32 = (1 << 13) - 1;
 
 pub struct Mesh {
@@ -64,6 +66,7 @@ pub struct Mesh {
 pub struct Triangle {
     pub vertices: [Vec3; 3],
     pub material: u32,
+    pub impact_material: u32,
     pub pass_flags: u32,
     pub fragment: Option<(u32, u32, u32)>,
 }
@@ -231,6 +234,7 @@ impl Mesh {
             b"WCM2" => 48,
             b"WCM3" => 52,
             b"WCM4" | b"WCM5" => 56,
+            b"WCM6" => 60,
             _ => anyhow::bail!("Invalid mesh format in {path}"),
         };
         let data = read_records(&path, input, stride, 1_000_000)?;
@@ -238,16 +242,22 @@ impl Mesh {
         let mut bounds = Bounds::empty();
         for mut record in data.chunks_exact(stride) {
             let material = record.read_u32::<LE>()?;
-            let pass_flags = if stride == 56 {
+            let impact_material = if stride == 60 {
+                record.read_u32::<LE>()?
+            } else {
+                material
+            };
+            let pass_flags = if stride >= 56 {
                 record.read_u32::<LE>()?
             } else {
                 0
             };
-            let known_flags = (VEHICLES_PASS | SHELLS_PASS)
-                | if &header == b"WCM5" {
-                    RETAIN_VEHICLE_WALL
-                } else {
-                    0
+            let known_flags = VEHICLES_PASS
+                | SHELLS_PASS
+                | match &header {
+                    b"WCM6" => RETAIN_VEHICLE_WALL | DESTROYED_PROJECTILE_COLLISION,
+                    b"WCM5" => RETAIN_VEHICLE_WALL,
+                    _ => 0,
                 };
             anyhow::ensure!(
                 pass_flags & !known_flags == 0,
@@ -274,6 +284,11 @@ impl Mesh {
             } else {
                 None
             };
+            anyhow::ensure!(
+                pass_flags & DESTROYED_PROJECTILE_COLLISION == 0
+                    || fragment.is_some() && pass_flags & VEHICLES_PASS != 0,
+                "Invalid damaged collision face in {path}"
+            );
             let mut coordinates = [0.0; 9];
             record.read_f32_into::<LE>(&mut coordinates)?;
             let (vertices, _) = coordinates.as_chunks::<3>();
@@ -292,6 +307,7 @@ impl Mesh {
             triangles.push(Triangle {
                 vertices,
                 material,
+                impact_material,
                 pass_flags,
                 fragment,
             });
@@ -404,10 +420,16 @@ impl CollisionIndex {
                     continue;
                 };
                 let mut fragment = triangle.fragment(instance);
-                if kind == RayKind::Vehicle && triangle.pass_flags & RETAIN_VEHICLE_WALL != 0 {
+                if triangle.pass_flags & DESTROYED_PROJECTILE_COLLISION != 0 {
+                    if kind != RayKind::Projectile || !fragment.is_some_and(destroyed) {
+                        continue;
+                    }
                     fragment = None;
-                }
-                if fragment.is_some_and(|part| kind != RayKind::Vehicle && part.part == TREE_PART)
+                } else if kind == RayKind::Vehicle && triangle.pass_flags & RETAIN_VEHICLE_WALL != 0
+                {
+                    fragment = None;
+                } else if fragment
+                    .is_some_and(|part| kind != RayKind::Vehicle && part.part == TREE_PART)
                     || fragment.is_some_and(destroyed)
                 {
                     continue;
@@ -416,6 +438,7 @@ impl CollisionIndex {
                     distance,
                     fragment,
                     material: triangle.material,
+                    impact_material: triangle.impact_material,
                 });
                 if hits.limit(range) <= 0.0 {
                     return;

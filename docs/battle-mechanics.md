@@ -1051,6 +1051,12 @@ before a later shell reaches it. Vehicle-driven scenery damage is sampled
 at the movement step boundary. Losing sight of a target changes aiming
 and feedback eligibility. Collision still follows the physical path.
 
+After a railway carriage or locomotive breaks, later shells can hit its
+authored damaged collision mesh. The contact stops the shell without
+destroying the same object again. Destructible scene impacts use the
+surface in the client catalog for the impact effect.
+See the [Ensk replay evidence](battle-replays.md#ensk-railway-impacts-from-2026-12-04).
+
 The maximum ballistic segments and ballistic integration step settings
 set a per-leg time budget for curved flight. The physics timeline may
 split an integration step into shorter sweeps. The fixed active-shell

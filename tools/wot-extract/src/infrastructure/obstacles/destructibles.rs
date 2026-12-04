@@ -11,6 +11,7 @@ pub(super) struct Fragment {
     pub part: u32,
     pub health: u32,
     pub cascade: u32,
+    pub impact_material: Option<u32>,
 }
 
 pub(super) enum Model {
@@ -19,6 +20,13 @@ pub(super) enum Model {
 }
 
 impl Model {
+    pub(super) fn fragile(&self) -> Option<Fragment> {
+        match self {
+            Self::Single(fragment) if fragment.part == 1 => Some(*fragment),
+            _ => None,
+        }
+    }
+
     pub(super) fn fragment(&self, name: &str, material: u32) -> Option<Fragment> {
         match self {
             Self::Single(fragment) => Some(*fragment),
@@ -49,6 +57,7 @@ impl Catalog {
         }
         let bytes = client.read_bounded(PATH, 16 * 1024 * 1024)?;
         let root = pxml::from_bytes(bytes).context("Read scenery destruction definitions")?;
+        let material_kinds = impact_material_kinds(client)?;
         let mut result = Self {
             trees: trees(&root, bushes)?,
             ..Self::default()
@@ -68,13 +77,16 @@ impl Catalog {
                     let Some(modules) = item.get_child_element("modules") else {
                         continue;
                     };
-                    Model::Structure(structure(modules))
+                    Model::Structure(structure(modules, &material_kinds))
                 } else {
                     let Some(health) = health(item) else { continue };
                     Model::Single(Fragment {
                         part: if group == "fallingAtoms" { 2 } else { 1 },
                         health,
                         cascade: 0,
+                        impact_material: item
+                            .get_child_string("matName")
+                            .and_then(|name| impact_material(name.trim(), &material_kinds)),
                     })
                 };
                 result.models.insert(format!("{model_path}.havok"), model);
@@ -128,7 +140,41 @@ fn trees(root: &pxml::Element, bushes: &HashSet<String>) -> Result<HashMap<Strin
         .collect())
 }
 
-fn structure(modules: &pxml::Element) -> HashMap<String, Fragment> {
+fn impact_material_kinds(client: &mut ClientResources) -> Result<HashMap<String, u32>> {
+    const PATH: &str = "system/data/material_kinds.xml";
+    if !client.contains(PATH) {
+        return Ok(HashMap::new());
+    }
+    let bytes = client.read_bounded(PATH, 1024 * 1024)?;
+    let root = pxml::from_bytes(&bytes).context("Read collision effect materials")?;
+    let mut kinds = HashMap::new();
+    for (_, entry) in root.iter_child_elements() {
+        if let Some(name) = entry.get_child_string("effect_material").map(str::trim)
+            && !name.is_empty()
+            && let Some(kind) = entry
+                .get_child_integer("id")
+                .and_then(|id| u32::try_from(id).ok())
+        {
+            kinds.entry(name.to_owned()).or_insert(kind);
+        }
+    }
+    Ok(kinds)
+}
+
+fn impact_material(name: &str, kinds: &HashMap<String, u32>) -> Option<u32> {
+    let surface: String = material_name(name)
+        .split('_')
+        .next()?
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect();
+    kinds.get(&surface).copied()
+}
+
+fn structure(
+    modules: &pxml::Element,
+    material_kinds: &HashMap<String, u32>,
+) -> HashMap<String, Fragment> {
     let definitions: BTreeMap<_, _> = modules
         .iter_child_elements()
         .filter_map(|(_, module)| {
@@ -175,6 +221,7 @@ fn structure(modules: &pxml::Element) -> HashMap<String, Fragment> {
                     part: FIRST_MODULE_KIND + position as u32,
                     health,
                     cascade,
+                    impact_material: impact_material(name, material_kinds),
                 },
             )
         })
@@ -227,7 +274,7 @@ mod tests {
             module.add_children("health", pxml::Value::Integer(100));
             modules.add_children("module", pxml::Value::Element(Box::new(module)));
         }
-        let fragments = structure(&modules);
+        let fragments = structure(&modules, &HashMap::from([("wood".into(), 110)]));
         for (name, kind, cascade) in [
             ("wood_10_20", 73, 0b0110),
             ("wood_20_30", 74, 0b0101),
@@ -236,8 +283,13 @@ mod tests {
         ] {
             let fragment = fragments[name];
             assert_eq!(
-                (fragment.part, fragment.health, fragment.cascade),
-                (kind, 100, cascade)
+                (
+                    fragment.part,
+                    fragment.health,
+                    fragment.cascade,
+                    fragment.impact_material
+                ),
+                (kind, 100, cascade, Some(110))
             );
         }
     }

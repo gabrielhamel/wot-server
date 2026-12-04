@@ -68,7 +68,11 @@ server. Older manifests without the field remain supported.
   This preserves vehicle contact for props such as lamps and for trackside
   walls and ramps that shells ignore. `WCM5` also marks the authored vehicle
   walls of carriages and locomotives that persist after a visual fragment
-  breaks. Older mesh versions remain readable.
+  breaks. `WCM6` adds the impact material kind resolved from each
+  destructible's authored surface and the material catalog. It also labels
+  the damaged bodies of supported railway stock so their triangles enter
+  projectile queries once the intact fragment breaks. Older mesh versions
+  remain readable.
   Re-extract the client bundle to recover contact bodies omitted by older
   extractors.
   The optional `spaces/<map>/trees.bin` (`WCT2`) stores each numbered tree's
