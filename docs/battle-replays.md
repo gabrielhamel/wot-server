@@ -121,6 +121,10 @@ method 10 carries two turret points, effects 0 and 6. Its health callback report
 not identify the exact device or either plate's private penetration roll.
 [Hit codes and flags](references/wot-src/sources/res/scripts/common/constants.py)
 
+With 12:58 on the battle clock, the native replay HUD shows 234 damage
+caused and one critical hit to the Ju-To. Its target marker shows 295/1300 HP.
+[T29 gunner's replay view](replay-samples/wotlytics-1806-ju-to-hit.jpg)
+
 The Cliff shooter in [1707](#friendly-hits-and-artillery-stun-in-eu-random-battles)
 provides a second layered example. At 473.530 s its method 54 (offset 5943243)
 reports `0x00100150` for the T49. Method 10 (5943761) has a gun point with
@@ -142,7 +146,10 @@ cannot injure the dead crew, change HP, or score the kill again.
 158 HP, a damaged track (`0x10`), the HE flag set and the blocked flag clear.
 The directional yaw of −2.429 radians is within 0.01 radians of the horizontal
 incoming shell direction. The subsequent Avatar battle event (2496457)
-reports the same 158 HP.
+reports the same 158 HP. With 12:35 on the battle clock, the T29's native
+HUD names the G.W. Panther on the 158-damage direction indicator. Its log
+shows HE damage and one critical hit, and the module message identifies the
+right track. [T29 victim's replay view](replay-samples/wotlytics-1806-t29-splash.jpg)
 
 Use the inflated record-header offsets below to inspect the raw records. The
 `records` command prints offset, playback seconds, type and hex payload. For
@@ -260,6 +267,16 @@ the next byte selects the vehicle part. [Hit-point decoder](references/wot-src/s
   at 2470547 reports 2000 → 1983 HP, attributed to the M12. The
   405.800 s ally splash above instead has external explosion and stun
   in one result, `0x00600000`.
+- **Shooter callback order.** Across Wotlytics samples 1522, 1525, 1526,
+  1541, 1567, 1676, 1684 and 1727, shooter results with splash or stun flags
+  were compared with the same shooter's shell or vehicle effects at the same
+  replay clock. All 22 matching tracer stops preceded the result. All 22 scene
+  explosions, 21 matching direct vehicle effects and 17 matching splash vehicle
+  effects followed it. In [sample 1526](https://wotlytics.com/api/v1/replays/1526/download/),
+  the ground hit at 417.555 s gives method 54 at 3835149, method 67 at
+  3835183 and vehicle method 7 at 3835362. The direct hit at 757.350 s
+  gives method 28 at 5453794, method 54 at 5453834 and vehicle method 10
+  at 5454540. These comparisons describe packet order on the shooter's connection.
 
 A separate recording distinguishes a friendly wreck. At 490.33 s in EU
 [Redshire 1701](https://wotlytics.com/api/v1/replays/1701/download/)
