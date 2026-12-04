@@ -700,6 +700,65 @@ fn penetrating_shell_traces_devices_before_the_next_hull_surface() {
 }
 
 #[test]
+fn once_only_internal_materials_take_one_hit_roll_and_one_penetration_charge() {
+    let parameters = BattleParameters::default();
+    let hull = surface(30.0, 1, plate(50.0, 1.0), 0.0);
+    let mut driver = surface(30.1, 42, plate(0.0, 0.0), 0.0);
+    driver.plate.once = true;
+    driver.plate.device = Some(ArmorDevice {
+        device: Device::Crew(42),
+        can_ignite_engine: false,
+        health: None,
+        projectile_chance: 0.33,
+        explosion_chance: 0.15,
+    });
+    let second_face = Surface {
+        distance: 30.2,
+        ..driver
+    };
+    let mut ap = shot(ShellKind::ArmorPiercing, 65.0);
+    ap.ballistics.device_damage = [50.0; 2];
+    let mut he = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: true,
+        },
+        20.0,
+    );
+    he.ballistics.explosive = Some(ExplosiveShell {
+        spall_damage: [50.0; 2],
+        spall_device_damage: [25.0; 2],
+        spall_radius: 1.0,
+        piercing_spalls: true,
+        ..Default::default()
+    });
+    for shell in [ap, he] {
+        for once in [true, false] {
+            let mut faces = [hull, driver, second_face];
+            faces[1].plate.once = once;
+            faces[2].plate.once = once;
+            // Both crew chances miss on the first draw (0.603) and succeed on the second (0.005).
+            fastrand::seed(0);
+            let hit = shell.resolve_surfaces(&faces, &parameters).unwrap();
+            assert_eq!(hit.devices.iter().flatten().count(), usize::from(!once));
+        }
+    }
+
+    let mut first = surface(30.1, 8, plate(10.0, 0.0), 0.0);
+    first.plate.once = true;
+    let back = Surface {
+        distance: 30.2,
+        ..first
+    };
+    driver.distance = 30.3;
+    driver.plate.device.as_mut().unwrap().projectile_chance = 1.0;
+    let hit = ap
+        .resolve_surfaces(&[hull, first, back, driver], &parameters)
+        .unwrap();
+    assert_eq!(hit.devices[0].unwrap().device, Device::Crew(42));
+}
+
+#[test]
 fn layered_and_secondary_impacts_keep_distance_loss_and_remaining_penetration() {
     let mut shot = shot(ShellKind::ArmorPiercing, 100.0);
     shot.ballistics.penetration_mm = [100.0, 55.0];

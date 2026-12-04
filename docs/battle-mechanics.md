@@ -1038,8 +1038,10 @@ The vehicle hit by splash receives the incoming shell direction, actual hull HP
 loss, critical-device flags and the HE indicator. A track critical with zero hull
 damage produces the direction and received-critical event without an HP update. The M12 direct hit
 and nearby allied stun are recorded in the [artillery replay evidence](battle-replays.md#friendly-hits-and-artillery-stun-in-eu-random-battles).
-In the M12 replay, the shooter received the combined result before the vehicle
-impact method. Training sends that result after impact and blast processing.
+Training resolves the blast before sending the shooter's combined result.
+For a direct hit, the result follows the tracer stop and precedes the visible
+vehicle impact. For a terrain hit, it precedes the scene explosion and visible
+vehicle damage effects. Both sequences occur in the M12 replay.
 Nearby vehicles use their own blast exposure, distance and team damage rules. The shooter can
 take splash damage from a nearby impact, including a shell fired into a wall. Training
 uses the vehicle's stun property and reduces gun traverse while stunned.
@@ -1185,7 +1187,10 @@ materials named in `system/data/material_kinds.xml`, only `driver` and
 the only mesh with a crew material. Its four seats are commander (also
 loader), gunner, radioman and driver. Training keeps both authored surfaces
 using the common material's zero thickness and hit probabilities when the
-hull has no local material override. Ramming, falls, shots and splash all
+hull has no local material override. For a material marked `collideOnceOnly`,
+the entry and exit faces of one component share one penetration charge and
+one opportunity for injury, including when the hit roll misses.
+Ramming, falls, shots and splash all
 select injuries from modeled positions. None of the vehicles in this
 extraction supplies positions for every seat. The installed packages contain
 5,331 vehicle `collision_client/*.havok` files and no vehicle

@@ -130,6 +130,23 @@ provides a second layered example. At 473.530 s its method 54 (offset 5943243)
 reports `0x00100150` for the T49. Method 10 (5943761) has a gun point with
 effect 0 and a turret point with effect 4. The shot deals 448 HP.
 
+**A device stops a projectile.** Two EU `v.2.4.2.1 #1011` recordings contain
+the shooter's `DEVICE_NOT_PIERCED_BY_PROJECTILE` bit (`0x200`).
+
+- At 110.610 s, method 54 at 2021830 contains ten results on the FV4005.
+  The last is `0x00100240`, a pierced screen and a device stop. The FV4005's
+  method 10 at 2023725 shows a hull point with effect 0, then a chassis point
+  with effect 3 and zero damage. SHA-256
+  `96aa67f584725dcfdcb59b2fe00b255f8459d75f93478ec2a19842626eecbfbb`.
+  [EU replay 1748](https://wotlytics.com/api/v1/replays/1748/download/)
+- At 309.015 s, method 54 at 4811185 reports one Tiger-Maus with
+  `0x00100710`. The projectile penetrated main armor, pierced and damaged
+  a device, and stopped at a device. Method 10 at 4811741 reports one
+  turret point with effect 5 and 432 HP. The impact identifies the vehicle
+  part and leaves the individual devices unnamed. SHA-256
+  `ac612c50c09997ba2c9a97032306aa9c830cb27e590f247bedb09e1e03557c86`.
+  [EU replay 1776](https://wotlytics.com/api/v1/replays/1776/download/)
+
 **Hitting a wreck.** In Overlord the T29 hits the destroyed Jagdpanzer at
 166.560 s. Its private method 54 (2241450) returns `0x00100012`, a direct
 projectile, main-armor penetration and an already-dead target. Method 10
@@ -176,6 +193,19 @@ fixed penetration and damage. They check destruction, tracer continuity,
 the struck player's blocked or damaging indicator, and final HP. These tests
 reproduce the geometry and recipient outcomes with known inputs. Neither
 replay supplies authoritative RNG or a simultaneous capture from both seats.
+
+### What a second impact means
+
+| First contact | What can happen next | Verification |
+| --- | --- | --- |
+| Ricochet from the outside of a tank | The same shot can strike scenery, another part of that tank, or a second tank. | The Ruinberg replay ends on stone. Controlled shots hit a hull after a turret bounce, hit a turret after a hull bounce, and damage a second vehicle 15 m beyond the bounce. [Ricochet tests](../src/battles/src/infrastructure/projectile_tests.rs) |
+| Screen, gun or track without main armor behind it | The shot can carry the remaining penetration into the next vehicle. If it also encounters main armor on the first vehicle, that armor decides its outcome. | Two vehicles in line receive one launch and one terminal tracer stop. The front tank's screen permits a second hull hit. Replacing the screen with a penetrated main plate leaves the rear tank at full health. [Flight tests](../src/battles/src/infrastructure/projectile_tests/flight.rs) |
+| Screen or gun followed by a hull or turret | One target can receive several component-local impacts and one hull damage charge. | The Cliff and Ruinberg recordings have two contact points. The shooter, driver, visible witness and player outside visibility have recipient-specific assertions. [Client feedback tests](../src/battles/src/infrastructure/projectile_tests/flight/hit_feedback.rs) |
+| Destructible cover | A round that breaks eligible cover and retains enough penetration can reach the tank behind it. | The Ruinberg tank blocks the shot and the Overlord tank loses 128 HP. Controlled tests also cover two successive fragments and shells that stop at cover. [Recorded trajectories](../src/battles/src/infrastructure/projectile_tests/flight/replay_shots.rs) |
+
+Wargaming's PC rules end the projectile inside a penetrated main hull. Internal
+device strikes and a reflected shell reaching another tank account for different
+kinds of secondary contact. [Wargaming PC armor penetration](https://wargaming.net/support/en/products/wot/article/10220/)
 
 ## Friendly hits and artillery stun in EU Random Battles
 
@@ -268,11 +298,13 @@ the next byte selects the vehicle part. [Hit-point decoder](references/wot-src/s
   405.800 s ally splash above instead has external explosion and stun
   in one result, `0x00600000`.
 - **Shooter callback order.** Across Wotlytics samples 1522, 1525, 1526,
-  1541, 1567, 1676, 1684 and 1727, shooter results with splash or stun flags
+  1541, 1567, 1676, 1684 and 1727 (EU builds `#993` and `#1007`),
+  shooter results with splash or stun flags
   were compared with the same shooter's shell or vehicle effects at the same
   replay clock. All 22 matching tracer stops preceded the result. All 22 scene
   explosions, 21 matching direct vehicle effects and 17 matching splash vehicle
-  effects followed it. In [sample 1526](https://wotlytics.com/api/v1/replays/1526/download/),
+  effects followed it. In the B-C 155 58 [sample 1526](https://wotlytics.com/api/v1/replays/1526/download/)
+  (`v.2.4.1.1 #993`, SHA-256 `7540d86adc05501a018c860debfb653484b1d130863d0867afc16a196fb9fec3`),
   the ground hit at 417.555 s gives method 54 at 3835149, method 67 at
   3835183 and vehicle method 7 at 3835362. The direct hit at 757.350 s
   gives method 28 at 5453794, method 54 at 5453834 and vehicle method 10
@@ -285,8 +317,15 @@ A separate recording distinguishes a friendly wreck. At 490.33 s in EU
 the recorder’s shot `0x09783b11` reaches its own team’s destroyed AMX 67
 Imbattable. Vehicle method 10 at offset 5259456 reports zero damage.
 Shooter method 54 at 5259832 includes `0x00100112`, with both the
-direct-projectile and already-dead bits set. The client skips the ally-hit
-message for results with the already-dead bit.
+direct-projectile and already-dead bits set. This callback at 490.430 s
+contains seven results for the recorder’s successive autocannon rounds
+against two vehicles. Its single-result wreck hit at 615.925 s instead gives
+method 54 at 6148161 before method 10 at 6148605, as do the two
+[Overlord wreck hits](#shots-through-cover-layered-armor-and-a-long-ricochet).
+The recordings establish that distinct rounds can share a callback. The
+server currently groups targets from one explosion. The native boundary for
+batching separate rounds is unresolved. The client skips the ally-hit message
+for results with the already-dead bit.
 [Client result handler](references/wot-src/sources/res/scripts/client/Avatar.py#L1476)
 
 These captures establish zero-damage vehicle feedback on a protected ally

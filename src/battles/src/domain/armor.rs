@@ -54,6 +54,7 @@ pub(crate) struct ArmorHit {
     pub outcome: ArmorOutcome,
     pub first_pierced_screen: Option<ImpactSegment>,
     pub device_pierced: bool,
+    pub device_blocked: bool,
     pub damage: u16,
     reflected: Option<Vec3>,
     pub devices: [Option<DeviceStrike>; DEVICE_STRIKE_CAPACITY],
@@ -74,12 +75,8 @@ impl ArmorPath {
         let mut armor_mm = 0.0;
         let mut passed = Vec::new();
         for contact in &self.surfaces {
-            let key = (contact.segment.part, contact.material);
-            if contact.plate.once && passed.contains(&key) {
+            if !contact.first_contact(&mut passed) {
                 continue;
-            }
-            if contact.plate.once {
-                passed.push(key);
             }
             armor_mm += contact.blast_armor_mm;
             if contact.plate.damage_factor > 0.0 {
@@ -240,6 +237,19 @@ struct Surface {
     normal: Vec3,
     track_damage_factor: f32,
     blast_armor_mm: f32,
+}
+
+impl Surface {
+    fn first_contact(&self, seen: &mut Vec<ArmorMaterial>) -> bool {
+        if self.plate.once {
+            let key = (self.segment.part, self.material);
+            if seen.contains(&key) {
+                return false;
+            }
+            seen.push(key);
+        }
+        true
+    }
 }
 
 impl Shot {
@@ -608,8 +618,7 @@ impl Shot {
             if distance > external_limit {
                 break;
             }
-            let material_key = (segment.part, material);
-            if seen.contains(&material_key) {
+            if !surface.first_contact(&mut seen) {
                 continue;
             }
             let thickness = plate.thickness_mm;
@@ -628,6 +637,7 @@ impl Shot {
                 outcome: ArmorOutcome::Blocked,
                 first_pierced_screen,
                 device_pierced,
+                device_blocked: false,
                 damage: 0,
                 reflected: None,
                 devices,
@@ -664,16 +674,23 @@ impl Shot {
                     let internal_range =
                         shell.caliber_mm * (parameters.internal_projectile_range_calibers / 1000.0);
                     let mut internal_penetration = penetration - effective;
+                    let mut internal_materials = seen.clone();
                     for internal in &surfaces[index + 1..] {
                         if internal.distance - distance > internal_range
                             || (internal.plate.damage_factor > 0.0
                                 && internal.plate.device.is_none())
                             || internal_penetration <= 0.0
-                            || internal_penetration < internal.plate.thickness_mm
                         {
                             break;
                         }
+                        if !internal.first_contact(&mut internal_materials) {
+                            continue;
+                        }
                         if ap && is_track(*internal) {
+                            break;
+                        }
+                        if internal_penetration < internal.plate.thickness_mm {
+                            hit.device_blocked = internal.plate.device.is_some();
                             break;
                         }
                         hit.device_pierced |= internal.plate.device.is_some();
@@ -684,9 +701,14 @@ impl Shot {
                     }
                     hit.remaining_mm = penetration - effective;
                     let onward = &surfaces[index + 1..];
-                    if roll_devices && ap && onward.iter().copied().any(is_track) {
+                    if ap && onward.iter().copied().any(is_track) {
                         self.strike_tracks_beyond_hull(
-                            surface, onward, &mut seen, &mut hit, parameters,
+                            surface,
+                            onward,
+                            &mut seen,
+                            &mut hit,
+                            parameters,
+                            roll_devices,
                         );
                     }
                     hit.damage = rolled_damage(
@@ -741,6 +763,9 @@ impl Shot {
                         }
                     }
                 }
+                if hit.outcome != ArmorOutcome::Penetrated && plate.device.is_some() {
+                    hit.device_blocked = true;
+                }
                 if roll_devices
                     && hit.outcome == ArmorOutcome::Spall
                     && let Some(he) = shell.explosive
@@ -752,6 +777,9 @@ impl Shot {
                                 && internal.plate.device.is_none())
                         {
                             break;
+                        }
+                        if !internal.first_contact(&mut seen) {
+                            continue;
                         }
                         self.record_device(*internal, true, &mut hit.devices, parameters);
                         if !he.piercing_spalls && internal.plate.thickness_mm > 0.0 {
@@ -771,12 +799,14 @@ impl Shot {
                     ..
                 } => {
                     hit.outcome = ArmorOutcome::ScreenBlocked;
+                    hit.device_blocked = plate.device.is_some();
                     return Some(hit);
                 }
                 _ => 1.0,
             };
             if penetration < effective || matches!(shell.kind, ShellKind::Other) {
                 hit.outcome = ArmorOutcome::ScreenBlocked;
+                hit.device_blocked = plate.device.is_some();
                 return Some(hit);
             }
             if roll_devices {
@@ -790,9 +820,6 @@ impl Shot {
             first_pierced_screen.get_or_insert(segment);
             hit.first_pierced_screen = first_pierced_screen;
             last_hit = Some(hit);
-            if plate.once {
-                seen.push(material_key);
-            }
             projectile.account_for_screen(&hit);
             if hit.remaining_mm <= 0.0 && !matches!(shell.kind, ShellKind::HighExplosive { .. }) {
                 break;
@@ -826,6 +853,7 @@ impl Shot {
         seen: &mut Vec<(u8, u32)>,
         hit: &mut ArmorHit,
         parameters: &BattleParameters,
+        roll_devices: bool,
     ) {
         let entering = entry.normal.dot(self.direction);
         let mut exited = false;
@@ -847,19 +875,19 @@ impl Shot {
                 }
                 exited = true;
             } else {
-                let key = (surface.segment.part, surface.material);
-                if seen.contains(&key) {
+                if !surface.first_contact(seen) {
                     continue;
                 }
                 remaining -= self.effective_thickness(surface, parameters);
                 if remaining < 0.0 {
+                    hit.device_blocked |= exited && is_track(surface);
                     break;
                 }
                 if exited && is_track(surface) {
-                    self.record_device(surface, false, &mut hit.devices, parameters);
-                }
-                if surface.plate.once {
-                    seen.push(key);
+                    hit.device_pierced = true;
+                    if roll_devices {
+                        self.record_device(surface, false, &mut hit.devices, parameters);
+                    }
                 }
             }
         }

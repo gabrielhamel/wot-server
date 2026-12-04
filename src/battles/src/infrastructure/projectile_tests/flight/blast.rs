@@ -151,6 +151,14 @@ fn ground_blast_can_critical_a_track_without_removing_hull_hp() {
                 .any(|(peer, event)| *peer == VICTIM && event.eventType == 5)
         );
         assert!(!delivery.health_changes.contains(&22));
+        assert_eq!(
+            delivery.shooter_impact_order,
+            [
+                "showShotResults",
+                "explodeProjectile",
+                "showDamageFromExplosion"
+            ]
+        );
         assert!(
             delivery
                 .shot_results

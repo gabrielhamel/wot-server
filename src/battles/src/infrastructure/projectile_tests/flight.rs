@@ -487,6 +487,58 @@ fn penetrating_a_screen_does_not_apply_hull_damage_early() {
     assert_eq!(delivery.stops.len(), 1);
 }
 
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn one_round_can_cross_a_front_vehicles_screen_but_stops_in_its_main_armor() {
+    for front_is_screen in [true, false] {
+        let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 2]);
+        let ray = battle.players[&SHOOTER].tank.gun_ray();
+        for (seat, distance) in [(VICTIM, 10.0), (NEARBY_VICTIM, 22.0)] {
+            let tank = &mut battle.players.get_mut(&seat).unwrap().tank;
+            tank.performance.as_mut().unwrap().armor = Default::default();
+            let center = ray.origin + ray.direction * distance;
+            tank.position = center;
+            mount_test_plate(&mut battle, seat, 1, center, -ray.direction, false);
+        }
+        let front = battle.players.get_mut(&VICTIM).unwrap();
+        let mounted = front.tank.performance.as_mut().unwrap().armor[1]
+            .as_mut()
+            .unwrap();
+        for face in &mut Arc::get_mut(&mut mounted.mesh).unwrap().triangles {
+            face.plate.once = true;
+            face.plate.thickness_mm = 25.0;
+            if front_is_screen {
+                face.plate.damage_factor = 0.0;
+            }
+        }
+
+        let mut delivery = ImpactDelivery::default();
+        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        let end = battle.started_at + Duration::from_secs(1);
+        battle.advance_projectiles(&mut delivery, &wire, id, end);
+
+        let result_targets = delivery
+            .shot_results
+            .iter()
+            .map(|(peer, result)| {
+                assert_eq!(*peer, SHOOTER);
+                result.vehicleID
+            })
+            .collect::<Vec<_>>();
+        let (first_health, second_health) = if front_is_screen {
+            assert_eq!(result_targets, [22, 32]);
+            (100, 90)
+        } else {
+            assert_eq!(result_targets, [22]);
+            (90, 100)
+        };
+        assert_eq!(battle.players[&VICTIM].tank.health, first_health);
+        assert_eq!(battle.players[&NEARBY_VICTIM].tank.health, second_health);
+        assert_eq!(delivery.tracers.len(), 1);
+        assert_eq!(delivery.stops, [delivery.tracers[0].0]);
+    }
+}
+
 fn add_screen_before_hull(battle: &mut Battle) {
     let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
     let mounted = target.performance.as_mut().unwrap().armor[1]

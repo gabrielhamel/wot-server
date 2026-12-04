@@ -44,12 +44,8 @@ impl BlastDevices {
                 break;
             }
             let plate = surface.plate;
-            let key = (surface.segment.part, surface.material);
-            if plate.once && passed.contains(&key) {
+            if !surface.first_contact(&mut passed) {
                 continue;
-            }
-            if plate.once {
-                passed.push(key);
             }
             if plate.damage_factor > 0.0 && plate.device.is_none() {
                 if entered {

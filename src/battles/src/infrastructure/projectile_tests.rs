@@ -263,6 +263,7 @@ struct ImpactDelivery {
     damage_event_recipients: Vec<(ParticipantId, u8)>,
     feedback_events: Vec<(ParticipantId, avatar::BattleEvent)>,
     shot_results: Vec<(ParticipantId, ShotResult)>,
+    shooter_impact_order: Vec<&'static str>,
     viewpoints: Vec<(ParticipantId, u32)>,
     reject_viewpoint: Option<ParticipantId>,
     auto_aim_losses: Vec<(ParticipantId, u8)>,
@@ -356,6 +357,9 @@ impl ArenaDelivery for ImpactDelivery {
                 self.auto_aim_losses.push((recipient, reason));
             }
             AvatarUpdate::ShotResults(results) => {
+                if recipient == SHOOTER {
+                    self.shooter_impact_order.push("showShotResults");
+                }
                 let _delivery =
                     tracing::info_span!("test.shot_result_delivery", targets = results.len())
                         .entered();
@@ -385,11 +389,13 @@ impl ArenaDelivery for ImpactDelivery {
                 ..
             } if recipient == SHOOTER => {
                 let _delivery = tracing::info_span!("test.scene_impact_delivery").entered();
+                self.shooter_impact_order.push("explodeProjectile");
                 self.ground_impacts.push(endpoint);
                 self.scene_impact_details
                     .push((id, material, destructibles));
             }
             AvatarUpdate::StopTracer { id, .. } if recipient == SHOOTER => {
+                self.shooter_impact_order.push("stopTracer");
                 self.stops.push(id);
             }
             _ => {}
@@ -485,6 +491,15 @@ impl ArenaDelivery for ImpactDelivery {
                 self.heals.push((recipient, entity, args));
             }
             return Ok(());
+        }
+        if recipient == SHOOTER {
+            match name {
+                "showDamageFromShot" => self.shooter_impact_order.push("showDamageFromShot"),
+                "showDamageFromExplosion" => {
+                    self.shooter_impact_order.push("showDamageFromExplosion")
+                }
+                _ => {}
+            }
         }
         if name == "showDamageFromShot" {
             let _delivery = tracing::info_span!("test.impact_delivery").entered();

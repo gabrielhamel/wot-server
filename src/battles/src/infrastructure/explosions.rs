@@ -20,7 +20,6 @@ pub(super) struct Explosion<'a> {
     pub shooter: ParticipantId,
     pub team: u8,
     pub direct_hit: Option<DirectBlastHit>,
-    pub shooter_results: &'a mut Vec<ShotResult>,
 }
 
 pub(super) struct DirectBlastHit {
@@ -37,6 +36,12 @@ struct BlastHit {
     max_health: i16,
     stunned: Option<Instant>,
     fire_stopped: bool,
+}
+
+pub(super) struct ResolvedExplosion {
+    hits: Vec<BlastHit>,
+    trees: Vec<obstacles::Breakage>,
+    span: tracing::Span,
 }
 
 impl BlastHit {
@@ -68,38 +73,31 @@ impl Battle {
     ))]
     pub(super) fn resolve_explosion(
         &mut self,
-        delivery: &mut impl ArenaDelivery,
-        wire: &ArenaWire,
-        blast: Explosion<'_>,
+        blast: &Explosion<'_>,
         vehicles: bool,
-    ) -> bool {
+        shooter_results: &mut Vec<ShotResult>,
+    ) -> ResolvedExplosion {
+        let span = tracing::Span::current();
+        let mut outcome = ResolvedExplosion {
+            hits: Vec::new(),
+            trees: Vec::new(),
+            span: span.clone(),
+        };
         let now = blast.at;
         let Some(profile) = blast.shot.ballistics.explosive else {
-            return false;
+            return outcome;
         };
         let center = blast.shot.origin + blast.shot.direction * blast.distance;
         let damage = blast.shot.damage_at(blast.distance);
-        let broken = self
+        outcome.trees = self
             .obstacles
             .blast_trees(center, profile.scenery_radius, damage);
-        let span = tracing::Span::current();
-        span.record("output.explosion.trees", broken.len());
-        if !broken.is_empty() {
-            let direction = blast.shot.direction;
-            self.publish_breakages(
-                delivery,
-                wire,
-                &broken,
-                scenery::BreakageCause::Shot {
-                    yaw: direction.x.atan2(direction.z),
-                },
-            );
-        }
+        span.record("output.explosion.trees", outcome.trees.len());
         let radius = profile
             .artillery_radius
             .max(profile.stun.map_or(0.0, |stun| stun.radius));
         if (!vehicles && blast.direct_hit.is_none()) || radius <= 0.0 {
-            return false;
+            return outcome;
         }
         let origin = center + Vec3::Y * 0.03;
         let device_damage = wot_shared_kernel::shell_value_at_distance(
@@ -198,7 +196,7 @@ impl Battle {
                 hits.push((victim, hp, duration, strikes));
             }
         }
-        let mut applied = Vec::new();
+        let applied = &mut outcome.hits;
         for (victim, damage, stun, strikes) in hits {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
@@ -274,19 +272,18 @@ impl Battle {
             .get(&blast.shooter)
             .filter(|player| player.entered)
         {
-            for hit in &applied {
+            for hit in applied.iter() {
                 if hit.victim == blast.shooter || !shooter.visible_vehicles.contains(&hit.entity) {
                     continue;
                 }
-                if let Some(direct) = blast
-                    .shooter_results
+                if let Some(direct) = shooter_results
                     .first_mut()
                     .filter(|result| result.vehicleID == hit.entity)
                 {
                     direct.hitFlags |= hit.result_flags();
                 } else {
                     const EXTERNAL_EXPLOSION: u32 = 1 << 21;
-                    blast.shooter_results.push(ShotResult {
+                    shooter_results.push(ShotResult {
                         vehicleID: hit.entity,
                         hitFlags: EXTERNAL_EXPLOSION | hit.result_flags(),
                         gunInstallationIndex: 0,
@@ -294,17 +291,42 @@ impl Battle {
                 }
             }
         }
-        span.record(
-            "output.explosion.shooter_results",
-            blast.shooter_results.len(),
-        );
+        span.record("output.explosion.shooter_results", shooter_results.len());
+        outcome
+    }
+
+    pub(super) fn publish_explosion(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        blast: &Explosion<'_>,
+        outcome: ResolvedExplosion,
+    ) -> bool {
+        let ResolvedExplosion {
+            hits: applied,
+            trees,
+            span,
+        } = outcome;
+        let _entered = span.enter();
+        let now = blast.at;
+        let center = blast.shot.origin + blast.shot.direction * blast.distance;
+        if !trees.is_empty() {
+            let direction = blast.shot.direction;
+            self.publish_breakages(
+                delivery,
+                wire,
+                &trees,
+                scenery::BreakageCause::Shot {
+                    yaw: direction.x.atan2(direction.z),
+                },
+            );
+        }
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for hit in &applied {
                 if !player.visible_vehicles.contains(&hit.entity) && peer != hit.victim {
                     continue;
                 }
-                if let Err(error) =
-                    self.publish_blast_hit(delivery, wire, peer, center, &blast, hit)
+                if let Err(error) = self.publish_blast_hit(delivery, wire, peer, center, blast, hit)
                 {
                     span.record("otel.status_code", "ERROR");
                     error!(%error, "Explosion delivery failed");
