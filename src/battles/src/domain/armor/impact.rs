@@ -77,14 +77,29 @@ impl ImpactArmor {
         }
     }
 
-    pub(crate) fn blast_sample_points(&self, tank: &Tank) -> impl Iterator<Item = Vec3> + '_ {
-        let poses = super::ArmorPoses::of(tank);
-        self.blast_samples
-            .iter()
-            .zip(poses.0)
-            .flat_map(|(points, (position, rotation))| {
-                points.iter().map(move |&point| position + rotation * point)
-            })
+    pub(crate) fn blast_sample_points<'a>(
+        &'a self,
+        tank: &'a Tank,
+        poses: super::ArmorPoses,
+    ) -> impl Iterator<Item = Vec3> + 'a {
+        self.blast_samples.iter().zip(poses.0).enumerate().flat_map(
+            move |(index, (points, (position, rotation)))| {
+                let engine_center = tank.performance.as_ref().and_then(|profile| {
+                    let part = profile.armor[index].as_ref()?;
+                    let [min, max] = super::engine_bounds(
+                        part.mesh.bounds,
+                        part.mesh.engine_compartment?,
+                        &tank.parameters,
+                    )?;
+                    Some((min + max) * 0.5)
+                });
+                points
+                    .iter()
+                    .copied()
+                    .chain(engine_center)
+                    .map(move |point| position + rotation * point)
+            },
+        )
     }
 
     pub(crate) fn nearest_crew(&self, tank: &Tank, point: Vec3, turret_yaw: f32) -> Option<Device> {

@@ -24,7 +24,8 @@ impl Projectiles {
 
 pub(super) struct Projectile {
     flight: Flight,
-    at: Instant,
+    pub(super) at: Instant,
+    pub(super) artillery_tracer: Option<super::artillery_tracers::ArtilleryTracer>,
     pierced_screens: Option<(ParticipantId, Vec<ArmorMaterial>)>,
     launch_clearance: Option<f32>,
     has_impact: bool,
@@ -204,7 +205,7 @@ impl Battle {
         self.advance_projectiles(delivery, wire, battle_id, at);
     }
 
-    pub(super) fn launch_projectile(&mut self, shot: Shot, context: ShotContext) {
+    pub(super) fn launch_projectile(&mut self, shot: Shot, artillery: bool, context: ShotContext) {
         let at = context.launched_at;
         let launch_clearance = self
             .players
@@ -217,6 +218,9 @@ impl Battle {
             flight: Flight::new(shot, &self.parameters),
             at,
             pierced_screens: None,
+            artillery_tracer: artillery.then(|| {
+                super::artillery_tracers::ArtilleryTracer::new(shot, at, &self.parameters)
+            }),
             launch_clearance: Some(launch_clearance),
             has_impact: false,
             context,
@@ -275,11 +279,12 @@ impl Battle {
                 pending.push(item);
                 continue;
             }
+            self.publish_artillery_step(delivery, wire, &mut item.projectile, &item.step, item.at);
             if let Some(geometry) = item.contact {
                 let span = item.projectile.context.span.clone();
                 let (continues, collision_changed) = span.in_scope(|| {
                     let shot = item.step.impact_shot(geometry.distance);
-                    let Some(impact) = geometry.resolve(shot, self) else {
+                    let Some(impact) = geometry.resolve(shot, self, &motion, item.at) else {
                         item.projectile.complete(item.at, "armor_unavailable");
                         span.record("otel.status_code", "ERROR");
                         error!("Projectile armor contact has no resolvable surface");
@@ -304,7 +309,7 @@ impl Battle {
                 if self.round.phase != RoundPhase::Battle {
                     round_finished_at = Some(item.at);
                 } else if collision_changed {
-                    self.reschedule_after_impact(item.at, &motion, &mut pending);
+                    self.reschedule_after_impact(delivery, wire, item.at, &motion, &mut pending);
                 }
                 if continues && round_finished_at.is_some() {
                     item.projectile.complete(item.at, "round_inactive");
@@ -337,6 +342,8 @@ impl Battle {
 
     fn reschedule_after_impact(
         &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
         changed_at: Instant,
         motion: &Motion<'_>,
         pending: &mut BinaryHeap<ScheduledProjectile>,
@@ -348,6 +355,13 @@ impl Battle {
                 continue;
             }
             if item.projectile.at < changed_at {
+                self.publish_artillery_step(
+                    delivery,
+                    wire,
+                    &mut item.projectile,
+                    &item.step,
+                    changed_at,
+                );
                 let elapsed = changed_at.duration_since(item.projectile.at).as_secs_f32();
                 item.projectile.flight.advance(&item.step, elapsed);
                 item.projectile.at = changed_at;
@@ -521,7 +535,13 @@ impl Battle {
 }
 
 impl ContactGeometry {
-    fn resolve(self, shot: Shot, battle: &Battle) -> Option<Impact> {
+    fn resolve(
+        self,
+        shot: Shot,
+        battle: &Battle,
+        motion: &Motion<'_>,
+        at: Instant,
+    ) -> Option<Impact> {
         let mut pierced_screens = Vec::new();
         let (distance, contact) = match self.geometry {
             Geometry::VehicleObstacle(hit) => (self.distance, Contact::VehicleObstacle(hit)),
@@ -544,7 +564,19 @@ impl ContactGeometry {
             } => {
                 let vehicle = battle.players.get(&participant)?;
                 let wreck = vehicle.tank.health <= 0;
-                let hit = shot.resolve_armor(entity, &path, &battle.parameters, !wreck)?;
+                let blast_target = if !wreck && shot.ballistics.explosive.is_some() {
+                    let end = *motion.end.poses.get(&participant)?;
+                    let start = motion.start.poses.get(&participant).copied().unwrap_or(end);
+                    Some(crate::domain::armor::BlastTarget {
+                        tank: &vehicle.tank,
+                        armor: &vehicle.impact_armor,
+                        poses: start.at(end, motion.fraction(at)),
+                    })
+                } else {
+                    None
+                };
+                let hit =
+                    shot.resolve_armor(entity, &path, &battle.parameters, !wreck, blast_target)?;
                 let contact = if wreck {
                     Contact::VehicleObstacle(VehicleObstacle {
                         entity,

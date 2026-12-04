@@ -10,6 +10,10 @@ pub(super) struct MinimapContact {
     pub(super) health: i16,
 }
 
+pub(super) fn minimap_position(point: Vec3) -> [i16; 2] {
+    [point.x, point.z].map(|coordinate| coordinate.round().clamp(-32767.0, 32767.0) as i16)
+}
+
 impl Battle {
     #[tracing::instrument(name = "battles.spectator_focus", skip_all, fields(
         ddd.bounded_context.name = "battles", input.participant.id = peer.0,
@@ -212,13 +216,11 @@ impl Battle {
                     minimap.insert(id, last_position);
                 }
             } else if viewpoint.observer || linked || self.spotting.knows_enemy(origin, id) {
-                let pack = |coordinate: f32| coordinate.round().clamp(-32767.0, 32767.0) as i16;
-                let position = target.vehicle.position;
                 minimap.insert(
                     id,
                     MinimapContact {
                         row: target.roster_row,
-                        position: [pack(position.x), pack(position.z)],
+                        position: minimap_position(target.vehicle.position),
                         health: target.tank.health,
                     },
                 );

@@ -1,13 +1,8 @@
+mod high_explosive;
+
 use super::*;
 
-fn replay_battle(
-    map: (&str, i32),
-    muzzle: Vec3,
-    velocity: Vec3,
-    gravity: f32,
-    caliber: f32,
-    kind: u8,
-) -> (u32, Battle, Arc<ArenaWire>) {
+pub(super) fn replay_scene(map: (&str, i32)) -> (u32, Battle, Arc<ArenaWire>, ResourceBundle) {
     let parameters =
         BattleParameters::from_overrides(&[("combat_rng".into(), 0.0)].into()).unwrap();
     let (id, mut battle, wire) = flight_battle_with_parameters(0.0, &[1, 2], parameters);
@@ -19,6 +14,31 @@ fn replay_battle(
         obstacles::Obstacles::load(&resources, geometry, map_id).unwrap(),
     ));
 
+    battle
+        .players
+        .get_mut(&VICTIM)
+        .unwrap()
+        .tank
+        .performance
+        .as_mut()
+        .unwrap()
+        .armor = Default::default();
+    let mut ids = 100..;
+    battle
+        .areas
+        .assign(&battle.obstacles, || ids.next().unwrap());
+    (id, battle, wire, resources)
+}
+
+pub(super) fn replay_battle(
+    map: (&str, i32),
+    muzzle: Vec3,
+    velocity: Vec3,
+    gravity: f32,
+    caliber: f32,
+    kind: u8,
+) -> (u32, Battle, Arc<ArenaWire>) {
+    let (id, mut battle, wire, _) = replay_scene(map);
     let shooter = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
     let direction = velocity.normalize();
     shooter.yaw = direction.x.atan2(direction.z);
@@ -41,19 +61,6 @@ fn replay_battle(
     shell.ricochet_cos = 70_f32.to_radians().cos();
     shell.trace_ricochet = true;
 
-    battle
-        .players
-        .get_mut(&VICTIM)
-        .unwrap()
-        .tank
-        .performance
-        .as_mut()
-        .unwrap()
-        .armor = Default::default();
-    let mut ids = 100..;
-    battle
-        .areas
-        .assign(&battle.obstacles, || ids.next().unwrap());
     (id, battle, wire)
 }
 

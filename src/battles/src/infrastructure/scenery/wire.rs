@@ -115,20 +115,17 @@ mod tests {
         let (_, schema) = dispatch.entity_from_name("AreaDestructibles").unwrap();
         let mut broken = BrokenObjects::default();
         let shot = BreakageCause::Shot { yaw: 0.0 };
-        assert_eq!(broken.record(0x12, 73, shot), Some(Some(0x1249)));
-        assert_eq!(broken.record(0x12, 75, shot), Some(Some(0x124b)));
-        assert_eq!(broken.record(0x101, 1, shot), Some(None));
-        assert_eq!(
-            broken.record(
-                5,
-                2,
-                BreakageCause::Contact {
-                    yaw: 0.0,
-                    speed: 5.5
-                }
-            ),
-            Some(None)
-        );
+        assert!(broken.record(0x12, 73, shot));
+        assert!(broken.record(0x12, 75, shot));
+        assert!(broken.record(0x101, 1, shot));
+        assert!(broken.record(
+            5,
+            2,
+            BreakageCause::Contact {
+                yaw: 0.0,
+                speed: 5.5
+            }
+        ));
         broken.record_tree(
             0x0123,
             1.519_67,

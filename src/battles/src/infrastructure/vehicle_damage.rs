@@ -59,6 +59,7 @@ impl Participant {
     pub(super) fn apply_projectile_criticals(
         &mut self,
         strikes: &[Option<DeviceStrike>],
+        nonpenetrating: bool,
         now: Instant,
         cause: &tracing::Span,
     ) -> Criticals {
@@ -68,6 +69,7 @@ impl Participant {
         let mut eligible = [None; crate::domain::devices::DEVICE_STRIKE_CAPACITY];
         for (slot, &strike) in eligible.iter_mut().zip(strikes) {
             if let Some(hit) = strike
+                && nonpenetrating
                 && hit.explosion
                 && matches!(hit.device, wot_shared_kernel::Device::Crew(_))
             {

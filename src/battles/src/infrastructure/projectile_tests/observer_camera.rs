@@ -239,7 +239,7 @@ fn driver_departure_ends_first_person_and_preserves_follow_on_a_living_tank() {
         "spectator_unavailable"
     );
     assert_eq!(
-        battle.position_observer_camera(&mut delivery, NEARBY_VICTIM, None),
+        battle.position_avatar_camera(&mut delivery, NEARBY_VICTIM, None),
         "spectator_unavailable"
     );
     assert_eq!(battle.players[&NEARBY_VICTIM].spectating, Some(22));

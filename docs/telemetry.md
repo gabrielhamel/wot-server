@@ -516,10 +516,13 @@ setting through impact delivery.
 
 Shots retain their parent through target selection, ground and obstacle
 intersection, the wait for the tracer's flight, and the impact and health
-deliveries. The same span parents the immediate muzzle and tracer deliveries
+deliveries. The same span parents immediate muzzle delivery and each SPG tracer first sent during flight
 and records the shell kind, caliber, launch velocity, gravity, tracer recipient
-count, effective range and scheduled flight time. The explosion span records
+count, effective range and scheduled flight time. Each delayed `battles.artillery_tracer` records the recipient, flight distance, remaining range and delivery outcome under the originating shot. The explosion span records
 the direct blast target, when present, and whether the shell carries stun.
+It counts the scenery parts broken by the detonation. Its `battles.scenery`
+child records how many chunk properties it delivered and how many references
+the client can use to synchronize the scene explosion.
 Obstacle contacts record both the raw collision material and the material used
 to select the impact effect. An intact carriage and its damaged mesh report
 distinct raw kinds and use the same authored metal effect.
@@ -544,10 +547,10 @@ or why the pending recovery was cancelled. Explosion spans include tree, vehicle
 stun and fire cleanup counts. The child
 `battles.resolve_armor` records the selected material and part index, nominal
 and effective thickness, remaining penetration, damage before capping to
-remaining HP, and the penetration outcome. A shot retains its span through
+remaining HP, and the penetration outcome. For resolved explosive contacts it also records whether the shell detonated inside the target and whether its blast or spall reached an eligible modeled device before the module hit roll. A shot retains its span through
 flight and records cumulative simulated flight time and its terminal event,
 including range expiry. It counts pierced scenery fragments, records the latest
-fragment's penetration cost in millimetres and parents the eventual vehicle or scene delivery.
+fragment's penetration cost in millimetres and parents the eventual vehicle or scene delivery. A terminal SPG hit records how many opposing seats received the minimap marker, including recipients outside tracer range.
 It also records the reflected tracer's range when a
 ricochet continues. Armor decisions and delivery stay under the shot span. An impact that
 adds a persistent penetration or resisted mark records the retained sticker

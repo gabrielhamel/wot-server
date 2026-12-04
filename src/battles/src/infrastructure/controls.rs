@@ -64,7 +64,17 @@ impl Battle {
             && avatar_target
         {
             operation.record("input.spectator.target_id", vehicle);
-            if fixed_viewpoint {
+            if !fixed_viewpoint
+                && player.is_live_artillery_driver()
+                && event.method.as_ref() == "bindToVehicle"
+                && (vehicle == 0 || vehicle == player.vehicle.entity_id)
+            {
+                if vehicle == 0 {
+                    self.position_avatar_camera(delivery, event.participant, None)
+                } else {
+                    self.reattach_artillery_camera(delivery, event.participant)
+                }
+            } else if fixed_viewpoint {
                 operation.record("otel.status_code", "ERROR");
                 error!("Fixed arena viewpoints are not implemented");
                 "unimplemented"
@@ -80,11 +90,11 @@ impl Battle {
                 "spectator_unavailable"
             }
         } else if avatar_target && matches!(event.command, VehicleCommand::DetachObserverCamera) {
-            self.position_observer_camera(delivery, event.participant, None)
+            self.position_avatar_camera(delivery, event.participant, None)
         } else if let VehicleCommand::MoveObserverCamera(position) = event.command
             && avatar_target
         {
-            self.position_observer_camera(delivery, event.participant, Some(position))
+            self.position_avatar_camera(delivery, event.participant, Some(position))
         } else if let VehicleCommand::RemoteCamera(sample) = event.command {
             operation.record("input.camera.mode", sample.mode);
             operation.record("input.camera.zoom", sample.zoom);

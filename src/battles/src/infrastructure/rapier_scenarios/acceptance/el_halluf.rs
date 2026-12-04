@@ -10,7 +10,7 @@ fn verified_tree_break_keeps_the_hull_on_its_downhill_course() {
         let (id, mut simulation) = prepare_on("29_el_hallouf", 2);
         let battle = simulation.active.get_mut(&id).unwrap();
         if !intact {
-            let removed = battle.obstacles.blast_trees(tree, 0.5, 100.0);
+            let removed = battle.obstacles.blast_scenery(tree, 0.5, 100.0);
             assert_eq!(removed.len(), 1);
             assert_eq!(removed[0].native, Some(TREE_ID));
         }

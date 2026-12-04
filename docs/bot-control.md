@@ -53,7 +53,7 @@ battle. Commands can address only seats assigned to the current stream.
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
 | Server → Connector | `Poses` | Player-visible own and contact poses, plus the enabled server gun marker. Intermediate poses may be coalesced. |
 | Server → Connector | `SceneryChanged` | Adds native object/part pairs whose destruction this seat can observe. |
-| Server → Connector | `Combat` | Recipient-visible shots, tracers, hit direction, damage, own device changes and Sixth Sense. |
+| Server → Connector | `Combat` | Recipient-visible shots, tracers, enemy artillery minimap impacts, hit direction, damage, own device changes and Sixth Sense. |
 | Server → Connector | `BattleEnded` | Includes the winner and reason. If the last human departs early, connected bots receive a technical draw. The connector can continue serving its other seats. |
 | Server → Connector | `SeatClosed` | A seat ended independently, for example after a successful leave command. |
 
@@ -106,6 +106,12 @@ no assigned combat vehicle type. On attachment and each native period
 announcement, the seat receives the countdown or battle deadline on the arena
 tick clock. Later state updates retain that announced timestamp.
 
+An `EnemyArtilleryImpact` combat event carries the opposing SPG shell's
+horizontal impact coordinates rounded to metres. It occurs at impact even
+outside the tracer’s visibility range. Its native source is the ten-second
+minimap dot delivered by `Avatar.enemySPGHit`. Reattaching starts with
+subsequent impacts. [Recorded minimap markers](battle-replays.md#artillery-tracer-recipients-and-camera-position)
+
 A visible contact adds HP, fire status, broken
 tracks and an optional `VehicleAppearance`. Its five identifiers select the nation,
 vehicle type, chassis, turret and gun model. Battles extracts this projection from
@@ -123,8 +129,9 @@ and 6 bits). The disabled left/right tracks correspond to the same
 Track speeds, relative RPM and gear become available after the corresponding
 native driver update on this attachment. The optional server gun marker carries
 its current origin and direction. A seat
-can observe a tracer’s muzzle position and unit direction when it can see the
-shooter. Ricochet origins and projectile endpoints may be outside the seat’s
+can observe a tracer’s start position and unit direction when it can see the
+shooter. For an artillery shell entering the seat’s draw range during flight,
+the start position and direction describe the visible segment. Ricochet origins and projectile endpoints may be outside the seat’s
 view and are omitted. Health, device and hit-direction
 feedback leave an unseen attacker's optional ID empty. A repeated hit on an
 already broken track updates the driver's repair timer. A received damage event

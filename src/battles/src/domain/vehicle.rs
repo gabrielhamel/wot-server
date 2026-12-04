@@ -1103,6 +1103,61 @@ mod tests {
     }
 
     #[test]
+    fn rescheduling_the_ruinberg_shell_preserves_its_in_flight_sample() {
+        let parameters = BattleParameters::default();
+        let mut shot = tank(vec![(10, 1)]).fire(Instant::now(), false).unwrap();
+        let velocity = Vec3::new(-336.73807, 83.213104, 62.662617);
+        shot.origin = Vec3::new(414.7236, 13.157646, -135.18816);
+        shot.direction = velocity.normalize();
+        shot.ballistics.speed = velocity.length();
+        shot.ballistics.gravity = 95.965675;
+        shot.max_distance = 10000.0;
+
+        let mut full = Flight::new(shot, &parameters);
+        let mut interrupted = Flight::new(shot, &parameters);
+        let step = full.step(0.125, &parameters).unwrap();
+        let split = 0.1;
+        let sample = step.tracer_sample(split);
+        let expected = shot.origin + velocity * split
+            - Vec3::Y * (0.5 * shot.ballistics.gravity * split * split);
+        assert!(sample.origin.distance(expected) < 0.001);
+        interrupted.advance(&step, split);
+        assert_eq!(interrupted.shot.origin, sample.origin);
+        assert_eq!(interrupted.shot.travelled, sample.travelled);
+        assert_eq!(interrupted.shot.max_distance, sample.max_distance);
+
+        let remainder = interrupted.step(step.seconds - split, &parameters).unwrap();
+        assert!(
+            remainder
+                .velocity_at(0.0)
+                .distance(sample.direction * sample.ballistics.speed)
+                < 0.001
+        );
+        interrupted.advance(&remainder, remainder.seconds);
+        full.advance(&step, step.seconds);
+        assert!(interrupted.shot.origin.distance(full.shot.origin) < 0.001);
+        assert!((interrupted.shot.travelled - full.shot.travelled).abs() < 0.003);
+        assert!((interrupted.shot.max_distance - full.shot.max_distance).abs() < 0.003);
+        assert!(
+            remainder
+                .velocity_at(remainder.seconds)
+                .distance(step.velocity_at(step.seconds))
+                < 0.001
+        );
+
+        shot.max_distance = 2.625;
+        let mut short = Flight::new(shot, &parameters);
+        let last = short.step(0.125, &parameters).unwrap();
+        let end = last.tracer_sample(last.seconds);
+        short.advance(&last, last.seconds);
+        assert_eq!(short.shot.origin, end.origin);
+        assert_eq!(short.shot.travelled, shot.max_distance);
+        assert_eq!(end.max_distance, 0.0);
+        assert_eq!(short.shot.max_distance, 0.0);
+        assert!(short.finished());
+    }
+
+    #[test]
     fn turret_multiplier_scales_horizontal_traverse_at_launch() {
         let mut profile = tank(vec![]).performance.unwrap();
         profile.gun.turret_traverse = 2.0;

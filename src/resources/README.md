@@ -43,7 +43,10 @@ rules.
 Resources resolves crew price groups, vehicle components, shell effect indices,
 armor face data and translation catalogs. Its stock combat model reader joins extracted
 collision faces to client material definitions and reads shell ballistics from
-the mounted gun and national shell catalog. A local gun shot definition may
+the mounted gun and national shell catalog. Its explosive profiles distinguish
+the penetrating shell’s internal blast radius, armor spalls, artillery splash
+and the radius for scenery damage. It reads the active damage channels and
+shell-specific module protections. A local gun shot definition may
 override the shared gun's maximum distance, speed and gravity for a particular
 shell. The catalog matches gunner seats, including combined crew roles, to the
 client's material identifiers and reads crew perk multipliers from the tankmen

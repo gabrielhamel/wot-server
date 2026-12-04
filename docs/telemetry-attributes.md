@@ -368,7 +368,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.shell.max_distance_metres`](../src/battles/src/infrastructure/projectiles.rs) | Equipped shell's effective travel limit in metres for the fired shell. |
 | [`input.shell.velocity_mps`](../src/battles/src/infrastructure/projectiles.rs) | Shell launch and tracer velocity magnitude in metres per second. |
 | [`input.shell.gravity_mps2`](../src/battles/src/infrastructure/projectiles.rs) | Equipped shell's downward projectile acceleration in metres per second squared, after the resource speed factor. Recorded for both direct fire and artillery. |
-| [`output.tracer.recipients`](../src/battles/src/infrastructure/projectiles.rs) | Number of peers queued a launch tracer. |
+| [`input.shot.id`, `input.shell.travelled_metres`, `input.shell.remaining_metres`](../src/battles/src/infrastructure/projectiles/artillery_tracers.rs) | On an in-flight `battles.artillery_tracer` delivery, the arena shot ID and the distance flown and remaining at the transmitted sample in metres. The span also records the recipient participant ID, source vehicle entity ID, instantaneous speed in m/s and delivery outcome. |
+| [`output.tracer.recipients`](../src/battles/src/infrastructure/projectiles.rs) | Number of distinct recipients sent the current tracer leg, updated as an SPG shell enters additional recipients’ views. |
 | [`output.projectile.screens_pierced`](../src/battles/src/infrastructure/projectiles.rs) | Number of screen-only vehicle contacts through which the shell continued. |
 | [`output.devices.damaged`](../src/battles/src/infrastructure/projectiles.rs) | Number of device or crew strikes applied at the resolved projectile hit, ram or landing. |
 | [`output.devices.destroyed`](../src/battles/src/infrastructure/projectiles.rs) | Number of devices or crew hit regions reduced to zero health at contact. |
@@ -394,6 +395,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.explosion.vehicle_splash`](../src/battles/src/infrastructure/explosions.rs) | Whether the detonation can apply external artillery splash. |
 | [`input.explosion.direct_target_entity_id`](../src/battles/src/infrastructure/explosions.rs) | Arena entity ID of the vehicle receiving direct blast effects. Recorded for a protected teammate or a resolved direct armor hit. |
 | [`input.explosion.has_stun`](../src/battles/src/infrastructure/explosions.rs) | Whether the fitted shell supplies a stun profile, recorded on each explosion. |
+| [`output.explosion.fragments`](../src/battles/src/infrastructure/explosions.rs) | Count of discrete scenery parts broken by the detonation, including trunks, falling columns, fragiles and cascaded structure modules. Emitted when an explosive shell resolves. |
 | [`output.explosion.trees`](../src/battles/src/infrastructure/explosions.rs) | Trunks broken by the detonation. |
 | [`output.explosion.targets`](../src/battles/src/infrastructure/explosions.rs) | Count of vehicles whose HP, module/crew condition or stun deadline changed. |
 | [`output.explosion.critical_hits`](../src/battles/src/infrastructure/explosions.rs) | Count of module and crew hits applied by the blast across affected vehicles, including hits with zero hull HP loss. |
@@ -405,6 +407,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.shot.direct_hit_flags`](../src/battles/src/infrastructure/projectiles.rs) | Native shooter-result bitmask for a visible direct contact, recorded before delivery. Includes separate blocked-device and blocked-screen bits, the applied stun flag when the deadline begins or extends, and the dead-before-attack flag with the resolved contact flags for modeled wreck armor. Omitted on a self-hit or a contact hidden from the shooter. |
 | [`output.shot.id`](../src/battles/src/infrastructure/projectiles.rs) | Arena-local sequence number assigned after firing and retained by a reflected tracer, omitted on rejection. |
 | [`output.projectile.flight_seconds`](../src/battles/src/infrastructure/projectiles/flight.rs) | Simulated seconds from launch to the last contact or terminal flight event, including continued flight after a penetration or ricochet. |
+| [`output.artillery_marker.recipients`](../src/battles/src/infrastructure/projectiles.rs) | Count of opposing seats successfully queued the enemy artillery minimap impact at a terminal SPG contact. Includes recipients outside tracer range. Omitted on ordinary shots, range expiry and intermediate contacts. |
 | [`output.projectile.termination`](../src/battles/src/infrastructure/projectiles/flight.rs) | Terminal flight event. Values are `vehicle_contact`, `scene_contact`, `range_expired`, `stationary_projectile`, `flight_limit`, `round_inactive` and `armor_unavailable`. The last impact outcome remains available on the shot span. |
 | [`output.damage_stickers.count`](../src/battles/src/infrastructure/projectiles.rs) | Number of retained damage stickers on the target when the hit adds a new sticker. |
 | [`input.damage_stickers.count`](../src/battles/src/infrastructure/wire/controls.rs) | Number of stickers in the full Vehicle damage sticker property sent to one participant. |
@@ -424,6 +427,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.plate.thickness_mm`](../src/battles/src/domain/armor.rs) | Nominal thickness in millimetres of the terminal armor plate. Omitted on miss. |
 | [`output.plate.effective_mm`](../src/battles/src/domain/armor.rs) | Armor thickness in millimetres after applying incidence and normalization. On ricochet it records the nominal thickness before normalization. |
 | [`output.penetration.remaining_mm`](../src/battles/src/domain/armor.rs) | Rolled penetration remaining in millimetres at the terminal contact, after the plate's cost if penetrated. |
+| [`output.explosion.internal_detonation`](../src/battles/src/domain/armor.rs) | Boolean on a resolved explosive armor contact. True when the shell penetrated main armor and has a positive detonation radius. |
+| [`output.explosion.device_reached`](../src/battles/src/domain/armor/blast.rs) | Boolean on a resolved explosive armor contact. True when the blast or spall reached an eligible device with positive calculated damage, before the chance roll. |
 | [`output.obstacles_pierced.count`](../src/battles/src/infrastructure/projectiles.rs) | Number of destructible fragments broken and passed through by the projectile, recorded after the first successful continuation. |
 | [`output.projectile.ricocheted`](../src/battles/src/infrastructure/projectiles.rs) | True if the shot continues along the reflected ray. |
 | [`output.projectile.ricochet_range_metres`](../src/battles/src/infrastructure/projectiles.rs) | Maximum remaining flight in metres from the reflected tracer's origin, recorded when a ricochet continues. |

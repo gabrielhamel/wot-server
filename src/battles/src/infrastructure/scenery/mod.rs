@@ -44,26 +44,16 @@ impl BrokenObjects {
             .push([high, low, pitch_high, pitch_low, cause.pack_fall()]);
     }
 
-    fn record(&mut self, index: u16, part: u32, cause: BreakageCause) -> Option<Option<u32>> {
+    fn record(&mut self, index: u16, part: u32, cause: BreakageCause) -> bool {
         let [high, low] = index.to_be_bytes();
         let shot = u8::from(matches!(cause, BreakageCause::Shot { .. }));
-        let module = match part {
-            FRAGILE_PART => {
-                self.fragiles.push([high, low, shot]);
-                0
-            }
-            2 => {
-                self.columns.push([high, low, cause.pack_fall()]);
-                return Some(None);
-            }
-            FIRST_MODULE..=85 => {
-                let module = part as u8;
-                self.modules.push([high, low, module << 1 | shot]);
-                module
-            }
-            _ => return None,
-        };
-        Some((shot != 0 && index <= 255).then_some(u32::from(index) << 8 | u32::from(module)))
+        match part {
+            FRAGILE_PART => self.fragiles.push([high, low, shot]),
+            2 => self.columns.push([high, low, cause.pack_fall()]),
+            FIRST_MODULE..=85 => self.modules.push([high, low, (part as u8) << 1 | shot]),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -150,7 +140,8 @@ impl Battle {
         let mut replicated = 0_usize;
         let mut trees = 0_usize;
         let first = self.areas.rendered.len();
-        for &Breakage { native, part } in breaks {
+        for &broken in breaks {
+            let Breakage { native, part, .. } = broken;
             let Some(native) = native else { continue };
             let chunk = (native >> 16) as u16;
             let Some(area) = self.areas.chunks.get_mut(&chunk) else {
@@ -160,17 +151,17 @@ impl Battle {
             let record = if part == TREE_PART {
                 self.obstacles
                     .tree_fall_pitch(&self.ground, native, cause.yaw())
-                    .map(|pitch| {
+                    .is_some_and(|pitch| {
                         self.obstacles
                             .record_fallen_crown(native, cause.yaw(), pitch);
                         area.broken.record_tree(native as u16, pitch, cause);
                         trees += 1;
-                        None
+                        true
                     })
             } else {
                 area.broken.record(native as u16, part, cause)
             };
-            if let Some(reference) = record {
+            if record {
                 if let Some(point) = self.obstacles.fragment_point(native, part) {
                     self.areas
                         .rendered
@@ -178,8 +169,10 @@ impl Battle {
                 }
                 changed.entry(chunk).or_insert(first_break);
                 replicated += 1;
-                if let Some(reference) = reference {
-                    explosion.push((native & 0xffff_0000) | reference);
+                if matches!(cause, BreakageCause::Shot { .. })
+                    && let Some(reference) = broken.explosion_reference()
+                {
+                    explosion.push(reference);
                 }
             }
         }

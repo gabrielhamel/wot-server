@@ -40,7 +40,7 @@ struct BlastHit {
 
 pub(super) struct ResolvedExplosion {
     hits: Vec<BlastHit>,
-    trees: Vec<obstacles::Breakage>,
+    pub(super) breakages: Vec<obstacles::Breakage>,
     span: tracing::Span,
 }
 
@@ -63,6 +63,7 @@ impl Battle {
         input.explosion.has_stun = blast.shot.ballistics.explosive.is_some_and(|shell| shell.stun.is_some()),
         input.battle.friendly_fire = self.parameters.friendly_fire,
         output.explosion.trees = tracing::field::Empty,
+        output.explosion.fragments = tracing::field::Empty,
         output.explosion.targets = tracing::field::Empty,
         output.explosion.critical_hits = tracing::field::Empty,
         output.explosion.shooter_results = tracing::field::Empty,
@@ -80,25 +81,50 @@ impl Battle {
         let span = tracing::Span::current();
         let mut outcome = ResolvedExplosion {
             hits: Vec::new(),
-            trees: Vec::new(),
+            breakages: Vec::new(),
             span: span.clone(),
         };
-        let now = blast.at;
         let Some(profile) = blast.shot.ballistics.explosive else {
             return outcome;
         };
         let center = blast.shot.origin + blast.shot.direction * blast.distance;
         let damage = blast.shot.damage_at(blast.distance);
-        outcome.trees = self
-            .obstacles
-            .blast_trees(center, profile.scenery_radius, damage);
-        span.record("output.explosion.trees", outcome.trees.len());
+        self.resolve_blast_hits(blast, vehicles, shooter_results, &mut outcome, profile);
+        if vehicles {
+            outcome.breakages =
+                self.obstacles
+                    .blast_scenery(center, profile.scenery_radius, damage);
+        }
+        span.record(
+            "output.explosion.trees",
+            outcome
+                .breakages
+                .iter()
+                .filter(|part| part.part == obstacles::TREE_PART)
+                .count(),
+        );
+        span.record("output.explosion.fragments", outcome.breakages.len());
+        outcome
+    }
+
+    fn resolve_blast_hits(
+        &mut self,
+        blast: &Explosion<'_>,
+        vehicles: bool,
+        shooter_results: &mut Vec<ShotResult>,
+        outcome: &mut ResolvedExplosion,
+        profile: wot_shared_kernel::ExplosiveShell,
+    ) {
         let radius = profile
             .artillery_radius
             .max(profile.stun.map_or(0.0, |stun| stun.radius));
-        if (!vehicles && blast.direct_hit.is_none()) || radius <= 0.0 {
-            return outcome;
+        if radius <= 0.0 || (!vehicles && blast.direct_hit.is_none()) {
+            return;
         }
+        let span = &outcome.span;
+        let now = blast.at;
+        let center = blast.shot.origin + blast.shot.direction * blast.distance;
+        let damage = blast.shot.damage_at(blast.distance);
         let origin = center + Vec3::Y * 0.03;
         let device_damage = wot_shared_kernel::shell_value_at_distance(
             blast.shot.ballistics.device_damage,
@@ -130,7 +156,9 @@ impl Battle {
                 closest = 0.0;
             }
             let hull_points = [0.35, 0.9, 1.5, 2.2].map(|height| tank.position + Vec3::Y * height);
-            let module_points = participant.impact_armor.blast_sample_points(tank);
+            let module_points = participant
+                .impact_armor
+                .blast_sample_points(tank, crate::domain::armor::ArmorPoses::of(tank));
             for point in hull_points
                 .into_iter()
                 .chain(module_points)
@@ -201,13 +229,13 @@ impl Battle {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
             };
-            let criticals = target.apply_projectile_criticals(&strikes, now, &span);
+            let criticals = target.apply_projectile_criticals(&strikes, true, now, span);
             let damage = if criticals.detonated {
                 u16::MAX
             } else {
                 damage
             };
-            let (previous, health) = target.apply_damage(damage, now, &span);
+            let (previous, health) = target.apply_damage(damage, now, span);
             if let Some(origin) = criticals.fire_started.filter(|_| health > 0) {
                 target.active_fire = Some(ActiveFire {
                     attacker: blast.attacker,
@@ -227,7 +255,7 @@ impl Battle {
                 });
             if let Some(end) = stunned {
                 target.pending_stun = Some((end, span.clone()));
-                target.track_targeting_change(Some(&span), |tank| {
+                target.track_targeting_change(Some(span), |tank| {
                     tank.set_stun_traverse(profile.stun.map(|stun| stun.turret_traverse));
                 });
             }
@@ -292,7 +320,6 @@ impl Battle {
             }
         }
         span.record("output.explosion.shooter_results", shooter_results.len());
-        outcome
     }
 
     pub(super) fn publish_explosion(
@@ -304,18 +331,18 @@ impl Battle {
     ) -> bool {
         let ResolvedExplosion {
             hits: applied,
-            trees,
+            breakages,
             span,
         } = outcome;
         let _entered = span.enter();
         let now = blast.at;
         let center = blast.shot.origin + blast.shot.direction * blast.distance;
-        if !trees.is_empty() {
+        if !breakages.is_empty() {
             let direction = blast.shot.direction;
             self.publish_breakages(
                 delivery,
                 wire,
-                &trees,
+                &breakages,
                 scenery::BreakageCause::Shot {
                     yaw: direction.x.atan2(direction.z),
                 },

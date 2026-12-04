@@ -169,22 +169,72 @@ impl ArenaWire {
     }
 }
 
+impl Participant {
+    pub(super) fn is_live_artillery_driver(&self) -> bool {
+        self.entered
+            && self.ready
+            && !self.observer
+            && self.tank.health > 0
+            && self
+                .tank
+                .performance
+                .as_ref()
+                .is_some_and(|profile| profile.artillery)
+    }
+}
+
 impl Battle {
-    pub(super) fn position_observer_camera(
+    pub(super) fn reattach_artillery_camera(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        peer: ParticipantId,
+    ) -> &'static str {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return "vehicle_unavailable";
+        };
+        if player.detached_camera.is_none() {
+            return "unchanged";
+        }
+        if let Err(error) = wire::place_avatar(
+            delivery,
+            peer,
+            player.avatar_id,
+            player.vehicle.entity_id,
+            Vec3::ZERO,
+        ) {
+            tracing::Span::current().record("otel.status_code", "ERROR");
+            error!(%error, "Could not reattach artillery camera");
+            delivery.disconnect(peer);
+            return "delivery_failed";
+        }
+        player.detached_camera = None;
+        player.remote_camera = None;
+        "accepted"
+    }
+
+    pub(super) fn position_avatar_camera(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         peer: ParticipantId,
         position: Option<Vec3>,
     ) -> &'static str {
-        let Some(viewer) = self.players.get(&peer).filter(|p| p.entered && p.observer) else {
+        let Some(viewer) = self
+            .players
+            .get(&peer)
+            .filter(|p| (p.entered && p.observer) || p.is_live_artillery_driver())
+        else {
             return "spectator_unavailable";
         };
-        let Some(target_id) = viewer.spectating else {
+        let Some(target_id) = viewer.spectating.or_else(|| {
+            viewer
+                .is_live_artillery_driver()
+                .then_some(viewer.vehicle.entity_id)
+        }) else {
             return "spectator_target_unavailable";
         };
         tracing::Span::current().record("input.spectator.target_id", target_id);
         let location = if let Some(position) = position {
-            if viewer.detached_camera.is_none() {
+            if viewer.detached_camera.is_none() && viewer.observer {
                 return "camera_attached";
             }
             if !position.length_squared().is_finite() {
@@ -204,7 +254,7 @@ impl Battle {
             };
             target.vehicle.position
         };
-        let result = if position.is_some() {
+        let result = if position.is_some() && viewer.detached_camera.is_some() {
             delivery
                 .send_arena_element(
                     peer,
@@ -219,7 +269,8 @@ impl Battle {
             wire::place_avatar(delivery, peer, viewer.avatar_id, 0, location)
         };
         if let Err(error) = result {
-            error!(%error, "Could not move detached observer camera");
+            tracing::Span::current().record("otel.status_code", "ERROR");
+            error!(%error, "Could not move detached arena camera");
             delivery.disconnect(peer);
             return "delivery_failed";
         }

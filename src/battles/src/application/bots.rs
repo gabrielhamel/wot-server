@@ -266,6 +266,10 @@ pub enum BotCombatEvent {
         start: [f32; 3],
         direction: [f32; 3],
     },
+    EnemyArtilleryImpact {
+        x_metres: i16,
+        z_metres: i16,
+    },
     ShotResult {
         vehicle: u32,
         hit_flags: u32,

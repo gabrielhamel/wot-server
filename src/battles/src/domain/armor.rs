@@ -1,7 +1,7 @@
 use wot_shared_kernel::collision::{clip_ray, triangle_distance};
 mod blast;
 mod impact;
-pub(crate) use blast::BlastDevices;
+pub(crate) use blast::{BlastDevices, BlastTarget};
 pub(crate) use impact::ImpactArmor;
 
 use super::{
@@ -55,6 +55,8 @@ pub(crate) struct ArmorHit {
     pub first_pierced_screen: Option<ImpactSegment>,
     pub device_pierced: bool,
     pub device_blocked: bool,
+    pub internal_detonation: bool,
+    pub explosion_reached_device: bool,
     pub damage: u16,
     reflected: Option<Vec3>,
     pub devices: [Option<DeviceStrike>; DEVICE_STRIKE_CAPACITY],
@@ -277,6 +279,8 @@ impl Shot {
         output.part.index = tracing::field::Empty, output.material.kind = tracing::field::Empty,
         output.plate.thickness_mm = tracing::field::Empty, output.plate.effective_mm = tracing::field::Empty,
         output.penetration.remaining_mm = tracing::field::Empty, output.damage = tracing::field::Empty,
+        output.explosion.internal_detonation = tracing::field::Empty,
+        output.explosion.device_reached = tracing::field::Empty,
         output.engine.damage_hp = tracing::field::Empty,
         output.fuel.damage_hp = tracing::field::Empty,
         output.tracks.left_damage_hp = tracing::field::Empty,
@@ -289,12 +293,14 @@ impl Shot {
         path: &ArmorPath,
         parameters: &BattleParameters,
         roll_devices: bool,
+        blast_target: Option<BlastTarget<'_>>,
     ) -> Option<ArmorHit> {
         let hit = self.resolve_surfaces_with_limit(
             &path.surfaces,
             parameters,
             path.external_limit,
             roll_devices,
+            blast_target,
         );
         if let Some(hit) = hit {
             let span = tracing::Span::current();
@@ -304,6 +310,16 @@ impl Shot {
             span.record("output.plate.effective_mm", hit.effective_mm);
             span.record("output.penetration.remaining_mm", hit.remaining_mm);
             span.record("output.damage", hit.damage);
+            if roll_devices && self.ballistics.explosive.is_some() {
+                span.record(
+                    "output.explosion.internal_detonation",
+                    hit.internal_detonation,
+                );
+                span.record(
+                    "output.explosion.device_reached",
+                    hit.explosion_reached_device,
+                );
+            }
             for (device, attribute) in [
                 (TRACKS[0], "output.tracks.left_damage_hp"),
                 (TRACKS[1], "output.tracks.right_damage_hp"),
@@ -331,8 +347,14 @@ impl Shot {
         path: &ArmorPath,
         parameters: &BattleParameters,
     ) -> Option<f32> {
-        self.resolve_surfaces_with_limit(&path.surfaces, parameters, path.external_limit, false)
-            .map(|hit| hit.distance)
+        self.resolve_surfaces_with_limit(
+            &path.surfaces,
+            parameters,
+            path.external_limit,
+            false,
+            None,
+        )
+        .map(|hit| hit.distance)
     }
 
     fn rolled_penetration_at(&self, distance: f32) -> f32 {
@@ -588,7 +610,7 @@ impl Shot {
         surfaces: &[Surface],
         parameters: &BattleParameters,
     ) -> Option<ArmorHit> {
-        self.resolve_surfaces_with_limit(surfaces, parameters, f32::INFINITY, true)
+        self.resolve_surfaces_with_limit(surfaces, parameters, f32::INFINITY, true, None)
     }
 
     fn resolve_surfaces_with_limit(
@@ -597,6 +619,7 @@ impl Shot {
         parameters: &BattleParameters,
         external_limit: f32,
         roll_devices: bool,
+        blast_target: Option<BlastTarget<'_>>,
     ) -> Option<ArmorHit> {
         let shell = self.ballistics;
         let mut projectile = *self;
@@ -638,6 +661,8 @@ impl Shot {
                 first_pierced_screen,
                 device_pierced,
                 device_blocked: false,
+                internal_detonation: false,
+                explosion_reached_device: false,
                 damage: 0,
                 reflected: None,
                 devices,
@@ -668,36 +693,42 @@ impl Shot {
                     if plate.device.is_some() {
                         hit.device_pierced = true;
                         if roll_devices {
-                            self.record_device(surface, false, &mut hit.devices, parameters);
+                            self.record_projectile_device(surface, &mut hit.devices, parameters);
                         }
                     }
-                    let internal_range =
-                        shell.caliber_mm * (parameters.internal_projectile_range_calibers / 1000.0);
-                    let mut internal_penetration = penetration - effective;
-                    let mut internal_materials = seen.clone();
-                    for internal in &surfaces[index + 1..] {
-                        if internal.distance - distance > internal_range
-                            || (internal.plate.damage_factor > 0.0
-                                && internal.plate.device.is_none())
-                            || internal_penetration <= 0.0
-                        {
-                            break;
+                    if shell.explosive.is_none() {
+                        let internal_range = shell.caliber_mm
+                            * (parameters.internal_projectile_range_calibers / 1000.0);
+                        let mut internal_penetration = penetration - effective;
+                        let mut internal_materials = seen.clone();
+                        for internal in &surfaces[index + 1..] {
+                            if internal.distance - distance > internal_range
+                                || (internal.plate.damage_factor > 0.0
+                                    && internal.plate.device.is_none())
+                                || internal_penetration <= 0.0
+                            {
+                                break;
+                            }
+                            if !internal.first_contact(&mut internal_materials) {
+                                continue;
+                            }
+                            if ap && is_track(*internal) {
+                                break;
+                            }
+                            if internal_penetration < internal.plate.thickness_mm {
+                                hit.device_blocked = internal.plate.device.is_some();
+                                break;
+                            }
+                            hit.device_pierced |= internal.plate.device.is_some();
+                            if roll_devices {
+                                self.record_projectile_device(
+                                    *internal,
+                                    &mut hit.devices,
+                                    parameters,
+                                );
+                            }
+                            internal_penetration -= internal.plate.thickness_mm;
                         }
-                        if !internal.first_contact(&mut internal_materials) {
-                            continue;
-                        }
-                        if ap && is_track(*internal) {
-                            break;
-                        }
-                        if internal_penetration < internal.plate.thickness_mm {
-                            hit.device_blocked = internal.plate.device.is_some();
-                            break;
-                        }
-                        hit.device_pierced |= internal.plate.device.is_some();
-                        if roll_devices {
-                            self.record_device(*internal, false, &mut hit.devices, parameters);
-                        }
-                        internal_penetration -= internal.plate.thickness_mm;
                     }
                     hit.remaining_mm = penetration - effective;
                     let onward = &surfaces[index + 1..];
@@ -738,23 +769,6 @@ impl Shot {
                         )
                         .max(1);
                     } else if he.artillery_radius > 0.0 {
-                        if roll_devices {
-                            let mut blast_devices = BlastDevices::default();
-                            let from_impact = surfaces[index..].iter().map(|&contact| Surface {
-                                distance: contact.distance - distance,
-                                ..contact
-                            });
-                            blast_devices.sample_surfaces(
-                                from_impact,
-                                he,
-                                shell_value_at_distance(shell.device_damage, travel)
-                                    * self.damage_roll,
-                                shell.caliber_mm
-                                    * (parameters.internal_projectile_range_calibers / 1000.0),
-                                shell.device_protection.indirect,
-                            );
-                            blast_devices.add_strikes(self, parameters, &mut hit.devices);
-                        }
                         let damage = self.damage_at(distance) * he.splash_factor
                             - surface.blast_armor_mm * he.armor_absorption;
                         hit.damage = damage.round() as u16;
@@ -766,25 +780,18 @@ impl Shot {
                 if hit.outcome != ArmorOutcome::Penetrated && plate.device.is_some() {
                     hit.device_blocked = true;
                 }
-                if roll_devices
-                    && hit.outcome == ArmorOutcome::Spall
-                    && let Some(he) = shell.explosive
-                    && surface.cosine >= he.spall_cone_cos
-                {
-                    for internal in &surfaces[index + 1..] {
-                        if internal.distance - distance > he.spall_radius
-                            || (internal.plate.damage_factor > 0.0
-                                && internal.plate.device.is_none())
-                        {
-                            break;
-                        }
-                        if !internal.first_contact(&mut seen) {
-                            continue;
-                        }
-                        self.record_device(*internal, true, &mut hit.devices, parameters);
-                        if !he.piercing_spalls && internal.plate.thickness_mm > 0.0 {
-                            break;
-                        }
+                if let Some(he) = shell.explosive {
+                    hit.internal_detonation =
+                        hit.outcome == ArmorOutcome::Penetrated && he.explosion_radius > 0.0;
+                    if roll_devices {
+                        self.resolve_interior_blast(
+                            &mut hit,
+                            he,
+                            surface,
+                            &surfaces[index + 1..],
+                            blast_target,
+                            parameters,
+                        );
                     }
                 }
                 return Some(hit);
@@ -810,7 +817,7 @@ impl Shot {
                 return Some(hit);
             }
             if roll_devices {
-                self.record_device(surface, false, &mut devices, parameters);
+                self.record_projectile_device(surface, &mut devices, parameters);
             }
             hit.devices = devices;
             hit.remaining_mm = (penetration - effective * loss_factor).max(0.0);
@@ -886,37 +893,40 @@ impl Shot {
                 if exited && is_track(surface) {
                     hit.device_pierced = true;
                     if roll_devices {
-                        self.record_device(surface, false, &mut hit.devices, parameters);
+                        self.record_projectile_device(surface, &mut hit.devices, parameters);
                     }
                 }
             }
         }
     }
 
-    fn record_device(
+    fn record_projectile_device(
         &self,
         hit: Surface,
-        explosion: bool,
         devices: &mut [Option<DeviceStrike>],
         parameters: &BattleParameters,
     ) {
-        let damage = if !explosion && is_track(hit) {
+        if self
+            .ballistics
+            .device_protection
+            .direct
+            .contains(hit.material)
+        {
+            return;
+        }
+        let damage = if is_track(hit) {
             (self.damage_at(hit.distance) * hit.track_damage_factor).round() as u16
         } else {
-            let curve = if explosion {
-                self.ballistics
-                    .explosive
-                    .map_or([0.0; 2], |he| he.spall_device_damage)
-            } else {
-                self.ballistics.device_damage
-            };
             rolled_damage(
-                shell_value_at_distance(curve, self.travelled + hit.distance),
+                shell_value_at_distance(
+                    self.ballistics.device_damage,
+                    self.travelled + hit.distance,
+                ),
                 self.damage_roll,
                 1.0,
             )
         };
-        self.record_device_damage(hit, explosion, damage, devices, parameters);
+        self.record_device_damage(hit, false, damage, devices, parameters);
     }
 
     fn record_device_damage(
@@ -930,15 +940,6 @@ impl Shot {
         let Some(device) = hit.plate.device else {
             return;
         };
-        let protection = self.ballistics.device_protection;
-        let protected = if explosion {
-            protection.indirect
-        } else {
-            protection.direct
-        };
-        if protected.contains(hit.material) {
-            return;
-        }
         if devices
             .iter()
             .flatten()

@@ -85,7 +85,7 @@ rates, exceptions and mode-specific settlement need independent evidence.
 
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
-| Draw distance and tracers | Local rendering, the server's vehicle draw radius, minimap knowledge and tracer visibility are separate. [Wargaming Player Support][eu-spotting] gives a 565 m vehicle draw circle. The archive lists 564 m and describes historical camera-dependent rules for tracers from hidden vehicles. | **Implemented in Training.** Vehicle entities and live poses follow per-player visibility and the draw radius. Tracer delivery uses that visibility and remembers recipients for tracer stops. Strategic camera containment remains open. See [vehicle replication](../src/battles/src/infrastructure/controls.rs) and [shot delivery](../src/battles/src/infrastructure/projectiles.rs). |
+| Draw distance and tracers | Local rendering, the server's vehicle draw radius, minimap knowledge and tracer visibility are separate. [Wargaming Player Support][eu-spotting] gives a 565 m vehicle draw circle. The archive lists 564 m and describes historical camera-dependent rules for tracers from hidden vehicles. | **Implemented in Training.** Vehicle entities and live poses follow per-player visibility and the draw radius. Tracer delivery uses that visibility and remembers recipients for tracer stops. Artillery tracer delivery follows the shell into the recipient’s 565 m view, including the detached artillery camera. See [vehicle replication](../src/battles/src/infrastructure/controls.rs) and [shot delivery](../src/battles/src/infrastructure/projectiles.rs). |
 | View and spotting range | View range is an input to detection. A vehicle can spot an enemy itself up to 445 m, with proximity detection within 50 m even through cover. Extra view range helps detect concealed targets within the cap. See [Wargaming Player Support][eu-spotting]. | **Implemented in Training.** Pairwise detection uses fitted base view range, three-dimensional distance and scheduled checks. |
 | Visibility checks and camouflage | Beyond proximity range, detection depends on line of sight and concealment. The archive describes view ports and target checkpoints, changes to concealment from movement, firing and vegetation, and how long a vehicle stays spotted. Its check intervals are explicitly flagged as outdated after 9.16. See [Wargaming's visibility system changes][eu-cadence]. | **Implemented in Training.** Each ray tests terrain, solid scenery and estimated foliage volumes. Fitted camouflage coefficients and hull movement determine the vehicle contribution. See [garage camouflage](camouflage.md) and [scene impacts](battle-replays.md#scene-impacts-and-gun-audio). |
 | Radio range | Allies within signal range share spotted positions, which can appear on the minimap beyond the recipient's vehicle draw range. See [Wargaming Player Support][eu-spotting]. The combined-range formula and relay behavior in the archive need current-client verification. | **Implemented in Training.** Living allies share contacts throughout each connected radio group. Losing a link freezes the last reported allied positions and removes enemy contacts supplied only across the split. |
@@ -379,8 +379,7 @@ stable range of the integrator. Track forces use wider intermediate
 arithmetic and cap the result using the per-step velocity limit.
 
 The native movement bitmask identifies commands. Shell ballistics and equipped
-vehicle performance come from the resource bundle. The tracer policy uses each
-recipient's known Vehicle entities.
+vehicle performance come from the resource bundle. Tracer delivery uses the recipient’s Vehicle visibility, camera position and the source vehicle’s artillery class.
 
 #### Aiming
 
@@ -946,7 +945,7 @@ mobility profile to vehicle preparation and drive steps to replication.
 | --- | --- | --- |
 | Penetration | Plate angle, normalization, caliber, range and the shell's remaining penetration determine the outcome. | **Partial.** The gun ray intersects the equipped chassis, hull, turret and gun collision meshes. The solver resolves AP-family normalization and overmatch, AP-family and HEAT ricochets, screen penetration and HEAT jet loss. AP-family shells retain 75% of remaining penetration at the first ricochet. A reflected shell keeps its remaining flight range and can hit a different plate on the same tank or a second vehicle. A shell can carry unused penetration past a screen-only contact, and a hull penetration traces internal devices for ten calibers or until the next hull surface. A wreck stops the shell and reports resolved armor contacts with zero HP loss. Protected teammates stop shells at the resolved armor contact, with an exception for HE crossing only their gun barrel. Server-only internal geometry remains open. |
 | Shell and armor damage | A penetrating hit applies rolled damage and the plate's damage factor. Some contacts produce an impact with zero vehicle HP loss. | **Partial.** The server rolls penetration and hull damage from the equipped shell definitions and caps HP loss at the target's current health. The client receives the actual part and a short component-local ray through the contact. The normal roll distribution is an approximation. |
-| Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Ground impacts can break trees. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
+| Modern direct-fire HE | Armor penetration deals hull damage. An exterior detonation against main armor causes spall. Screens can stop the shell or reduce penetration before it reaches main armor. [Wargaming's HE rework][eu-he] | **Partial.** Modern shells can penetrate permitted screens and destructible fragments. A penetrated screen subtracts three times its effective thickness. A shell stopped at a screen or passing through a screen with no armor behind it causes zero HP damage. Spall and fragments use the shell damage curves and configured fragment absorption. Exact spall transfer and fragment geometry still need production evidence. Exterior detonations can break scenery within the shell’s resource-defined radius. Ground splash affects vehicle HP only for artillery. [Wargaming HE support][eu-he-support] |
 | Module and crew damage, ramming and repair | Module and crew damage have effects independent of vehicle HP. Ramming, fire, detonation and repair have separate conditions. | **Partial.** Model materials carry device hit probabilities. The server tracks hits to modeled devices and crew, disabled tracks and engines, gun disablement, passive module recovery, replicated engine fires and loaded ammunition-rack explosions. Track HUD and sound updates use native vehicle state and shot feedback. Engine and fuel tank state and automatic repair also update the driver’s module HUD. Vehicle-to-vehicle ramming applies reciprocal HP damage and can damage modules and injure crew under the [ramming rules](ramming.md#modules-and-crew). Full crew and other module penalties and exact fire tuning remain open. Active repair and first aid use fitted consumables. |
 | Zero-damage hits and ghost shells | Surface contact can occur without a loss of HP. A visual shot can also miss its intended target. | **Partial.** Armor blocks, screen stops, screen penetrations, ricochets, scene impacts and range expiry have distinct results. An AP, APCR or HEAT armor block, screen stop or ricochet with zero hull, device and crew damage gives the struck player a blocked direction indicator. A protected teammate can see that indicator without earning blocked-damage credit. An HE stop uses a resisted hit effect, awards zero blocked damage and ends the tracer. Eligible contacts on damageable targets leave a surface mark when the shell defines one. The server sends health and damage-log updates only for actual HP loss. |
 | Crew voice messages | The client chooses announcements based on battle events such as penetration, ricochet and destruction. | **Partial.** The server sends the appropriate shot results and impact effects. Native cue selection and sticker placement still need a controlled client session. |
@@ -999,11 +998,10 @@ value caps its travel in calibers. [Lakeville replay](battle-replays.md#he-non-p
 For modern direct-fire HE, a successful main-armor penetration applies rolled
 hull damage. After passing a screen, the shell can reach a main plate and
 spall even if the screen consumed its last penetration. A further screen
-with positive effective thickness stops that shell. When the shell reaches
-main armor and fails the penetration roll,
+with positive effective thickness stops that shell. The EU marker reduces penetration at a screen. Its separate `MODERN_HE_DAMAGE_ABSORPTION_FACTOR` is 0.0 in the checked client, so passing a screen leaves the available damage curve intact. When the shell reaches main armor and fails the penetration roll,
 spall damage currently scales the configured base by the ratio of nominal
 penetration to nominal penetration plus plate thickness. This is a gameplay
-approximation. The previous area-splash rule is historical for direct-fire HE.
+approximation. A modern HE shell reaching main armor removes at least one HP from a damageable target. The previous area-splash rule is historical for direct-fire HE.
 A damaging nonpenetration reports a resisted projectile and explosion damage
 in one shooter result. The target's `showDamageFromShot` carries a resisted
 point and a damaging point at the same plate contact. Direct artillery blast
@@ -1014,6 +1012,21 @@ The penetration roll still uses the original plate thickness. The Lakeville
 and Glacier samples show the paired points for direct HE hits.
 [Replay evidence](battle-replays.md#he-non-penetration-and-ricochet-feedback)
 
+An HE or HESH penetration detonates inside the target. Training uses the main
+shell’s device damage curve and `explosionRadius`. Nonpenetrating modern HE
+uses the struck plate’s inward normal, the `armorSpalls` cone and radius,
+and its separate device curve. The rays test modeled devices to the sides of
+the original projectile path, stop at the next structural plate and use the
+target pose at contact. Several rays exposing the same material use the
+strongest available contact before the hit roll. The shooter can receive
+`DEVICE_PIERCED_BY_EXPLOSION` even when the device takes no damage.
+Both British 183 mm HESH rounds checked in EU v.2.4.2.1 #1011 define a
+5.05 m explosion and spall radius. The French 100 mm HE OE F1 defines a
+1.91 m explosion and a 1.76 m spall radius. This bundle has 1,218 national
+`armorSpalls` definitions and no active national `shellFragments` or
+`blastWave` profile. The precise production detonation origin, angular
+distribution and damage transfer remain unverified. [Wargaming HE mechanics][eu-he-support]
+
 For artillery ground impacts, the server samples rays toward the hull and the
 centers of modeled devices. Terrain and scenery block each ray. Screens and
 main armor absorb damage along it. Each device receives one explosion hit
@@ -1022,8 +1035,7 @@ armor absorbs all hull damage. Each ray stops looking for internal devices at
 the next structural plate or the configured ten-caliber reach from the
 explosion. The archive rules out internal damage from more distant ground
 impacts. Its full cone and the exact depth from closer ground impacts still
-need production evidence. For a direct artillery hit, the server traces
-internal devices along the incoming line from the impact.
+need production evidence. For a nonpenetrating direct artillery hit, the server samples internal devices within a cone around the incoming direction. Admin exposes its full width from 0° to 360° and defaults to the archive’s 45°.
 [Archived battle mechanics](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics#HE_Shells)
 
 Shells with a stun profile can stun targets within their
@@ -1058,6 +1070,15 @@ explicit `obstacles/powerReduction` overrides that cost, including zero.
 Losses accumulate across successive fragments before the hull armor check.
 Fragments whose collision permits shells to pass consume no penetration.
 [Wargaming's obstacle classification](https://worldoftanks.eu/en/news/updates/1-16-1-CT1/)
+
+On an exterior HE burst, Battles measures the distance to each destructible
+collision surface and applies scenery damage once per fragment. A tree uses
+its standing trunk. The server applies the vehicle blast exposure against
+the scenery present at impact, then breaks eligible scenery and publishes
+its persistent state to native clients. The scene explosion carries each
+representable native chunk, item and struck material. An FV4005 ground burst
+on Nebelburg broke eight fragiles and toppled a column in one shot.
+[HE and HESH replay evidence](battle-replays.md#direct-fire-he-through-cover-and-identified-hesh-rounds)
 
 On 2026-12-04 the registered EU installation (`v.2.4.2.1 #1011`,
 executable SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
@@ -1122,22 +1143,50 @@ shell and lets the client expire its tracer.
 
 ### Projectile tracers
 
-Training uses the published 565 m draw range for known sources. The archived
-section 6.2 describes the policy for unspotted enemies. In arcade and sniper
-views, it accepts origins within
-445 m and 25° of the viewing direction. In strategic view it accepts origins
-inside the viewport. These inputs belong to tracer delivery. Training uses per-viewer spotting
-and the gun direction for its direct-view fallback. The strategic camera
-viewport remains open.
-The client receives the same launch velocity, downward acceleration and
-effective range used by flight simulation. The effect metadata controls how the native client
-draws that tracer, including artillery visuals.
+For SPGs, Training compares the **shell’s path** with a three-dimensional draw
+sphere around each recipient. The default radius is 565 m. A round can enter
+from behind the camera or from a shooter outside draw range. The first
+`Avatar.showTracer` for that recipient carries the shot ID, start position,
+velocity and remaining range for the corresponding 100 ms flight sample. The
+recipient gets one launch per leg and its terminal tracer stop or scene effect,
+including when the endpoint lies outside the sphere. An earlier impact can
+end the shell before it reaches another recipient. The same rules apply to SPG AP and HE.
+The graphical client chooses how to render the shell effect.
+
+A live SPG’s native `Avatar.moveTo` supplies the detached camera position in
+strategic and trajectory view. Rebinding to its own vehicle restores the hull
+as the view center. First-person observers can follow a driver’s camera. The
+strategic shot point supplies a fallback for bot-controlled views. These
+camera inputs affect tracer delivery independently of spotting and gun aim.
+
+The **Minimum hidden artillery tracer offset** defaults to 10 m. **Additional
+random artillery tracer offset** defaults to 20 m. Both accept finite
+nonnegative distances through the largest finite `f32`. With
+Combat RNG enabled, Training samples the additional distance uniformly up to
+that setting and starts at the first eligible flight sample. Disabling RNG
+uses the minimum. Wargaming publishes the 10 m minimum. The additional spread
+is a Training approximation fitted to the observed one- and two-tick starts.
+An independently visible shooter can produce a full-range muzzle launch.
+[Wargaming’s SPG changes](https://worldoftanks.com/en/news/updates/update-1-13-spg-changes/) ·
+[Replay recipients, positions and camera modes](battle-replays.md#artillery-tracer-recipients-and-camera-position)
+
+For other vehicles, Training uses the 565 m draw range for known sources and
+the archived direct-view rule for hidden sources, within 445 m and 25° of the
+viewing direction. The direct-view approximation uses the viewer’s gun.
+Production viewport selection for hidden non-SPG shots in strategic view
+remains unverified.
+
+Opposing seats receive an enemy artillery minimap marker when an SPG shell
+reaches a vehicle, terrain or terminal scenery. Both AP and HE produce a
+marker. The current client displays the impact position for ten seconds
+in direct, artillery and postmortem views when the marker is enabled. An
+observer outside tracer range can receive just the marker. [Recorded recipients](battle-replays.md#artillery-tracer-recipients-and-camera-position)
 
 ### Critical damage and recovery
 
 Shell definitions can protect whole groups or named module materials.
 `deviceDamagePossibility/protectFromDirectHits` applies to a projectile
-strike. `protectFromIndirectHits` applies to spall and artillery splash. Battles resolves these
+strike and to the internal detonation of a penetrating HE shell. `protectFromIndirectHits` applies to spall and exterior artillery blast. Battles resolves these
 lists before the module damage roll. In the EU `v.2.4.2.1 #1011` resource
 bundle checked on 2026-12-04, 45 national shell definitions protect crew
 from direct hits and 52 protect internal modules and crew from indirect
@@ -1404,8 +1453,7 @@ events and verify cue selection in the client.
   from hull destruction. A production recording of the last crew injury
   would establish the public and private packet sequence for this case.
   Calibrate fire damage and passive module repair timing.
-- **Tracers and aim.** Connect the strategic camera viewport to the hidden-source
-  tracer policy. Capture the current native lock transitions and compare client
+- **Tracers and aim.** Verify strategic viewport selection for hidden non-SPG tracers. Capture the current native lock transitions and compare client
   aim, authoritative gun pitch and impact for the same shots.
 - **Native client validation.** Verify stun timers, module and crew indicators,
   ammo-rack effects, and artillery tracers in a live client session.

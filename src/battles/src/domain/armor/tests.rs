@@ -295,6 +295,11 @@ fn modern_he_spalls_at_main_armor_and_respects_screen_loss() {
     assert!((1..50).contains(&screened.damage));
     assert_eq!(screened.material, 2);
     assert_eq!(screened.remaining_mm, 40.0);
+    let extreme = surface(30.3, 2, plate(60_000.0, 1.0), 0.0);
+    let minimum = shot
+        .resolve_surfaces(&[extreme], &BattleParameters::default())
+        .unwrap();
+    assert_eq!((minimum.outcome, minimum.damage), (ArmorOutcome::Spall, 1));
 
     let thick_screen = surface(30.0, 1, plate(110.0, 0.0), 0.0);
     let stopped = shot
@@ -340,6 +345,11 @@ fn he_reaching_main_armor_after_a_pierced_screen_still_spalls_at_zero_penetratio
     let combined = shot.resolve_surfaces(&[screen, hull], &parameters).unwrap();
     assert_eq!(split.outcome, ArmorOutcome::Spall);
     assert_eq!(combined.damage, split.damage);
+    let unscreened = shot.resolve_surfaces(&[hull], &parameters).unwrap();
+    assert_eq!(
+        (unscreened.outcome, unscreened.damage),
+        (split.outcome, split.damage)
+    );
     let second_screen = Surface {
         plate: plate(1.0, 0.0),
         ..local
@@ -350,6 +360,100 @@ fn he_reaching_main_armor_after_a_pierced_screen_still_spalls_at_zero_penetratio
             .unwrap()
             .outcome,
         ArmorOutcome::ScreenBlocked
+    );
+}
+
+#[test]
+fn he_detonation_uses_the_shell_radius_and_device_curve_until_the_next_hull_plate() {
+    let mut shot = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: true,
+        },
+        200.0,
+    );
+    shot.ballistics.device_damage = [244.0; 2];
+    shot.ballistics.explosive = Some(ExplosiveShell {
+        explosion_radius: 5.05,
+        edge_factor: 1.0,
+        spall_radius: 1.0,
+        spall_damage: [50.0; 2],
+        spall_device_damage: [120.0; 2],
+        ..Default::default()
+    });
+    let front = surface(20.0, 1, plate(50.0, 1.0), 0.0);
+    let far_plate = surface(23.0, 2, plate(50.0, 1.0), 0.0);
+    let mut device = surface(22.0, 3, plate(0.0, 0.0), 0.0);
+    device.plate.device = Some(ArmorDevice {
+        device: Device::Optics,
+        projectile_chance: 0.0,
+        explosion_chance: 1.0,
+        can_ignite_engine: false,
+        health: None,
+    });
+    let parameters = BattleParameters::default();
+    let direct = shot
+        .resolve_surfaces(&[front, device, far_plate], &parameters)
+        .unwrap();
+    let hits: Vec<_> = direct
+        .devices
+        .iter()
+        .flatten()
+        .map(|strike| (strike.device, strike.damage, strike.explosion))
+        .collect();
+    assert_eq!(hits, [(Device::Optics, 244, true)]);
+    let occluded = shot
+        .resolve_surfaces(
+            &[
+                front,
+                far_plate,
+                Surface {
+                    distance: 24.0,
+                    ..device
+                },
+            ],
+            &parameters,
+        )
+        .unwrap();
+    assert!(!occluded.explosion_reached_device);
+    let out_of_range = shot
+        .resolve_surfaces(
+            &[
+                front,
+                Surface {
+                    distance: 25.1,
+                    ..device
+                },
+            ],
+            &parameters,
+        )
+        .unwrap();
+    assert!(!out_of_range.explosion_reached_device);
+    shot.ballistics.penetration_mm = [10.0; 2];
+    let exterior = shot
+        .resolve_surfaces(&[front, device], &parameters)
+        .unwrap();
+    assert!(!exterior.explosion_reached_device);
+    let spall = shot
+        .resolve_surfaces(
+            &[
+                front,
+                Surface {
+                    distance: 20.8,
+                    ..device
+                },
+            ],
+            &parameters,
+        )
+        .unwrap();
+    assert!(
+        spall
+            .devices
+            .iter()
+            .flatten()
+            .any(|strike| strike.device == Device::Optics
+                && strike.damage == 120
+                && strike.explosion)
     );
 }
 
@@ -537,6 +641,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             &he.armor_path(&tank, 30.0).unwrap(),
             &BattleParameters::default(),
             true,
+            None,
         )
         .unwrap();
     assert_eq!((hit.outcome, hit.damage), (ArmorOutcome::DirectBlast, 30));
@@ -567,6 +672,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             &he.armor_path(&tank, 30.0).unwrap(),
             &BattleParameters::default(),
             true,
+            None,
         )
         .unwrap();
     assert_eq!((hit.outcome, hit.damage), (ArmorOutcome::DirectBlast, 50));
@@ -575,7 +681,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
     assert_eq!((crew.projectile_chance, crew.explosion_chance), (0.2, 0.1));
     assert_eq!(path.first_distance(), 25.0);
     let hit = shot
-        .resolve_armor(42, &path, &BattleParameters::default(), true)
+        .resolve_armor(42, &path, &BattleParameters::default(), true, None)
         .unwrap();
     assert_eq!(hit.distance, 25.0);
     assert_eq!(hit.segment.part, 2);
@@ -646,13 +752,21 @@ fn disabling_combat_rng_uses_nominal_rolls_and_guarantees_module_and_crew_strike
         .device_protection
         .indirect
         .insert(engine.material as u8);
+    shot.ballistics.kind = ShellKind::HighExplosive {
+        shield_penetration: true,
+        obstacle_penetration: true,
+    };
+    shot.ballistics.penetration_mm = [1.0; 2];
     shot.ballistics.explosive = Some(ExplosiveShell {
+        spall_radius: 0.75,
+        spall_damage: [25.0; 2],
         spall_device_damage: [25.0; 2],
         ..Default::default()
     });
-    let mut spall_hits = [None; DEVICE_STRIKE_CAPACITY];
-    shot.record_device(engine, true, &mut spall_hits, &parameters);
-    shot.record_device(crew, true, &mut spall_hits, &parameters);
+    let spall_hits = shot
+        .resolve_surfaces(&surfaces, &parameters)
+        .unwrap()
+        .devices;
     assert_eq!(
         spall_hits
             .iter()

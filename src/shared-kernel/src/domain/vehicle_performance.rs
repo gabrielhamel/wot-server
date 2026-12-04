@@ -304,6 +304,7 @@ impl ShellBallistics {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExplosiveShell {
+    pub explosion_radius: f32,
     pub scenery_radius: f32,
     pub artillery_radius: f32,
     pub splash_factor: f32,

@@ -1,3 +1,5 @@
+mod artillery_impacts;
+mod artillery_tracers;
 mod blast;
 mod hit_feedback;
 mod replay_shots;
@@ -1519,7 +1521,7 @@ fn ensk_carriage_stops_shells_and_sends_metal_impacts_before_and_after_breaking(
         );
         assert_eq!((*first_id, *first_material), (1, 5));
         assert_eq!((*second_id, *second_material), (2, 5));
-        assert_eq!(broken, &[0x7f7d_1100]);
+        assert_eq!(broken, &[0x7f7d_1149]);
         assert!(remains.is_empty());
     });
     let requests: Vec<_> = spans

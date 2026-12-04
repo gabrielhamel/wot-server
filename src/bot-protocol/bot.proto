@@ -184,6 +184,7 @@ message Combat {
     DeviceChanged device_changed = 5;
     HitDirection hit_direction = 6;
     Tracer tracer = 7;
+    EnemyArtilleryImpact enemy_artillery_impact = 8;
     ShotResult shot_result = 9;
     Damage damage = 10;
   }
@@ -195,5 +196,6 @@ message HealthChanged { uint32 vehicle = 1; sint32 previous = 2; sint32 health =
 message DeviceChanged { Device device = 1; DeviceChange change = 2; optional uint32 attacker = 3; }
 message HitDirection { float yaw = 1; optional uint32 attacker = 2; uint32 damage = 3; uint32 criticals = 4; bool blocked = 5; bool explosive = 6; uint32 victim = 7; }
 message Tracer { uint32 shooter = 1; Vector3 start = 4; Vector3 direction = 5; }
+message EnemyArtilleryImpact { sint32 x_metres = 1; sint32 z_metres = 2; }
 message ShotResult { uint32 vehicle = 1; uint32 hit_flags = 2; }
 message Damage { uint32 vehicle = 1; uint32 damage = 2; bool received = 3; uint32 reason = 4; }

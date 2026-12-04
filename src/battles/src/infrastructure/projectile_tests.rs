@@ -245,9 +245,13 @@ struct ImpactDelivery {
     tracers: Vec<(i32, bool, f32)>,
     tracer_paths: Vec<(Vec3, Vec3)>,
     ground_impacts: Vec<Vec3>,
+    enemy_artillery_impacts: Vec<(ParticipantId, Vec3)>,
+    scene_impact_recipients: Vec<ParticipantId>,
     scene_impact_details: Vec<(i32, u8, Vec<u32>)>,
     tracer_recipients: Vec<ParticipantId>,
+    received_tracers: Vec<(ParticipantId, AvatarUpdate)>,
     stops: Vec<i32>,
+    stop_endpoints: Vec<Vec3>,
     health_changes: Vec<u32>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
@@ -366,6 +370,11 @@ impl ArenaDelivery for ImpactDelivery {
                 self.shot_results
                     .extend(results.into_iter().map(|result| (recipient, result)));
             }
+            AvatarUpdate::EnemyArtilleryImpact(endpoint) => {
+                tracing::info_span!("test.artillery_marker_delivery", recipient = recipient.0)
+                    .in_scope(|| {});
+                self.enemy_artillery_impacts.push((recipient, endpoint));
+            }
             AvatarUpdate::Tracer {
                 id,
                 ricochet,
@@ -374,12 +383,15 @@ impl ArenaDelivery for ImpactDelivery {
                 velocity,
                 ..
             } => {
+                tracing::info_span!("test.tracer_recipient_delivery", recipient = recipient.0)
+                    .in_scope(|| {});
                 self.tracer_recipients.push(recipient);
                 if recipient == SHOOTER {
                     let _delivery = tracing::info_span!("test.tracer_delivery").entered();
                     self.tracers.push((id, ricochet, range));
                     self.tracer_paths.push((start, velocity));
                 }
+                self.received_tracers.push((recipient, update));
             }
             AvatarUpdate::Impact {
                 id,
@@ -387,16 +399,21 @@ impl ArenaDelivery for ImpactDelivery {
                 material,
                 destructibles,
                 ..
-            } if recipient == SHOOTER => {
+            } => {
+                self.scene_impact_recipients.push(recipient);
+                if recipient != SHOOTER {
+                    return Ok(());
+                }
                 let _delivery = tracing::info_span!("test.scene_impact_delivery").entered();
                 self.shooter_impact_order.push("explodeProjectile");
                 self.ground_impacts.push(endpoint);
                 self.scene_impact_details
                     .push((id, material, destructibles));
             }
-            AvatarUpdate::StopTracer { id, .. } if recipient == SHOOTER => {
+            AvatarUpdate::StopTracer { id, endpoint } if recipient == SHOOTER => {
                 self.shooter_impact_order.push("stopTracer");
                 self.stops.push(id);
+                self.stop_endpoints.push(endpoint);
             }
             _ => {}
         }

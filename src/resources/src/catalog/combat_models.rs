@@ -300,9 +300,25 @@ impl CombatModels {
                 .all(|value| (0.0..=65_535.0).contains(value))
                 .then_some(values)
         };
+        let impact_active = |effect: &str| {
+            property(&[effect, "isActive"])
+                .and_then(Value::as_boolean)
+                .unwrap_or(true)
+                && ["armor", "devices"].into_iter().any(|channel| {
+                    pair(&[effect, "damage", channel])
+                        .is_some_and(|values| values.into_iter().any(|v| v > 0.0))
+                })
+        };
+        let effect_damage = |effect, channel| {
+            if impact_active(effect) {
+                pair(&[effect, "damage", channel])
+            } else {
+                None
+            }
+        };
         let modern = text("mechanics") == Some("MODERN");
         let armor_damage = pair(&["damage", "armor"])?;
-        let spalls = pair(&["armorSpalls", "damage", "armor"]).unwrap_or_default();
+        let spalls = effect_damage("armorSpalls", "armor").unwrap_or_default();
         let kind = match text("kind")? {
             "ARMOR_PIERCING" | "ARMOR_PIERCING_CR" | "ARMOR_PIERCING_HE" => {
                 ShellKind::ArmorPiercing
@@ -348,7 +364,7 @@ impl CombatModels {
         if modern {
             for impact in ["blastWave", "shellFragments", "armorSpalls"] {
                 for damage in ["armor", "devices"] {
-                    if let Some(values) = pair(&[impact, "damage", damage]) {
+                    if let Some(values) = effect_damage(impact, damage) {
                         range = range.min(shell_zero_distance(values));
                     }
                 }
@@ -383,8 +399,10 @@ impl CombatModels {
                 turret_traverse: turret_traverse.clamp(0.0, 1.0),
             });
             ExplosiveShell {
+                explosion_radius: radius,
                 scenery_radius: radius.max(
                     float(&["blastWave", "impactRadius"])
+                        .filter(|_| impact_active("blastWave"))
                         .unwrap_or_default()
                         .clamp(0.0, 100.0),
                 ),
@@ -393,11 +411,12 @@ impl CombatModels {
                 edge_factor: factor("explosionEdgeDamageFactor", edge).clamp(0.0, 1.0),
                 armor_absorption: factor("explosionDamageAbsorptionFactor", absorption)
                     .clamp(0.0, 100.0),
-                fragment_damage: pair(&["shellFragments", "damage", "armor"]).unwrap_or_default(),
+                fragment_damage: effect_damage("shellFragments", "armor").unwrap_or_default(),
                 fragment_absorption: factor("shellFragmentsDamageAbsorptionFactor", fragments)
                     .clamp(0.0, 100.0),
                 spall_damage: spalls,
                 spall_radius: float(&["armorSpalls", "impactRadius"])
+                    .filter(|_| impact_active("armorSpalls"))
                     .unwrap_or(0.0)
                     .clamp(0.0, 30.0),
                 spall_cone_cos: float(&["armorSpalls", "coneAngle"])
@@ -408,8 +427,7 @@ impl CombatModels {
                 piercing_spalls: property(&["armorSpalls", "piercingSpalls"])
                     .and_then(Value::as_boolean)
                     .unwrap_or(true),
-                spall_device_damage: pair(&["armorSpalls", "damage", "devices"])
-                    .unwrap_or_default(),
+                spall_device_damage: effect_damage("armorSpalls", "devices").unwrap_or_default(),
                 stun,
             }
         });
@@ -583,6 +601,91 @@ mod tests {
         let radioman = models.materials["radioman_1"].0;
         assert!(actual.get(&driver).is_some_and(|&faces| faces > 0));
         assert!(actual.get(&radioman).is_some_and(|&faces| faces > 0));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with current EU shell and gun definitions"]
+    fn he_uses_separate_shell_detonation_and_armor_spall_profiles() -> Result<()> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
+        let fs = ResourceBundle::open(std::path::Path::new(&root))?;
+        let models = CombatModels::load(&fs)?;
+        for (nation, name, explosion_radius, spall_radius) in [
+            ("france", "_100mm_HE_OE_F1", 1.91, 1.76),
+            ("uk", "_183mm_HESH", 5.05, 5.05),
+            ("uk", "_183mm_HESH_Mk_1_4005", 5.05, 5.05),
+        ] {
+            let shells = fs.read_xml(&format!(
+                "scripts/item_defs/vehicles/{nation}/components/shells.xml"
+            ))?;
+            let guns = fs.read_xml(&format!(
+                "scripts/item_defs/vehicles/{nation}/components/guns.xml"
+            ))?;
+            let shell = shells.get_child_element(name).context("national shell")?;
+            let mounted = guns
+                .get_child_element("shared")
+                .context("shared guns")?
+                .iter_child_elements()
+                .find_map(|(_, gun)| gun.get_child_element("shots")?.get_child_element(name))
+                .with_context(|| format!("mounted shell {name}"))?;
+            let ballistics = models
+                .shell_ballistics(None, Some(mounted), shell, false)
+                .context("ballistics")?;
+            let he = ballistics.explosive.context("HE shell")?;
+            assert_eq!(he.explosion_radius, explosion_radius, "{name}");
+            assert_eq!(he.spall_radius, spall_radius, "{name}");
+            assert_eq!(he.artillery_radius, 0.0, "{name}");
+            assert!(he.spall_cone_cos.abs() < 0.00001);
+            if nation == "uk" {
+                assert_eq!(ballistics.far_damage, 1750.0);
+                assert_eq!(he.spall_damage, [875.0; 2]);
+                assert!(ballistics.device_damage[0] > he.spall_device_damage[0]);
+                let mut disabled = Element::new();
+                disabled.add_children("isActive", Value::Boolean(false));
+                let mut local = Element::new();
+                local.add_children("armorSpalls", Value::Element(Box::new(disabled)));
+                let overridden = models
+                    .shell_ballistics(Some(&local), Some(mounted), shell, false)
+                    .unwrap()
+                    .explosive
+                    .unwrap();
+                assert_eq!(overridden.spall_damage, [0.0; 2]);
+                assert_eq!(overridden.spall_radius, 0.0);
+                assert_eq!(overridden.explosion_radius, explosion_radius);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with current EU SPG ammunition"]
+    fn standard_and_alternative_spg_he_keep_their_distinct_indirect_protections() -> Result<()> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
+        let fs = ResourceBundle::open(std::path::Path::new(&root))?;
+        let models = CombatModels::load(&fs)?;
+        let shells = fs.read_xml("scripts/item_defs/vehicles/usa/components/shells.xml")?;
+        let guns = fs.read_xml("scripts/item_defs/vehicles/usa/components/guns.xml")?;
+        let shots = guns
+            .get_child_element("shared")
+            .and_then(|guns| guns.get_child_element("_155mm_Howitzer_M45"))
+            .and_then(|gun| gun.get_child_element("shots"))
+            .context("M45 shots")?;
+        let driver = models.materials["driver"].0;
+        for (name, radius, stuns) in [
+            ("_155mm_HE_M102", 6.7, true),
+            ("_155mm_HE_M107", 4.0, false),
+        ] {
+            let national = shells.get_child_element(name).context("national shell")?;
+            let shell = models
+                .shell_ballistics(None, shots.get_child_element(name), national, true)
+                .context("mounted shell")?;
+            let he = shell.explosive.context("HE shell")?;
+            assert_eq!(he.artillery_radius, radius);
+            assert_eq!(he.explosion_radius, radius);
+            assert_eq!(he.stun.is_some(), stuns);
+            assert_eq!(shell.device_protection.indirect.contains(driver), stuns);
+            assert!(!shell.device_protection.direct.contains(driver));
+        }
         Ok(())
     }
 

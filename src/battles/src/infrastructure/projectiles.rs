@@ -35,6 +35,7 @@ const DEVICE_DAMAGED_BY_PROJECTILE: u32 = 1 << 10;
 const ARMOR_PIERCED_BY_EXPLOSION: u32 = 1 << 13;
 const DIRECT_PROJECTILE: u32 = 1 << 20;
 const RICOCHET_PROJECTILE: u32 = 1 << 23;
+mod artillery_tracers;
 mod flight;
 pub(super) use flight::Projectiles;
 use wot_shared_kernel::MAX_OBSTACLES_PIERCED;
@@ -242,6 +243,7 @@ impl Battle {
         input.gun.dispersion_radians = tracing::field::Empty,
         output.shot.deviation_radians = tracing::field::Empty,
         output.tracer.recipients = tracing::field::Empty,
+        output.artillery_marker.recipients = tracing::field::Empty,
         output.projectile.flight_seconds = tracing::field::Empty,
         output.projectile.termination = tracing::field::Empty,
         output.damage_stickers.count = tracing::field::Empty,
@@ -343,6 +345,11 @@ impl Battle {
             .and_then(|profile| profile.spotting)
             .map(|_| span.clone());
         let entity_id = shooter.vehicle.entity_id;
+        let artillery = shooter
+            .tank
+            .performance
+            .as_ref()
+            .is_some_and(|p| p.artillery);
         let team = shooter.team;
         self.shot_sequence = self.shot_sequence.wrapping_add(1);
         let shot_id = self.shot_sequence;
@@ -354,7 +361,7 @@ impl Battle {
                 continue;
             }
             let result = (|| -> Result<()> {
-                if self.shows_tracer_to(participant, &shot, entity_id) {
+                if self.shows_launch_to(participant, &shot, entity_id, team, artillery) {
                     wire.show_tracer(delivery, peer, entity_id, shot_id, &shot)?;
                     tracer_peers.push(peer);
                 }
@@ -395,6 +402,7 @@ impl Battle {
         span.record("output.tracer.recipients", tracer_peers.len());
         self.launch_projectile(
             shot,
+            artillery,
             flight::ShotContext {
                 launched_at: now,
                 shot_id,
@@ -449,7 +457,9 @@ impl Battle {
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
                     let amount = shot.ballistics.obstacle_damage_hp(shot.damage);
-                    let broken = self.obstacles.damage(fragment, amount);
+                    let broken = self
+                        .obstacles
+                        .damage_by_shell(fragment, amount, hit.material);
                     let penetration = shot.penetration_at(distance);
                     let loss = shot
                         .ballistics
@@ -521,7 +531,12 @@ impl Battle {
                     let critical = if protected {
                         Default::default()
                     } else {
-                        victim.apply_projectile_criticals(&hit.devices, now, &span)
+                        victim.apply_projectile_criticals(
+                            &hit.devices,
+                            hit.outcome != ArmorOutcome::Penetrated,
+                            now,
+                            &span,
+                        )
                     };
                     span.record("output.devices.damaged", critical.damaged);
                     span.record("output.devices.destroyed", critical.destroyed);
@@ -607,6 +622,16 @@ impl Battle {
                             _ => ARMOR_BLOCKED,
                         }),
                         material_and_device_flags: material_contact_flags(hit)
+                            | if !protected && hit.internal_detonation {
+                                ARMOR_PIERCED_BY_EXPLOSION
+                            } else {
+                                0
+                            }
+                            | if !protected && hit.explosion_reached_device {
+                                DEVICE_PIERCED_BY_EXPLOSION
+                            } else {
+                                0
+                            }
                             | device_damage_flags(&critical),
                         previous_health: previous,
                         health,
@@ -701,11 +726,20 @@ impl Battle {
                 direct_hit,
             };
             let outcome = self.resolve_explosion(&blast, splash, &mut shot_results);
+            collision_changed |= !outcome.breakages.is_empty();
+            destructibles.extend(
+                outcome
+                    .breakages
+                    .iter()
+                    .filter_map(|part| part.explosion_reference()),
+            );
             (blast, outcome)
         });
         if let Some(result) = shot_results.first().filter(|_| has_direct_result) {
             span.record("output.shot.direct_hit_flags", result.hitFlags);
         }
+        let artillery_impact = projectile.artillery_tracer.is_some() && continuation.is_none();
+        let mut marker_recipients = 0_u32;
         for (&peer, participant) in self.players.iter().filter(|(_, player)| player.entered) {
             let result = (|| -> Result<()> {
                 if !matches!(impact.contact, Contact::Scene(_))
@@ -726,22 +760,32 @@ impl Battle {
                         AvatarUpdate::ShotResults(std::mem::take(&mut shot_results)),
                     )?;
                 }
-                if let Contact::Scene(obstacle) = impact.contact {
-                    if continuation.is_some()
-                        || (shot.ricocheted
-                            && self.viewpoint(participant).vehicle.entity_id == attacker
-                            && !projectile.context.tracer_peers.contains(&peer))
-                    {
-                        return Ok(());
-                    }
-                    return wire.show_scene_impact(
+                let enemy_artillery = artillery_impact && self.viewpoint(participant).team != team;
+                if let Contact::Scene(obstacle) = impact.contact
+                    && continuation.is_none()
+                    && (projectile.context.tracer_peers.contains(&peer)
+                        || (projectile.artillery_tracer.is_none()
+                            && (!shot.ricocheted
+                                || self.viewpoint(participant).vehicle.entity_id != attacker)))
+                {
+                    wire.show_scene_impact(
                         delivery,
                         peer,
                         shot_id,
                         shot,
                         distance,
                         (obstacle.map(|hit| hit.impact_material), &destructibles),
-                    );
+                    )?;
+                }
+                if enemy_artillery {
+                    delivery.send_avatar(
+                        peer,
+                        AvatarUpdate::EnemyArtilleryImpact(shot.origin + shot.direction * distance),
+                    )?;
+                    marker_recipients += 1;
+                }
+                if matches!(impact.contact, Contact::Scene(_)) {
+                    return Ok(());
                 }
                 let Some(VehicleHit {
                     victim,
@@ -914,6 +958,9 @@ impl Battle {
                 delivery.disconnect(peer);
             }
         }
+        if artillery_impact {
+            span.record("output.artillery_marker.recipients", marker_recipients);
+        }
         if let Some(hit) = vehicle_hit
             .as_ref()
             .filter(|hit| hit.previous_health > 0 && hit.health == 0)
@@ -939,7 +986,13 @@ impl Battle {
                 for (&peer, _) in self.players.iter().filter(|(_, player)| {
                     let viewpoint = self.viewpoint(player);
                     player.entered
-                        && self.shows_tracer_to(player, &shot, attacker)
+                        && self.shows_launch_to(
+                            player,
+                            &shot,
+                            attacker,
+                            team,
+                            projectile.artillery_tracer.is_some(),
+                        )
                         && (viewpoint.vehicle.entity_id != attacker
                             || vehicle_hit
                                 .as_ref()
@@ -961,8 +1014,19 @@ impl Battle {
                 excluded,
                 impact.pierced_screens,
             );
+            if let Some(tracer) = &mut projectile.artillery_tracer {
+                tracer.continue_from(
+                    shot,
+                    now,
+                    bounced,
+                    vehicle_hit.as_ref().map(|hit| hit.entity_id),
+                );
+            }
             projectile.context.obstacles_pierced = obstacles_pierced;
             projectile.context.screens_pierced = screens_pierced;
+            if bounced {
+                span.record("output.tracer.recipients", tracer_peers.len());
+            }
             projectile.context.tracer_peers = tracer_peers;
         }
         let blast_kill = explosion.is_some_and(|(blast, outcome)| {
@@ -988,11 +1052,27 @@ impl Battle {
 }
 
 impl Battle {
-    fn shows_tracer_to(&self, recipient: &Participant, shot: &Shot, shooter: u32) -> bool {
+    fn shows_launch_to(
+        &self,
+        recipient: &Participant,
+        shot: &Shot,
+        shooter: u32,
+        team: u8,
+        artillery: bool,
+    ) -> bool {
         let visible = recipient.visible_vehicles.contains(&shooter);
         // A rendered tracer can cross the screen without revealing its shooter's identity or muzzle.
-        (recipient.entry.is_some() || visible)
-            && self.viewpoint(recipient).sees_tracer(shot, visible)
+        if recipient.entry.is_none() && !visible {
+            return false;
+        }
+        if artillery {
+            return (visible || self.viewpoint(recipient).team == team || shot.ricocheted)
+                && self
+                    .artillery_view_position(recipient)
+                    .distance_squared(shot.origin)
+                    <= self.parameters.tracer_draw_distance_metres.powi(2);
+        }
+        self.viewpoint(recipient).sees_tracer(shot, visible)
     }
 }
 

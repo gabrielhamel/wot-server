@@ -120,6 +120,7 @@ entity_schema! {
             fn showTracer(shooter: EntityId, shot: i32, ricochet: u8, effects: u8, prefab: u8, shell: u8, caliber: f32, start: glam::Vec3, velocity: glam::Vec3, gravity: f32, range: f32, gun: u8, installation: u8);
             fn explodeProjectile(shot: i32, effects: u8, prefab: u8, material: u8, shell: u8, caliber: f32, endpoint: glam::Vec3, direction: glam::Vec3, speed: f32, destructibles: Vec<u32>);
             fn stopTracer(shot: i32, endpoint: glam::Vec3);
+            fn enemySPGHit(hit_point: glam::Vec3);
             fn showShotResults(results: Vec<ShotResult>);
             fn onBattleEvents(events: Vec<BattleEvent>);
             fn onVehicleHealthChanged(vehicle: EntityId, health: i16, attacker: EntityId, reason: u8, death_reason: i8);
@@ -168,6 +169,7 @@ pub(crate) enum AvatarUpdate {
         speed: f32,
         destructibles: Vec<u32>,
     },
+    EnemyArtilleryImpact(glam::Vec3),
     StopTracer {
         id: i32,
         endpoint: glam::Vec3,
@@ -255,6 +257,7 @@ impl AvatarUpdate {
                 destructibles,
             ),
             Self::StopTracer { id, endpoint } => avatar.stopTracer(id, endpoint),
+            Self::EnemyArtilleryImpact(endpoint) => avatar.enemySPGHit(endpoint),
             Self::Viewpoint { vehicle, position } => {
                 avatar.onSwitchViewpoint(EntityId(vehicle), position)
             }
@@ -306,6 +309,10 @@ impl AvatarUpdate {
                         direction: direction.to_array(),
                     });
                 }
+            }
+            Self::EnemyArtilleryImpact(endpoint) => {
+                let [x_metres, z_metres] = super::spotting::minimap_position(endpoint);
+                send(BotCombatEvent::EnemyArtilleryImpact { x_metres, z_metres });
             }
             Self::ShotResults(results) => {
                 for result in results {
@@ -360,6 +367,20 @@ mod tests {
                     hit_flags: 0x0063_e000
                 }
             ]
+        ));
+    }
+
+    #[test]
+    fn bot_artillery_marker_contains_only_horizontal_minimap_coordinates() {
+        let marker = observations(AvatarUpdate::EnemyArtilleryImpact(Vec3::new(
+            211.56, 32.5, -137.33,
+        )));
+        assert!(matches!(
+            marker.as_slice(),
+            [BotCombatEvent::EnemyArtilleryImpact {
+                x_metres: 212,
+                z_metres: -137
+            }]
         ));
     }
 

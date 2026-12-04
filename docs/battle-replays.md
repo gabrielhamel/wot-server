@@ -207,6 +207,147 @@ Wargaming's PC rules end the projectile inside a penetrated main hull. Internal
 device strikes and a reflected shell reaching another tank account for different
 kinds of secondary contact. [Wargaming PC armor penetration](https://wargaming.net/support/en/products/wot/article/10220/)
 
+## Artillery tracer recipients and camera position
+
+A recorder can receive the enemy artillery minimap marker without receiving
+the tracer. Two completed EU battles on `v.2.4.2.1 #1011` expose the
+difference. The second JSON block's `vehicles[entity][0].shots` counts fired
+rounds. The inflated stream identifies the source of each non-ricochet Avatar
+method 37. Neither recording contains an anonymous method 37. These counts
+measure delivery to the recorded connection. Whether the client draws visible
+pixels also depends on the camera and projectile effects.
+
+| Recorder and source | Fired | Launches received | Other evidence on that connection |
+| --- | ---: | ---: | --- |
+| [Overlord T29](replay-samples/wotlytics-1808.wotreplay), enemy SU-14-1 | 4 | 2 | Shot `0xef8183` at 120.660 s (1621529) and `0xf53983` at 321.155 s (4297355). The other two impact markers at 202.260 and 245.860 s (2777565, 3359592) are approximately 953 m from the recorder's hull. |
+| Overlord T29, allied G.W. Panther | 14 | 12 | The recorder survived with 476 HP. |
+| [Pilsen replay 1772](https://wotlytics.com/api/v1/replays/1772/download/), enemy M44 | 6 | 0 | All six impacts produce markers, 831–1,127 m from the recorder. The first is at 84.085 s (1030979), the last at 341.285 s (3181652). |
+| Pilsen Jagdpanzer, allied M44 | 9 | 9 | The recorder survived with 800 HP. The Czech map is identified as `114_czech` in the header. |
+
+The [retained Pilsen recording](replay-samples/wotlytics-1772.wotreplay) has 120,683 inflated records and SHA-256
+`ef8dfb504a6e128032b34a37e14af22a93d634333b6ef632be4929b5ecc669aa`.
+Method 23 carries only the impact's world `VECTOR3`. In [Ruinberg](replay-samples/wotlytics-1806.wotreplay)
+at 176.825 s, the position in method 23 (2496170) agrees within a centimetre
+with the scene explosion immediately before it (2496105). The client forwards
+`enemySPGHit` to the minimap controller. [Avatar handler](references/wot-src/sources/res/scripts/client/Avatar.py#L943)
+
+**Impact markers across shell types and camera modes.** The Concept 1B’s
+Himmelsdorf recording contains 122,752 records on EU `v.2.4.2.1 #1011`,
+SHA-256 `29b8d456f56dd5fc59ca8cb696e4bb7124033cd501149b13260608bb048a0109`.
+The enemy M53/M55's 203 mm AP tracers (method 37, kind 2, offsets 2300730
+and 3720743) lead to both kinds of terminal contact.
+
+| Time | Recorded impact | Enemy artillery minimap marker |
+| --- | --- | --- |
+| 134.310 s | Vehicle stop at 2322417, followed by the LPT-67's method 10 at 2323507 | Method 23 at 2322457, (268.250, 46.648, 67.416) |
+| 196.110 s | Scene impact at 3739255 | Method 23 at 3739320, (279.765, 52.948, 15.654) |
+
+Each marker contains just three float32 coordinates. The vehicle marker matches the stop byte for byte. The scene marker differs from its explosion by one float32 unit on Z (less than 0.000001 m).
+The 212A in Prokhorovka 1770 receives 13 matched enemy HE markers in
+artillery trajectory view, including nine vehicle stops and four scene
+impacts. In Glacier 1706 the destroyed SU-100M1 still receives enemy HE
+scene markers at 816.465 s and 890.085 s in postmortem view. The client
+draws each enabled marker as a separate dot for ten seconds. An opposing
+recipient outside tracer range can receive the dot alone.
+[Himmelsdorf sample](replay-samples/wotlytics-1799.wotreplay) ·
+[Wotlytics source](https://wotlytics.com/api/v1/replays/1799/download/) ·
+[Minimap controller](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/shared/minimap/plugins.py#L1520) ·
+[Wargaming SPG changes](https://worldoftanks.com/en/news/updates/update-1-13-spg-changes/)
+
+**Terminal effects.** Across the sampled current-build connections, 196 of 225
+enemy method-23 markers had both a matching transmitted trajectory and a
+stop or explosion at that position. The remaining 29 had neither. For the
+150, 155 and 203 mm shell effects unique to SPGs in these recordings, all
+75 allied and 66 enemy method-67 scene explosions had a preceding launch
+with the same shot ID. On Overlord, eight of the allied G.W. Panther's 12
+transmitted tracers ended in method 67 and four in method 28. No other scene
+explosion carried its 150 mm effect pair (44, 5). A recipient can receive a
+terminal outside the current draw radius after seeing a tracer. Of the 258
+identified SPG scene explosions, 34 were over 565 m away when delivered,
+as were 19 of 170 vehicle stops. In [Steppes 1743](https://wotlytics.com/api/v1/replays/1743/download/),
+the method-37 launch at 5152137 ends in method 67 at 5165838 (594.400 s),
+947.5 m from the recorder's witness. The observations do not isolate
+a camera move as the sole cause of crossing that distance.
+
+The Himmelsdorf regression launches both rounds from the recorded visible
+tracer positions and velocities against the extracted map, with a controlled
+plate for the vehicle shot. It advances the usual 100 ms battle clock.
+Both minimap markers land within 0.1 m of the recorded coordinates and agree
+with the simulated stop or scene explosion. [Replay regression](../src/battles/src/infrastructure/projectile_tests/flight/artillery_impacts.rs)
+
+**Source visibility and launch position.** Track vehicle creation (type
+`0x05`) and removal (`0x04`) separately from the roster. In the Ruinberg T29
+recording, 12 launches from enemy SPGs with no current vehicle entity carry
+their real roster IDs. The advertised point on the trajectory for shot
+`0x008be95a` (382.915 s, 4656218) is 598 m from the T29, about 147° from
+the horizontal direction to its last recorded gun marker in sniper mode.
+This excludes a 445 m or 25° launcher-position cutoff for this shot. The
+gun marker describes the aim direction. The playback record leaves the exact visible pixel
+rectangle unmeasured.
+
+The Ruinberg regression reconstructs the muzzle for this M44 round by stepping
+back 100 ms from method 37. The replay itself supplies the later reference
+point (381.050, 20.999, −128.922), velocity (−336.738, 73.617, 62.663) m/s
+and gravity 95.966 m/s². Using the last T29 position (4655211) as the
+witness, the firing command on the Ruinberg map reproduces the incoming
+point and velocity within 0.02 m and 0.02 m/s, and the advertised 9,964.884 m
+remaining range within 0.05 m. The shooter and recipient receive the same
+shot ID. [Replay regression](../src/battles/src/infrastructure/projectile_tests/flight/artillery_tracers.rs)
+
+All 12 launches from these hidden enemy SPGs have roughly 35–38 m spent out
+of 10,000 m, consistent with one 100 ms step at their transmitted speed.
+Five modeled allied SPG launches have the full 10,000 m and a start 2.1–3.3 m
+from the latest hull position. In [Abbey 1787](https://wotlytics.com/api/v1/replays/1787/download/),
+the same hidden FV304 also fires shots with 23 or 45 m already spent at
+roughly 220 m/s, including launches within 230 m of the recorder. The
+measurements support hiding the immediate origin. They do not determine the
+server's displacement distribution. Wargaming describes a randomly displaced
+visual start at least 10 m down the SPG trajectory. [Update 1.13](https://worldoftanks.com/en/news/updates/update-1-13-spg-changes/)
+
+**Entry during flight.** For a reproducible distance check, select identified
+SPG launches in arcade or sniper mode (last type `0x1b`), with remaining
+range between 8,500 and 9,850 m from Wotlytics samples 1740, 1743, 1746,
+1764, 1780, 1791, 1799, 1808, 1817 and 1819. Compare the method 37 start
+to the recorder's most recent type `0x0a` vehicle position. All 69 start
+points are 566.46–598.98 m from that position in three dimensions. Advancing
+the transmitted velocity for 0.1 s and subtracting half the transmitted
+gravity times `0.1²` vertically gives 530.46–564.55 m. The data support
+sending the start of the step that enters the 565 m radius. The shooter ID,
+shot ID, shell effects, shell kind and caliber remain in the 50-byte method
+37 even when this happens well after firing. Its position, velocity and
+remaining range describe that point in flight.
+
+**Detached artillery cameras.** In [Glacier 1684](replay-samples/wotlytics-1684.wotreplay)
+the M12's own shooting method at 97.125 s (1288458) precedes its tracer
+at 97.825 s (1292851). The latter starts 328.5 m from the hull and has
+9,670.18 m remaining. A detached Avatar position record has parent zero.
+Using the most recent such position for Avatar `560219314`, all 13 strategic
+launches with 150–1,500 m already spent cross 565 m in the next 100 ms.
+At 404.400 s the tracer (4710326) goes from 599.8 to 559.3 m from the
+Avatar position (4709538). The same points are 608.0 and 568.4 m from the
+gun marker and 328.6 and 368.7 m from the hull.
+
+The [Prokhorovka 212A replay](https://wotlytics.com/api/v1/replays/1770/download/)
+on EU `v.2.4.2.1 #1011` records artillery trajectory view (`arty`). It has
+156,276 inflated records and SHA-256
+`862405e343ef8e3bb9072d1ba8bba267cb4bf613de6d269d7aec3fae192d6ad0`.
+At 211.180 s, the shooter's own 203 mm HE tracer `0x01f3a8aa` (2559860)
+starts 323.6 m from the hull, with 9,675.99 m remaining. Its next step
+moves from 575.0 to 544.7 m from the detached Avatar (2558793). Nineteen
+of the 20 trajectory-view launches selected by the same range window cross
+the radius. One starts inside it at 68.785 s during a view change. The
+header reports 16 shots from the recorder, all 16 have launch records.
+[Retained replay](replay-samples/wotlytics-1770.wotreplay) ·
+[Strategic camera movement](references/wot-src/sources/res/scripts/client/AvatarInputHandler/DynamicCameras/StrategicCamera.py#L136) ·
+[Artillery camera movement](references/wot-src/sources/res/scripts/client/AvatarInputHandler/DynamicCameras/ArtyCamera.py#L173)
+
+The registered EU client also played the Prokhorovka recording. At 13:47 on
+the battle clock, the 212A’s trajectory view shows a bright shell trail
+descending into the target area. Its first 203 mm HE launch (102.185 s,
+offset 1354453) and vehicle stop (103.785 s, offset 1372785) carry shot ID
+`0x01eef8aa`. This image verifies rendering for this shot and camera.
+[Native replay frame](replay-samples/wotlytics-1770-artillery-tracer.jpg)
+
 ## Friendly hits and artillery stun in EU Random Battles
 
 The four official-client recordings in the table identify both vehicles'
@@ -1683,6 +1824,97 @@ module or crew role. Multiple simultaneous criticals can also contribute
 to one direction mask. These captures establish the field combinations
 shown above. They do not determine the prioritization of every simultaneous
 critical by the production server.
+
+## Direct-fire HE through cover and identified HESH rounds
+
+These public EU recordings report `v.2.4.2.1 #1011`. The registered
+`WorldOfTanks.exe` SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+Record offsets are relative to the inflated playback stream.
+
+| Map and recording | Viewpoint | Records | SHA-256 |
+| --- | --- | ---: | --- |
+| [Himmelsdorf 1745](https://wotlytics.com/api/v1/replays/1745/download/) · [sample](replay-samples/wotlytics-1745.wotreplay) | IS-4 observing an Object 268 | 174,399 | `ae22e2c76d92c0119fd786d568686bd02515d5a865706d805f95b27bb1a177e0` |
+| [Nebelburg 1746](https://wotlytics.com/api/v1/replays/1746/download/) · [sample](replay-samples/wotlytics-1746.wotreplay) | Ares 90 observing an FV4005 | 146,055 | `fc00498557fa1de44dcc89658cc40c5759f98dc6efbe3a0d1be7a6ce5ea6c041` |
+| [Cliff 1780](https://wotlytics.com/api/v1/replays/1780/download/) · [sample](replay-samples/wotlytics-1780.wotreplay) | FV215b (183) firing HESH | 172,816 | `0c39d78886abae61c87dd139f3cfe873d5ab394270c50b30af5cc3be78ce2735` |
+| [Paris 1818](https://wotlytics.com/api/v1/replays/1818/download/) | FV4005 firing HESH | 86,785 | `fd935f741a334848ce37fae7e14a0ca59f1ece62b1f47dc0b5c19ac57955a603` |
+
+**HE through metal cover.** At 202.210 s on Himmelsdorf, the Object 268 fired
+152 mm HE shot 22305436. The equipped M-64 gun's only HE round in the
+current catalog is `_152mm_53_OF_551M_268`. The tracer crosses fragile
+`0x7d7c00b7` 64.51 m from the muzzle. Its type-`0x24` change at the
+same playback time ends in `00 b7 01`, the matching index and
+shot-destruction flag. At 202.310 s, method 28 stops the same tracer at
+(−188.898, 2.169, −171.664), another 32.84 m along its path. The T-100 LT's
+method 10 has two hull points with segment effects 3 and 4 and params
+`0x0005f013` on both. Method 4 reports 461 → 137 HP. The observing IS-4
+receives the public tracer, destruction, hit and health changes. Its
+recording covers neither combatant's private HUD.
+
+**Scenery surrounding a ground burst.** The FV4005 on Nebelburg fired 183 mm
+shot 29385450 at 35.145 s. At 35.745 s method 67 places the explosion on
+the ground at (245.895, 7.882, 248.725). Its nine references name items
+`0e`, `24`, `56`, `21`, `5f`, `57`, `23`, `54` and `55` of chunk
+`0x8181`. Every reference carries the collision face's material 73.
+At the same timestamp nine type-`0x24` updates change their durable scenery
+state. Item `0e` is a falling column. The other eight are fragiles. The
+nearest vertices of those intact collision meshes are all within 5.05 m
+of the endpoint, the scenery radius of both HE rounds available to the
+FV4005. The Ares 90's viewpoint identifies the HE family. Only the shooter's
+ammunition distinguishes the two rounds. The command regression fires the
+compatible HESH, matches the terrain endpoint within 0.15 m and checks
+all nine references. The client decodes each reference as a chunk, item
+and material before synchronizing the explosion with the independent
+scenery state changes. [Native reference decoder](references/wot-src/sources/res/scripts/common/helpers_common.py#L148)
+[Client scenery synchronization](references/wot-src/sources/res/scripts/client/AreaDestructibles.py#L319)
+
+**HESH penetration from the shooter's seat.** The FV215b (183)'s L4 gun can
+load both `_183mm_HESH` and `_183mm_HE_Mk1`. Both have tracer kind 1,
+the same caliber, muzzle speed and damage. Their nominal penetration is
+230 mm and 92 mm respectively. At 237.500 s on Cliff, the firing client's
+type-`0x37` ammunition update records seven rounds remaining of `0x525a`,
+the HESH shell. At 238.000 s, method 28 stops shot 23818464 on the
+WZ-113G FT. The shooter's method 54 returns `0x0010a010`, including
+main armor pierced by the projectile, main armor pierced by the explosion
+and a device pierced by the explosion. Method 10 carries one hull point
+with segment effect 4, params `0x00072514` and 1,771 damage. Method 4
+reports 1,860 → 89 HP. On Paris, the FV4005's ammunition update identifies
+its HESH Mk. 1 as `0x7f05a`. At 156.460 s its shot 4891127 kills an
+Emil II for 1,430 HP. Method 54 returns `0x0010ad11` and method 10 carries
+one chassis point with effect 5. These captures distinguish the two
+vehicles' HESH rounds from their other HE rounds using the shooter's
+ammunition rather than the shared tracer family.
+
+**Screen impact without hull damage.** On Mines, an observing Vz. 71 Tesák
+records another FV4005 firing 183 mm HE. At 159.110 s shot 4483806 stops
+on a Type 71. Method 10 carries only a gun point, resisted effect 3, zero HP
+and `lastMaterialIsShield=1`. The round's exact HE variant and the private
+shooter result are unavailable from this seat. A controlled shot with the
+FV4005 HESH checks both a resistant screen at the recorded gun contact and a
+thin screen with no hull behind it. Each costs zero hull HP. The first stops
+the tracer there and the second lets it continue. The tracer, stop and gun
+impact are at 3009412, 3013131 and 3013706. SHA-256
+`96aa67f584725dcfdcb59b2fe00b255f8459d75f93478ec2a19842626eecbfbb`.
+[Mines 1748](https://wotlytics.com/api/v1/replays/1748/download/)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1745.wotreplay 3916474 3917880 3918448 3919717 3919817
+cargo wot-replay records docs/replay-samples/wotlytics-1746.wotreplay 1260267 1268106 1268482 1268507 1268533 1268559 1268585 1268611 1268637 1268663 1268689
+cargo wot-replay records docs/replay-samples/wotlytics-1780.wotreplay 3265361 3265492 3271746 3271786 3272040 3272097 3272181
+cargo wot-replay records .local/replays/1818.wotreplay 2339071 2339202 2342254 2342294 2342866 2342950
+```
+
+The shot-command regressions load the gun's compatible shell from the EU
+catalog and mount the struck hull mesh at its published position and
+orientation. They use the recorded launch velocity and gravity on the
+extracted map. On Himmelsdorf the moving T-100 LT is held at its 202.310 s
+pose. The shell destroys the recorded metal fragment, spalls the tank and
+stops within 1.2 m of the observed endpoint. On Cliff, HESH pierces
+the WZ-113G FT within 0.1 m of the observed endpoint. Substituting
+the same gun's ordinary HE produces nonpenetrating spall at that plate.
+Both tests check the separate shooter result, victim indicator and
+public hit points. Combat RNG is disabled for these comparisons.
+[Shot-command tests](../src/battles/src/infrastructure/projectile_tests/flight/replay_shots/high_explosive.rs)
 
 ## HE non-penetration and ricochet feedback
 
