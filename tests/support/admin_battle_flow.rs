@@ -277,9 +277,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(switch["control"], "switch");
             assert_eq!(switch["default"], 0.0);
         }
-        let flip = parameters.iter().find(|p| p["key"] == "auto_flip_enabled").unwrap();
-        assert_eq!(flip["control"], "switch");
-        assert_eq!(flip["default"], 1.0);
+        for key in ["auto_flip_enabled", "global_chat_enabled"] {
+            let switch = parameters.iter().find(|p| p["key"] == key).unwrap();
+            assert_eq!(switch["control"], "switch");
+            assert_eq!(switch["default"], 1.0);
+        }
         let overturn = parameters.iter().find(|p| p["key"] == "overturn_destruction_time_seconds").unwrap();
         assert_eq!(overturn["default"], 30.0);
         assert_eq!(overturn["min"], 0.0);
@@ -443,6 +445,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"hull_rotation_speed_multiplier": -1}),
             json!({"turret_rotation_speed_multiplier": -1}),
             json!({"friendly_fire": 0.5}),
+            json!({"global_chat_enabled": 0.5}),
             json!({"auto_flip_enabled": 0.5}),
             json!({"overturn_destruction_time_seconds": -1}),
             json!({"reload_time_multiplier": 1e40}),
@@ -462,6 +465,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "hull_rotation_speed_multiplier": 1.25,
             "turret_rotation_speed_multiplier": 2.5,
             "friendly_fire": 1,
+            "global_chat_enabled": 0,
             "auto_flip_enabled": 0,
             "overturn_destruction_time_seconds": 19,
             "reload_time_multiplier": 0.5,
@@ -539,6 +543,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(peer.entered_arena, Some((battle_id, arena)));
         assert_eq!(peer.friendly_fire, Some(true));
+        assert_eq!(peer.global_chat_enabled, Some(false));
         assert_eq!(peer.auto_flip, Some(false));
         let (vehicle_type, schema) = script.entity_from_name("Vehicle").unwrap();
         peer.until(&script, |p| p.arena_entities.iter()
@@ -897,6 +902,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.enable_entities();
         guest.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(guest.friendly_fire, Some(false));
+        assert_eq!(guest.global_chat_enabled, Some(true));
         assert_eq!(guest.auto_flip, Some(true));
         metrics.assert_snapshot(2, 2, true);
 
@@ -995,15 +1001,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         teammate.connect(login, &teammate_login, "password");
         teammate.until(&script, |p| p.created && p.shown);
         equipment_flow::full_cache(&mut teammate, &script);
+        let chat_starts = [peer.methods.len(), teammate.methods.len(), guest.methods.len()];
         let (status, launched) = request("POST", "/battles", &cookie, json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [
-                {"account_id": account, "team": 1, "inventory_id": 3},
-                {"account_id": guest_account, "team": 2, "inventory_id": 1},
-                {"account_id": teammate_account, "team": 1, "inventory_id": 1},
+                {"account_id": account, "team": 1, "tactical_unit": 1, "inventory_id": 3},
+                {"account_id": guest_account, "team": 2, "tactical_unit": 1, "inventory_id": 1},
+                {"account_id": teammate_account, "team": 1, "tactical_unit": 1, "inventory_id": 1},
             ],
             "bots": [],
-            "parameters": {"results_seconds": 0},
+            "parameters": {"results_seconds": 0, "countdown_seconds": 0, "global_chat_enabled": 0},
         }));
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 3);
@@ -1014,6 +1021,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         }
         let host_avatar = peer.player_entity_id;
         let teammate_avatar = teammate.player_entity_id;
+        super::battle_chat_flow::allied_and_unit(
+            &mut peer, &mut teammate, &mut guest, &script, teammate_account, chat_starts,
+        );
         guest.command(&script, "leaveArena", vec![]);
         guest.until(&script, |p| p.resets == 4);
         peer.until(&script, |p| p.resets == 6);
@@ -1177,6 +1187,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
 
     let spans = exporter.get_finished_spans().unwrap();
+    for (request, operation, outcome, deliveries) in [
+        (7261, "battles.messenger", "broadcast", 3),
+        (7262, "battles.messenger", "broadcast", 3),
+        (7263, "battles.tactical_ping", "delivered", 3),
+        (7264, "battles.tactical_ping", "delivered", 3),
+        (7265, "battles.messenger", "global_chat_disabled", 1),
+    ] {
+        super::battle_chat_flow::assert_trace(&spans, request, operation, outcome, deliveries);
+    }
     let get = |span: &opentelemetry_sdk::trace::SpanData, field: &str| {
         span.attributes
             .iter()
@@ -1813,6 +1832,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ("hull_rotation_speed_multiplier", "1.25"),
         ("turret_rotation_speed_multiplier", "2.5"),
         ("friendly_fire", "true"),
+        ("global_chat_enabled", "false"),
         ("auto_flip_enabled", "false"),
         ("overturn_destruction_time_seconds", "19"),
         ("reload_time_multiplier", "0.5"),

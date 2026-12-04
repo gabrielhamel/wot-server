@@ -358,6 +358,7 @@ impl Gateway {
                 account_id: member.account_id,
                 name: member.name.clone(),
                 team,
+                tactical_unit: None,
                 is_host: room.host() == client,
                 observer: seat == ReadySeat::Observer,
                 bot_behavior: None,

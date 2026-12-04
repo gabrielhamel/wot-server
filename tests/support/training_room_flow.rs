@@ -1677,6 +1677,8 @@ pub fn exercise_battle(
     let host_cell = host.cell.as_ref().unwrap();
     let guest_cell = guest.cell.as_ref().unwrap();
     assert_eq!(host.entered_arena, guest.entered_arena);
+    assert_eq!(host.global_chat_enabled, Some(true));
+    assert_eq!(guest.global_chat_enabled, Some(true));
     assert_ne!(i64::from(host_cell.space_id), room_id);
     assert_eq!(
         host.entered_arena,
@@ -1770,16 +1772,9 @@ pub fn exercise_battle(
         "setSendKillCamSimulationData",
         vec![Value::UInt8(0)],
     );
-    let in_battle = |p: &Peer| {
-        p.methods.iter().any(|(name, args)| {
-        if name != "updateArena" || args[0].as_i64() != Some(3) { return false; }
-        let Value::String(StringValue::Raw(data)) = &args[1] else { return false; };
-        matches!(wot_platform::client_formats::pickle::from_reader(flate2::read::ZlibDecoder::new(data.as_slice())),
-            Ok(Pickle::Tuple(fields)) if fields.first() == Some(&Pickle::I64(3)))
-    })
-    };
-    host.until(script, in_battle);
-    guest.until(script, in_battle);
+    host.until(script, |peer| super::battle_chat_flow::active(peer, 0));
+    guest.until(script, |peer| super::battle_chat_flow::active(peer, 0));
+    super::battle_chat_flow::training_global(host, guest, script);
     for (peer, own, enemy, spawn) in [
         (&mut *host, first, second, initial_host),
         (&mut *guest, second, first, initial_guest),
@@ -2675,6 +2670,14 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>], killed_vehi
 pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
     let shell_damage = fixture.shell_damage;
     let traces = telemetry_capture::exporter().get_finished_spans().unwrap();
+    super::battle_chat_flow::assert_trace(&traces, 7251, "battles.messenger", "broadcast", 3);
+    super::battle_chat_flow::assert_trace(
+        &traces,
+        7252,
+        "battles.messenger",
+        "no_tactical_unit",
+        1,
+    );
     let attribute = |span: &SpanData, key: &str| {
         span.attributes
             .iter()

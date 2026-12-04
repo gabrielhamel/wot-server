@@ -447,6 +447,7 @@ impl BattleSimulation {
                     self.engagements.remove(&participant);
                     delivery.observer_huds().remove(participant);
                     let departure = if player.entered {
+                        player.leave_unit_chat(delivery, participant);
                         ParticipantDeparture::Entered
                     } else {
                         ParticipantDeparture::Loading
@@ -586,6 +587,8 @@ mod tests {
                 last_snapshot_tick: None,
                 round: Round::new(now, Duration::from_secs(300), &Default::default()),
                 launch: None,
+                pings: Default::default(),
+                prebattle_markers: Vec::new(),
                 shot_sequence: 0,
                 projectiles: Default::default(),
                 finish_span: None,

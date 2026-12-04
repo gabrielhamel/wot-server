@@ -59,7 +59,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
 | `infrastructure/gateway/training.rs` | Adapt the Training Rooms contract to native commands, check maps through Battles, and deliver room settings and roster updates. |
 | `application/admin_battles.rs` | Bounded request and reply contract for dashboard battle setup. |
-| `infrastructure/gateway/admin_battles.rs` | List connected players and vehicle readiness, validate the selected roster, resolve loadouts and transfer sessions into a prepared Training arena. |
+| `infrastructure/gateway/admin_battles.rs` | List connected players and vehicle readiness, validate the selected roster and its tactical-unit assignments, resolve loadouts and transfer sessions into a prepared Training arena. |
 | `infrastructure/gateway/training/start.rs` | Submit the room-confirmed roster for asynchronous arena preparation, recheck session generations and garage revisions, and hand off the committed participants. |
 | `infrastructure/gateway/training/chat.rs` | Open and close the native Training channel and relay messages to the active room roster. |
 | `infrastructure/gateway/training/invites.rs` | Keep active invitations by account ID and deliver them immediately or on garage sync. |

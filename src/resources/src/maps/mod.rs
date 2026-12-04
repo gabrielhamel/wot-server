@@ -3,7 +3,9 @@ use anyhow::Result;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
 mod definitions;
+mod prebattle;
 pub use definitions::{ArenaDefinition, ArenaLayout, ArenaMode};
+pub use prebattle::PrebattleMarker;
 pub mod collision;
 pub use collision::{FragmentHit, ShotPath, VehiclePath};
 pub mod terrain;

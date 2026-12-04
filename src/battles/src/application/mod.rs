@@ -44,6 +44,7 @@ pub struct BattleParticipant {
     pub account_id: i64,
     pub name: String,
     pub team: u8,
+    pub tactical_unit: Option<std::num::NonZeroU8>,
     pub is_host: bool,
     pub observer: bool,
     pub bot_behavior: Option<bots::BotBehavior>,

@@ -93,6 +93,10 @@ function decode(parsed: unknown, maxEntrants: number): StoredBattle | undefined 
             integer(player.account_id) &&
             typeof player.name === "string" &&
             (player.team === 1 || player.team === 2) &&
+            (player.tactical_unit === undefined ||
+              (integer(player.tactical_unit) &&
+                player.tactical_unit > 0 &&
+                player.tactical_unit <= 255)) &&
             (player.inventory_id === null || integer(player.inventory_id)) &&
             (player.loadout === undefined || loadout(player.loadout)) &&
             (player.owned_overrides === undefined || loadout(player.owned_overrides)),

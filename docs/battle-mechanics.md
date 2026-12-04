@@ -37,7 +37,7 @@ and finish reason are final.
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
 | Base capture | Occupying an objective can accrue capture progress and decide a round. The objective and victory conditions depend on the mode. | **Partial.** Training supports team elimination, departure-based outcomes and a time-limit draw. Capture zones, progress, resets and capture wins are open. See [round state](../src/battles/src/domain/round.rs) and [outcome delivery](../src/battles/src/infrastructure/mod.rs). |
-| Battle communication | Players can send contextual requests and ping vehicles or map locations. See [Wargaming's communication guide][eu-communication]. | **Open.** The Training channel handles room text chat in the garage. In-arena text, quick commands and contextual pings are separate workflows. See [Player Sessions](../src/player-sessions/README.md). |
+| Battle communication | Players can send contextual requests and ping vehicles or map locations. See [Wargaming's communication guide][eu-communication]. | The Avatar messenger delivers team, tactical-unit and optional global text, contextual commands, minimap pings and marker replies. See [in-arena communication](#in-arena-communication). |
 | Matchmaking | Random Battles assemble teams using tier, vehicle role, class limits, and queue and map policies. Wargaming has revised those policies since the snapshot. See the [2.0 matchmaker notes][eu-matchmaker] and [update history][eu-history]. | **Open.** Player Sessions hands an assigned Training roster to Battles. See the [launch contract](../src/battles/src/contract.rs). |
 | Tank stats | Equipped modules define base characteristics. Crew, equipment, consumables and directives can modify applicable stats. The archive's crew formulas and examples need separate verification against the current crew system. See the [EU crew rework][eu-crew]. | **Partial.** The launch profile includes base mobility, gun and ammunition data derived from the equipped modules. Supported passive modifiers apply during projection, including `miscAttrs/healthFactor` from equipment and matching slots. Full battle modifier calculation and application remain open. See [profile extraction](../src/accounts/src/infrastructure/client/battle_performance.rs), [crew](crew.md), [equipment](equipment.md), [consumables](consumables.md) and [directives](directives.md). |
 | Experience and credits | Eligible battle modes award credits and progression based on the result and contributions such as damage and assistance. Combat XP, Free XP and Crew XP have distinct destinations and rules. | **Partial.** Accounts has a rule to route trusted Combat and Crew XP awards. Training publishes a round outcome and returns players to the garage. Battle award calculation, persistent settlement, repair charges and resupply deductions are open. See [Battle XP routing](crew.md#battle-xp-routing). |
@@ -80,6 +80,28 @@ The article gives a historical base award of 5% of earned XP and describes
 gold conversion from eligible Elite vehicle XP. Crew XP goes to the
 participating crew, subject to training and award modifiers. Current reward
 rates, exceptions and mode-specific settlement need independent evidence.
+
+## In-arena communication
+
+A player can send text to their team, to their assigned tactical unit, or
+to both teams when **Allow chat with the enemy team** is enabled. Native
+Training Rooms enable the global channel. The server checks the selected
+audience for each send. The native palette gives team message bodies green,
+squad bodies orange and global bodies white. Sender names use their own
+relationship colors. [Client color definitions](references/wot-src/sources/res/gui/messenger.xml)
+
+The radial menu, keyboard shortcuts, vehicle markers and minimap use the
+Avatar's BW_CHAT2 base method. The client localizes predefined messages and
+renders sounds, markers and replies. The server supplies the sender identity,
+assigns ground marker IDs, checks targets against the player's observations
+and routes directed commands to the relevant seats. Pings stay on the
+sender's team even in an arena with global text enabled. The native Training
+bonus settings omit tactical spam protection. The client can buffer bursts,
+and the server bounds work per sender. During the countdown
+each side sees its map- and mode-specific waypoints. Players can commit to
+a waypoint and the server clears it when the countdown ends.
+[Replay observations](battle-replays.md#native-battle-chat-commands-and-minimap-markers) ·
+[Wargaming's battle communication guide][eu-communication]
 
 ## Visibility and replication
 
@@ -462,6 +484,7 @@ where the mechanic applies. Native Training Rooms use the defaults.
 | Horsepower multiplier | 1 | Scales equipped engine power for acceleration and scenery pushing. Zero disables engine power. Accepts finite values from zero through the largest finite `f32`. |
 | Hull rotation speed multiplier | 1 | Scales the equipped chassis base rotation rate and its chassis-specific traverse limit before terrain and steering effects. Zero removes powered hull traverse. Accepts finite values from zero through the largest finite `f32`. The physics angular speed ceiling still applies. |
 | Turret rotation speed multiplier | 1 | Scales the fitted horizontal traverse rate within the vehicle’s yaw limits and collision clearance. Zero holds the current yaw. Accepts finite values from zero through the largest finite `f32`. Gun elevation keeps its fitted rate. |
+| Allow chat with the enemy team | On | Both teams can use global text chat. Turning this off restricts text chat to the allied team and tactical unit. Native Training Rooms enable global chat. |
 | Friendly fire | Off | Turning it on allows teammate damage from direct fire, artillery splash and ramming. Allied hulls obstruct shots in both modes. HE passes through a living protected teammate’s gun barrel. A returning shell or the shooter’s own artillery splash can damage or destroy the shooter in either mode. |
 | Reload time multiplier | 1 | Scales the fitted gun's full reload, intra-clip delay, forced shell-change reload and autoreload stages. Zero makes timers ready immediately, with reloads processed on the normal simulation update. Accepts finite values from zero through the largest finite `f32`. Effective durations are capped at the arena clock limit. |
 | Shell velocity multiplier | 1 | Scales each fitted shell's muzzle velocity for projectile flight, aiming and tracers. Zero removes initial motion, with gravity still acting on shells that use it. Accepts finite values from zero through the largest finite `f32`. Effective speed is capped to keep the aiming calculation finite. |
@@ -477,6 +500,12 @@ where the mechanic applies. Native Training Rooms use the defaults.
 Players, bots and their wrecks have dynamic rigid bodies. A destroyed tank
 retains its mass, pose and momentum. It can roll, be pushed and strike other
 vehicles or scenery at zero HP.
+
+The client reads `COMMON_CHAT` through `messenger.ext.isBattleChatEnabled(True)`
+when enabling the global channel. Training arena entry adds or removes this
+capability in `arenaExtraData.bonusCapsOverrides` for the selected chat setting.
+The local EU client’s `scripts.pkg` contains the corresponding names in
+`scripts/client/messenger/ext/__init__.pyc` and `scripts/client_common/ClientArena.pyc`.
 
 With **Friendly fire** off, Training arena entry adds both `NO_ALLY_DAMAGE`
 and `CUSTOM_ALLY_DAMAGE_EFFECT`. With it on, entry removes both capabilities.

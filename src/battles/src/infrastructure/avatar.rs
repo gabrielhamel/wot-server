@@ -1,5 +1,6 @@
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use wot_platform::mercury::app::entity::{Bytes, EntityId, entity_schema};
+pub(super) use wot_platform::mercury::app::messenger::MessengerArgs;
 use wot_shared_kernel::ShellEffects;
 
 wot_platform::script_dict! {
@@ -123,6 +124,7 @@ impl From<DamageFeedback> for BattleEvent {
 entity_schema! {
     pub Avatar {
         client {
+            fn messenger_onActionByServer_chat2(action: i16, request: u16, args: MessengerArgs);
             fn updateArena(update_type: u8, data: Bytes);
             fn onSwitchViewpoint(vehicle: EntityId, position: glam::Vec3);
             fn onAutoAimVehicleLost(reason: u8);
@@ -137,6 +139,7 @@ entity_schema! {
             fn onVehicleHealthChanged(vehicle: EntityId, health: i16, attacker: EntityId, reason: u8, death_reason: i8);
         }
         base {
+            fn messenger_onActionByClient_chat2(action: i16, request: u16, args: MessengerArgs);
             fn setClientReady();
             fn leaveArena();
         }
@@ -144,6 +147,11 @@ entity_schema! {
 }
 
 pub(crate) enum AvatarUpdate {
+    Messenger {
+        action: i16,
+        request: u16,
+        args: MessengerArgs,
+    },
     Arena {
         kind: u8,
         data: Vec<u8>,
@@ -203,6 +211,11 @@ pub(crate) enum AvatarUpdate {
 impl AvatarUpdate {
     pub(super) fn send(self, mut avatar: AvatarView<'_>) -> std::io::Result<()> {
         match self {
+            Self::Messenger {
+                action,
+                request,
+                args,
+            } => avatar.messenger_onActionByServer_chat2(action, request, args),
             Self::Arena { kind, data } => avatar.updateArena(kind, Bytes(data)),
             Self::RoundFinished { winner, reason } => avatar.onRoundFinished(winner, reason),
             Self::HitDirection {
@@ -333,7 +346,8 @@ impl AvatarUpdate {
                     });
                 }
             }
-            Self::Arena { .. }
+            Self::Messenger { .. }
+            | Self::Arena { .. }
             | Self::Tracer { ricochet: true, .. }
             | Self::Impact { .. }
             | Self::StopTracer { .. }

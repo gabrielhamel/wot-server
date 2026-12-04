@@ -154,3 +154,32 @@ fn layout(
         spawns: [spawn("team1")?, spawn("team2")?],
     })
 }
+
+pub(super) fn visibility_mask(
+    resources: &ResourceBundle,
+    geometry: &str,
+    arena_type: i32,
+) -> Result<u32> {
+    let gameplay = (arena_type >> 16) as u32;
+    let tag = match gameplay {
+        0 => "ctf",
+        1 => "domination",
+        2 => "assault",
+        6 => "assault2",
+        _ => anyhow::bail!("Unknown Training Room gameplay {gameplay}"),
+    };
+    let settings = resources.read_xml(&format!("{geometry}/space.settings"))?;
+    let bit = if let Some(flags) = settings.get_child_element("spaceVisibilityFlags") {
+        flags
+            .iter_children("type")
+            .filter_map(pxml::Value::as_element)
+            .find(|flag| flag.get_child_string("tag") == Some(tag))
+            .and_then(|flag| flag.get_child_integer("bitIndex"))
+            .and_then(|bit| u32::try_from(bit).ok())
+            .context("Missing gameplay visibility bit")?
+    } else {
+        gameplay
+    };
+    anyhow::ensure!(bit < 20, "Invalid gameplay visibility bit");
+    Ok(1 << bit)
+}

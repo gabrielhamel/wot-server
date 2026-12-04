@@ -628,6 +628,7 @@ checks representative exported fields and parent links through real entry points
 | [`input.battle.horsepower_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.weight_multiplier` | Effective dimensionless multipliers on battle preparation, including defaults. |
 | [`input.battle.turret_rotation_speed_multiplier`](../src/battles/src/infrastructure/mod.rs) | Dimensionless scale on fitted horizontal turret traverse, recorded on battle preparation. |
 | [`input.battle.auto_flip_enabled`, `input.battle.overturn_destruction_time_seconds`](../src/battles/src/infrastructure/mod.rs) | Effective automatic righting switch and the continuous roof-down time in seconds before destruction with that switch off. Recorded at arena preparation. |
+| [`input.battle.global_chat_enabled`](../src/battles/src/infrastructure/mod.rs) | Whether both teams may use global text chat, recorded at arena preparation. |
 | [`input.battle.friendly_fire`](../src/battles/src/infrastructure/mod.rs) | Whether the arena permits damage between teammates. Recorded on preparation, [shots](../src/battles/src/infrastructure/projectiles.rs), [explosions](../src/battles/src/infrastructure/explosions.rs) and [ramming](../src/battles/src/infrastructure/ramming.rs). |
 | [`input.battle.hull_rotation_speed_multiplier`](../src/battles/src/infrastructure/mod.rs), `input.battle.reload_time_multiplier` | Effective dimensionless multipliers for base chassis traverse and fitted gun reload durations, recorded on battle preparation. |
 | [`input.battle.shell_velocity_multiplier`](../src/battles/src/infrastructure/mod.rs) | Effective dimensionless shell launch velocity multiplier, recorded on battle preparation. Each shot records the resulting speed in `input.shell.velocity_mps`. |
@@ -821,3 +822,12 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | [`output.recipients.count`, `output.delivered.count`](../src/battles/src/infrastructure/hazards.rs) | Entered clients requiring hazard updates and number for which all direct updates were successfully queued. The counts exclude additional mirrored or parked HUD deliveries. |
 | [`output.vehicles.count`](../src/battles/src/infrastructure/vehicle_damage.rs) | Living combat vehicles destroyed after the last human combatant leaves the team. |
 | [`output.players.count`](../src/battles/src/infrastructure/mod.rs) | During human departure, the count of human sessions still engaged in the arena. |
+
+## Arena messenger
+
+| Fields | Emission and units |
+| --- | --- |
+| `input.battle.id`, `input.participant.id`, `input.action`, `input.request_id` | Arena, session participant, native action number and request correlation on [Avatar chat handling](../src/battles/src/infrastructure/battle_chat.rs). [Mercury responses](../src/shared-infrastructure/src/mercury/app/entity.rs) record action and correlation for Account and Avatar messenger methods. |
+| `input.chat.channel`, `input.text.bytes`, `output.recipients.count`, `output.outcome` | Resolved team, tactical-unit or global audience, text length in UTF-8 bytes, successful native enqueues and delivery or rejection reason on the messenger span. History, message bodies, names supplied by the sender and raw argument strings are omitted. |
+| `input.battle.id`, `input.participant.id`, `input.messenger.action`, `input.request_id`, `input.ping.target_id`, `output.recipients.count`, `output.outcome` | [Tactical commands](../src/battles/src/infrastructure/tactical_pings.rs) record the inbound target, action and correlation, the number of native recipients and the validation or delivery result. The target's meaning depends on the action and can be a vehicle, cell, location marker or base identifier. |
+| `input.battle.id`, `input.participant.id`, `input.team`, `input.marker.remove`, `output.markers.count` | [Prebattle waypoint delivery](../src/battles/src/infrastructure/prebattle_markers.rs) records the destination arena, seat and team, whether the markers were removed, and how many markers were queued before completion or failure. |

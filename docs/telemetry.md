@@ -112,6 +112,14 @@ Pool gauges sample the shared pool at collection time. The server registers
 these metrics after connecting and applying migrations. See the
 [PostgreSQL instruments](../src/shared-infrastructure/src/infrastructure/observability/database_metrics.rs).
 
+## Arena messenger
+
+`battles.messenger` follows a native Avatar request through its recipient
+decision. Predefined commands add a `battles.tactical_ping` span for target
+validation and fan-out. Native deliveries and correlated acknowledgements
+retain the originating trace. Text is represented by UTF-8 byte length.
+[Messenger trace fields](telemetry-attributes.md#arena-messenger)
+
 ## Trace structure
 
 Each game command, XMPP stanza, admin request and Store request starts an operation trace.

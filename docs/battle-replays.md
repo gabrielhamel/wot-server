@@ -52,6 +52,48 @@ offers a general packet stream and typed events whose layouts depend on client
 version. The repository tool verifies the sampled shape and uses the offsets
 confirmed below.
 
+## Native battle chat, commands and minimap markers
+
+Two EU Random Battle replays use the same XML label as the registered client,
+`v.2.4.2.1 #1011`. Its executable SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+| Replay | SHA-256 | Observations from the recorder's seat |
+| --- | --- | --- |
+| [Ruinberg download](https://wotlytics.com/api/v1/replays/1806/download/) · [retained sample](replay-samples/wotlytics-1806.wotreplay) | `a68562e3cdf457db3a69d50a86f9dd880c56140eafb0511c0bbba9e27473101f` | Action 19 opens arena chat at 0.000 s (offset 97970). At 3.210 s action 79 places four countdown waypoints. The map's first standard-mode `PrebattleMarker` and the replay agree on the location name and all twelve position bytes at 133399. At 33.105 s action 74 removes the four markers. |
+| [Lakeville download](https://wotlytics.com/api/v1/replays/1809/download/) · [retained sample](replay-samples/wotlytics-1809.wotreplay) | `f210beda9b2bb4d88b1b60c4122b23450a8d9d65f68232c7dfe60979ba973819` | Actions 19 and 127 arrive at 0.000 s (70315 and 70509). Action 127 carries unit type 1, the native squad channel. At 18.705 s action 29 places a player's attention marker with ID 6 at (−381.39, 14.69, 158.67), offset 274889. At 106 s the recorder sees green team text (1312688). |
+
+Replay type `0x31` stores a length-prefixed callback name followed by a
+length-prefixed pickle. `bw_chat2.onActionReceived` carries the action,
+request correlation and native argument dictionary. For a player ping,
+`int64Arg1` identifies the sender vehicle. For a countdown waypoint it
+contains the arena unique ID. In Ruinberg, SPG action 38 places a marker at
+(−40.96, 4.45, 45.31) at 247.415 s. The same player repeats the ping at
+264.215 s with identical coordinates. Its marker ID advances from 9 to 10.
+At 347.415 s action 36 marks base 16. Action 30 at 347.715 s references the
+same base and carries the command name `ATTACK_BASE`.
+
+Replay type `0x23` records the rendered chat line with its byte length and
+a trailing byte. On Ruinberg the ally's typed message at 141.125 s uses
+`#80D63A` for both sender and body. The recorder's outgoing team message
+at 253.715 s uses `#FFC364` for the sender and green for the body.
+The registered graphical client also displayed the quick requests for help
+and supporting fire, followed by the ally's typed message, in the team feed.
+[Quick commands on the HUD](replay-samples/wotlytics-1806-quick-chat.jpg) ·
+[Typed team chat on the HUD](replay-samples/wotlytics-1806-team-chat.jpg)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1806.wotreplay 133399 3324927 3474178 4262426 4265567 2040664
+cargo wot-replay records docs/replay-samples/wotlytics-1809.wotreplay 70315 70509 274889 1312688
+```
+
+These recordings show delivery to one player. The outgoing method and its
+dictionary layout come from the Avatar messenger definition and client send
+paths. The [multi-peer reproduction](../tests/support/battle_chat_flow.rs)
+exercises both directions through the server and checks who receives team,
+tactical-unit and global messages. [Messenger provider](references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/provider.py) ·
+[Battle command serialization](references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/battle_chat_cmd.py)
+
 ## Position record observed in the sample corpus
 
 Offsets are relative to the start of the payload. Keep unknown fields and

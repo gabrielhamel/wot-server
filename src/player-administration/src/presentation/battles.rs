@@ -39,6 +39,7 @@ pub(super) struct AdminBattleSetup {
 struct PlayerSetup {
     account_id: i64,
     team: u8,
+    tactical_unit: Option<std::num::NonZeroU8>,
     inventory_id: Option<i64>,
     loadout: Option<CustomBattleLoadout>,
     owned_overrides: Option<CustomBattleLoadout>,
@@ -70,6 +71,7 @@ impl TryFrom<PlayerSetup> for TrainingBattlePlayer {
         Ok(Self {
             account_id: player.account_id,
             team: player.team,
+            tactical_unit: player.tactical_unit,
             seat,
         })
     }

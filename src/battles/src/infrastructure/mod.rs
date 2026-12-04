@@ -43,6 +43,7 @@ use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
 mod auto_aim;
 mod avatar;
+mod battle_chat;
 mod bots;
 mod connectors;
 mod consumables;
@@ -58,6 +59,7 @@ mod motion;
 mod observer_camera;
 mod obstacles;
 mod physics;
+mod prebattle_markers;
 mod preparation;
 #[cfg(test)]
 mod projectile_tests;
@@ -67,6 +69,7 @@ mod ramming;
 mod rapier_scenarios;
 mod scenery;
 mod spotting;
+mod tactical_pings;
 mod terrain;
 mod vehicle_damage;
 mod wire;
@@ -87,6 +90,7 @@ struct Entrant {
     account_id: i64,
     name: String,
     team: u8,
+    tactical_unit: Option<std::num::NonZeroU8>,
     is_host: bool,
     observer: bool,
     bot_behavior: Option<crate::contract::BotBehavior>,
@@ -100,6 +104,14 @@ struct Entrant {
 }
 
 impl Entrant {
+    fn avatar_session_id(&self) -> String {
+        if self.bot_behavior.is_some() {
+            String::new()
+        } else {
+            self.avatar_id.to_string()
+        }
+    }
+
     fn initial_health(&self) -> i16 {
         if self.observer {
             0
@@ -151,6 +163,7 @@ impl Entrant {
             account_id: 1,
             name: "Arena Player".into(),
             team: 1,
+            tactical_unit: None,
             is_host: true,
             observer: false,
             bot_behavior: None,
@@ -191,6 +204,8 @@ struct Battle {
     last_snapshot_tick: Option<u32>,
     round: Round,
     launch: Option<tracing::Span>,
+    pings: tactical_pings::TacticalPings,
+    prebattle_markers: Vec<prebattle_markers::TeamMarker>,
     shot_sequence: i32,
     projectiles: Projectiles,
     finish_span: Option<tracing::Span>,
@@ -204,7 +219,10 @@ struct Participant {
     minimap_positions: HashMap<u32, spotting::MinimapContact>,
     last_spotting_pose: Option<(Vec3, Vec3)>,
     avatar_id: u32,
+    account_id: i64,
     name: String,
+    tactical_unit: Option<std::num::NonZeroU8>,
+    chat: battle_chat::ChatHistory,
     vehicle_type_id: Option<i64>,
     appearance: Option<wot_resources::catalog::VehicleAppearance>,
     roster_row: usize,
@@ -317,8 +335,9 @@ impl Battle {
             .values()
             .filter(|player| !player.observer && player.tank.health > 0)
             .map(|player| player.team);
+        let previous = self.round.phase;
         if self.round.finish_if_decided(now, event, surviving_teams) {
-            self.publish_period(delivery, battle_id, now);
+            self.publish_period(delivery, battle_id, now, previous);
         }
     }
 
@@ -334,7 +353,13 @@ impl Battle {
         output.delivered.count = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
     ))]
-    fn publish_period(&mut self, delivery: &mut impl ArenaDelivery, battle_id: u32, now: Instant) {
+    fn publish_period(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        battle_id: u32,
+        now: Instant,
+        previous: RoundPhase,
+    ) {
         let span = tracing::Span::current();
         if let Some(outcome) = self.round.outcome() {
             let (winner, reason) = wire::round_outcome_fields(outcome);
@@ -347,7 +372,27 @@ impl Battle {
             if !player.entered {
                 continue;
             }
-            match wire::send_round_period(delivery, client, &self.round, self.ticks(now), now) {
+            let result =
+                wire::send_round_period(delivery, client, &self.round, self.ticks(now), now)
+                    .and_then(|()| match self.round.phase {
+                        _ if player.entry.is_none() || player.departed => Ok(()),
+                        RoundPhase::Countdown => self.send_prebattle_markers(
+                            delivery,
+                            battle_id,
+                            client,
+                            player.team,
+                            false,
+                        ),
+                        _ if previous == RoundPhase::Countdown => self.send_prebattle_markers(
+                            delivery,
+                            battle_id,
+                            client,
+                            player.team,
+                            true,
+                        ),
+                        _ => Ok(()),
+                    });
+            match result {
                 Ok(()) => delivered += 1,
                 Err(error) => {
                     span.record("otel.status_code", "ERROR");
@@ -448,6 +493,7 @@ impl BattleRuntime {
         input.battle.regeneration = launch.parameters.regeneration,
         input.battle.regeneration_delay_seconds = launch.parameters.regeneration_delay_seconds,
         input.battle.weight_multiplier = launch.parameters.weight_multiplier,
+        input.battle.global_chat_enabled = launch.parameters.global_chat_enabled,
         input.battle.friendly_fire = launch.parameters.friendly_fire,
         input.battle.auto_flip_enabled = launch.parameters.auto_flip_enabled,
         input.battle.overturn_destruction_time_seconds = launch.parameters.overturn_destruction_time_seconds,
@@ -501,9 +547,10 @@ impl BattleRuntime {
             span.record("output.outcome", reason.outcome());
             return Ok(BattlePreparation::Rejected(reason));
         };
-        let battle_id = self
-            .next_id
-            .checked_add(1)
+        // A messenger sender equal to arenaUniqueID denotes a map-authored waypoint.
+        let battle_id = (self.next_id..u32::MAX)
+            .map(|previous| previous + 1)
+            .find(|id| entity_ids.iter().all(|entities| entities.vehicle != *id))
             .context("Battle IDs exhausted")?;
         self.next_id = battle_id;
         span.record("output.battle.id", battle_id);
@@ -578,6 +625,7 @@ impl BattleRuntime {
                     account_id: player.account_id,
                     name: player.name,
                     team: player.team,
+                    tactical_unit: player.tactical_unit,
                     is_host: player.is_host,
                     observer: player.observer,
                     bot_behavior: player.bot_behavior,
@@ -610,6 +658,9 @@ impl BattleRuntime {
                         minimap_positions: HashMap::new(),
                         last_spotting_pose: None,
                         avatar_id: player.avatar_id,
+                        account_id: player.account_id,
+                        tactical_unit: player.tactical_unit,
+                        chat: Default::default(),
                         name: player.name.clone(),
                         vehicle_type_id: player.vehicle.vehicle_type_id,
                         appearance: wot_resources::catalog::VehicleAppearance::from_descriptor(
@@ -693,6 +744,24 @@ impl BattleRuntime {
         span.record("output.players.count", players.len());
         span.record("output.outcome", "prepared");
         let now = Instant::now();
+        let mut pings = tactical_pings::TacticalPings::default();
+        let mut prebattle_markers = Vec::new();
+        for marker in self
+            .resources
+            .prebattle_markers(&map.geometry, arena_type)?
+        {
+            for team in [1u8, 2] {
+                if marker.teams[usize::from(team - 1)] {
+                    prebattle_markers.push(prebattle_markers::TeamMarker {
+                        id: pings
+                            .next_location_id()
+                            .context("Prebattle marker IDs exhausted")?,
+                        team,
+                        marker: marker.clone(),
+                    });
+                }
+            }
+        }
         Ok(BattlePreparation::Ready(Box::new(PreparedBattle {
             id: battle_id,
             battle: Battle {
@@ -712,6 +781,8 @@ impl BattleRuntime {
                 last_snapshot_tick: None,
                 round: Round::new(now, launch.duration, &launch.parameters),
                 launch: Some(tracing::Span::current()),
+                pings,
+                prebattle_markers,
                 shot_sequence: 0,
                 projectiles: Default::default(),
                 finish_span: None,
@@ -871,6 +942,7 @@ impl BattleSimulation {
                 player.vehicle.clone(),
                 battle.ticks(Instant::now()),
             )?;
+            player.initialize_chat(delivery, client)?;
             span.record("output.avatar_control", "server");
             if let Some(wire) = &self.wire {
                 let tipped =
@@ -1000,6 +1072,9 @@ impl BattleSimulation {
             }
             let now = Instant::now();
             wire::send_round_period(delivery, client, &battle.round, battle.ticks(now), now)?;
+            if battle.round.phase == RoundPhase::Countdown {
+                battle.send_prebattle_markers(delivery, battle_id, client, player.team, false)?;
+            }
             delivery.enable_arena_cell(client, player.vehicle.entity_id)?;
             Ok(())
         })();
@@ -1086,13 +1161,31 @@ impl BattleSimulation {
                     .all(|participant| participant.ready || participant.departed)
                 {
                     let now = Instant::now();
+                    let previous = battle.round.phase;
                     if battle.round.advance(now, true) {
-                        battle.publish_period(delivery, battle_id, now);
+                        battle.publish_period(delivery, battle_id, now, previous);
                     }
                 }
                 AvatarAction::Stay
             }
+            AvatarCommand::Messenger {
+                action,
+                request,
+                args,
+            } => {
+                if let Err(error) =
+                    battle.messenger(delivery, battle_id, participant, action, request, args)
+                {
+                    span.record("output.outcome", "delivery_failed");
+                    span.record("otel.status_code", "ERROR");
+                    error!(%error, "Battle messenger request failed");
+                } else {
+                    span.record("output.outcome", "dispatched");
+                }
+                AvatarAction::Stay
+            }
             AvatarCommand::Leave => {
+                player.leave_unit_chat(delivery, participant);
                 span.record("output.outcome", "left_arena");
                 AvatarAction::Leave
             }
@@ -1124,8 +1217,9 @@ impl BattleSimulation {
                     }
                 }
             }
+            let previous = battle.round.phase;
             if battle.round.advance(now, false) {
-                battle.publish_period(delivery, battle_id, now);
+                battle.publish_period(delivery, battle_id, now, previous);
             }
             if battle.round.phase == RoundPhase::Finished
                 && let Some(wire) = &self.wire
@@ -1211,7 +1305,9 @@ impl BattleSimulation {
         player.detached_camera = None;
         player.observer_fpv = false;
         battle.ramming_feedback.clear(client);
+        battle.pings.leave(client);
         player.departed = true;
+        player.chat = Default::default();
         player.entered = false;
         player.entry_pending = false;
         drop(player.clear_auto_aim("participant_departed"));

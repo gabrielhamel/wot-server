@@ -14,6 +14,7 @@ export type PlayerDraft = {
   name: string;
   account_id: number;
   team: number;
+  tactical_unit?: number;
   picker: "garage" | "catalog";
   garageSeat: GarageSeat;
   catalogSeat: CatalogSeat;
@@ -74,6 +75,7 @@ export function restorePlayer(player: SavedPlayer): PlayerDraft {
     account_id: player.account_id,
     name: player.name,
     team: player.team,
+    tactical_unit: player.tactical_unit,
     picker: player.loadout ? "catalog" : "garage",
     garageSeat: garageSeatFromChoice(
       player.unselected || player.loadout ? undefined : (player.inventory_id ?? observerChoice),

@@ -211,6 +211,7 @@ battle_parameters! {
         regeneration: bool = 0, 0, 1, true, "Regeneration", ParameterControl::Switch;
         regeneration_delay_seconds: u64 = 10, 0, MAX_ARENA_SECONDS, true, "Regeneration delay (seconds)";
         weight_multiplier: f32 = 1.0, f32::from_bits(1), f32::MAX, false, "Weight multiplier";
+        global_chat_enabled: bool = 1, 0, 1, true, "Allow chat with the enemy team", ParameterControl::Switch;
         friendly_fire: bool = 0, 0, 1, true, "Friendly fire", ParameterControl::Switch;
         combat_rng: bool = 1, 0, 1, true, "Combat RNG", ParameterControl::Switch;
         injured_gunner_efficiency: f32 = 0.57, f32::from_bits(1), f32::MAX, false, "Injured gunner efficiency";

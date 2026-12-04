@@ -1545,11 +1545,18 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     await user.clear(garageVehicle);
     await user.type(garageVehicle, "obser");
     await user.click(await screen.findByRole("option", { name: "Observer" }));
+    for (const name of ["Commander", "Wingmate"]) {
+      await user.selectOptions(
+        screen.getByRole("combobox", { name: `Tactical unit for ${name}` }),
+        "1",
+      );
+    }
     await user.click(start);
     expect(await screen.findByText("A selected player is no longer available.")).toBeVisible();
     expect(posts[0]?.body).toHaveProperty("players.0", {
       account_id: 123,
       team: 1,
+      tactical_unit: 1,
       inventory_id: null,
     });
     await user.click(screen.getByRole("button", { name: "Choose custom tank for Commander" }));
@@ -1577,6 +1584,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
         {
           account_id: 123,
           team: 1,
+          tactical_unit: 1,
           inventory_id: null,
           loadout: {
             vehicle: 81,
@@ -1592,6 +1600,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
         {
           account_id: 124,
           team: 1,
+          tactical_unit: 1,
           inventory_id: 210,
           owned_overrides: {
             vehicle: 81,
@@ -1810,6 +1819,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
             min: 0.01,
             max: 100,
           },
+          gameplay("global_chat_enabled", "Allow chat with the enemy team", 1),
           gameplay("friendly_fire", "Friendly fire", 0),
           {
             ...gameplay("auto_flip_enabled", "Automatically right immobilized vehicles", 1),
@@ -1930,6 +1940,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await first.user.click(toggle);
     expect(screen.getByLabelText("Countdown")).toHaveValue(10);
+    expect(screen.getByRole("switch", { name: "Allow chat with the enemy team" })).toBeChecked();
     expect(screen.getByLabelText("Battle duration (minutes)")).toHaveValue(15);
     expect(screen.queryByLabelText("Vehicle for Bot 1")).toBeNull();
     expect(screen.queryByLabelText("Vehicle for Commander")).toBeNull();
@@ -2000,6 +2011,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
       "Disable module damage",
       "Automatically right immobilized vehicles",
       "Friendly fire",
+      "Allow chat with the enemy team",
     ]) {
       await second.user.click(screen.getByRole("switch", { name }));
     }
@@ -2062,6 +2074,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
         hull_rotation_speed_multiplier: 1.5,
         turret_rotation_speed_multiplier: 2.5,
         friendly_fire: 1,
+        global_chat_enabled: 0,
         auto_flip_enabled: 0,
         reload_time_multiplier: 0.5,
         shell_velocity_multiplier: 2,
@@ -2118,6 +2131,9 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
       1.5,
     );
     expect(screen.getByRole("switch", { name: "Friendly fire" })).toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Allow chat with the enemy team" }),
+    ).not.toBeChecked();
     expect(
       screen.getByRole("spinbutton", { name: "Turret rotation speed multiplier" }),
     ).toHaveValue(2.5);

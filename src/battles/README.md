@@ -43,6 +43,12 @@ camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
 sample for first-person viewing.
+Each Avatar also sends native messenger commands through this adapter. Battles
+derives the sender identity and recipients from the active roster. Team chat
+reaches allies, tactical-unit chat reaches the assigned group on that team,
+and global chat reaches both teams when enabled. Each seat receives only its
+own channel histories during initialization. [Battle chat](src/infrastructure/battle_chat.rs)
+
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live
@@ -142,6 +148,7 @@ identify the native object and part. [Bot control](../../docs/bot-control.md#map
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |
+| Tactical unit | A group of players assigned within one team at arena launch. Members share the native squad chat channel. |
 | Participant ID | Gateway-local admission generation used to route battle inputs and deliveries to one specific session. A new login gets a new ID. |
 | Round | The progression through loading, countdown, active battle and results. |
 | Battle parameters | The validated round timing and simulation settings carried at launch and used for one arena. |

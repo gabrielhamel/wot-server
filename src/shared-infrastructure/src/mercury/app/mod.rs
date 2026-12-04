@@ -5,6 +5,7 @@ pub mod client;
 pub mod dispatch;
 pub mod entity;
 pub mod login;
+pub mod messenger;
 mod outbox;
 mod slots;
 
