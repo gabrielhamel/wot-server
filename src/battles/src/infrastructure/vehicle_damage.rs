@@ -52,6 +52,39 @@ impl Participant {
         let criticals = self.track_targeting_change(Some(cause), |tank| {
             tank.apply_impact_criticals(strikes, crew_traverse, now)
         });
+        self.retain_device_repair_causes(&criticals, cause);
+        criticals
+    }
+
+    pub(super) fn apply_projectile_criticals(
+        &mut self,
+        strikes: &[Option<DeviceStrike>],
+        now: Instant,
+        cause: &tracing::Span,
+    ) -> Criticals {
+        let mut remaining_crew_injuries = (self.crew_size as f64
+            * f64::from(self.tank.parameters.blast_crew_injury_fraction))
+        .ceil() as usize;
+        let mut eligible = [None; crate::domain::devices::DEVICE_STRIKE_CAPACITY];
+        for (slot, &strike) in eligible.iter_mut().zip(strikes) {
+            if let Some(hit) = strike
+                && hit.explosion
+                && matches!(hit.device, wot_shared_kernel::Device::Crew(_))
+            {
+                if self.tank.condition.disabled(hit.device) || remaining_crew_injuries == 0 {
+                    continue;
+                }
+                remaining_crew_injuries -= 1;
+            }
+            *slot = strike;
+        }
+        let criticals =
+            self.track_targeting_change(Some(cause), |tank| tank.apply_criticals(&eligible, now));
+        self.retain_device_repair_causes(&criticals, cause);
+        criticals
+    }
+
+    fn retain_device_repair_causes(&mut self, criticals: &Criticals, cause: &tracing::Span) {
         for (parent, event) in self
             .device_hud_repair_parents
             .iter_mut()
@@ -64,7 +97,6 @@ impl Participant {
         if self.device_repair_parent.is_none() && self.tank.condition.has_other_device_repair() {
             self.device_repair_parent = Some(cause.clone());
         }
-        criticals
     }
 
     pub(super) fn visible_health(&self) -> i16 {
@@ -286,6 +318,7 @@ impl Battle {
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
         victim: ParticipantId,
+        now: Instant,
     ) {
         let Some(target) = self.players.get(&victim) else {
             return;
@@ -326,6 +359,20 @@ impl Battle {
             }
         }
         tracing::Span::current().record("output.fire.recipients", recipients);
+        if let Some(id) = self.players.get(&victim).and_then(|player| {
+            player
+                .tank
+                .consumables
+                .iter()
+                .find(|item| {
+                    item.definition.kind == crate::domain::consumables::ConsumableKind::Extinguisher
+                        && item.definition.automatic
+                        && item.ready()
+                })
+                .map(|item| item.definition.id)
+        }) {
+            self.activate_consumable(delivery, wire, victim, id, now, true);
+        }
     }
 
     pub(super) fn end_round_damage(

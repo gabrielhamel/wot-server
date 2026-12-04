@@ -1755,6 +1755,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     assert!(
         (mobility_value(projected, "output.ramming.armor_protection_factor") - 1.5).abs() < 1e-5
     );
+    assert_eq!(
+        mobility_value(projected, "output.crew.hit_chance_factor"),
+        0.5
+    );
     let bot_options = spans
         .iter()
         .find(|s| {

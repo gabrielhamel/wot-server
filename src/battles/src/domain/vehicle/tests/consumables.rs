@@ -22,6 +22,7 @@ fn fitted_tank(kind: ConsumableKind, cooldown: u16) -> Tank {
 
 fn damage(tank: &mut Tank, device: Device, now: Instant) {
     let strike = DeviceStrike {
+        explosion: false,
         device,
         can_ignite_engine: false,
         health: Some(DeviceHealth {

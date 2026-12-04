@@ -195,6 +195,7 @@ fn verify_brake_motion(broken: bool) {
             .tank
             .apply_criticals(
                 &[Some(DeviceStrike {
+                    explosion: false,
                     device: Device::TrackLeft,
                     health: Some(DeviceHealth {
                         maximum: 10,

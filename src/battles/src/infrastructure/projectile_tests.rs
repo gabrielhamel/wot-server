@@ -355,9 +355,12 @@ impl ArenaDelivery for ImpactDelivery {
                 }
                 self.auto_aim_losses.push((recipient, reason));
             }
-            AvatarUpdate::ShotResults(result) => {
-                let _delivery = tracing::info_span!("test.shot_result_delivery").entered();
-                self.shot_results.push((recipient, result));
+            AvatarUpdate::ShotResults(results) => {
+                let _delivery =
+                    tracing::info_span!("test.shot_result_delivery", targets = results.len())
+                        .entered();
+                self.shot_results
+                    .extend(results.into_iter().map(|result| (recipient, result)));
             }
             AvatarUpdate::Tracer {
                 id,
@@ -554,9 +557,10 @@ fn blocked_impacts_publish_direction_and_vehicle_marks() {
                     gravity: 0.0,
                     normalization: 0.0,
                     ricochet_cos,
+                    device_protection: Default::default(),
                     trace_ricochet: true,
                     obstacle_damage: None,
-                    obstacle_penetration_loss: 0.0,
+                    obstacle_penetration_loss: None,
                 },
             );
             let bearing = 1.5_f32.atan2(3.0 + 0.25 * i as f32);
@@ -673,12 +677,13 @@ fn blocked_impacts_publish_direction_and_vehicle_marks() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn ricochet_continues_to_a_second_plate_within_ten_calibers() {
+fn ricochet_retains_the_shot_id_and_remaining_range_across_visible_vehicle_contacts() {
     for (first_part, second_part, second_target, second_entity, distance, penetrates) in [
         (2, 1, VICTIM, 22, 0.75, true),
         (1, 2, VICTIM, 22, 0.75, true),
         (2, 1, NEARBY_VICTIM, 32, 0.99, true),
-        (2, 1, NEARBY_VICTIM, 32, 1.01, false),
+        (2, 1, NEARBY_VICTIM, 32, 15.0, true),
+        (2, 1, NEARBY_VICTIM, 32, 98.0, false),
     ] {
         let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
         for participant in [VICTIM, NEARBY_VICTIM] {
@@ -713,9 +718,10 @@ fn ricochet_continues_to_a_second_plate_within_ten_calibers() {
                 gravity: 0.0,
                 normalization: 0.0,
                 ricochet_cos: 70.0_f32.to_radians().cos(),
+                device_protection: Default::default(),
                 trace_ricochet: true,
                 obstacle_damage: None,
-                obstacle_penetration_loss: 0.0,
+                obstacle_penetration_loss: None,
             },
         );
         let ray = shooter.gun_ray();
@@ -767,11 +773,26 @@ fn ricochet_continues_to_a_second_plate_within_ten_calibers() {
             else {
                 panic!("Expected a direct and a reflected tracer");
             };
-            assert_ne!(direct_id, reflected_id);
-            assert!((range - 0.998).abs() < 1e-6);
+            assert_eq!(direct_id, reflected_id);
+            for (_, args) in &delivery.impacts {
+                let ScriptValue::Seq(points) = &args[1] else {
+                    panic!("expected ricochet point")
+                };
+                let [ScriptValue::Dict(point)] = points.as_slice() else {
+                    panic!("expected one point")
+                };
+                let ScriptValue::UInt64(segment) = point["segment"] else {
+                    panic!("missing segment")
+                };
+                let ScriptValue::UInt32(params) = point["params"] else {
+                    panic!("missing params")
+                };
+                assert_eq!((segment as u8, params & 0xf), (1, 2));
+            }
+            assert!((range - 96.998).abs() < 1e-3);
             assert_eq!(delivery.stops, [direct_id]);
 
-            battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(50));
+            battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(2));
             if penetrates {
                 assert_eq!(battle.players[&second_target].tank.health, 60);
                 assert!(matches!(
@@ -808,7 +829,7 @@ fn ricochet_continues_to_a_second_plate_within_ten_calibers() {
         let traced_range: f64 = field(shot, "output.projectile.ricochet_range_metres")
             .parse()
             .unwrap();
-        assert!((traced_range - 0.998).abs() < 1e-6);
+        assert!((traced_range - 96.998).abs() < 1e-3);
         assert_eq!(
             field(shot, "output.outcome"),
             if penetrates { "penetrated" } else { "ricochet" }
@@ -875,6 +896,7 @@ fn mount_test_plate(
                     vertices,
                     material: 1,
                     plate: ArmorPlate {
+                        uses_spall_liner: true,
                         thickness_mm: 50.0,
                         damage_factor: 1.0,
                         angled: ricochets,
@@ -930,9 +952,10 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
         gravity: if artillery { 20.0 } else { 0.0 },
         normalization: 0.0,
         ricochet_cos: 0.0,
+        device_protection: Default::default(),
         trace_ricochet: false,
         obstacle_damage: None,
-        obstacle_penetration_loss: 0.0,
+        obstacle_penetration_loss: None,
     };
     let (outbox, mut receiver) = tokio::sync::mpsc::channel(256);
     let mut delivery = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
@@ -1004,6 +1027,7 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
 
 pub(super) fn profile() -> VehiclePerformance {
     let plate = ArmorPlate {
+        uses_spall_liner: true,
         thickness_mm: 10.0,
         damage_factor: 1.0,
         angled: true,
@@ -1051,6 +1075,7 @@ pub(super) fn profile() -> VehiclePerformance {
         ],
         spotting: None,
         device_health: Default::default(),
+        crew_hit_chance_factor: 1.0,
         gunner_materials: vec![],
         gun: GunPerformance {
             turret_traverse: 1.0,
@@ -1086,6 +1111,7 @@ fn break_device(
     repair_seconds: f32,
 ) -> crate::domain::devices::DeviceStrike {
     crate::domain::devices::DeviceStrike {
+        explosion: false,
         device,
         can_ignite_engine: false,
         damage: 10,
@@ -1238,9 +1264,10 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             gravity: 0.0,
             normalization: 0.0,
             ricochet_cos: 0.0,
+            device_protection: Default::default(),
             trace_ricochet: false,
             obstacle_damage: None,
-            obstacle_penetration_loss: 0.0,
+            obstacle_penetration_loss: None,
         },
     );
     assert!(tank.aim_at(Aim::HullAngles {
@@ -1570,9 +1597,10 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
                     gravity: 0.0,
                     normalization: 0.0,
                     ricochet_cos,
+                    device_protection: Default::default(),
                     trace_ricochet: true,
                     obstacle_damage: None,
-                    obstacle_penetration_loss: 0.0,
+                    obstacle_penetration_loss: None,
                 },
             );
         assert!(shooter.aim_at(Aim::HullAngles {
@@ -1594,34 +1622,47 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
                 battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
                 "launched"
             );
-            battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(200));
+            battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(100));
             let target = &battle.players[&VICTIM].tank;
             assert_eq!(target.health, 100);
             assert!(target.condition.disabled(Device::TrackLeft));
         });
         drop(battle);
 
-        let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
-            panic!("Expected the shooter's shot result");
-        };
-        assert_eq!(
-            result.hitFlags,
-            (1 << 20) | (1 << 11) | (1 << 8) | contact_flag
+        let mut outcomes = vec![(1 << 20) | contact_flag];
+        if outcome == "ricochet" {
+            // The reflected shell crosses the same exposed track on its way back out.
+            outcomes.push((1 << 23) | (1 << 6));
+        }
+        let device_flags = (1 << 11) | (1 << 10) | (1 << 8) | (1 << 6);
+        let expected = outcomes
+            .iter()
+            .map(|flags| (SHOOTER, 22, flags | device_flags))
+            .collect::<Vec<_>>();
+        let results = delivery
+            .shot_results
+            .iter()
+            .map(|(peer, result)| (*peer, result.vehicleID, result.hitFlags))
+            .collect::<Vec<_>>();
+        assert_eq!(results, expected);
+        assert_eq!(delivery.indicators.len(), outcomes.len());
+        assert!(
+            delivery
+                .indicators
+                .iter()
+                .all(|(peer, update)| *peer == VICTIM
+                    && matches!(
+                        update,
+                        AvatarUpdate::HitDirection {
+                            damage: 0,
+                            criticals: 0x10000,
+                            blocked: false,
+                            ..
+                        }
+                    ))
         );
-        assert!(matches!(
-            delivery.indicators.as_slice(),
-            [(
-                VICTIM,
-                AvatarUpdate::HitDirection {
-                    damage: 0,
-                    criticals: 0x10000,
-                    blocked: false,
-                    ..
-                }
-            ),]
-        ));
         assert!(delivery.health_changes.is_empty());
-        assert_eq!(delivery.impacts.len(), 2);
+        assert_eq!(delivery.impacts.len(), 2 * outcomes.len());
         for (_, args) in &delivery.impacts {
             let ScriptValue::Seq(points) = &args[1] else {
                 panic!("Expected impact points");
@@ -1634,9 +1675,9 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
             };
             let [effect, part, ..] = segment.to_le_bytes();
             assert_eq!((effect, part), (5, 0));
-            assert_eq!(point["params"].as_i64().unwrap() & 0xf, 5);
+            assert_eq!(point["params"].as_i64().unwrap() & 0xf, 0);
             assert_eq!(args[4], ScriptValue::Int32(0));
-            assert_eq!(args[6], ScriptValue::UInt8(0));
+            assert_eq!(args[6], ScriptValue::UInt8(1));
         }
 
         let spans = exporter.get_finished_spans().unwrap();
@@ -1645,7 +1686,14 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
             .find(|span| span.name == "battles.shot")
             .unwrap();
         for (key, value) in [
-            ("output.outcome", outcome),
+            (
+                "output.outcome",
+                if outcome == "ricochet" {
+                    "screen_penetrated"
+                } else {
+                    outcome
+                },
+            ),
             ("output.hit_direction.blocked", "false"),
             ("output.hit_direction.critical_flags", "65536"),
         ] {
@@ -1729,9 +1777,10 @@ fn engine_fire_battle() -> (u32, Battle, Arc<ArenaWire>) {
                 gravity: 0.0,
                 normalization: 0.0,
                 ricochet_cos: 0.0,
+                device_protection: Default::default(),
                 trace_ricochet: false,
                 obstacle_damage: None,
-                obstacle_penetration_loss: 0.0,
+                obstacle_penetration_loss: None,
             },
         );
     assert!(shooter.aim_at(Aim::HullAngles {

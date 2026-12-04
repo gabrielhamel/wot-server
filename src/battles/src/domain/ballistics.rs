@@ -73,15 +73,21 @@ impl Flight {
         })
     }
 
-    pub fn advance(&mut self, step: &FlightStep) {
-        self.velocity = step.velocity_at(step.seconds);
-        self.elapsed += f64::from(step.seconds);
-        self.shot.origin += step.shot.direction * step.distance;
-        self.shot.travelled += step.distance;
-        self.shot.max_distance = if step.range_expired {
+    pub fn advance(&mut self, step: &FlightStep, seconds: f32) {
+        let seconds = seconds.min(step.seconds);
+        let distance = if seconds == step.seconds {
+            step.distance
+        } else {
+            step.distance * (seconds / step.seconds)
+        };
+        self.velocity = step.velocity_at(seconds);
+        self.elapsed += f64::from(seconds);
+        self.shot.origin += step.shot.direction * distance;
+        self.shot.travelled += distance;
+        self.shot.max_distance = if step.range_expired && seconds == step.seconds {
             0.0
         } else {
-            self.shot.max_distance - step.distance
+            self.shot.max_distance - distance
         };
     }
 

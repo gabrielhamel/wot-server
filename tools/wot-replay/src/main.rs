@@ -2,11 +2,11 @@
 
 mod replay;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
@@ -23,6 +23,12 @@ struct Args {
 enum Command {
     /// Print capture metadata and counts by record type and payload size.
     Summary { file: PathBuf },
+    /// Print the type, clock and raw payload at selected inflated record offsets.
+    Records {
+        file: PathBuf,
+        #[arg(required = true, num_args = 1..)]
+        offsets: Vec<u64>,
+    },
     /// Write decoded position records as JSON Lines.
     Positions {
         file: PathBuf,
@@ -71,6 +77,32 @@ fn main() -> Result<()> {
             };
             serde_json::to_writer_pretty(&mut output, &summary)?;
             writeln!(output)?;
+        }
+        Command::Records { file, offsets } => {
+            let replay =
+                Replay::open(&file).with_context(|| format!("reading {}", file.display()))?;
+            let mut offsets = BTreeSet::from_iter(offsets);
+            for record in replay.records() {
+                let record = record?;
+                if offsets.remove(&record.offset) {
+                    write!(
+                        output,
+                        "{} {:.3} 0x{:02x} ",
+                        record.offset, record.clock_seconds, record.kind
+                    )?;
+                    for byte in record.payload {
+                        write!(output, "{byte:02x}")?;
+                    }
+                    writeln!(output)?;
+                    if offsets.is_empty() {
+                        break;
+                    }
+                }
+            }
+            ensure!(
+                offsets.is_empty(),
+                "no record starts at offsets {offsets:?}"
+            );
         }
         Command::Positions { file, entity } => {
             let replay =

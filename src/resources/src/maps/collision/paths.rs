@@ -62,7 +62,7 @@ impl VehiclePath {
 }
 
 pub(super) trait RayHits {
-    fn accepts_distance(&self, distance: f32, range: f32) -> bool {
+    fn accepts_distance(&self, distance: f32, range: f32, _: RayKind) -> bool {
         distance <= self.limit(range)
     }
     fn limit(&self, range: f32) -> f32;
@@ -70,8 +70,12 @@ pub(super) trait RayHits {
 }
 
 impl RayHits for Option<ObstacleHit> {
-    fn accepts_distance(&self, distance: f32, range: f32) -> bool {
-        distance < self.limit(range)
+    fn accepts_distance(&self, distance: f32, range: f32, kind: RayKind) -> bool {
+        if self.is_none() && kind == RayKind::Projectile {
+            distance <= range
+        } else {
+            distance < self.limit(range)
+        }
     }
     fn limit(&self, range: f32) -> f32 {
         self.map_or(range, |hit| hit.distance)

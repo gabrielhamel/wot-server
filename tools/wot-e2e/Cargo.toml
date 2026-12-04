@@ -9,7 +9,7 @@ anyhow.workspace = true
 clap.workspace = true
 hex = "0.4.3"
 roxmltree.workspace = true
-wot-resources.workspace = true
+wot-resources = { workspace = true, features = ["catalog"] }
 serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3.27.0"

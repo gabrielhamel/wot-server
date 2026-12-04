@@ -28,9 +28,10 @@ fn shot(kind: ShellKind, penetration: f32) -> Shot {
             gravity: 0.0,
             normalization: 5.0_f32.to_radians(),
             ricochet_cos: 70.0_f32.to_radians().cos(),
+            device_protection: Default::default(),
             trace_ricochet: true,
             obstacle_damage: None,
-            obstacle_penetration_loss: 0.0,
+            obstacle_penetration_loss: None,
         },
         penetration_roll: 1.0,
         damage_roll: 1.0,
@@ -44,6 +45,7 @@ fn shot(kind: ShellKind, penetration: f32) -> Shot {
 fn plate(thickness_mm: f32, damage_factor: f32) -> ArmorPlate {
     ArmorPlate {
         thickness_mm,
+        uses_spall_liner: true,
         damage_factor,
         angled: true,
         ricochets: true,
@@ -62,6 +64,7 @@ fn surface(distance: f32, material: u32, plate: ArmorPlate, angle: f32) -> Surfa
         plate,
         cosine: angle.cos(),
         track_damage_factor: 1.0,
+        blast_armor_mm: plate.thickness_mm,
         normal: Vec3::new(angle.sin(), 0.0, -angle.cos()),
         segment: ImpactSegment {
             part: 1,
@@ -101,12 +104,18 @@ fn ap_normalizes_and_uses_both_caliber_rules() {
         .unwrap();
     assert!(onward.ricocheted);
     assert_eq!(onward.penetration_at(0.0), 85.0 * 0.75);
+    let clearance = BattleParameters::default().projectile_contact_clearance_metres;
     assert!(
-        (onward.max_distance + BattleParameters::default().projectile_contact_clearance_metres
-            - 0.9)
-            .abs()
-            < 1e-6
+        (onward.max_distance - (shot.max_distance - bounce.distance - clearance)).abs() < 0.0001
     );
+    let mut limited = BattleParameters {
+        ricochet_range_calibers: 10.0,
+        ..Default::default()
+    };
+    let onward = shot.ricochet_from(bounce, &limited).unwrap();
+    assert!((onward.max_distance + clearance - 0.9).abs() < 1e-6);
+    limited.ricochet_range_calibers = 0.0;
+    assert!(shot.ricochet_from(bounce, &limited).is_none());
     shot.max_distance = bounce.distance + 0.3;
     let onward = shot
         .ricochet_from(bounce, &BattleParameters::default())
@@ -141,6 +150,49 @@ fn ap_normalizes_and_uses_both_caliber_rules() {
 }
 
 #[test]
+fn apcr_and_heat_use_their_own_incidence_and_ricochet_rules() {
+    let parameters = BattleParameters::default();
+    let mut apcr = shot(ShellKind::ArmorPiercing, 200.0);
+    apcr.ballistics.normalization = 2.0_f32.to_radians();
+    let screen = surface(20.0, 1, plate(10.0, 0.0), 0.0);
+    let at_threshold = surface(20.2, 2, plate(30.0, 1.0), 70.0);
+    let bounce = apcr
+        .resolve_surfaces(&[screen, at_threshold], &parameters)
+        .unwrap();
+    assert_eq!(bounce.outcome, ArmorOutcome::Ricochet);
+    assert_eq!(bounce.first_pierced_screen, Some(screen.segment));
+    let reflected = apcr.ricochet_from(bounce, &parameters).unwrap();
+    assert_eq!(reflected.penetration_at(0.0), (200.0 - 10.0) * 0.75);
+    let mut heat = shot(
+        ShellKind::HollowCharge {
+            jet_loss_per_metre: 0.5,
+        },
+        200.0,
+    );
+    heat.ballistics.ricochet_cos = 85.0_f32.to_radians().cos();
+    let below = surface(20.2, 2, plate(10.0, 1.0), 84.9);
+    assert_eq!(
+        heat.resolve_surfaces(&[below], &parameters)
+            .unwrap()
+            .outcome,
+        ArmorOutcome::Penetrated
+    );
+    let threshold = surface(20.2, 2, plate(10.0, 1.0), 85.0);
+    let bounce = heat.resolve_surfaces(&[threshold], &parameters).unwrap();
+    assert_eq!(bounce.outcome, ArmorOutcome::Ricochet);
+    assert_eq!(
+        heat.ricochet_from(bounce, &parameters)
+            .unwrap()
+            .penetration_at(0.0),
+        200.0
+    );
+    let jet = heat
+        .resolve_surfaces(&[screen, threshold], &parameters)
+        .unwrap();
+    assert_eq!(jet.outcome, ArmorOutcome::Penetrated);
+}
+
+#[test]
 fn heat_uses_remaining_penetration_and_loses_power_across_the_gap() {
     let shot = shot(
         ShellKind::HollowCharge {
@@ -159,6 +211,55 @@ fn heat_uses_remaining_penetration_and_loses_power_across_the_gap() {
     );
     assert_eq!(
         shot.resolve_surfaces(&[screen, far], &BattleParameters::default())
+            .unwrap()
+            .outcome,
+        ArmorOutcome::Blocked
+    );
+}
+
+#[test]
+fn a_heat_jet_crossing_two_angled_screens_has_the_same_power_across_flight_steps() {
+    let shot = shot(
+        ShellKind::HollowCharge {
+            jet_loss_per_metre: 0.5,
+        },
+        220.0,
+    );
+    let parameters = BattleParameters::default();
+    let first = surface(30.0, 1, plate(40.0, 0.0), 60.0);
+    let second = surface(30.2, 2, plate(20.0, 0.0), 60.0);
+    let hull = surface(30.6, 3, plate(70.0, 1.0), 0.0);
+    // The 40 mm plate costs 80 mm of penetration. Its jet gap starts 40 mm past contact.
+    let at_second = (220.0 - 80.0) * (1.0 - (0.2 - 0.04) * 0.5);
+    let at_hull = (at_second - 40.0) * (1.0 - (0.4 - 0.02) * 0.5);
+    let combined = shot
+        .resolve_surfaces(&[first, second, hull], &parameters)
+        .unwrap();
+    assert_eq!(combined.outcome, ArmorOutcome::Penetrated);
+    assert!((combined.remaining_mm - (at_hull - 70.0)).abs() < 0.001);
+    let mut continued = shot;
+    for layer in [first, second] {
+        let local = Surface {
+            distance: layer.distance - continued.travelled,
+            ..layer
+        };
+        let pierced = continued.resolve_surfaces(&[local], &parameters).unwrap();
+        continued = continued.through_screen(pierced, &parameters).unwrap();
+    }
+    let local = Surface {
+        distance: hull.distance - continued.travelled,
+        ..hull
+    };
+    let split = continued.resolve_surfaces(&[local], &parameters).unwrap();
+    assert_eq!(split.outcome, combined.outcome);
+    assert!((split.remaining_mm - combined.remaining_mm).abs() < 0.001);
+    let steep = Surface {
+        cosine: 0.05,
+        ..local
+    };
+    assert_eq!(
+        continued
+            .resolve_surfaces(&[steep], &parameters)
             .unwrap()
             .outcome,
         ArmorOutcome::Blocked
@@ -213,6 +314,124 @@ fn modern_he_spalls_at_main_armor_and_respects_screen_loss() {
 }
 
 #[test]
+fn he_reaching_main_armor_after_a_pierced_screen_still_spalls_at_zero_penetration() {
+    let mut shot = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: true,
+            obstacle_penetration: true,
+        },
+        50.0,
+    );
+    shot.ballistics.explosive = Some(ExplosiveShell {
+        spall_damage: [50.0; 2],
+        ..Default::default()
+    });
+    let parameters = BattleParameters::default();
+    let screen = surface(20.0, 1, plate(45.0, 0.0), 0.0);
+    let hull = surface(20.2, 2, plate(60.0, 1.0), 0.0);
+    let pierced = shot.resolve_surfaces(&[screen], &parameters).unwrap();
+    assert_eq!(pierced.remaining_mm, 0.0);
+    let continued = shot.through_screen(pierced, &parameters).unwrap();
+    let local = Surface {
+        distance: hull.distance - continued.travelled,
+        ..hull
+    };
+    let split = continued.resolve_surfaces(&[local], &parameters).unwrap();
+    let combined = shot.resolve_surfaces(&[screen, hull], &parameters).unwrap();
+    assert_eq!(split.outcome, ArmorOutcome::Spall);
+    assert_eq!(combined.damage, split.damage);
+    let second_screen = Surface {
+        plate: plate(1.0, 0.0),
+        ..local
+    };
+    assert_eq!(
+        continued
+            .resolve_surfaces(&[second_screen], &parameters)
+            .unwrap()
+            .outcome,
+        ArmorOutcome::ScreenBlocked
+    );
+}
+
+#[test]
+fn conventional_he_explosions_resolve_exposed_devices_and_hull_absorption_separately() {
+    let mut shot = shot(
+        ShellKind::HighExplosive {
+            shield_penetration: false,
+            obstacle_penetration: false,
+        },
+        10.0,
+    );
+    shot.ballistics.device_damage = [100.0; 2];
+    shot.ballistics.explosive = Some(ExplosiveShell {
+        artillery_radius: 5.0,
+        edge_factor: 1.0,
+        splash_factor: 0.5,
+        armor_absorption: 1.0,
+        ..Default::default()
+    });
+    let mut screen = surface(29.8, 1, plate(10.0, 0.0), 0.0);
+    screen.plate.once = true;
+    let hull = surface(30.0, 2, plate(40.0, 1.0), 0.0);
+    let mut module = surface(30.2, 3, plate(0.0, 0.0), 0.0);
+    module.plate.device = Some(ArmorDevice {
+        device: Device::Engine,
+        can_ignite_engine: true,
+        health: None,
+        projectile_chance: 0.0,
+        explosion_chance: 1.0,
+    });
+    let path = ArmorPath {
+        surfaces: vec![screen, screen, hull, module],
+        external_limit: 30.0,
+    };
+    assert_eq!(path.exposed_blast_armor(), Some((30.0, 50.0)));
+    let parameters = BattleParameters::default();
+    let hit = shot.resolve_surfaces(&[hull, module], &parameters).unwrap();
+    assert_eq!(hit.damage, 10);
+    let engine = hit.devices[0].unwrap();
+    assert_eq!(engine.device, Device::Engine);
+    assert!(engine.explosion);
+    assert_eq!(engine.damage, 10);
+
+    let shell = shot.ballistics.explosive.unwrap();
+    for (standoff, reaches_engine) in [(0.2, true), (2.0, false)] {
+        let mut blast = BlastDevices::default();
+        let hull = Surface {
+            distance: standoff,
+            ..hull
+        };
+        let engine = Surface {
+            distance: standoff + 0.1,
+            ..module
+        };
+        blast.sample_surfaces(
+            [hull, engine].into_iter(),
+            shell,
+            100.0,
+            0.9,
+            Default::default(),
+        );
+        assert_eq!(
+            blast
+                .strikes(&shot, &parameters)
+                .iter()
+                .any(Option::is_some),
+            reaches_engine
+        );
+    }
+
+    module.distance = 31.0;
+    let hit = shot.resolve_surfaces(&[hull, module], &parameters).unwrap();
+    assert!(hit.devices.iter().all(Option::is_none));
+    module.distance = 30.2;
+    shot.ballistics.device_protection.indirect.insert(3);
+    let hit = shot.resolve_surfaces(&[hull, module], &parameters).unwrap();
+    assert_eq!(hit.damage, 10);
+    assert!(hit.devices.iter().all(Option::is_none));
+}
+
+#[test]
 fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
     let mesh = Arc::new(ArmorMesh {
         engine_compartment: None,
@@ -254,6 +473,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             armor,
             spotting: None,
             device_health: Default::default(),
+            crew_hit_chance_factor: 1.0,
             gunner_materials: vec![],
             gun: GunPerformance {
                 turret_traverse: 0.0,
@@ -284,10 +504,78 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
         }),
     );
     let mut shot = shot(ShellKind::ArmorPiercing, 100.0);
+    let mut tank = tank;
+    tank.performance
+        .as_mut()
+        .unwrap()
+        .ramming
+        .armor_protection_factor = 1.5;
+    assert_eq!(
+        shot.armor_path(&tank, 30.0).unwrap().exposed_blast_armor(),
+        Some((25.0, 60.0))
+    );
+    let he = Shot {
+        ballistics: ShellBallistics {
+            kind: ShellKind::HighExplosive {
+                shield_penetration: false,
+                obstacle_penetration: false,
+            },
+            penetration_mm: [10.0; 2],
+            explosive: Some(ExplosiveShell {
+                artillery_radius: 5.0,
+                armor_absorption: 1.0,
+                splash_factor: 0.9,
+                ..Default::default()
+            }),
+            ..shot.ballistics
+        },
+        ..shot
+    };
+    let hit = he
+        .resolve_armor(
+            42,
+            &he.armor_path(&tank, 30.0).unwrap(),
+            &BattleParameters::default(),
+            true,
+        )
+        .unwrap();
+    assert_eq!((hit.outcome, hit.damage), (ArmorOutcome::DirectBlast, 30));
+    let triangle = &mut Arc::get_mut(
+        &mut tank.performance.as_mut().unwrap().armor[2]
+            .as_mut()
+            .unwrap()
+            .mesh,
+    )
+    .unwrap()
+    .triangles[0];
+    triangle.plate.uses_spall_liner = false;
+    triangle.plate.device = Some(ArmorDevice {
+        device: Device::Crew(7),
+        can_ignite_engine: false,
+        health: None,
+        projectile_chance: 0.5,
+        explosion_chance: 0.25,
+    });
+    tank.performance.as_mut().unwrap().crew_hit_chance_factor = 0.4;
+    assert_eq!(
+        shot.armor_path(&tank, 30.0).unwrap().exposed_blast_armor(),
+        Some((25.0, 40.0))
+    );
+    let hit = he
+        .resolve_armor(
+            42,
+            &he.armor_path(&tank, 30.0).unwrap(),
+            &BattleParameters::default(),
+            true,
+        )
+        .unwrap();
+    assert_eq!((hit.outcome, hit.damage), (ArmorOutcome::DirectBlast, 50));
     let path = shot.armor_path(&tank, shot.max_distance).unwrap();
+    let crew = path.surfaces[0].plate.device.unwrap();
+    assert_eq!((crew.projectile_chance, crew.explosion_chance), (0.2, 0.1));
     assert_eq!(path.first_distance(), 25.0);
     let hit = shot
-        .resolve_armor(42, &path, &BattleParameters::default())
+        .resolve_armor(42, &path, &BattleParameters::default(), true)
         .unwrap();
     assert_eq!(hit.distance, 25.0);
     assert_eq!(hit.segment.part, 2);
@@ -341,6 +629,38 @@ fn disabling_combat_rng_uses_nominal_rolls_and_guarantees_module_and_crew_strike
             .collect::<Vec<_>>(),
         [(Device::Engine, 50), (Device::Crew(7), 50)]
     );
+    shot.ballistics
+        .device_protection
+        .direct
+        .insert(crew.material as u8);
+    let hit = shot.resolve_surfaces(&surfaces, &parameters).unwrap();
+    assert_eq!(
+        hit.devices
+            .iter()
+            .flatten()
+            .map(|strike| strike.device)
+            .collect::<Vec<_>>(),
+        [Device::Engine]
+    );
+    shot.ballistics
+        .device_protection
+        .indirect
+        .insert(engine.material as u8);
+    shot.ballistics.explosive = Some(ExplosiveShell {
+        spall_device_damage: [25.0; 2],
+        ..Default::default()
+    });
+    let mut spall_hits = [None; DEVICE_STRIKE_CAPACITY];
+    shot.record_device(engine, true, &mut spall_hits, &parameters);
+    shot.record_device(crew, true, &mut spall_hits, &parameters);
+    assert_eq!(
+        spall_hits
+            .iter()
+            .flatten()
+            .map(|strike| strike.device)
+            .collect::<Vec<_>>(),
+        [Device::Crew(7)]
+    );
 }
 
 #[test]
@@ -363,6 +683,15 @@ fn penetrating_shell_traces_devices_before_the_next_hull_surface() {
     assert_eq!(hit.outcome, ArmorOutcome::Penetrated);
     assert_eq!(hit.devices[0].unwrap().device, Device::Engine);
     assert_eq!(hit.devices[0].unwrap().damage, 50);
+    let no_reserve = Surface {
+        plate: plate(100.0, 1.0),
+        ..entry
+    };
+    let empty = shot
+        .resolve_surfaces(&[no_reserve, engine], &BattleParameters::default())
+        .unwrap();
+    assert_eq!(empty.outcome, ArmorOutcome::Penetrated);
+    assert!(empty.devices.iter().all(Option::is_none));
     let beyond = surface(29.8, 3, plate(50.0, 1.0), 0.0);
     let blocked = shot
         .resolve_surfaces(&[beyond, entry, engine], &BattleParameters::default())

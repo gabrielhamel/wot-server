@@ -88,6 +88,7 @@ impl EquippedVehicle {
         stock.gun_yaw_limits = geometry.yaw_limits.map(|[min, max]| (min, max));
         stock.gun_min_pitch = geometry.min_pitch.into_iter().map(pitch_limit).collect();
         stock.gun_max_pitch = geometry.max_pitch.into_iter().map(pitch_limit).collect();
+        let scenery = resources.destructible_shot_rules()?;
         let local = gun.local.and_then(|d| d.get_child_element("shots"));
         let shared = gun.shared.and_then(|d| d.get_child_element("shots"));
         for (name, _) in local
@@ -126,7 +127,10 @@ impl EquippedVehicle {
                 ricochet_cos: profile.ricochet_cos,
                 obstacle_damage_hp: profile.obstacle_damage_hp(damage),
                 obstacle_penetration: profile.penetrates_obstacles(),
-                obstacle_penetration_loss_mm: profile.obstacle_penetration_loss,
+                max_obstacle_health_hp: scenery.max_health,
+                obstacle_penetration_loss_mm: profile
+                    .obstacle_penetration_loss
+                    .unwrap_or_else(|| scenery.loss_mm(None, profile.penetration_mm[0])),
             });
         }
         Ok(stock)
@@ -181,6 +185,7 @@ mod tests {
             .unwrap()
             .get_child_element("shots")
             .unwrap();
+        let scenery = resources.destructible_shot_rules().unwrap();
         for shell_name in ["_85mm_UBR_365K_SU_85", "_85mm_UBR_365P_SU_85"] {
             let shot = shots.get_child_element(shell_name).unwrap();
             let shell_id = shells
@@ -194,6 +199,12 @@ mod tests {
                 .iter()
                 .find(|round| round.shell == shell)
                 .unwrap();
+            assert!(round.obstacle_penetration);
+            assert_eq!(round.max_obstacle_health_hp, scenery.max_health);
+            assert_eq!(
+                round.obstacle_penetration_loss_mm,
+                scenery.loss_mm(None, round.penetration_mm[0])
+            );
             assert_eq!(round.metres, shot.get_child_float("maxDistance").unwrap());
             assert_eq!(
                 round.speed_mps,

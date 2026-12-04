@@ -23,6 +23,7 @@ pub struct SupplySlotDefinitions {
 
 pub struct ArmorDefinitions {
     pub materials: BTreeMap<String, (u32, Element)>,
+    pub module_groups: BTreeMap<String, Vec<String>>,
     pub projectile_speed_factor: f32,
     pub explosion_factors: [f32; 4],
     pub stun_defaults: [f32; 5],
@@ -122,6 +123,16 @@ impl ResourceBundle {
             })
             .collect();
         ensure!(!materials.is_empty(), "Missing vehicle armor material IDs");
+        let mut module_groups = BTreeMap::new();
+        if let Some(groups) = common.get_child_element("moduleKind") {
+            for (name, value) in groups.iter_children_all() {
+                let names = value.as_string().context("Invalid moduleKind group")?;
+                module_groups.insert(
+                    name.to_owned(),
+                    names.split_whitespace().map(str::to_owned).collect(),
+                );
+            }
+        }
         let projectile_speed_factor = common
             .get_child_value_at(&["miscParams", "projectileSpeedFactor"])
             .and_then(Value::as_float)
@@ -164,6 +175,7 @@ impl ResourceBundle {
         });
         Ok(Some(ArmorDefinitions {
             materials,
+            module_groups,
             projectile_speed_factor,
             explosion_factors,
             stun_defaults,

@@ -252,6 +252,20 @@ impl Scenery {
         Self::test_numbered_mesh(None, triangles)
     }
 
+    pub(super) fn test_damaged_mesh(
+        mut intact: Vec<TestTriangle>,
+        damaged: Vec<TestTriangle>,
+    ) -> Self {
+        let first_damaged_face = intact.len();
+        intact.extend(damaged);
+        let mut scene = Self::test_mesh(intact);
+        let geometry = &mut Arc::get_mut(&mut scene.geometry).unwrap().geometry;
+        for face in &mut geometry.meshes_mut()[0].triangles[first_damaged_face..] {
+            face.pass_flags |= wot_resources::maps::collision::DESTROYED_PROJECTILE_COLLISION;
+        }
+        scene
+    }
+
     pub(super) fn test_numbered_mesh(native: Option<u32>, triangles: Vec<TestTriangle>) -> Self {
         let bounds = triangles
             .iter()
@@ -474,6 +488,11 @@ mod tests {
         let hit = obstacles.intersect(origin, Vec3::Z, 30.0).unwrap();
         assert_eq!(hit.distance, 5.0);
         assert_eq!(hit.material, 111);
+        assert_eq!(
+            obstacles.intersect(origin, Vec3::Z, 5.0).unwrap().material,
+            111
+        );
+        assert!(!obstacles.blocks_sight(origin, Vec3::Z, 5.0));
         assert!(obstacles.intersect(origin, Vec3::Z, 4.0).is_none());
         assert!(
             obstacles

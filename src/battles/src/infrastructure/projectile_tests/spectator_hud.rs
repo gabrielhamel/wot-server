@@ -171,6 +171,7 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     parked.apply_damage(30, now, &tracing::Span::none());
     let strike = |device| {
         Some(DeviceStrike {
+            explosion: false,
             device,
             can_ignite_engine: false,
             damage: 10,

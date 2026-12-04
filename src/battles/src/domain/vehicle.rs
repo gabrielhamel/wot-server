@@ -971,6 +971,7 @@ mod tests {
                 armor: Default::default(),
                 spotting: None,
                 device_health: Default::default(),
+                crew_hit_chance_factor: 1.0,
                 gunner_materials: vec![],
                 gun: GunPerformance {
                     turret_traverse: 0.5,
@@ -1063,9 +1064,10 @@ mod tests {
             gravity: 0.0,
             normalization: 5.0_f32.to_radians(),
             ricochet_cos: 70.0_f32.to_radians().cos(),
+            device_protection: Default::default(),
             trace_ricochet: true,
             obstacle_damage: None,
-            obstacle_penetration_loss: 0.0,
+            obstacle_penetration_loss: None,
         }
     }
 

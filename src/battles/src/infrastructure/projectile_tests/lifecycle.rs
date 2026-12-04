@@ -521,6 +521,7 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
     player.tank.consumables = wire.installed_consumables(&[0, (i32::from(repair.id) << 8) | 11]);
     assert_eq!(player.tank.consumables[0].slot, 2);
     let strike = DeviceStrike {
+        explosion: false,
         device: Device::TrackLeft,
         can_ignite_engine: false,
         health: Some(DeviceHealth {

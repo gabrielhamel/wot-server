@@ -72,6 +72,104 @@ when selecting world-space vehicle trajectories. A roster entry can have no
 position samples. The recorded interval measures replay cadence, which may
 differ from server simulation or wire cadence.
 
+## Shots through cover, layered armor and a long ricochet
+
+Two public EU1 Random Battle recordings from 2026-12-03 have the same XML label
+as the registered installation, `v.2.4.2.1 #1011`. Its `WorldOfTanks.exe`
+SHA-256 was `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The downloads record a T29's view in each battle.
+
+| Map | Download and retained replay | SHA-256 | Playback records |
+| --- | --- | --- | ---: |
+| Ruinberg | [1806 download](https://wotlytics.com/api/v1/replays/1806/download/) · [sample](replay-samples/wotlytics-1806.wotreplay) | `a68562e3cdf457db3a69d50a86f9dd880c56140eafb0511c0bbba9e27473101f` | 109,422 |
+| Overlord | [1808 download](https://wotlytics.com/api/v1/replays/1808/download/) · [sample](replay-samples/wotlytics-1808.wotreplay) | `26ba5890ade61be35279b24b465b0a4e2fecb888f773651ac67c0031563af53c` | 117,408 |
+
+**Ricochet from a Panther turret into stone.** At 77.930 s on Ruinberg, Avatar
+method 37 shows the T21's 76 mm APCR shot 8694106. Method 28 stops it at
+(25.626, 3.774, 53.141). At 78.030 s the Panther's method 10 reports a turret
+contact and zero damage. At 78.130 s method 37 starts a reflected tracer for
+the same shooter and shot, with 466.315 m of its original 720 m left. Method
+67 ends it on stone (effect material 2) at (5.284, 6.976, 59.578), 21.575 m
+from the bounce. The archive's ten-caliber figure would allow a 76 mm shot
+only 0.76 m. The recorder observed both vehicles. Shooter and victim HUD
+messages for this incident are outside that viewpoint.
+
+**Piercing cover followed by a hull block.** At 328.215 s on Ruinberg, method
+37 shows the Cromwell's 75 mm AP shot 9109850. Its trajectory intersects metal
+fragile object `0x7d7e0039` at 126.38 m. The Black Prince is about 53 m farther
+along the path. Method 28 stops the same tracer at the hull. Method 10 reports
+hull effect 3, zero damage. The type-`0x24` change to the chunk's
+`AreaDestructibles` entity at 328.315 s ends in `00 39 01`, the matching fragile
+index and shot-destruction flag. The entity's creation at offset 24300 places
+it in chunk `0x7d7e`. [Chunk and fragment decoding](references/wot-src/sources/res/scripts/common/DestructiblesCache.py)
+
+**Piercing cover followed by hull damage.** At 405.645 s on Overlord, a Panther's
+75 mm AP shot 16155011 intersects fragile object `0x80820024` at 112.72 m.
+The target Panther is about 21 m beyond it. The chunk entity, created at
+offset 888483, gets a type-`0x24` update ending in `00 24 01`. The vehicle's
+method 10 identifies the same attacker, one hull point and 128 damage. Method
+4 confirms 274 → 146 HP. Each of these cover incidents has one launch and one
+vehicle tracer stop. The destruction property identifies the object and cause.
+Attribution to the particular shell comes from matching time and trajectory.
+
+**Screen, armor and device feedback on one target.** The Ruinberg recorder fires
+90 mm APCR shot 8878426 at the Ju-To at 153.825 s. Its private method 54 returns
+one target with flags `0x00100550`, covering the direct projectile, pierced
+screen, pierced main armor and pierced and damaged device. The Ju-To's public
+method 10 carries two turret points, effects 0 and 6. Its health callback reports
+529 → 295 HP. The flags establish the combined outcome. The recording does
+not identify the exact device or either plate's private penetration roll.
+[Hit codes and flags](references/wot-src/sources/res/scripts/common/constants.py)
+
+The Cliff shooter in [1707](#friendly-hits-and-artillery-stun-in-eu-random-battles)
+provides a second layered example. At 473.530 s its method 54 (offset 5943243)
+reports `0x00100150` for the T49. Method 10 (5943761) has a gun point with
+effect 0 and a turret point with effect 4. The shot deals 448 HP.
+
+**Hitting a wreck.** In Overlord the T29 hits the destroyed Jagdpanzer at
+166.560 s. Its private method 54 (2241450) returns `0x00100012`, a direct
+projectile, main-armor penetration and an already-dead target. Method 10
+(2241955) has a hull point with effect 0 in both the segment and parameters
+and zero HP loss. At 298.460 s the dead VK 45.03 receives a chassis point,
+also effect 0, while the result includes a pierced device (4053364 and
+4054212). The [Redshire recording](#friendly-hits-and-artillery-stun-in-eu-random-battles)
+also has a blocked wreck hit at 615.925 s with result `0x00100022` (6148161).
+The server resolves wreck armor for these callbacks and stops the shot. A hit
+cannot injure the dead crew, change HP, or score the kill again.
+
+**Receiving artillery splash.** In Ruinberg a scene explosion at 176.825 s
+(2496105) accompanies a type-`0x37` victim direction event (2496295) with
+158 HP, a damaged track (`0x10`), the HE flag set and the blocked flag clear.
+The directional yaw of −2.429 radians is within 0.01 radians of the horizontal
+incoming shell direction. The subsequent Avatar battle event (2496457)
+reports the same 158 HP.
+
+Use the inflated record-header offsets below to inspect the raw records. The
+`records` command prints offset, playback seconds, type and hex payload. For
+type `0x08` the first three little-endian `u32` values are the receiving entity,
+exposed method and argument size. Method 37 carries muzzle position, velocity,
+gravity and range starting at argument bytes 16, 28, 40 and 44. Method 28
+carries shot ID and endpoint. Method 67 also carries the effect material.
+[Avatar method definitions](references/wot-src/sources/res/scripts/entity_defs/Avatar.def)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1806.wotreplay 1124793 1126525 1127731 1128249 1128323
+cargo wot-replay records docs/replay-samples/wotlytics-1806.wotreplay 4079140 4080118 4080435 4081003
+cargo wot-replay records docs/replay-samples/wotlytics-1808.wotreplay 5085858 5085932 5086086 5086252 5086336
+cargo wot-replay records docs/replay-samples/wotlytics-1806.wotreplay 2200070 2200144 2200184 2200874 2200974
+```
+
+The [reproduction tests](../src/battles/src/infrastructure/projectile_tests/flight/replay_shots.rs)
+send a normal shoot command at the recorded muzzle position, velocity and
+gravity using the extracted map geometry. For the ricochet they reconstruct
+the local plate normal from both tracer directions and check that the stone
+endpoint and remaining tracer range agree within 0.1 m. For the cover shots
+they use the recorded fragile and hull locations, a controlled plate and
+fixed penetration and damage. They check destruction, tracer continuity,
+the struck player's blocked or damaging indicator, and final HP. These tests
+reproduce the geometry and recipient outcomes with known inputs. Neither
+replay supplies authoritative RNG or a simultaneous capture from both seats.
+
 ## Friendly hits and artillery stun in EU Random Battles
 
 The four official-client recordings in the table identify both vehicles'
@@ -796,7 +894,7 @@ field order, the yaw is about −1.04 radians, the amount is 11 HP, and
 list 11 nominal armor damage.
 
 For AP, APCR and HEAT armor blocks, ricochets and screen stops with zero
-HP or track damage, Battles sends
+hull, device or crew damage, Battles sends
 the same Avatar method with the incoming projectile's travel yaw and
 `isBlocked=true`. The [client Avatar](references/wot-src/sources/res/scripts/client/Avatar.py)
 forwards the flag to the battle HUD, whose [marker builder](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/shared/indicators.py)
@@ -877,15 +975,12 @@ forwards the caliber and shell kind decoded from the packed hit point. The
 87.74 s tracer in replay 1344 identifies an 85 mm HE shell with legacy/prefab
 indices 31/1. Its `showShooting` also carries HE kind 1.
 
-Training selects the first hit along the shot ray from the outdoor
-heightfield, placed obstacle meshes, and eligible vehicles. The heightfield
-uses a one-metre search and a binary refinement. The server bounds the
-obstacle search with the nearer of the terrain and vehicle candidates. It
-sends the tracer and muzzle event at launch, then resolves contact once the
-distance divided by the advertised shell speed has elapsed. For a scene impact,
-`explodeProjectile` carries the collision point, material effect index and
-loaded shell data. Contacts use the poses at launch and
-are processed on the battle clock. The trajectory is straight.
+The initial Training implementation tested terrain, placed obstacles and
+vehicles at their launch poses along a straight ray. Training now sweeps
+the curved trajectory against terrain, intact or destroyed scenery and
+moving vehicles. At a scene impact, `explodeProjectile` carries the
+collision point, material effect index and loaded shell data. See
+[projectile flight](battle-mechanics.md#projectile-flight).
 
 The obstacle extractor adapts the pinned Toolkit's
 [compiled space readers](references/wg-toolkit-rs/wg-toolkit/src/space/bin)
@@ -904,9 +999,10 @@ ray through the recorded stone impact in replay 1345 at 61.52 s struck
 material kind 111 (stone, effect index 2) approximately 0.9 mm from the
 recorded endpoint. The scene extraction found 2,979 usable collision meshes
 across 74 compiled spaces. It reported 10 unavailable or unsupported
-models. SpeedTree collision, destructible damage and destruction replication
-remain open. Training sends an empty destructibles list. Live client
-playback is needed to verify audio and visuals.
+models. At the time of this comparison, Training sent an empty destructibles
+list. The [Ruinberg and Overlord recordings](#shots-through-cover-layered-armor-and-a-long-ricochet)
+show how current Training reproduces destruction during a shot. The rendered
+scene effects and audio still need a graphical client check.
 
 ## Persistent vehicle impact marks
 
@@ -1501,6 +1597,36 @@ establish death and camera changes; historical readiness across a network
 disconnect is the server's display rule.
 [Roster dispatch](references/wot-src/sources/res/scripts/client_common/AvatarVehiclesInfoBase.py),
 [vehicle status](references/wot-src/sources/res/scripts/client/gui/battle_control/arena_info/arena_vos.py).
+
+## Critical effects and material codes seen by the victim
+
+In the [Overlord recorder’s replay](replay-samples/wotlytics-1808.wotreplay),
+a track hit at 204.660 s gives the driver a type-`0x37` hit direction
+at offset 2811370 with 0 HP, critical mask `0x10` and the blocked flag
+clear. Vehicle method 10 at 2811498 carries segment effect 6 and
+material effect 0. The effects and material codes occupy the low byte of
+the packed segment and the low nibble of its packed parameters
+respectively. The damage field measures hull HP loss. The critical mask
+uses separate bits for damaged devices, destroyed devices and crew roles.
+[Critical mask parser](references/wot-src/sources/res/scripts/client/gui/shared/crits_mask_parser.py),
+[ordered device and crew role lists](references/wot-src/sources/res/scripts/common/items/vehicles.py),
+[effect codes](references/wot-src/sources/res/scripts/common/constants.py)
+
+Two victim-view recordings give the following comparisons. The offsets are
+headers in the inflated stream. In each type-`0x37` record the 21-byte hit
+direction starts at payload offset 7.
+
+| Replay and XML label | Clock | Hit direction offset and critical mask | Vehicle method 10 offset and effects |
+| --- | ---: | --- | --- |
+| [1817](https://wotlytics.com/api/v1/replays/1817/download/), `v.2.4.2.1 #1011`, SHA-256 `ab0ff2cc393836f1fcacab5f30f9727224d597fbe47e1613c4be4ca43302d17d` | 141.210 s | 1834559, `0x10` (track damaged), 186 HP | 1834772, chassis segment 6, material 0 |
+| Same recording | 256.310 s | 3192643, `0x80000` (gun destroyed), 0 HP | 3192775, hull segment 5, material 0, shield flag set |
+| [1709](https://wotlytics.com/api/v1/replays/1709/download/), `v.2.4.2.0 #1007`, SHA-256 `725db65c87bf4d79c0567859e375ebee0d6912a795410a5bb175df23d659f392` | 111.910 s | 1498779, `0x10000000` (loader injured), 424 HP | 1499116, turret segment 5, material 4 |
+
+The component holding the hit point can differ from the damaged internal
+module or crew role. Multiple simultaneous criticals can also contribute
+to one direction mask. These captures establish the field combinations
+shown above. They do not determine the prioritization of every simultaneous
+critical by the production server.
 
 ## HE non-penetration and ricochet feedback
 

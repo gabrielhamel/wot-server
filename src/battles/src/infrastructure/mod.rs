@@ -173,6 +173,7 @@ struct Battle {
     map: ArenaMap,
     ground: Arc<terrain::Terrain>,
     obstacles: obstacles::Scenery,
+    scenery_shot_rules: Arc<wot_resources::catalog::DestructibleShotRules>,
     physics: physics::ArenaPhysics,
     areas: scenery::SceneryAreas,
     spotting: crate::domain::spotting::Spotting,
@@ -190,6 +191,7 @@ struct Battle {
 }
 
 struct Participant {
+    crew_size: usize,
     vehicle: CreateArenaEntity,
     visible_vehicles: HashSet<u32>,
     minimap_positions: HashMap<u32, spotting::MinimapContact>,
@@ -386,6 +388,7 @@ pub struct BattleRuntime {
     wire: Option<Arc<ArenaWire>>,
     terrain: HashMap<String, Weak<terrain::Terrain>>,
     obstacles: HashMap<i32, Weak<obstacles::Obstacles>>,
+    scenery_shot_rules: Arc<wot_resources::catalog::DestructibleShotRules>,
     next_id: u32,
 }
 
@@ -405,6 +408,11 @@ impl BattleRuntime {
         };
         Ok(Self {
             maps,
+            scenery_shot_rules: Arc::new(if wire.is_some() {
+                resources.destructible_shot_rules()?
+            } else {
+                Default::default()
+            }),
             terrain: HashMap::new(),
             obstacles: HashMap::new(),
             resources: resources.clone(),
@@ -582,6 +590,7 @@ impl BattleRuntime {
                 Ok((
                     *client,
                     Participant {
+                        crew_size: player.vehicle.crew_size,
                         vehicle: wire.vehicle(player)?,
                         visible_vehicles: HashSet::new(),
                         minimap_positions: HashMap::new(),
@@ -671,6 +680,7 @@ impl BattleRuntime {
         Ok(BattlePreparation::Ready(Box::new(PreparedBattle {
             id: battle_id,
             battle: Battle {
+                scenery_shot_rules: self.scenery_shot_rules.clone(),
                 parameters: launch.parameters,
                 map: map.clone(),
                 ground,

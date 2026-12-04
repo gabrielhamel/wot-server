@@ -78,6 +78,7 @@ impl Cover {
             let accumulated_loss = shell.obstacle_penetration_loss_mm * (index + 1) as f32;
             let passes = shell.obstacle_penetration
                 && index < usize::from(MAX_OBSTACLES_PIERCED)
+                && hit.fragment.health as f32 <= shell.max_obstacle_health_hp
                 && shell.obstacle_damage_hp >= hit.fragment.health
                 && penetration > accumulated_loss;
             if !passes {

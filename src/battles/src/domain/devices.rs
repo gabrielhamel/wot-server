@@ -7,6 +7,7 @@ use wot_shared_kernel::{Device, DeviceHealth};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DeviceStrike {
+    pub explosion: bool,
     pub device: Device,
     pub can_ignite_engine: bool,
     pub health: Option<DeviceHealth>,
@@ -88,6 +89,12 @@ pub(crate) struct Condition {
     fire: Option<(Instant, u8)>,
 }
 
+pub(crate) struct AppliedDeviceHit {
+    pub device: Device,
+    pub damage: DeviceDamage,
+    pub explosion: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Criticals {
     pub tracks: [Option<DeviceEvent>; 2],
@@ -101,6 +108,7 @@ pub(crate) struct Criticals {
     pub detonated: bool,
     pub fire_started: Option<FireOrigin>,
     pub injured_crew: Vec<u32>,
+    pub device_hits: Vec<AppliedDeviceHit>,
 }
 
 impl Criticals {
@@ -127,6 +135,7 @@ pub(crate) fn impact_strikes(
         return [None; 2];
     }
     let strike = |device, damage| DeviceStrike {
+        explosion: false,
         device,
         damage,
         can_ignite_engine: false,
@@ -207,6 +216,11 @@ impl Condition {
             } else {
                 DeviceDamage::Hit
             };
+            result.device_hits.push(AppliedDeviceHit {
+                device: strike.device,
+                damage: transition,
+                explosion: strike.explosion,
+            });
             match strike.device {
                 Device::Engine => result.engine = Some(transition),
                 Device::Fuel => result.fuel = Some(transition),
@@ -380,6 +394,7 @@ mod tests {
         };
         let strike = |device| {
             Some(DeviceStrike {
+                explosion: false,
                 device,
                 can_ignite_engine: true,
                 health: Some(DeviceHealth {
@@ -424,6 +439,7 @@ mod tests {
         let parameters = BattleParameters::default();
         let strike = |damage| {
             Some(DeviceStrike {
+                explosion: false,
                 device: Device::Engine,
                 can_ignite_engine: true,
                 health: Some(DeviceHealth {
@@ -517,6 +533,7 @@ mod tests {
         };
         let strike = |device| {
             Some(DeviceStrike {
+                explosion: false,
                 device,
                 can_ignite_engine: false,
                 health: Some(profile),

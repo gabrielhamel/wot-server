@@ -384,6 +384,7 @@ mod tests {
             part: usize::from(!is_track),
             material: 1,
             plate: ArmorPlate {
+                uses_spall_liner: true,
                 thickness_mm: thickness,
                 damage_factor: if is_track { 0.0 } else { 1.0 },
                 angled: true,

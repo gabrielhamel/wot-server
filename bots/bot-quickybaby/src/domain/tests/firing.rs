@@ -333,6 +333,7 @@ fn against_cover() -> Range {
     let mut battle = Range::new();
     for round in &mut battle.loadout.shell_ranges {
         round.obstacle_damage_hp = 60;
+        round.max_obstacle_health_hp = 60.0;
         if round.family == ShellFamily::He {
             round.obstacle_penetration = true;
             round.obstacle_penetration_loss_mm = 5.0;

@@ -2,6 +2,7 @@
 
 mod appearance;
 mod combat_models;
+mod cover;
 mod crew;
 mod customization;
 mod effects;
@@ -18,6 +19,7 @@ pub use appearance::VehicleAppearance;
 pub use combat_models::{
     CombatModels, collision_bounds, collision_model, read_device_health, shell_damage, shell_range,
 };
+pub use cover::DestructibleShotRules;
 pub use crew::{
     CrewBookDefinition, CrewPassports, CrewSkinDefinition, PassportGroup, SpecialRecruitDefinition,
 };

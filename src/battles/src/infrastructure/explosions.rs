@@ -1,16 +1,26 @@
-use super::{avatar::ShotResult, *};
+use super::{
+    avatar::{BattleEvent, ShotResult},
+    projectiles::{device_damage_flags, hit_direction_criticals},
+    vehicle_damage::ActiveFire,
+    *,
+};
 use crate::application::feedback::{DamageFeedback, DamageSource};
-use crate::domain::vehicle::Shot;
+use crate::domain::{
+    armor::BlastDevices,
+    devices::{Criticals, DeviceEvent},
+    vehicle::Shot,
+};
 use wot_platform::mercury::script::Value as WireValue;
 
 pub(super) struct Explosion<'a> {
+    pub at: Instant,
     pub shot: &'a Shot,
     pub distance: f32,
     pub attacker: u32,
     pub shooter: ParticipantId,
     pub team: u8,
     pub direct_hit: Option<DirectBlastHit>,
-    pub direct_result: Option<&'a mut ShotResult>,
+    pub shooter_results: &'a mut Vec<ShotResult>,
 }
 
 pub(super) struct DirectBlastHit {
@@ -19,6 +29,7 @@ pub(super) struct DirectBlastHit {
 }
 
 struct BlastHit {
+    criticals: Criticals,
     victim: ParticipantId,
     entity: u32,
     previous: i16,
@@ -30,8 +41,10 @@ struct BlastHit {
 
 impl BlastHit {
     fn result_flags(&self) -> u32 {
-        (u32::from(self.previous > self.health) << 13)
+        device_damage_flags(&self.criticals)
+            | (u32::from(self.previous > self.health) << 13)
             | (u32::from(self.stunned.is_some()) << 22)
+            | (u32::from(self.criticals.fire_started.is_some() && self.health > 0) << 2)
             | u32::from(self.health == 0)
     }
 }
@@ -46,18 +59,21 @@ impl Battle {
         input.battle.friendly_fire = self.parameters.friendly_fire,
         output.explosion.trees = tracing::field::Empty,
         output.explosion.targets = tracing::field::Empty,
+        output.explosion.critical_hits = tracing::field::Empty,
+        output.explosion.shooter_results = tracing::field::Empty,
         output.explosion.stunned = tracing::field::Empty,
         output.explosion.fires_ended = tracing::field::Empty,
+        output.explosion.fires_started = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
     ))]
     pub(super) fn resolve_explosion(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
-        now: Instant,
-        mut blast: Explosion<'_>,
+        blast: Explosion<'_>,
         vehicles: bool,
     ) -> bool {
+        let now = blast.at;
         let Some(profile) = blast.shot.ballistics.explosive else {
             return false;
         };
@@ -86,6 +102,12 @@ impl Battle {
             return false;
         }
         let origin = center + Vec3::Y * 0.03;
+        let device_damage = wot_shared_kernel::shell_value_at_distance(
+            blast.shot.ballistics.device_damage,
+            blast.shot.travelled + blast.distance,
+        ) * blast.shot.damage_roll;
+        let internal_reach = blast.shot.ballistics.caliber_mm
+            * (self.parameters.internal_projectile_range_calibers / 1000.0);
         let mut hits = Vec::new();
         for (&victim, participant) in &self.players {
             let tank = &participant.tank;
@@ -103,36 +125,48 @@ impl Battle {
             }
             let mut strongest = 0.0_f32;
             let mut closest = f32::INFINITY;
+            let mut blast_devices = BlastDevices::default();
             let damage_allowed =
                 participant.allows_shell_damage(blast.attacker, blast.team, &self.parameters);
             if direct.is_some() {
                 closest = 0.0;
             }
-            for height in [0.35, 0.9, 1.5, 2.2]
+            let hull_points = [0.35, 0.9, 1.5, 2.2].map(|height| tank.position + Vec3::Y * height);
+            let module_points = participant.impact_armor.blast_sample_points(tank);
+            for point in hull_points
                 .into_iter()
+                .chain(module_points)
                 .filter(|_| direct.is_none())
             {
-                let direction = (tank.position + Vec3::Y * height - origin).normalize_or_zero();
+                let direction = (point - origin).normalize_or_zero();
                 let probe = Shot {
                     origin,
                     direction,
                     ..*blast.shot
                 };
-                let Some((distance, armor)) = probe.exposed_armor(tank, radius) else {
+                let ground_range = self
+                    .ground
+                    .shot_intersection(origin, direction, radius)
+                    .unwrap_or(radius);
+                let range = self
+                    .obstacles
+                    .intersect(origin, direction, ground_range)
+                    .map_or(ground_range, |hit| hit.distance);
+                let Some(path) = probe.armor_path(tank, range) else {
                     continue;
                 };
-                let clear_range = (distance - 0.04).max(0.0);
-                if self
-                    .ground
-                    .shot_intersection(origin, direction, clear_range)
-                    .is_some()
-                    || self
-                        .obstacles
-                        .intersect(origin, direction, clear_range)
-                        .is_some()
-                {
-                    continue;
+                if damage_allowed && profile.artillery_radius > 0.0 && device_damage > 0.0 {
+                    blast_devices.sample(
+                        &path,
+                        profile,
+                        device_damage,
+                        internal_reach,
+                        blast.shot.ballistics.device_protection.indirect,
+                    );
                 }
+                let Some((distance, armor)) = path.exposed_blast_armor() else {
+                    continue;
+                };
                 closest = closest.min(distance);
                 if distance <= profile.artillery_radius && damage_allowed {
                     let fraction = 1.0 - distance / profile.artillery_radius;
@@ -159,16 +193,31 @@ impl Battle {
                         0.0
                     }
                 });
-            if hp != 0 || duration > 0.0 {
-                hits.push((victim, hp, duration));
+            let strikes = blast_devices.strikes(blast.shot, &self.parameters);
+            if hp != 0 || duration > 0.0 || strikes.iter().any(Option::is_some) {
+                hits.push((victim, hp, duration, strikes));
             }
         }
         let mut applied = Vec::new();
-        for (victim, damage, stun) in hits {
+        for (victim, damage, stun, strikes) in hits {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
             };
+            let criticals = target.apply_projectile_criticals(&strikes, now, &span);
+            let damage = if criticals.detonated {
+                u16::MAX
+            } else {
+                damage
+            };
             let (previous, health) = target.apply_damage(damage, now, &span);
+            if let Some(origin) = criticals.fire_started.filter(|_| health > 0) {
+                target.active_fire = Some(ActiveFire {
+                    attacker: blast.attacker,
+                    origin,
+                    started_at: now.saturating_duration_since(self.started_at).as_secs_f64(),
+                    span: span.clone(),
+                });
+            }
             let fire_stopped = health == 0 && target.active_fire.is_some();
             let stunned = (health > 0 && stun > 0.0)
                 .then(|| now + Duration::from_secs_f32(stun))
@@ -184,8 +233,9 @@ impl Battle {
                     tank.set_stun_traverse(profile.stun.map(|stun| stun.turret_traverse));
                 });
             }
-            if health != previous || stunned.is_some() {
+            if health != previous || stunned.is_some() || criticals.damaged > 0 {
                 applied.push(BlastHit {
+                    criticals,
                     victim,
                     entity: target.vehicle.entity_id,
                     previous,
@@ -198,18 +248,56 @@ impl Battle {
         }
         span.record("output.explosion.targets", applied.len());
         span.record(
+            "output.explosion.critical_hits",
+            applied
+                .iter()
+                .map(|hit| usize::from(hit.criticals.damaged))
+                .sum::<usize>(),
+        );
+        span.record(
             "output.explosion.stunned",
             applied.iter().filter(|hit| hit.stunned.is_some()).count(),
+        );
+        span.record(
+            "output.explosion.fires_started",
+            applied
+                .iter()
+                .filter(|hit| hit.health > 0 && hit.criticals.fire_started.is_some())
+                .count(),
         );
         span.record(
             "output.explosion.fires_ended",
             applied.iter().filter(|hit| hit.fire_stopped).count(),
         );
-        if let Some(result) = blast.direct_result.as_deref_mut()
-            && let Some(hit) = applied.iter().find(|hit| hit.entity == result.vehicleID)
+        if let Some(shooter) = self
+            .players
+            .get(&blast.shooter)
+            .filter(|player| player.entered)
         {
-            result.hitFlags |= hit.result_flags();
+            for hit in &applied {
+                if hit.victim == blast.shooter || !shooter.visible_vehicles.contains(&hit.entity) {
+                    continue;
+                }
+                if let Some(direct) = blast
+                    .shooter_results
+                    .first_mut()
+                    .filter(|result| result.vehicleID == hit.entity)
+                {
+                    direct.hitFlags |= hit.result_flags();
+                } else {
+                    const EXTERNAL_EXPLOSION: u32 = 1 << 21;
+                    blast.shooter_results.push(ShotResult {
+                        vehicleID: hit.entity,
+                        hitFlags: EXTERNAL_EXPLOSION | hit.result_flags(),
+                        gunInstallationIndex: 0,
+                    });
+                }
+            }
         }
+        span.record(
+            "output.explosion.shooter_results",
+            blast.shooter_results.len(),
+        );
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for hit in &applied {
                 if !player.visible_vehicles.contains(&hit.entity) && peer != hit.victim {
@@ -224,6 +312,12 @@ impl Battle {
                     break;
                 }
             }
+        }
+        for hit in applied
+            .iter()
+            .filter(|hit| hit.health > 0 && hit.criticals.fire_started.is_some())
+        {
+            self.publish_fire_ignition(delivery, wire, hit.victim, now);
         }
         let mut destroyed = false;
         for hit in applied
@@ -266,27 +360,70 @@ impl Battle {
             )?;
         }
         let damage = hit.previous - hit.health;
-        if peer == blast.shooter
-            && peer != hit.victim
-            && visible
-            && blast
-                .direct_result
-                .as_deref()
-                .is_none_or(|result| result.vehicleID != hit.entity)
-        {
-            const EXTERNAL_EXPLOSION: u32 = 1 << 21;
-            let flags = EXTERNAL_EXPLOSION | hit.result_flags();
+        if damage == 0 && hit.criticals.damaged == 0 {
+            return Ok(());
+        }
+        let source = viewer.feedback_vehicle();
+        let received = source == hit.entity;
+        let feedback = received || (source == blast.attacker && visible);
+        if received {
             delivery.send_avatar(
                 peer,
-                AvatarUpdate::ShotResults(ShotResult {
-                    vehicleID: hit.entity,
-                    hitFlags: flags,
-                    gunInstallationIndex: 0,
-                }),
+                AvatarUpdate::HitDirection {
+                    yaw: blast.shot.direction.x.atan2(blast.shot.direction.z),
+                    attacker: blast.attacker,
+                    damage: damage as u16,
+                    criticals: hit_direction_criticals(&hit.criticals, wire),
+                    blocked: false,
+                    explosive: true,
+                    victim: hit.entity,
+                },
             )?;
         }
-        if damage == 0 {
-            return Ok(());
+        if hit.criticals.damaged > 0 {
+            if feedback {
+                delivery.send_avatar(
+                    peer,
+                    AvatarUpdate::BattleEvents(BattleEvent::critical_hit(
+                        if received { blast.attacker } else { hit.entity },
+                        hit.criticals.damaged,
+                        received,
+                        blast.shot.effects,
+                    )),
+                )?;
+            }
+            if let Some(target) = self.players.get(&hit.victim) {
+                if visible && hit.criticals.tracks.contains(&Some(DeviceEvent::Broken)) {
+                    wire.publish_broken_tracks(delivery, peer, hit.entity, &target.tank)?;
+                }
+                let events = hit.criticals.hud_events();
+                if peer == hit.victim && events.iter().any(Option::is_some) {
+                    let time = blast
+                        .at
+                        .saturating_duration_since(self.started_at)
+                        .as_secs_f32();
+                    wire.publish_device_damage(
+                        delivery,
+                        peer,
+                        &target.tank,
+                        events,
+                        blast.attacker,
+                        (blast.at, time),
+                    )?;
+                }
+                if peer == hit.victim && !hit.criticals.injured_crew.is_empty() {
+                    wire.publish_crew_damage(
+                        delivery,
+                        peer,
+                        hit.criticals.injured_crew.iter().copied(),
+                        blast.attacker,
+                        false,
+                    )?;
+                }
+            }
+        }
+        if visible && hit.criticals.detonated {
+            wire.show_ammo_bay_detonation(delivery, peer, hit.entity)?;
         }
         if visible {
             let factor =
@@ -304,6 +441,9 @@ impl Battle {
                     WireValue::UInt8(0),
                 ],
             )?;
+        }
+        if damage == 0 {
+            return Ok(());
         }
         if visible && hit.health > 0 {
             wire.publish_vehicle_health(
@@ -324,9 +464,7 @@ impl Battle {
                 super::avatar::SHOT_ATTACK_REASON as i8,
             )?;
         }
-        let source = viewer.feedback_vehicle();
-        let received = source == hit.entity;
-        if received || (source == blast.attacker && visible) {
+        if feedback {
             delivery.send_damage_feedback(
                 peer,
                 DamageFeedback {

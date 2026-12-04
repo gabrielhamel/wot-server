@@ -60,7 +60,12 @@ pub(super) fn load(resources: &ResourceBundle) -> Result<HashMap<u16, Consumable
     Ok(definitions)
 }
 
-pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, u8>> {
+pub(super) struct CrewExtra {
+    pub index: u8,
+    pub injury_flag: u32,
+}
+
+pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, CrewExtra>> {
     let armor = resources
         .armor_definitions()?
         .context("Missing vehicle materials")?;
@@ -73,19 +78,26 @@ pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, u8>
         let Some(extra) = material.get_child_string("extra") else {
             continue;
         };
-        if let Some((index, _)) =
-            extras
-                .iter_children_all()
-                .enumerate()
-                .find(|(_, (name, value))| {
-                    name == extra
-                        && value
-                            .as_element()
-                            .is_some_and(|entry| entry.get_child_string("tankmanRole").is_some())
-                })
-            && let Ok(index) = u8::try_from(index + 1)
-        {
-            indices.insert(*id, index);
+        let role = extras
+            .iter_children_all()
+            .enumerate()
+            .find_map(|(index, (name, value))| {
+                (name == extra).then_some(())?;
+                Some((
+                    u8::try_from(index + 1).ok()?,
+                    value.as_element()?.get_child_string("tankmanRole")?,
+                ))
+            });
+        if let Some((index, role)) = role {
+            let injury_flag = match role {
+                "commander" => 1 << 24,
+                "driver" => 1 << 25,
+                "radioman" => 1 << 26,
+                "gunner" => 1 << 27,
+                "loader" => 1 << 28,
+                _ => 0,
+            };
+            indices.insert(*id, CrewExtra { index, injury_flag });
         }
     }
     Ok(indices)

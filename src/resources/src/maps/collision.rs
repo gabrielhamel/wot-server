@@ -415,7 +415,7 @@ impl CollisionIndex {
                 }
                 let Some(distance) = triangle
                     .intersect(local_origin, local_direction)
-                    .filter(|&distance| hits.accepts_distance(distance, range))
+                    .filter(|&distance| hits.accepts_distance(distance, range, kind))
                 else {
                     continue;
                 };

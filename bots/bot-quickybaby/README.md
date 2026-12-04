@@ -126,7 +126,9 @@ locally estimated dimensions and hull and turret centres for clearance.
 
 For a known enemy behind destructible cover, the bot checks the full game
 trajectory against local map geometry. Unconfirmed fragments use full catalog durability. It prefers a round that can break the cover and still damage the
-enemy. The HE threshold accounts for penetration lost crossing the cover.
+enemy. It reads the shoot-through HP limit and estimates the penetration
+cost from the shell override or the catalog’s default material at nominal
+penetration. The HE threshold accounts for this cost across multiple fragments.
 When a round will stop in the cover, the bot can fire to remove it and
 reassess on the next shot. Solid scenery or terrain behind the destructible
 blocks that shot.

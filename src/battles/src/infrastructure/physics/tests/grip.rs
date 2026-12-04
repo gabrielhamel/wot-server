@@ -209,6 +209,7 @@ fn a_broken_track_holds_a_modest_grade_even_with_throttle_held() {
     let mut scene = bank(0.2, std::f32::consts::FRAC_PI_2);
     scene.tank.apply_criticals(
         &[Some(DeviceStrike {
+            explosion: false,
             device: Device::TrackLeft,
             health: Some(DeviceHealth {
                 maximum: 10,

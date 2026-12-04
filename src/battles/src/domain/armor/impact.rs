@@ -8,6 +8,7 @@ const TRIANGLES_PER_GROUP: usize = 32;
 pub(crate) struct ImpactArmor {
     part_bounds: [Vec<[Vec3; 2]>; 3],
     crew_centers: [BTreeMap<Device, (Vec3, u32)>; 3],
+    blast_samples: [Vec<Vec3>; 4],
 }
 
 impl ImpactArmor {
@@ -48,10 +49,42 @@ impl ImpactArmor {
             }
             centers
         });
+        let blast_samples = std::array::from_fn(|index| {
+            let mut bounds = BTreeMap::new();
+            if let Some(part) = profile.and_then(|p| p.armor[index].as_ref()) {
+                for triangle in &part.mesh.triangles {
+                    if let Some(module) = triangle.plate.device {
+                        let entry = bounds.entry(module.device).or_insert([
+                            Vec3::splat(f32::INFINITY),
+                            Vec3::splat(f32::NEG_INFINITY),
+                        ]);
+                        for vertex in triangle.vertices {
+                            entry[0] = entry[0].min(vertex);
+                            entry[1] = entry[1].max(vertex);
+                        }
+                    }
+                }
+            }
+            bounds
+                .into_values()
+                .map(|[min, max]| (min + max) * 0.5)
+                .collect()
+        });
         Self {
             part_bounds,
             crew_centers,
+            blast_samples,
         }
+    }
+
+    pub(crate) fn blast_sample_points(&self, tank: &Tank) -> impl Iterator<Item = Vec3> + '_ {
+        let poses = super::ArmorPoses::of(tank);
+        self.blast_samples
+            .iter()
+            .zip(poses.0)
+            .flat_map(|(points, (position, rotation))| {
+                points.iter().map(move |&point| position + rotation * point)
+            })
     }
 
     pub(crate) fn nearest_crew(&self, tank: &Tank, point: Vec3, turret_yaw: f32) -> Option<Device> {
