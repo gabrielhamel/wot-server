@@ -338,15 +338,7 @@ impl Battle {
         let now = blast.at;
         let center = blast.shot.origin + blast.shot.direction * blast.distance;
         if !breakages.is_empty() {
-            let direction = blast.shot.direction;
-            self.publish_breakages(
-                delivery,
-                wire,
-                &breakages,
-                scenery::BreakageCause::Shot {
-                    yaw: direction.x.atan2(direction.z),
-                },
-            );
+            self.publish_breakages(delivery, wire, &breakages);
         }
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for hit in &applied {
@@ -433,12 +425,12 @@ impl Battle {
             if feedback {
                 delivery.send_avatar(
                     peer,
-                    AvatarUpdate::BattleEvents(BattleEvent::critical_hit(
+                    AvatarUpdate::BattleEvents(vec![BattleEvent::critical_hit(
                         if received { blast.attacker } else { hit.entity },
                         hit.criticals.damaged,
                         received,
-                        blast.shot.effects,
-                    )),
+                        DamageSource::Shot(blast.shot.effects),
+                    )]),
                 )?;
             }
             if let Some(target) = self.players.get(&hit.victim) {
@@ -456,7 +448,7 @@ impl Battle {
                         peer,
                         &target.tank,
                         events,
-                        blast.attacker,
+                        wire::DamageInfoSource::Shot(blast.attacker),
                         (blast.at, time),
                     )?;
                 }
@@ -465,8 +457,7 @@ impl Battle {
                         delivery,
                         peer,
                         hit.criticals.injured_crew.iter().copied(),
-                        blast.attacker,
-                        false,
+                        wire::DamageInfoSource::Shot(blast.attacker),
                     )?;
                 }
             }
@@ -517,6 +508,7 @@ impl Battle {
             delivery.send_damage_feedback(
                 peer,
                 DamageFeedback {
+                    count: 1,
                     other_vehicle: if received { blast.attacker } else { hit.entity },
                     amount: damage as u16,
                     received,

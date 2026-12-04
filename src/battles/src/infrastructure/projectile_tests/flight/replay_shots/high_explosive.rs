@@ -338,6 +338,27 @@ fn nebelburg_fv4005_ground_burst_replica_breaks_the_recorded_fences_and_column()
         ]
     );
     assert_eq!(*shot, delivery.tracers[0].0);
+    let columns = wire
+        .dispatch
+        .entity_from_name("AreaDestructibles")
+        .unwrap()
+        .1
+        .properties
+        .iter()
+        .position(|p| p.name.as_ref() == "fallenColumns")
+        .unwrap() as u8;
+    for recipient in [SHOOTER, VICTIM] {
+        assert!(
+            delivery.track_updates.iter().any(|(peer, kind, payload)| {
+                *peer == recipient
+                    && *kind == ArenaEntityProperties::ID
+                    && payload
+                        .windows(5)
+                        .any(|bytes| bytes == [columns, 1, 0, 0x0e, 0x14])
+            }),
+            "column 14 should fall away from the burst as in replay 1746"
+        );
+    }
     delivery.scene_impact_recipients.sort_by_key(|peer| peer.0);
     assert_eq!(delivery.scene_impact_recipients, [SHOOTER, VICTIM]);
     assert!(delivery.shot_results.is_empty());
@@ -359,6 +380,7 @@ fn nebelburg_fv4005_ground_burst_replica_breaks_the_recorded_fences_and_column()
         })
         .unwrap();
     assert_eq!(field(scenery, "output.scenery.explosion_refs.count"), "9");
+    assert_eq!(field(scenery, "output.scenery.columns.count"), "1");
     assert_eq!(field(scenery, "output.scenery.deliveries.count"), "2");
 }
 

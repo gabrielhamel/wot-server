@@ -224,8 +224,14 @@ impl Battle {
                 .filter(|(_, viewer)| viewer.entered && viewer.spectating == Some(death.victim))
             {
                 if let Some(previous) = &viewer.parked_hud
-                    && let Err(error) =
-                        parked.publish_changes(previous, wire, delivery, peer, target, clock)
+                    && let Err(error) = parked.publish_changes(
+                        (previous, wire::DamageInfoSource::Shot(0)),
+                        wire,
+                        delivery,
+                        peer,
+                        target,
+                        clock,
+                    )
                 {
                     span.record("otel.status_code", "ERROR");
                     error!(%error, "Destroyed parked vehicle HUD delivery failed");
@@ -601,7 +607,7 @@ impl Battle {
                                 peer,
                                 &player.tank,
                                 events,
-                                0,
+                                wire::DamageInfoSource::Repair,
                                 (now, time),
                             )?;
                         }
@@ -653,6 +659,7 @@ impl Battle {
                             delivery.send_damage_feedback(
                                 peer,
                                 DamageFeedback {
+                                    count: 1,
                                     other_vehicle: if received { attacker } else { id },
                                     amount: (previous - health) as u16,
                                     received,

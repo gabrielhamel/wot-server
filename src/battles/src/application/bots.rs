@@ -277,6 +277,7 @@ pub enum BotCombatEvent {
     Damage {
         vehicle: u32,
         damage: u16,
+        count: u16,
         received: bool,
         reason: u8,
     },

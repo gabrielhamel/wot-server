@@ -326,8 +326,7 @@ impl Battle {
         for motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {
-                let mut publish =
-                    || self.publish_breakages(delivery, wire, &motion.broken, motion.cause);
+                let mut publish = || self.publish_breakages(delivery, wire, &motion.broken);
                 match &motion.parent {
                     Some(parent) => parent.in_scope(publish),
                     None => publish(),

@@ -29,16 +29,24 @@ pub(super) struct BattleMobility {
 struct CrewSkillMultipliers {
     ramming_dealt: f32,
     ramming_received: f32,
+    ramming_suspension_received: f32,
     smooth_ride: f32,
     snap_shot: f32,
 }
 
 impl CrewSkillMultipliers {
     fn load(fs: &ResourceBundle) -> Result<Self> {
-        let [ramming_dealt, ramming_received, smooth_ride, snap_shot] = fs
+        let [
+            ramming_dealt,
+            ramming_received,
+            ramming_suspension_received,
+            smooth_ride,
+            snap_shot,
+        ] = fs
             .crew_skill_multipliers([
                 ("driver_rammingMaster", "damageEnemiesByRamming"),
                 ("driver_rammingMaster", "vehicleRamDamageResistance"),
+                ("driver_rammingMaster", "vehicleRamChassisDamageResistance"),
                 (
                     "driver_smoothDriving",
                     "vehicleGunShotDispersionChassisMovement",
@@ -48,10 +56,11 @@ impl CrewSkillMultipliers {
                     "vehicleGunShotDispersionTurretRotation",
                 ),
             ])?
-            .unwrap_or([1.2, 0.75, 1.0, 1.0]);
+            .unwrap_or([1.2, 0.75, 0.5, 1.0, 1.0]);
         Ok(Self {
             ramming_dealt,
             ramming_received,
+            ramming_suspension_received,
             smooth_ride,
             snap_shot,
         })
@@ -189,6 +198,7 @@ impl BattleMobility {
         output.tracks.repair_speed_factor = tracing::field::Empty,
         output.ramming.damage_dealt_factor = tracing::field::Empty,
         output.ramming.damage_received_factor = tracing::field::Empty,
+        output.ramming.suspension_damage_received_factor = tracing::field::Empty,
         output.ramming.armor_protection_factor = tracing::field::Empty,
         output.crew.hit_chance_factor = tracing::field::Empty,
         output.mobility.collision_bounds_available = performance.mobility.collision_bounds.is_some(),
@@ -332,6 +342,8 @@ impl BattleMobility {
                     1.0 + (self.crew_skills.ramming_dealt - 1.0) * training;
                 performance.ramming.damage_received_factor =
                     1.0 + (self.crew_skills.ramming_received - 1.0) * training;
+                performance.ramming.suspension_damage_received_factor =
+                    1.0 + (self.crew_skills.ramming_suspension_received - 1.0) * training;
                 mobility.dispersion_movement *=
                     1.0 + (self.crew_skills.smooth_ride - 1.0) * perk(driver, SMOOTH_RIDE, role);
                 let engineer_kmh = perk(driver, ENGINEER, role);
@@ -381,6 +393,10 @@ impl BattleMobility {
         span.record(
             "output.ramming.damage_received_factor",
             performance.ramming.damage_received_factor,
+        );
+        span.record(
+            "output.ramming.suspension_damage_received_factor",
+            performance.ramming.suspension_damage_received_factor,
         );
         span.record(
             "output.ramming.armor_protection_factor",
@@ -812,6 +828,7 @@ mod tests {
         assert!((trained.forward_speed - equipped.forward_speed - 0.5 / 3.6).abs() < 1e-4);
         assert_eq!(trained.ramming.damage_dealt_factor, 1.2);
         assert_eq!(trained.ramming.damage_received_factor, 0.75);
+        assert_eq!(trained.ramming.suspension_damage_received_factor, 0.5);
         assert_eq!(
             trained.mobility.dispersion_movement,
             equipped.mobility.dispersion_movement * 0.96

@@ -332,11 +332,13 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
         bot::BotCombatEvent::Damage {
             vehicle,
             damage,
+            count,
             received,
             reason,
         } => Event::Damage(api::Damage {
             vehicle,
             damage: damage.into(),
+            count: count.into(),
             received,
             reason: reason.into(),
         }),

@@ -20,13 +20,13 @@ impl Scenery {
         let mut hits = BTreeMap::new();
         let geometry = &self.geometry;
         let origin = Vector::from_array(center.to_array());
-        let mut record = |fragment: Fragment, distance: f32, material: u32| {
+        let mut record = |fragment: Fragment, distance: f32, material: u32, pivot: Vec3| {
             if distance < radius && !self.damage.destroyed(fragment) {
                 let hit = hits
                     .entry((fragment.object, fragment.part))
-                    .or_insert((distance, fragment, material));
+                    .or_insert((distance, fragment, material, pivot));
                 if (distance, material) < (hit.0, hit.2) {
-                    *hit = (distance, fragment, material);
+                    *hit = (distance, fragment, material, pivot);
                 }
             }
         };
@@ -44,7 +44,7 @@ impl Scenery {
                 if let Some(face) = mesh.triangles.first()
                     && let Some(fragment) = face.fragment(instance)
                 {
-                    record(fragment, center.distance(closest), face.material);
+                    record(fragment, center.distance(closest), face.material, tree.foot);
                 }
                 return;
             }
@@ -62,18 +62,25 @@ impl Scenery {
                     .vertices
                     .map(|point| Vector::from_array(transform.transform_point3(point).to_array()));
                 let distance = Triangle::new(a, b, c).distance_to_local_point(origin, false);
-                record(fragment, distance, face.material);
+                record(
+                    fragment,
+                    distance,
+                    face.material,
+                    transform.translation.into(),
+                );
             }
         });
         let mut hits: Vec<_> = hits.into_values().collect();
-        hits.sort_by(|(a, _, _), (b, _, _)| a.total_cmp(b));
+        hits.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
         hits.into_iter()
             .take(64)
-            .flat_map(|(distance, fragment, material)| {
+            .flat_map(|(distance, fragment, material, pivot)| {
+                let outward = pivot - center;
                 self.damage_by_shell(
                     fragment,
                     (damage * (1.0 - distance / radius)).round() as u32,
                     material,
+                    outward.x.atan2(outward.z),
                 )
             })
             .collect()

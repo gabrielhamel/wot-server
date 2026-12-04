@@ -1,4 +1,6 @@
-use super::avatar::{IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASON};
+use super::avatar::{
+    IMPACT_DESTRUCTION_HEALTH, RAMMING_ATTACK_REASON, WORLD_COLLISION_ATTACK_REASON,
+};
 use super::motion::MotionUpdate;
 use super::physics::VehicleImpact;
 use super::*;
@@ -7,9 +9,14 @@ use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike};
 use crate::domain::ramming::{self, RammingDamage, RammingVehicle};
 use tracing::Span;
 
+mod feedback;
+pub(super) use feedback::RammingFeedback;
+
 struct RammedVehicle {
     participant: ParticipantId,
     entity: u32,
+    attacker: u32,
+    reason: u8,
     previous: i16,
     visible_health: i16,
     lost: u16,
@@ -21,14 +28,24 @@ impl Participant {
         &mut self,
         participant: ParticipantId,
         damage: u16,
+        attribution: (u32, u8),
         strikes: &[Option<DeviceStrike>],
         now: Instant,
         cause: &Span,
     ) -> RammedVehicle {
+        let (attacker, reason) = attribution;
         let previous = self.tank.health;
         let health = if damage > 0 && previous > 0 {
             let (_, health) = self.apply_damage(damage, now, cause);
-            self.impact_death_reason = (health == 0).then_some(RAMMING_ATTACK_REASON);
+            self.impact_death_reason = (health == 0).then_some(reason);
+            if health > 0
+                && health < previous
+                && self.tank.is_tipped()
+                && reason == RAMMING_ATTACK_REASON
+            {
+                self.tank.recovery = Default::default();
+                self.overturn_parent = Some(cause.clone());
+            }
             health
         } else {
             previous
@@ -44,6 +61,8 @@ impl Participant {
         RammedVehicle {
             participant,
             entity: self.vehicle.entity_id,
+            attacker,
+            reason,
             previous,
             visible_health: self.visible_health(),
             criticals,
@@ -128,6 +147,7 @@ impl Battle {
         let span = tracing::info_span!(parent: parent.unwrap_or(&Span::none()), "battles.ramming",
             ddd.bounded_context.name = "battles", input.battle.id = battle_id,
             input.ramming.first_vehicle = a.vehicle.entity_id, input.ramming.second_vehicle = b.vehicle.entity_id,
+            input.ramming.pressure_impulse_kns = impact.pressure_impulse_kns,
             input.ramming.closing_speed_mps = impact.closing_speed_mps, input.ramming.allied = allied,
             input.ramming.first_wreck = a.tank.health <= 0, input.ramming.second_wreck = b.tank.health <= 0,
             input.battle.friendly_fire = self.parameters.friendly_fire,
@@ -145,31 +165,53 @@ impl Battle {
             output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
         let _entered = span.enter();
         let damage = impact.damage([a, b], allied, &self.parameters, &span);
+        let survives = [
+            a.tank.health.max(0) as u16 > damage.hp[0],
+            b.tank.health.max(0) as u16 > damage.hp[1],
+        ];
+        let opponents = [
+            (b.vehicle.entity_id, b.tank.health),
+            (a.vehicle.entity_id, a.tank.health),
+        ];
         let hits = [(a, first, 0), (b, second, 1)].map(|(player, id, i)| {
             let hp = damage.hp[i];
-            let strikes = ramming::critical_strikes(
-                hp,
-                player.tank.max_health,
-                impact.local_points[i],
-                impact.local_normals[i],
-                impact.turret_contacts[i],
-                || {
-                    if hp < player.tank.health.max(0) as u16 {
-                        let yaw = if impact.turret_contacts[i] {
-                            impact.turret_yaw[i]
+            let (opponent, previous_opponent_hp) = opponents[i];
+            let wreck_pressure = impact.pressure_impulse_kns.is_some()
+                && (previous_opponent_hp <= 0 || (survives[i] && !survives[1 - i]));
+            let attribution = if wreck_pressure {
+                (player.vehicle.entity_id, WORLD_COLLISION_ATTACK_REASON)
+            } else {
+                (opponent, RAMMING_ATTACK_REASON)
+            };
+            let strikes = if wreck_pressure {
+                [None; 2]
+            } else {
+                ramming::critical_strikes(
+                    (hp, damage.suspension_hp[i]),
+                    player.tank.max_health,
+                    impact.local_points[i],
+                    impact.local_normals[i],
+                    impact.turret_contacts[i],
+                    || {
+                        if hp < player.tank.health.max(0) as u16 {
+                            let yaw = if impact.turret_contacts[i] {
+                                impact.turret_yaw[i]
+                            } else {
+                                player.tank.turret_yaw()
+                            };
+                            player.impact_armor.nearest_crew(
+                                &player.tank,
+                                impact.local_points[i],
+                                yaw,
+                            )
                         } else {
-                            player.tank.turret_yaw()
-                        };
-                        player
-                            .impact_armor
-                            .nearest_crew(&player.tank, impact.local_points[i], yaw)
-                    } else {
-                        None
-                    }
-                },
-                &self.parameters,
-            );
-            player.take_ramming_damage(id, hp, &strikes, now, &span)
+                            None
+                        }
+                    },
+                    &self.parameters,
+                )
+            };
+            player.take_ramming_damage(id, hp, attribution, &strikes, now, &span)
         });
         span.record(
             "output.devices.damaged",
@@ -195,7 +237,7 @@ impl Battle {
         let (recipients, delivered) = impact.publish(
             delivery,
             wire,
-            &self.players,
+            self,
             &hits,
             damage.energy_kilojoules,
             (
@@ -203,16 +245,27 @@ impl Battle {
                 now.saturating_duration_since(self.started_at).as_secs_f32(),
             ),
         );
-        for (victim, attacker) in [(&hits[0], &hits[1]), (&hits[1], &hits[0])] {
+        for victim in &hits {
+            self.publish_parked_collision_damage(
+                delivery,
+                wire,
+                victim.participant,
+                &victim.criticals,
+                victim.hud_source(),
+                (
+                    now,
+                    now.saturating_duration_since(self.started_at).as_secs_f32(),
+                ),
+            );
             if victim.lost > 0 && victim.visible_health == IMPACT_DESTRUCTION_HEALTH {
                 span.in_scope(|| {
                     self.publish_death(
                         delivery,
                         wire,
                         victim.participant,
-                        attacker.entity,
+                        victim.attacker,
                         victim.previous,
-                        RAMMING_ATTACK_REASON,
+                        victim.reason,
                     )
                 });
             }
@@ -253,6 +306,24 @@ impl VehicleImpact {
         parameters: &BattleParameters,
         span: &Span,
     ) -> RammingDamage {
+        if let Some(impulse_kns) = self.pressure_impulse_kns {
+            let both_live = players.iter().all(|player| player.tank.health > 0);
+            return if both_live && allied && !parameters.friendly_fire {
+                RammingDamage::default()
+            } else {
+                ramming::pressure(
+                    impulse_kns,
+                    players.map(|p| {
+                        p.tank
+                            .performance
+                            .as_ref()
+                            .map(|p| p.ramming)
+                            .unwrap_or_default()
+                    }),
+                    parameters,
+                )
+            };
+        }
         let mut vehicles = players.map(|p| RammingVehicle {
             mass_kg: p.tank.effective_mass_kg(),
             armor_mm: 0.0,
@@ -296,7 +367,7 @@ impl VehicleImpact {
         &self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
-        players: &HashMap<ParticipantId, Participant>,
+        battle: &mut Battle,
         hits: &[RammedVehicle; 2],
         energy_kj: f32,
         clock: (Instant, f32),
@@ -304,21 +375,28 @@ impl VehicleImpact {
         let effects = self.initiator_order().map(|i| hits[i].entity);
         let mut recipients = 0;
         let mut delivered = 0;
-        for (&peer, viewer) in players.iter().filter(|(_, p)| p.entered) {
+        for (&peer, viewer) in battle.players.iter().filter(|(_, p)| p.entered) {
             let target = effects
                 .into_iter()
                 .find(|id| viewer.visible_vehicles.contains(id));
-            if target.is_none() && !self.participants.contains(&peer) {
+            let effect = target.filter(|_| self.pressure_impulse_kns.is_none());
+            if effect.is_none()
+                && !hits.iter().any(|hit| {
+                    hit.lost > 0
+                        && (peer == hit.participant
+                            || viewer.visible_vehicles.contains(&hit.entity))
+                })
+            {
                 continue;
             }
             recipients += 1;
             let result = (|| -> Result<()> {
-                if let Some(entity) = target {
+                if let Some(entity) = effect {
                     publish_effect(delivery, peer, entity, energy_kj, self)?;
                 }
-                for (victim, attacker) in [(&hits[0], &hits[1]), (&hits[1], &hits[0])] {
-                    victim.publish(delivery, wire, peer, viewer, attacker)?;
-                    if let Some(player) = players.get(&victim.participant) {
+                for victim in hits {
+                    victim.publish(delivery, wire, peer, viewer)?;
+                    if let Some(player) = battle.players.get(&victim.participant) {
                         let events = victim.criticals.hud_events();
                         if viewer.visible_vehicles.contains(&victim.entity)
                             && events[..2].contains(&Some(DeviceEvent::Broken))
@@ -335,8 +413,7 @@ impl VehicleImpact {
                                 delivery,
                                 peer,
                                 victim.criticals.injured_crew.iter().copied(),
-                                attacker.entity,
-                                false,
+                                victim.hud_source(),
                             )?;
                         }
                         if peer == victim.participant && events.iter().any(Option::is_some) {
@@ -345,10 +422,21 @@ impl VehicleImpact {
                                 peer,
                                 &player.tank,
                                 events,
-                                attacker.entity,
+                                victim.hud_source(),
                                 clock,
                             )?;
                         }
+                    }
+                }
+                for victim in hits {
+                    if let Some(feedback) = victim.feedback(viewer) {
+                        battle.ramming_feedback.record(
+                            delivery,
+                            peer,
+                            feedback,
+                            clock.0,
+                            viewer.visible_vehicles.contains(&feedback.other_vehicle),
+                        )?;
                     }
                 }
                 Ok(())
@@ -358,6 +446,7 @@ impl VehicleImpact {
                 Err(error) => {
                     Span::current().record("otel.status_code", "ERROR");
                     error!(%error, "Ramming delivery failed");
+                    battle.ramming_feedback.clear(peer);
                     delivery.disconnect(peer);
                 }
             }
@@ -367,13 +456,20 @@ impl VehicleImpact {
 }
 
 impl RammedVehicle {
+    fn hud_source(&self) -> wire::DamageInfoSource {
+        if self.reason == WORLD_COLLISION_ATTACK_REASON {
+            wire::DamageInfoSource::WorldCollision(self.attacker)
+        } else {
+            wire::DamageInfoSource::Ramming(self.attacker)
+        }
+    }
+
     fn publish(
         &self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
         peer: ParticipantId,
         viewer: &Participant,
-        attacker: &Self,
     ) -> Result<()> {
         if self.lost == 0 {
             return Ok(());
@@ -384,8 +480,8 @@ impl RammedVehicle {
                 peer,
                 self.entity,
                 (self.previous, self.visible_health),
-                attacker.entity,
-                RAMMING_ATTACK_REASON,
+                self.attacker,
+                self.reason,
             )?;
         }
         if self.visible_health > 0 && peer == self.participant {
@@ -394,29 +490,45 @@ impl RammedVehicle {
                 peer,
                 self.entity,
                 self.visible_health,
-                RAMMING_ATTACK_REASON as i8,
+                self.reason as i8,
             )?;
+        }
+        if let Some(feedback) = self.feedback(viewer) {
+            let criticals = self
+                .criticals
+                .device_hits
+                .iter()
+                .filter(|hit| matches!(hit.damage, crate::domain::devices::DeviceDamage::Critical))
+                .fold(self.criticals.destroyed, |count, _| count.saturating_add(1));
+            if criticals > 0 {
+                delivery.send_avatar(
+                    peer,
+                    AvatarUpdate::BattleEvents(vec![avatar::BattleEvent::critical_hit(
+                        feedback.other_vehicle,
+                        criticals,
+                        feedback.received,
+                        DamageSource::Ramming,
+                    )]),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn feedback(&self, viewer: &Participant) -> Option<DamageFeedback> {
+        if self.lost == 0 || self.reason == WORLD_COLLISION_ATTACK_REASON {
+            return None;
         }
         let source = viewer.feedback_vehicle();
         let received = source == self.entity;
-        if received || (source == attacker.entity && viewer.visible_vehicles.contains(&self.entity))
-        {
-            let other = if received {
-                attacker.entity
-            } else {
-                self.entity
-            };
-            delivery.send_damage_feedback(
-                peer,
-                DamageFeedback {
-                    other_vehicle: other,
-                    amount: self.lost,
-                    received,
-                    source: DamageSource::Ramming,
-                },
-            )?;
-        }
-        Ok(())
+        (received || (source == self.attacker && viewer.visible_vehicles.contains(&self.entity)))
+            .then_some(DamageFeedback {
+                other_vehicle: if received { self.attacker } else { self.entity },
+                amount: self.lost,
+                count: 1,
+                received,
+                source: DamageSource::Ramming,
+            })
     }
 }
 

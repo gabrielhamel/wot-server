@@ -5,7 +5,7 @@ use super::*;
 fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exit() {
     let (id, mut simulation) = prepare(3);
     let battle = simulation.active.get_mut(&id).unwrap();
-    battle.ground = Arc::new(terrain::Terrain::flat_with_material(0));
+    battle.ground = Arc::new(terrain::Terrain::flat_with_material(2));
     let mut faces = obstacles::test_wall_faces([-9.0, -3.0], [6.0, 7.0], 0.85, None);
     faces.extend(obstacles::test_wall_faces(
         [3.0, 9.0],
@@ -121,10 +121,13 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
                     && child_of(motion, control)
                     && has(motion, "input.entity_id", entity)
                     && match driver {
-                        "1" => has(motion, "output.world.climbing", "true"),
+                        "1" =>
+                            has(motion, "output.world.climbing", "true")
+                                && has(motion, "output.world.surface_mask", "5"),
                         "2" =>
                             has(motion, "output.world.scenery_contact", "true")
-                                && has(motion, "output.world.climbing", "false"),
+                                && has(motion, "output.world.climbing", "false")
+                                && has(motion, "output.world.surface_mask", "4"),
                         _ => motion
                             .attributes
                             .iter()

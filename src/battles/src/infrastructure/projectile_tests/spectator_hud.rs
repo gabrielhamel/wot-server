@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::devices::DeviceEvent;
 use wot_platform::mercury::app::client::element::arena::{AvatarPosition, SetVehicle};
 
 fn observed_values(
@@ -81,6 +82,43 @@ fn postmortem_attachment_and_hud_follow_only_the_selected_tank() {
     assert_eq!((records[0].0, records[1].0), (VICTIM, SHOOTER));
     assert_ne!(records[0].2[..2], records[1].2[..2]);
     assert_eq!(records[0].2[2..], records[1].2[2..]);
+
+    for (source, codes) in [
+        (wire::DamageInfoSource::Ramming(32), [5, 6]),
+        (wire::DamageInfoSource::WorldCollision(22), [11, 12]),
+    ] {
+        delivery.track_updates.clear();
+        wire.publish_device_damage(
+            &mut delivery,
+            VICTIM,
+            &battle.players[&VICTIM].tank,
+            [
+                Some(DeviceEvent::Damaged),
+                Some(DeviceEvent::Broken),
+                None,
+                None,
+            ],
+            source,
+            (battle.started_at, 0.0),
+        )
+        .unwrap();
+        let followed = observed_values(&wire, &delivery, observed_root, "vehicleDamageInfoList");
+        let owner = owner_hud_updates(&delivery, &wire, VICTIM, "vehicleDamageInfoList");
+        assert_eq!(owner, followed);
+        let [ScriptValue::Seq(rows)] = followed.as_slice() else {
+            panic!("missing followed device rows")
+        };
+        let observed_codes: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let ScriptValue::Dict(row) = row else {
+                    panic!("invalid device row")
+                };
+                row["damageIndex"].clone()
+            })
+            .collect();
+        assert_eq!(observed_codes, codes.map(ScriptValue::UInt8));
+    }
 
     delivery.track_updates.clear();
     follow(&mut battle, &mut delivery, 32);
@@ -224,6 +262,38 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     assert!(
         matches!(observed(&delivery, "destroyedDevicesIsRepairing").as_slice(), [ScriptValue::Seq(rows)] if rows.is_empty())
     );
+    delivery.track_updates.clear();
+    let at = now + Duration::from_secs(6);
+    let criticals = battle
+        .players
+        .get_mut(&VICTIM)
+        .unwrap()
+        .apply_impact_criticals(
+            &[strike(Device::TrackLeft), strike(Device::Crew(crew))],
+            1.0,
+            at,
+            &tracing::Span::none(),
+        );
+    tracing::info_span!("test.parked_ram").in_scope(|| {
+        battle.publish_parked_collision_damage(
+            &mut delivery,
+            &wire,
+            VICTIM,
+            &criticals,
+            wire::DamageInfoSource::Ramming(32),
+            (at, 6.0),
+        )
+    });
+    assert_eq!(damage_codes(&delivery), [6, 2]);
+    assert!(
+        delivery
+            .track_updates
+            .iter()
+            .all(|(peer, _, _)| *peer == SHOOTER)
+    );
+    delivery.track_updates.clear();
+    tick(battle, &mut delivery, 6);
+    assert!(observed(&delivery, "vehicleDamageInfoList").is_empty());
     assert_eq!(
         battle.spectate(&mut delivery, &wire, SHOOTER, 32, "requested"),
         "spectating"
@@ -241,10 +311,12 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         .iter()
         .filter(|span| span.name == "battles.parked_vehicle_hud")
         .collect();
-    assert_eq!(updates.len(), 2);
+    assert_eq!(updates.len(), 4);
     for update in updates {
-        assert!(spans.iter().any(|span| span.name == "battles.spotting"
-            && update.parent_span_id == span.span_context.span_id()));
+        assert!(spans.iter().any(|span| matches!(
+            span.name.as_ref(),
+            "battles.spotting" | "test.parked_ram"
+        ) && update.parent_span_id == span.span_context.span_id()));
         for (key, value) in [("input.entity_id", "22"), ("input.participant.id", "1")] {
             assert!(
                 update

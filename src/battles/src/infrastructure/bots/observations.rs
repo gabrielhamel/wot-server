@@ -15,6 +15,7 @@ impl From<DamageFeedback> for BotCombatEvent {
         Self::Damage {
             vehicle: feedback.other_vehicle,
             damage: feedback.amount,
+            count: feedback.count,
             received: feedback.received,
             reason: match feedback.source {
                 DamageSource::Shot(_) => 0,
@@ -311,6 +312,72 @@ mod scenery_tests;
 mod state_tests {
     use super::*;
     use crate::infrastructure::projectile_tests::prepare_projectile_battle;
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+    fn ramming_feedback_waits_for_the_hud_and_preserves_contact_visibility_and_seat_lifetime() {
+        let (id, mut battle, _) = prepare_projectile_battle(
+            &[1, 2],
+            Default::default(),
+            Some(crate::contract::BotBehavior::Stationary),
+        );
+        let seat = ParticipantId::bot(22);
+        let start = battle.started_at;
+        let (outbox, _messages) = mpsc::channel(16);
+        let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        let (mut peer, mut connection) = BotPeer::new(id, BotId(22), start);
+        let viewer = battle.players.get_mut(&seat).unwrap();
+        viewer.visible_vehicles.insert(12);
+        peer.state = Some(battle.bot_state(&battle.players[&seat], None));
+        assert!(
+            peer.state
+                .as_ref()
+                .unwrap()
+                .visible
+                .iter()
+                .any(|e| e.vehicle == 12)
+        );
+        delivery.bots.insert(seat, peer);
+        let at = |ms| start + Duration::from_millis(ms);
+        let received = DamageFeedback {
+            other_vehicle: 12,
+            amount: 4,
+            count: 1,
+            received: true,
+            source: DamageSource::Ramming,
+        };
+        for (t, identified) in [(0, false), (100, true)] {
+            battle
+                .ramming_feedback
+                .record(&mut delivery, seat, received, at(t), identified)
+                .unwrap();
+        }
+        battle.ramming_feedback.deliver_due(&mut delivery, at(1099));
+        assert!(connection.reliable.try_recv().is_err());
+        battle.ramming_feedback.deliver_due(&mut delivery, at(1100));
+        assert!(matches!(
+            connection.reliable.try_recv().unwrap().event,
+            BotEvent::Combat {
+                event: BotCombatEvent::Damage {
+                    vehicle: 0,
+                    count: 2,
+                    damage: 8,
+                    received: true,
+                    reason: 2
+                },
+                ..
+            }
+        ));
+        battle
+            .ramming_feedback
+            .record(&mut delivery, seat, received, at(2000), true)
+            .unwrap();
+        battle.reset_bot_controller(&mut delivery, None, seat, true);
+        let (next, mut reattached) = BotPeer::new(id, BotId(22), start);
+        delivery.bots.insert(seat, next);
+        battle.ramming_feedback.deliver_due(&mut delivery, at(5000));
+        assert!(reattached.reliable.try_recv().is_err());
+    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]

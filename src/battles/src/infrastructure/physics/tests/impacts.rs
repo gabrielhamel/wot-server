@@ -154,3 +154,92 @@ fn a_mounted_turret_can_make_first_contact_and_reports_its_traverse_angle() {
     assert!((impact.closing_speed_mps - 7.0).abs() < 0.05);
     assert!((impact.approach_mps[1] + 5.0).abs() < 0.05);
 }
+
+#[test]
+fn resting_on_another_vehicle_accumulates_only_vertical_support_until_separation() {
+    let mut vehicles = Vehicles::new();
+    let [bottom, top] = vehicles.handles;
+    vehicles.physics.world.gravity = Vector::NEG_Y * 9.81;
+    vehicles.physics.world.bodies[bottom].set_translation(Vector::ZERO, true);
+    vehicles.physics.world.bodies[top].set_translation(Vector::Y * 2.2, true);
+    let mut samples = Vec::new();
+    for step in 0..360 {
+        for impact in vehicles.step(step, true) {
+            if let Some(impulse) = impact.pressure_impulse_kns {
+                samples.push((step, impulse));
+            }
+        }
+    }
+    let top_chassis = vehicles
+        .physics
+        .chassis
+        .get_mut(&ParticipantId::bot(22).0)
+        .unwrap();
+    top_chassis.airborne_steps = 100;
+    vehicles.states[1].record_landing(
+        &vehicles.physics.world,
+        top_chassis,
+        &vehicles.physics.parameters,
+        true,
+    );
+    assert_eq!(top_chassis.airborne_steps, 0);
+    assert!(!vehicles.states[1].motion.airborne && vehicles.states[1].motion.landing.is_none());
+    let resting: Vec<_> = samples.iter().filter(|(step, _)| *step >= 240).collect();
+    assert_eq!(resting.len(), 20, "{samples:?}");
+    let expected = vehicles.physics.world.bodies[top].mass() * 9.81 * 0.1 / 1000.0;
+    for (step, impulse) in resting {
+        assert!(
+            (impulse - expected).abs() < expected * 0.02,
+            "step {step}: {impulse} vs {expected}"
+        );
+    }
+    vehicles.physics.world.bodies[top].set_translation(Vector::X * 20.0 + Vector::Y * 8.0, true);
+    for step in 360..400 {
+        assert!(vehicles.step(step, true).is_empty());
+    }
+}
+
+#[test]
+fn vehicles_in_free_fall_do_not_crush_one_another() {
+    let mut vehicles = Vehicles::new();
+    let [bottom, top] = vehicles.handles;
+    let shape = vehicles.physics.world.colliders[vehicles.physics.chassis[&1].collider]
+        .shape()
+        .compute_local_aabb();
+    let height = shape.half_extents().y * 2.0;
+    vehicles.physics.world.bodies[bottom].set_translation(Vector::Y * 50.0, true);
+    vehicles.physics.world.bodies[top].set_translation(Vector::Y * (50.0 + height), true);
+    vehicles.physics.world.gravity = Vector::NEG_Y * 9.81;
+    for step in 0..60 {
+        let parameters = vehicles.physics.parameters;
+        for impact in vehicles.step(step, true) {
+            if let Some(impulse) = impact.pressure_impulse_kns {
+                assert_eq!(
+                    crate::domain::ramming::pressure(impulse, Default::default(), &parameters).hp,
+                    [0; 2],
+                    "step {step} {impulse} kN·s"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ramming_a_compound_hull_uses_the_mounted_contact_face() {
+    let mut vehicles = Vehicles::new();
+    let part = vehicles.physics.chassis[&1].collider;
+    vehicles.physics.world.colliders[part].set_shape(SharedShape::compound(vec![(
+        Pose::from_translation(Vector::new(0.7, 0.0, 3.0)),
+        SharedShape::cuboid(0.3, 0.3, 0.6),
+    )]));
+    vehicles.approach([8.0, 0.0]);
+    let impact = (0..35)
+        .flat_map(|step| vehicles.step(step, true))
+        .next()
+        .unwrap();
+    let point = impact.local_points[0];
+    assert!(
+        (point.z - 3.6).abs() < 0.01 && (point.x - 0.7).abs() < 0.01,
+        "{point:?}"
+    );
+}

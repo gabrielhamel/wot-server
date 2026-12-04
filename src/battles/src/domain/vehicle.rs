@@ -407,7 +407,7 @@ impl Tank {
             || !forward_speed.is_finite()
             || !yaw_rate.is_finite()
             || !ground.pitch.is_finite()
-            || ground.surfaces == [0; 3]
+            || ground.surface_loads == [0.0; 3]
         {
             return DriveDemand::default();
         }
@@ -948,7 +948,7 @@ mod tests {
     const HALF_SPEED: u8 = 16;
     const BRAKE: u8 = 64;
     const HARD: GroundContact = GroundContact {
-        surfaces: [4, 0, 0],
+        surface_loads: [1.0, 0.0, 0.0],
         pitch: 0.0,
     };
 
@@ -1340,7 +1340,7 @@ mod tests {
         let demand = tank.drive_demand(0.1, HARD, 2.0, 0.0);
         let downhill = GroundContact { pitch: 0.2, ..HARD };
         let soft = GroundContact {
-            surfaces: [0, 0, 4],
+            surface_loads: [0.0, 0.0, 1.0],
             ..HARD
         };
         assert_eq!(

@@ -1,6 +1,6 @@
 //! Arena-local history of native destructibles, grouped by map chunk.
 
-use super::obstacles::{Breakage, FIRST_MODULE, FRAGILE_PART, TREE_PART};
+use super::obstacles::{Breakage, COLUMN_PART, FIRST_MODULE, FRAGILE_PART, TREE_PART};
 use super::*;
 use std::f32::consts::{PI, TAU};
 
@@ -49,7 +49,7 @@ impl BrokenObjects {
         let shot = u8::from(matches!(cause, BreakageCause::Shot { .. }));
         match part {
             FRAGILE_PART => self.fragiles.push([high, low, shot]),
-            2 => self.columns.push([high, low, cause.pack_fall()]),
+            COLUMN_PART => self.columns.push([high, low, cause.pack_fall()]),
             FIRST_MODULE..=85 => self.modules.push([high, low, (part as u8) << 1 | shot]),
             _ => return false,
         }
@@ -68,6 +68,13 @@ fn pack_angle(radians: f32, max: u16) -> u16 {
 }
 
 impl BreakageCause {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Contact { .. } => "contact",
+            Self::Shot { .. } => "shot",
+        }
+    }
+
     fn yaw(self) -> f32 {
         match self {
             Self::Contact { yaw, .. } | Self::Shot { yaw } => yaw,
@@ -119,10 +126,11 @@ impl SceneryAreas {
 impl Battle {
     #[tracing::instrument(name = "battles.scenery", skip_all, fields(
         ddd.bounded_context.name = "battles", input.arena_type_id = self.arena_type,
-        input.scenery.source = match cause { BreakageCause::Contact { .. } => "contact", BreakageCause::Shot { .. } => "shot" },
+        input.scenery.source = breaks.first().map(|b| b.cause.source()),
         input.scenery.fragments.count = breaks.len(),
         output.scenery.fragments.count = tracing::field::Empty,
         output.scenery.trees.count = tracing::field::Empty,
+        output.scenery.columns.count = tracing::field::Empty,
         output.scenery.chunks.count = tracing::field::Empty,
         output.scenery.explosion_refs.count = tracing::field::Empty,
         output.scenery.deliveries.count = tracing::field::Empty,
@@ -133,15 +141,20 @@ impl Battle {
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
         breaks: &[Breakage],
-        cause: BreakageCause,
     ) -> Vec<u32> {
         let mut explosion = Vec::new();
         let mut changed = BTreeMap::new();
         let mut replicated = 0_usize;
         let mut trees = 0_usize;
+        let mut columns = 0_usize;
         let first = self.areas.rendered.len();
         for &broken in breaks {
-            let Breakage { native, part, .. } = broken;
+            let Breakage {
+                native,
+                part,
+                cause,
+                ..
+            } = broken;
             let Some(native) = native else { continue };
             let chunk = (native >> 16) as u16;
             let Some(area) = self.areas.chunks.get_mut(&chunk) else {
@@ -162,6 +175,7 @@ impl Battle {
                 area.broken.record(native as u16, part, cause)
             };
             if record {
+                columns += usize::from(part == COLUMN_PART);
                 if let Some(point) = self.obstacles.fragment_point(native, part) {
                     self.areas
                         .rendered
@@ -212,6 +226,7 @@ impl Battle {
         }
         span.record("output.scenery.fragments.count", replicated);
         span.record("output.scenery.trees.count", trees);
+        span.record("output.scenery.columns.count", columns);
         span.record("output.scenery.chunks.count", changed.len());
         span.record("output.scenery.explosion_refs.count", explosion.len());
         span.record("output.scenery.deliveries.count", delivered);

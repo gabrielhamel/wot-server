@@ -63,13 +63,15 @@ impl Trees {
                 trees.insert(native, Tree { foot, height }).is_none(),
                 "Duplicate tree in {path}"
             );
+            let mut bounds = trunk.bounds.transform(transform);
+            bounds.max.y = bounds.max.y.max(foot.y + height);
             instances.push(Instance {
                 id: u32::try_from(instances.len())?,
                 native: Some(native),
                 health_scale: health as f32,
                 shells_pass: true,
                 world_to_model: transform.inverse(),
-                bounds: trunk.bounds.transform(transform),
+                bounds,
                 mesh,
             });
         }

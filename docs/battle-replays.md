@@ -359,7 +359,7 @@ no per-battle admin switch value. [EU release notes](https://worldoftanks.eu/en/
 
 | Download | Map and viewpoint | Replay SHA-256 |
 | --- | --- | --- |
-| [1674](https://wotlytics.com/api/v1/replays/1674/download/) | Siegfried Line, O-I receiving a teammate’s shot | `41ee68c93ff605a558c27a4be1ab2da33119c4b5a39b847d4e599da9bae27f38` |
+| [1674](https://wotlytics.com/api/v1/replays/1674/download/) | Siegfried Line, O-Ni receiving a teammate’s shot | `41ee68c93ff605a558c27a4be1ab2da33119c4b5a39b847d4e599da9bae27f38` |
 | [1664](https://wotlytics.com/api/v1/replays/1664/download/) | Pilsen, Jagdpanzer E 100 observing one enemy hit another enemy | `fb95b070dd2663cf58d2f192774873f9ebb8daf6ca314c540918be5545b19086` |
 | [1684](https://wotlytics.com/api/v1/replays/1684/download/) ([retained sample](replay-samples/wotlytics-1684.wotreplay)) | Glacier, M12 firing a stunning HE shell | `dce4903efedf270dde1c4363ee6c6ac1c2fdcb1fe27647925175352cb052311e` |
 | [1707](https://wotlytics.com/api/v1/replays/1707/download/) | Cliff, Manticore shooting a living teammate | `a52e2d151bee725f274351cc646c7cdaec4df9188f87c0248a4e407f70f47219` |
@@ -390,14 +390,14 @@ the next byte selects the vehicle part. [Hit-point decoder](references/wot-src/s
   The replay does not establish a universal mask for friendly contact.
 - **Friendly direct hit from the victim’s seat.** In 1674, team 2 T20
   `544474118` fires 76 mm AP (tracer kind 2, shot `0x0658b130`) at
-  378.120 s, offset 6339571. Its tracer stops beside the team 2 O-I
+  378.120 s, offset 6339571. Its tracer stops beside the team 2 O-Ni
   `544474124` at 378.225 s, offset 6341165. Vehicle method 10 at
   6341547 reports two static segments, `0x0d50330842000000` and
   `0x171bc11110850101`. The chassis and hull have segment effects
   0 and 1 (intermediate ricochet), and parameters `0x0002f820` and
   `0x0002f822`. Hull hit type 2 denotes final ricochet. The callback
   reports 0 damage and damage factor 0. No reflected tracer follows within 0.475 s.
-  Component record `0x37` at 6341294 gives the O-I a blocked hit
+  Component record `0x37` at 6341294 gives the O-Ni a blocked hit
   indicator with yaw −0.667677 rad, attacker `544474118`, nominal
   damage 160, critical mask 0, HE false and reason 0. No blocked-damage
   event 5 names this attacker from 376–380 s. HP callbacks at 6341698
@@ -908,9 +908,10 @@ Its Prokhorovka, Karelia and Tundra packages contain version 1
 row-major cell grid after the texture-name table. The high nibble of each cell
 is the ground class (1 hard, 2 medium, 3 soft), matching the pinned Toolkit
 [decoder](references/wg-toolkit-rs/wg-toolkit/src/space/terrain.rs).
-The low nibble is the texture index. Four chassis samples blend the equipped
-chassis's resistance and rolling friction at surface boundaries. Missing and
-unpainted cells fall back to medium.
+The low nibble is the texture index. During driving, each loaded track or
+tyre station samples the cell at its world contact. Solid scenery contributes
+hard ground. The normal loads weight the fitted chassis resistance and rolling
+friction at a boundary. Missing and unpainted cells fall back to medium.
 
 The server models longitudinal acceleration from engine power per unit mass,
 surface resistance, rolling friction and hull pitch. It separately ramps the
@@ -939,6 +940,39 @@ delivery spans. A separate two-peer check with the EBR 105 decoded eight
 wheel speeds and four steering angles on each peer and observed their
 return to neutral after releasing the controls. Native visual verification
 is pending.
+
+### Lakeville climb and descent on the same drive input
+
+EU1 replay 1809 records a Ho-Ri 3 crossing a depression on Lakeville on
+2026-12-02. Both the replay and the extracted map report `v.2.4.2.1 #1011`.
+The download has 151,416 playback records and SHA-256
+`f210beda9b2bb4d88b1b60c4122b23450a8d9d65f68232c7dfe60979ba973819`.
+[Online replay](https://wotlytics.com/api/v1/replays/1809/download/) ·
+[retained recording](replay-samples/wotlytics-1809.wotreplay)
+
+The matching local extraction has 16,536 dominant-texture tiles across 72
+spaces. Their high nibbles range from 0 through 3. Lakeville's 144 tiles
+contain 231,602 hard cells, 1,282,615 medium cells, 124,183 soft cells and
+720,896 unpainted cells. The low nibble selects the visual texture independently.
+
+The recorder's Vehicle (`5552555`) receives property 15, `engineMode`, at
+789.600 s (inflated offset 8502464). Its two bytes are `02 01` with the
+forward movement flag. The value holds across both windows. Each contains
+31 unparented `0x0A` position records at 100 ms intervals. Sampling the
+hull center against the extracted `07_lakeville` dominant-texture tiles
+gives ground class 2 (medium) for all 62 positions.
+
+| Replay interval | First and last position offsets | Start and end elevation | Speed in first and last 0.5 s |
+| --- | --- | --- | --- |
+| 790.500–793.500 s, descending | 8509098 and 8530672 | 6.971 to 3.949 m | 7.84 to 10.71 m/s |
+| 794.900–797.900 s, climbing | 8540568 and 8562301 | 0.854 to 2.292 m | 10.78 to 9.72 m/s |
+
+Speed uses the 3D displacement between half-second endpoints. These windows
+show how speed changed with grade under the same reported forward input.
+The positions do not identify per-track contact load or the retail force
+coefficients. The server regression tests the same relationship on a
+controlled grade with one loadout in forward and reverse.
+[Grade and surface tests](../src/battles/src/infrastructure/physics/tests/grip.rs)
 
 ## Driver engine audio from EU replays on 2026-11-27 and 2026-11-29
 
@@ -1469,6 +1503,27 @@ stationary. This is consistent with a speed difference in m/s. The playback
 record leaves the conversion from collision energy to effect intensity
 unresolved. See the [ramming damage model](ramming.md) for the server approximation.
 
+## Stacked vehicles and wreck pressure on Siegfried Line and Glacier
+
+Two public EU Random Battles record damage while one vehicle rests on another. Both report XML label `v.2.4.2.0 #1007` and executable label `2.4.2.0`. The two downloads were fetched again on 2026-12-04 and checked against the hashes below.
+
+| Map and recording | Replay SHA-256 |
+| --- | --- |
+| [Siegfried Line, EU3](https://wotlytics.com/api/v1/replays/1674/download/) · [retained O-Ni recording](replay-samples/wotlytics-1674.wotreplay) | `41ee68c93ff605a558c27a4be1ab2da33119c4b5a39b847d4e599da9bae27f38` |
+| [Glacier, EU2](https://wotlytics.com/api/v1/replays/1684/download/) · [retained M12 recording](replay-samples/wotlytics-1684.wotreplay) | `dce4903efedf270dde1c4363ee6c6ac1c2fdcb1fe27647925175352cb052311e` |
+
+On Siegfried Line the O-Ni (544474124) drove onto the Tiger (P) (544474134) beside a wall. The registered native client, XML label `v.2.4.2.1 #1011`, warned about the older recording and played the 374–383 s interval. Its executable SHA-256 was `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`. The 377.9 s screenshot shows the upper track over the Tiger (P). The postmortem HUD reports 405 ramming damage received, 477 dealt and the O-Ni's left track destroyed by ramming. The kill feed then reports that the Tiger (P) crashed. [Vehicles in contact](replay-samples/wotlytics-1674-stacked.jpg) · [Native result](replay-samples/wotlytics-1674-ramming-result.jpg)
+
+| Replay clock | Inflated record offsets | Client observation |
+| --- | --- | --- |
+| Siegfried, 377.910 and 378.015 s | 6336826, 6337229, 6338258, 6338636 | Both tanks lose 62 HP and then 37 HP. Each names the other vehicle and reason 2. At 378.330 s component record 6343421 includes received-critical event 9, opponent Tiger (P), one critical, reason 2. |
+| Siegfried, 379.305–380.595 s | 6358507, 6359254, 6360595, 6377665 | The O-Ni goes from 5 HP to −2, attributed to the Tiger (P). From that frame the Tiger (P) takes 14 self-attributed world-collision updates, 233 → 216 → 200 HP and eventually −2, about 0.1 s apart. Its last position is still alongside and below the O-Ni wreck. |
+| Siegfried, 380.295 s | 6372880 | The recorder receives grouped damage log events 7 and 10. The Tiger (P) is the target of both. The amounts and counts are 477 HP over 15 hits dealt and 405 HP over 16 hits received. The group arrives 0.99 s after the last live-pair health change. |
+| Glacier, 410.600–411.600 s | 4763950, 4764238, 4764875, 4765132, 4770394, 4770568, 4774574, 4774992 | The M12 sees an SU-122-44 (560188881) on an enemy Tiger I (560188869). Both take 15 HP, then 8 HP. At 411.2 s their origins are 0.62 m apart horizontally and 2.625 m apart vertically. Both take another 13 HP that frame and 10 HP at 411.6 s. |
+| Glacier, 411.700 s | 4775582, 4776003 | The lower Tiger dies with reason 2. The upper SU loses 14 HP in the same frame with itself as attacker and reason 3. |
+
+Reproduce the records with `cargo wot-replay records FILE OFFSETS...` and the trajectories with `cargo wot-replay positions FILE --entity ID`. Vehicle method 4 in type `0x08` uses the ten-byte health layout above. Type `0x0a` supplies the two positions. The type `0x37` damage log uses a one-byte event type, four-byte target, eight-byte packed details and two-byte count. The amounts vary between ticks. Some frames contain an additional unilateral hit. Neither replay exposes contact force, server input commands or a general formula for separating ramming from pressure. The [server pressure model](ramming.md#sustained-vehicle-pressure) uses measured Rapier support impulse and configurable tuning.
+
 ## World collision after a descent on Cliff
 
 Two EU recordings show type-`0x08` Vehicle health calls after a descent.
@@ -1863,7 +1918,12 @@ of the endpoint, the scenery radius of both HE rounds available to the
 FV4005. The Ares 90's viewpoint identifies the HE family. Only the shooter's
 ammunition distinguishes the two rounds. The command regression fires the
 compatible HESH, matches the terrain endpoint within 0.15 m and checks
-all nine references. The client decodes each reference as a chunk, item
+all nine references. At inflated offset 1268482 the `fallenColumns` append ends
+in `00 0e 14`. The placement pivot is (243.740, 7.729, 244.895).
+The horizontal direction from the explosion to the pivot gives −2.629 rad
+and encodes as `0x14`, including zero initial speed. The shell's forward
+direction would give `0x94`. The regression checks the recorded fall byte
+in the area update delivered to both participants. The client decodes each reference as a chunk, item
 and material before synchronizing the explosion with the independent
 scenery state changes. [Native reference decoder](references/wot-src/sources/res/scripts/common/helpers_common.py#L148)
 [Client scenery synchronization](references/wot-src/sources/res/scripts/client/AreaDestructibles.py#L319)

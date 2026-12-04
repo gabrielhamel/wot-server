@@ -24,6 +24,7 @@ pub struct VehiclePerformance {
 pub struct RammingModifiers {
     pub damage_dealt_factor: f32,
     pub damage_received_factor: f32,
+    pub suspension_damage_received_factor: f32,
     pub armor_protection_factor: f32,
 }
 
@@ -32,6 +33,7 @@ impl Default for RammingModifiers {
         Self {
             damage_dealt_factor: 1.0,
             damage_received_factor: 1.0,
+            suspension_damage_received_factor: 1.0,
             armor_protection_factor: 1.0,
         }
     }

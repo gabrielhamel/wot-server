@@ -538,6 +538,7 @@ impl Battle {
         id: ParticipantId,
         entered: bool,
     ) {
+        self.ramming_feedback.clear(id);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -742,6 +743,7 @@ mod tests {
             (DamageSource::Ramming, true, 2),
         ] {
             let feedback = DamageFeedback {
+                count: 1,
                 other_vehicle: 57,
                 amount: 319,
                 received,
@@ -762,6 +764,7 @@ mod tests {
                 BotCombatEvent::Damage {
                     vehicle: if received { 0 } else { 57 },
                     damage: 319,
+                    count: 1,
                     received,
                     reason
                 }

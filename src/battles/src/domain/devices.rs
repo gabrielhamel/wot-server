@@ -123,7 +123,7 @@ impl Criticals {
 }
 
 pub(crate) fn impact_strikes(
-    hp: u16,
+    (hp, module_hp): (u16, u16),
     max_hp: i16,
     module: Device,
     part: u8,
@@ -146,7 +146,7 @@ pub(crate) fn impact_strikes(
             end: [0; 3],
         },
     };
-    let module_damage = (f64::from(hp) * f64::from(module_multiplier)).round() as u16;
+    let module_damage = (f64::from(module_hp) * f64::from(module_multiplier)).round() as u16;
     let threshold = f64::from(max_hp) * f64::from(crew_threshold_percent) / 100.0;
     [
         (module_damage > 0).then(|| strike(module, module_damage)),

@@ -11,6 +11,7 @@ pub(crate) enum DamageSource {
 pub(crate) struct DamageFeedback {
     pub other_vehicle: u32,
     pub amount: u16,
+    pub count: u16,
     pub received: bool,
     pub source: DamageSource,
 }

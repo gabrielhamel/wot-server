@@ -98,7 +98,7 @@ the fitted mobility profile and the terrain sampled under the chassis. The
 physics adapter uses mounted track and wheel geometry to resolve grip and solid obstacle climbs, along with planted steering and airborne motion.
 A separate collider follows the equipped turret on the same rigid body.
 Destroyed combat vehicles retain the same dynamic bodies and can push other
-vehicles or fracture map scenery. A shell stops on a wreck at its current pose.
+vehicles or fracture map scenery. When one tank supports another, both can take periodic pressure damage. The surviving tank can continue taking world-collision damage from the wreck. A shell stops on a wreck at its current pose.
 Battles owns the overturn countdown and checks clearance before restoring
 a vehicle to its tracks. The driver receives independent track speeds in the Avatar
 auxiliary physics property. Peers receive engine mode and, on compatible
@@ -144,6 +144,7 @@ identify the native object and part. [Bot control](../../docs/bot-control.md#map
 | Loadout | The equipped vehicle descriptor, health, crew size, ammunition, locked outfit and base performance at launch. |
 | Armor plate | A projectile collision surface with a material that specifies thickness, damage factor and applicable angle rules. |
 | Ramming | A closing vehicle impact that can damage live tanks, modules and crew. Wrecks keep their mass and participate in impacts. Allied contacts use the friendly fire setting. See the [ramming model](../../docs/ramming.md). |
+| Vehicle pressure | The load one vehicle bears while supporting another. Battles integrates contact impulses and applies the loss to each live tank at the configured interval. |
 | Engine compartment | A module collision region from authored geometry or a volume estimated from the mounted hull’s exhaust hardpoints. |
 | Vehicle fire | Attributed damage over time after eligible engine damage or fuel tank destruction. The arena replicates ignition, HP loss and cleanup. |
 | Direct spot | One living observer’s detection of an enemy through proximity or an unblocked sight ray. |

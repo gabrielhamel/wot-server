@@ -88,6 +88,9 @@ impl Battle {
             viewer.spectating = next;
             viewer.detached_camera = None;
             if target_changed {
+                if viewer.observer {
+                    self.ramming_feedback.clear(peer);
+                }
                 viewer.parked_hud = parked_hud;
                 viewer.observer_fpv = false;
             }
@@ -459,7 +462,7 @@ impl Battle {
                         let current = wire::ParkedHud::capture(viewpoint);
                         if &current != previous {
                             let time = now.saturating_duration_since(self.started_at).as_secs_f32();
-                            current.publish_changes(previous, wire, delivery, peer, viewpoint, (now, time))?;
+                            current.publish_changes((previous, wire::DamageInfoSource::Shot(0)), wire, delivery, peer, viewpoint, (now, time))?;
                             return Ok(Some(current));
                         }
                     }

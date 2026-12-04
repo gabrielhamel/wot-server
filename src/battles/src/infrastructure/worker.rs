@@ -579,6 +579,7 @@ mod tests {
                 areas: Default::default(),
                 spotting: Default::default(),
                 pending_spotting_alerts: Default::default(),
+                ramming_feedback: Default::default(),
                 arena_type: 1,
                 players: Default::default(),
                 started_at: now,

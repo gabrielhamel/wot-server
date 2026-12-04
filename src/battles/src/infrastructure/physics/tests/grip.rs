@@ -20,6 +20,75 @@ fn bank(angle: f32, yaw: f32) -> Fixture {
 }
 
 #[test]
+fn the_same_powered_hull_slows_uphill_and_can_exceed_its_governor_downhill() {
+    let transmission_limit = 5.0;
+    for (flags, direction) in [(1, 1.0), (2, -1.0)] {
+        let speeds = [-0.20, 0.0, 0.20].map(|incline| {
+            let mut scene = bank(incline * direction, std::f32::consts::FRAC_PI_2);
+            let performance = scene.tank.performance.as_mut().unwrap();
+            performance.forward_speed = transmission_limit;
+            performance.reverse_speed = transmission_limit;
+            performance.mobility.power_per_kg = 5.0;
+            let body = &mut scene.physics.world.bodies[scene.chassis.body];
+            body.set_linvel(
+                *body.rotation() * Vector::Z * transmission_limit * direction,
+                true,
+            );
+            scene.tank.drive(flags);
+            for _ in 0..120 {
+                assert!(scene.step().grounded);
+            }
+            scene
+                .body()
+                .linvel()
+                .dot(*scene.body().rotation() * Vector::Z)
+                * direction
+        });
+        let [downhill, flat, uphill] = speeds;
+        assert!(
+            uphill < flat - 0.5
+                && (flat - transmission_limit).abs() < 0.1
+                && downhill > transmission_limit + 0.5,
+            "flags={flags} downhill/flat/uphill={speeds:?}",
+        );
+    }
+}
+
+#[test]
+fn one_track_on_a_paved_deck_accelerates_between_soft_ground_and_a_full_deck() {
+    fn travel(deck_edge: f32) -> f32 {
+        let mut scene = Fixture::with_profile(Vec3::Y * 0.02, Some(profile()));
+        scene.terrain = Terrain::flat_with_material(2);
+        let y = 0.02;
+        let [a, b, c, d] = [
+            Vec3::new(-8., y, -10.),
+            Vec3::new(-8., y, 20.),
+            Vec3::new(deck_edge, y, -10.),
+            Vec3::new(deck_edge, y, 20.),
+        ];
+        let deck = Scenery::test_mesh(vec![([a, b, c], None), ([b, d, c], None)]);
+        scene.physics.scenery = deck.physics_colliders(0).unwrap();
+        scene.physics.scenery.update_near(
+            &mut scene.physics.world,
+            &deck,
+            [(Vec3::splat(-10.), Vec3::splat(20.))],
+        );
+        scene.physics.world.detect_collisions(&(), &());
+        scene.tank.drive(1);
+        for _ in 0..60 {
+            scene.step();
+        }
+        scene.body().translation().z
+    }
+    let [soft, split, paved] = [-5., 0., 5.].map(travel);
+    eprintln!("one second forward: soft={soft:.3}, split={split:.3}, paved={paved:.3} m");
+    assert!(
+        soft + 0.15 < split && split + 0.15 < paved,
+        "one second forward: soft={soft}, split={split}, paved={paved}",
+    );
+}
+
+#[test]
 fn modest_grades_hold_a_parked_vehicle_across_along_and_diagonally_to_the_slope() {
     for (yaw, flags) in [0.0, 0.75, std::f32::consts::FRAC_PI_2]
         .into_iter()

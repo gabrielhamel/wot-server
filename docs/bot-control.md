@@ -135,7 +135,11 @@ the start position and direction describe the visible segment. Ricochet origins 
 view and are omitted. Health, device and hit-direction
 feedback leave an unseen attacker's optional ID empty. A repeated hit on an
 already broken track updates the driver's repair timer. A received damage event
-uses zero for an unknown vehicle. [Combat projection](../src/battles/src/infrastructure/bots/observations.rs)
+uses zero for an unknown vehicle. For ramming, the damage log arrives after
+one second without another hit from the same opponent in that direction.
+It carries the summed HP and hit count. A received group retains zero if
+the attacker was unidentified during any of its hits or at delivery.
+Reattaching starts a fresh log. [Combat projection](../src/battles/src/infrastructure/bots/observations.rs)
 
 Each seat remembers the native scenery changes it can see. The snapshot's
 `destroyed_fragments` and reliable `SceneryChanged.fragments` contain native

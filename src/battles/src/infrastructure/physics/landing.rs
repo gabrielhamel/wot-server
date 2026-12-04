@@ -9,6 +9,11 @@ pub(in crate::infrastructure) struct Landing {
     pub turret: bool,
 }
 
+enum BodySupport {
+    Ground(Vec3, Vec3, bool),
+    Vehicle,
+}
+
 impl StepState {
     pub(super) fn record_landing(
         &mut self,
@@ -30,6 +35,15 @@ impl StepState {
         let body_contact = (!self.motion.grounded)
             .then(|| self.supporting_body_contact(world, chassis))
             .flatten();
+        let body_contact = match body_contact {
+            Some(BodySupport::Vehicle) => {
+                self.motion.airborne = false;
+                chassis.airborne_steps = 0;
+                return;
+            }
+            Some(BodySupport::Ground(point, normal, turret)) => Some((point, normal, turret)),
+            None => None,
+        };
         let supported = self.motion.grounded || body_contact.is_some();
         self.motion.airborne = !supported;
         if !supported {
@@ -65,7 +79,7 @@ impl StepState {
         &self,
         world: &PhysicsWorld,
         chassis: &Chassis,
-    ) -> Option<(Vec3, Vec3, bool)> {
+    ) -> Option<BodySupport> {
         let mut strongest = None;
         let mut maximum_load = 0.0;
         for (own, pair) in chassis.active_contacts(world) {
@@ -75,13 +89,10 @@ impl StepState {
             } else {
                 pair.collider1
             };
-            if world
-                .colliders
-                .get(other)
-                .is_none_or(|part| contacts::vehicle_id(part).is_some())
-            {
+            let Some(other) = world.colliders.get(other) else {
                 continue;
-            }
+            };
+            let on_vehicle = contacts::vehicle_id(other).is_some();
             let Some(pose) = world
                 .colliders
                 .get(own)
@@ -102,16 +113,16 @@ impl StepState {
                     let load = -outward.y * point.data.impulse;
                     if load > maximum_load {
                         maximum_load = load;
-                        let local = if first {
-                            point.local_p1
+                        let local = contacts::collider_point(manifold, point, first);
+                        strongest = Some(if on_vehicle {
+                            BodySupport::Vehicle
                         } else {
-                            point.local_p2
-                        };
-                        strongest = Some((
-                            game_vec(pose.transform_point(local)),
-                            game_vec(self.pose.inverse_transform_vector(outward)),
-                            own != chassis.collider,
-                        ));
+                            BodySupport::Ground(
+                                game_vec(pose.transform_point(local)),
+                                game_vec(self.pose.inverse_transform_vector(outward)),
+                                own != chassis.collider,
+                            )
+                        });
                     }
                 }
             }

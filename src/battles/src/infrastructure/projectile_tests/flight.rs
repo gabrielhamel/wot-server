@@ -656,7 +656,13 @@ fn shell_checks_whether_cover_is_intact_when_it_arrives() {
         assert_eq!(battle.obstacles.remaining_health(wall), 1);
         assert_eq!(battle.players[&VICTIM].tank.health, 100);
         if cover_destroyed {
-            assert_eq!(battle.obstacles.damage(wall, 1).len(), 1);
+            assert_eq!(
+                battle
+                    .obstacles
+                    .damage(wall, 1, scenery::BreakageCause::Shot { yaw: 0.0 })
+                    .len(),
+                1
+            );
         }
 
         battle.advance_projectiles(&mut delivery, &wire, id, at(250));
@@ -886,7 +892,7 @@ fn lethal_shot_stops_track_and_engine_countdowns_for_the_driver_and_observer() {
             VICTIM,
             &target.tank,
             critical.hud_events(),
-            12,
+            wire::DamageInfoSource::Shot(12),
             (now, 0.0),
         )
         .unwrap();
@@ -1027,7 +1033,7 @@ fn lethal_burn_stops_a_track_repair_due_on_the_same_tick() {
             VICTIM,
             &target.tank,
             critical.hud_events(),
-            12,
+            wire::DamageInfoSource::Shot(12),
             (now, 0.0),
         )
         .unwrap();

@@ -34,7 +34,7 @@ pub(crate) fn critical_strikes(
     nearest_crew: impl FnOnce() -> Option<Device>,
 ) -> [Option<DeviceStrike>; 2] {
     impact_strikes(
-        hp,
+        (hp, hp),
         maximum_hp,
         module,
         if module == Device::Gun { 2 } else { 0 },

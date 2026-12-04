@@ -198,4 +198,4 @@ message HitDirection { float yaw = 1; optional uint32 attacker = 2; uint32 damag
 message Tracer { uint32 shooter = 1; Vector3 start = 4; Vector3 direction = 5; }
 message EnemyArtilleryImpact { sint32 x_metres = 1; sint32 z_metres = 2; }
 message ShotResult { uint32 vehicle = 1; uint32 hit_flags = 2; }
-message Damage { uint32 vehicle = 1; uint32 damage = 2; bool received = 3; uint32 reason = 4; }
+message Damage { uint32 vehicle = 1; uint32 damage = 2; bool received = 3; uint32 reason = 4; uint32 count = 5; }
