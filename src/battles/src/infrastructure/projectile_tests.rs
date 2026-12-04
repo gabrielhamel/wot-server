@@ -9,7 +9,9 @@ mod hazards;
 mod lifecycle;
 mod observer_camera;
 mod overturn;
+mod pressure;
 mod ramming;
+mod ramming_feedback;
 mod simultaneous_ramming;
 mod spectator_hud;
 use crate::{
@@ -261,6 +263,7 @@ struct ImpactDelivery {
     ramming_effects: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     ramming_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     reject_ramming_effect: Option<ParticipantId>,
+    reject_hud: Option<ParticipantId>,
     disconnected: Vec<ParticipantId>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
@@ -299,6 +302,7 @@ impl ArenaDelivery for ImpactDelivery {
     fn disconnect(&mut self, participant: ParticipantId) {
         assert_eq!(
             self.reject_ramming_effect
+                .or(self.reject_hud)
                 .or(self.reject_fall_health)
                 .or(self.reject_auto_aim_loss)
                 .or(self.reject_viewpoint),
@@ -332,18 +336,27 @@ impl ArenaDelivery for ImpactDelivery {
                 let _delivery = tracing::info_span!("test.hit_direction_delivery").entered();
                 self.indicators.push((recipient, update));
             }
-            AvatarUpdate::BattleEvents(event) => {
-                if !matches!(event.eventType, 7 | 10) {
-                    self.feedback_events.push((recipient, event));
-                    return Ok(());
+            AvatarUpdate::BattleEvents(events) => {
+                let _delivery =
+                    tracing::info_span!("test.hud_delivery", count = events.len()).entered();
+                if self.reject_hud == Some(recipient) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
                 }
-                self.damage_logs += 1;
-                self.damage_event_recipients
-                    .push((recipient, event.eventType));
-                if (event.details >> 17) & 255 == 1 {
-                    self.fire_logs.push((recipient, event));
-                } else if (event.details >> 17) & 255 == u64::from(avatar::RAMMING_ATTACK_REASON) {
-                    self.ramming_logs.push((recipient, event));
+                for event in events {
+                    if !matches!(event.eventType, 7 | 10) {
+                        self.feedback_events.push((recipient, event));
+                        continue;
+                    }
+                    self.damage_logs += 1;
+                    self.damage_event_recipients
+                        .push((recipient, event.eventType));
+                    if (event.details >> 17) & 255 == 1 {
+                        self.fire_logs.push((recipient, event));
+                    } else if (event.details >> 17) & 255
+                        == u64::from(avatar::RAMMING_ATTACK_REASON)
+                    {
+                        self.ramming_logs.push((recipient, event));
+                    }
                 }
             }
             AvatarUpdate::Viewpoint { vehicle, .. } => {
@@ -1407,7 +1420,7 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             [(SHOOTER, both_broken.clone()), (VICTIM, both_broken)]
         );
         let ground = GroundContact {
-            surfaces: [4, 0, 0],
+            surface_loads: [1.0, 0.0, 0.0],
             pitch: 0.0,
         };
         let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;

@@ -72,11 +72,21 @@ pub(super) trait ArenaDelivery {
         participant: ParticipantId,
         feedback: DamageFeedback,
     ) -> io::Result<()> {
+        self.send_damage_feedbacks(participant, [feedback])
+    }
+    fn send_damage_feedbacks(
+        &mut self,
+        participant: ParticipantId,
+        feedback: impl IntoIterator<Item = DamageFeedback>,
+    ) -> io::Result<()> {
         if let Some(peer) = self.bot(participant) {
-            peer.send_combat(feedback.into());
+            for event in feedback {
+                peer.send_combat(event.into());
+            }
             return Ok(());
         }
-        self.send_avatar(participant, AvatarUpdate::BattleEvents(feedback.into()))
+        let events = feedback.into_iter().map(Into::into).collect();
+        self.send_avatar(participant, AvatarUpdate::BattleEvents(events))
     }
     fn disconnect(&mut self, participant: ParticipantId);
     fn bootstrap(

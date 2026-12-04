@@ -53,7 +53,7 @@ fn drop_vehicle(
     let hull = profile.armor[1].as_mut().unwrap();
     let mut crew = hull.mesh.triangles[0];
     crew.plate.device = Some(ArmorDevice {
-        device: Device::Crew(11),
+        device: Device::Crew(*wire.crew_extras.keys().min().unwrap()),
         can_ignite_engine: false,
         projectile_chance: 0.0,
         explosion_chance: 0.0,
@@ -118,7 +118,12 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
         let player = battle.players.get_mut(&SHOOTER).unwrap();
         let health = player.tank.health;
         assert!(player.tank.condition.immobilized());
-        assert!(player.tank.condition.disabled(Device::Crew(11)));
+        assert!(
+            player
+                .tank
+                .condition
+                .disabled(Device::Crew(*wire.crew_extras.keys().min().unwrap()))
+        );
         let yaw = player.tank.turret_yaw();
         player.tank.aim_at(crate::domain::vehicle::Aim::HullAngles {
             yaw: yaw + 1.0,
@@ -133,8 +138,15 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
         assert_eq!(battle.round.outcome(), None);
         let module_updates =
             owner_device_updates(&delivery, &wire, SHOOTER, "vehicleDamageInfoList");
-        assert_eq!(module_updates.len(), 1);
-        assert_eq!(module_updates[0][0]["damageIndex"], ScriptValue::UInt8(4));
+        let codes: Vec<_> = module_updates
+            .iter()
+            .flatten()
+            .map(|row| {
+                assert_eq!(row["entityID"], ScriptValue::Int32(12));
+                row["damageIndex"].clone()
+            })
+            .collect();
+        assert_eq!(codes, [ScriptValue::UInt8(17), ScriptValue::UInt8(12)]);
         assert_eq!(delivery.disconnected, [VICTIM]);
         assert_eq!(
             delivery.fall_health,
@@ -187,7 +199,7 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn small_and_disabled_landings_are_harmless_and_lethal_landings_end_the_round() {
     for (height, enabled) in [(1.0, true), (60.0, false)] {
-        let (battle, delivery, _) = drop_vehicle(height, enabled, false, None);
+        let (battle, delivery, wire) = drop_vehicle(height, enabled, false, None);
         assert_eq!(battle.players[&SHOOTER].tank.health, 100);
         assert!(delivery.fall_health.is_empty());
         assert!(!battle.players[&SHOOTER].tank.condition.immobilized());
@@ -195,7 +207,7 @@ fn small_and_disabled_landings_are_harmless_and_lethal_landings_end_the_round() 
             !battle.players[&SHOOTER]
                 .tank
                 .condition
-                .disabled(Device::Crew(11))
+                .disabled(Device::Crew(*wire.crew_extras.keys().min().unwrap()))
         );
     }
     for roof_down in [false, true] {
@@ -219,10 +231,13 @@ fn small_and_disabled_landings_are_harmless_and_lethal_landings_end_the_round() 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn surviving_a_roof_landing_breaks_the_gun_and_injures_crew() {
-    let (battle, _, _) = drop_vehicle(24.0, true, true, None);
+    let (battle, _, wire) = drop_vehicle(24.0, true, true, None);
     let tank = &battle.players[&SHOOTER].tank;
     assert!((1..75).contains(&tank.health));
     assert!(tank.condition.disabled(Device::Gun));
-    assert!(tank.condition.disabled(Device::Crew(11)));
+    assert!(
+        tank.condition
+            .disabled(Device::Crew(*wire.crew_extras.keys().min().unwrap()))
+    );
     assert!(!tank.condition.immobilized());
 }

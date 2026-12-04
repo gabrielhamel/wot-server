@@ -18,13 +18,45 @@ use wot_shared_kernel::ShellEffects;
 mod parked;
 pub(in crate::infrastructure) use parked::ParkedHud;
 
-fn device_hud_change(event: DeviceEvent) -> Option<(u8, BotDeviceChange)> {
-    match event {
-        DeviceEvent::Damaged => Some((3, BotDeviceChange::Damaged)),
-        DeviceEvent::Broken => Some((4, BotDeviceChange::Broken)),
-        DeviceEvent::RepairedCritical => Some((15, BotDeviceChange::RepairedCritical)),
-        DeviceEvent::Repaired => Some((16, BotDeviceChange::Repaired)),
-        DeviceEvent::RepairRestarted => None,
+#[derive(Clone, Copy)]
+pub(in crate::infrastructure) enum DamageInfoSource {
+    Shot(u32),
+    Ramming(u32),
+    WorldCollision(u32),
+    Repair,
+}
+
+impl DamageInfoSource {
+    fn entity(self) -> u32 {
+        match self {
+            Self::Shot(id) | Self::Ramming(id) | Self::WorldCollision(id) => id,
+            Self::Repair => 0,
+        }
+    }
+
+    fn crew_index(self) -> u8 {
+        match self {
+            Self::Shot(_) => 7,
+            Self::Ramming(_) => 2,
+            Self::WorldCollision(_) => 17,
+            Self::Repair => 19,
+        }
+    }
+
+    fn device_change(self, event: DeviceEvent) -> Option<(u8, BotDeviceChange)> {
+        let (damaged, destroyed) = match self {
+            Self::Shot(_) => (3, 4),
+            Self::Ramming(_) => (5, 6),
+            Self::WorldCollision(_) => (11, 12),
+            Self::Repair => (0, 1),
+        };
+        match event {
+            DeviceEvent::Damaged => Some((damaged, BotDeviceChange::Damaged)),
+            DeviceEvent::Broken => Some((destroyed, BotDeviceChange::Broken)),
+            DeviceEvent::RepairedCritical => Some((15, BotDeviceChange::RepairedCritical)),
+            DeviceEvent::Repaired => Some((16, BotDeviceChange::Repaired)),
+            DeviceEvent::RepairRestarted => None,
+        }
     }
 }
 
@@ -691,8 +723,13 @@ impl ArenaWire {
         let (now, arena_time) = clock;
         let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
         let damage = parked::device_states(tank);
-        let (mut damaged, repairs) = self.device_hud_rows(component, tank, damage, 0, clock)?;
-        damaged.extend(self.crew_hud_rows(component, tank.condition.injured_crew(), 0, false)?);
+        let (mut damaged, repairs) =
+            self.device_hud_rows(component, tank, damage, DamageInfoSource::Shot(0), clock)?;
+        damaged.extend(self.crew_hud_rows(
+            component,
+            tank.condition.injured_crew(),
+            DamageInfoSource::Shot(0),
+        )?);
         fields.insert("vehicleDamageInfoList", WireValue::Seq(damaged));
         fields.insert("destroyedDevicesIsRepairing", WireValue::Seq(repairs));
         if let Some(deadline) = drowning_deadline {
@@ -1030,14 +1067,13 @@ impl ArenaWire {
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
         crew: impl IntoIterator<Item = u32>,
-        attacker: u32,
-        restored: bool,
+        source: DamageInfoSource,
     ) -> Result<()> {
         let component = self
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        let updates = self.crew_hud_rows(component, crew, attacker, restored)?;
+        let updates = self.crew_hud_rows(component, crew, source)?;
         if updates.is_empty() {
             return Ok(());
         }
@@ -1053,8 +1089,7 @@ impl ArenaWire {
         &self,
         component: &EntityDispatch,
         crew: impl IntoIterator<Item = u32>,
-        attacker: u32,
-        restored: bool,
+        source: DamageInfoSource,
     ) -> Result<Vec<WireValue>> {
         let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
         crew.into_iter()
@@ -1064,11 +1099,8 @@ impl ArenaWire {
                     damage,
                     [
                         ("extraIndex", WireValue::UInt8(extra)),
-                        (
-                            "damageIndex",
-                            WireValue::UInt8(if restored { 19 } else { 7 }),
-                        ),
-                        ("entityID", WireValue::Int32(attacker as i32)),
+                        ("damageIndex", WireValue::UInt8(source.crew_index())),
+                        ("entityID", WireValue::Int32(source.entity() as i32)),
                         ("equipmentID", WireValue::UInt16(0)),
                         ("damageExtIndex", WireValue::Int8(-1)),
                     ],
@@ -1083,7 +1115,7 @@ impl ArenaWire {
         client: ParticipantId,
         tank: &Tank,
         events: [Option<DeviceEvent>; 4],
-        attacker: u32,
+        source: DamageInfoSource,
         clock: (Instant, f32),
     ) -> Result<()> {
         let component = self
@@ -1091,7 +1123,7 @@ impl ArenaWire {
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
         let (damage_rows, repair_rows) =
-            self.device_hud_rows(component, tank, events, attacker, clock)?;
+            self.device_hud_rows(component, tank, events, source, clock)?;
         if !damage_rows.is_empty() {
             self.publish_own_properties(
                 delivery,
@@ -1108,13 +1140,13 @@ impl ArenaWire {
             .into_iter()
             .zip(events)
             {
-                if let Some((_, change)) = event.and_then(device_hud_change) {
+                if let Some((_, change)) = event.and_then(|event| source.device_change(event)) {
                     delivery.bot_combat(
                         client,
                         BotCombatEvent::DeviceChanged {
                             device,
                             change,
-                            attacker: (attacker != 0).then_some(attacker),
+                            attacker: (source.entity() != 0).then_some(source.entity()),
                         },
                     );
                 }
@@ -1148,7 +1180,7 @@ impl ArenaWire {
         component: &EntityDispatch,
         tank: &Tank,
         events: [Option<DeviceEvent>; 4],
-        attacker: u32,
+        source: DamageInfoSource,
         clock: (Instant, f32),
     ) -> Result<(Vec<WireValue>, Vec<WireValue>)> {
         let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
@@ -1162,13 +1194,13 @@ impl ArenaWire {
             .into_iter()
             .chain(self.engine_and_fuel_extras());
         for ((device, extra), event) in devices.zip(extras).zip(events) {
-            if let Some((code, _)) = event.and_then(device_hud_change) {
+            if let Some((code, _)) = event.and_then(|event| source.device_change(event)) {
                 damage_rows.push(dict(
                     damage,
                     [
                         ("extraIndex", WireValue::UInt8(extra)),
                         ("damageIndex", WireValue::UInt8(code)),
-                        ("entityID", id(damage, "entityID", attacker)?),
+                        ("entityID", id(damage, "entityID", source.entity())?),
                         ("equipmentID", WireValue::UInt16(0)),
                         ("damageExtIndex", WireValue::Int8(-1)),
                     ],

@@ -495,7 +495,7 @@ pivots, wheel steering, downhill overspeed, track-lock steering on eligible
 tracked classes. Rapier resolves airborne motion and landings against terrain
 and scenery. The track forces approximate traction, braking and track lock. The client speedometer admits up to 1.5 times the listed
 speed in the supplied client reference. Training uses that ratio as a downhill
-simulation bound. It still needs a measured EU downhill curve. See
+simulation bound. The [Lakeville recording](battle-replays.md#lakeville-climb-and-descent-on-the-same-drive-input) shows the same tank accelerating downhill and slowing uphill under one forward input. Its retail downhill speed ceiling remains unmeasured. See
 [movement simulation](../src/battles/src/domain/movement.rs),
 [hull physics](../src/battles/src/infrastructure/physics.rs),
 [replay evidence](battle-replays.md#vehicle-movement-and-chassis-animation)
@@ -542,10 +542,17 @@ destructible module with the same authored Havok material kind. Those helpers
 are removed with their module unless explicitly marked for retention.
 Independent ramps continue to support vehicles.
 See the [Malinovka replay evidence](battle-replays.md#malinovka-gun-emplacement-from-2026-12-04).
-Hulls collide with other vehicles and wrecks. A tank perched entirely on
-another hull needs to regain contact with map geometry before its tracks
-can propel it. The suspension treats support entirely on scenery as hard
-ground.
+Hulls collide with other vehicles and wrecks. A tank perched on another
+vehicle can drive off when its functioning tracks or wheels reach that
+vehicle. Rapier transfers traction between the two hulls and preserves their
+vertical support load for [pressure damage](ramming.md#sustained-vehicle-pressure).
+
+Each loaded suspension station takes its driving surface from the
+actual contact. A solid deck or ledge supplies hard ground. A ground contact
+uses the hard, medium or soft class painted into the map at that position.
+The normal load carried by each station weights the fitted chassis resistance,
+rolling friction and traverse response. Each station uses its own surface grip
+to resist sliding.
 
 Each track uses a convex shape from its chassis-local track armor triangles.
 Wheeled vehicles use a separate cylinder per mounted wheel, using its 3D
@@ -661,6 +668,11 @@ brake and a one-second stationary turn produced the following results.
 | Hard | 8.54 m | 0.95 m | 0.908 rad |
 | Soft | 3.95 m | 0.29 m | 0.451 rad |
 
+With one track on a deck and the other on soft ground, both tracks previously used
+soft-ground resistance. In a one-second level drive the same loadout now travels
+0.97 m on soft ground, 1.63 m straddling the deck edge and 2.62 m on the deck.
+The straddling result was previously 0.98 m.
+
 The Serene Coast regression drives one hull across the bridge and another
 underneath. It checks the replicated positions on both levels and traces
 each drive command to its position update. A separate fixture drives off a
@@ -745,7 +757,7 @@ with other vehicles use their existing physics paths.
 
 The driver and visible viewers receive a world-collision health update.
 A lethal landing counts toward team elimination and uses the same wreck
-marker as ramming. Credit for an opponent that pushed the vehicle is open.
+marker as ramming. Wargaming documented separate reward attribution for pushing an opponent into water or off a cliff. The observed world-collision health updates identify the damaged vehicle itself. The attribution window for the pusher and its reward settlement remain unverified. [Update 8.6 notes](https://worldoftanks.com/en/content/docs/release_notes/86-update-notes-archive/)
 
 A surviving hit can damage one module. When the suspension catches the
 vehicle, the closest track probe determines the side. For hull or turret
@@ -754,6 +766,11 @@ face. Roof and turret landings damage the gun. A rear-face landing damages
 the engine. Other hull landings damage the track on the contact side.
 Module damage uses the HP loss multiplied by the module damage setting.
 Tracks, engine and gun use the existing passive repair rules.
+The driver and attached spectators receive native device HUD indices 11
+(damaged) and 12 (destroyed) for world collisions. An injured crew member
+uses index 17. These indices and the [ramming indices](ramming.md#modules-and-crew)
+follow the registered client's `scripts/common/constants.pyc` damage table
+(SHA-256 `3969cd0d24a12fca740fcbec5328be47c75a3722806aa929b6b61b0b1e60989c`).
 
 Meeting the crew injury threshold injures the nearest uninjured crew member
 with modeled geometry. An injury changes powered gun and turret traverse
@@ -802,7 +819,14 @@ after two breaks at an entry speed of 8.5 m/s. With the current 30% deduction
 the TKS breaks three at that speed, four at 9.8 m/s and all five at
 10.3 m/s while losing speed. Sustained pressure and slowdown through an actual row of panels
 remain open for native calibration. Shell impacts use the configured shell damage.
-Contact with scenery or another tank leaves tank HP unchanged.
+The EU destruction catalog gives the single metal barricade
+`hd_gaf_UNI_012_Barricades_Single` 400 HP and the `Live_Oak_02` tree 300 HP
+before placement scaling. A 30,000 kg hull meeting the barricade squarely at
+15 m/s supplies about 506 HP of impact damage. At 12 m/s it supplies 324 HP.
+The drive-contact regression reproduces the break and the surviving barricade
+respectively. Grounded contact with trees leaves tank HP unchanged.
+Live tank collisions use the [ramming rules](ramming.md).
+[EU game manual, p. 35](https://worldoftanks.eu/dcont/fb/manuals/world_of_tanks_game_manual_eu_web.pdf#page=35)
 
 The server publishes broken modules, fragile props and fallen columns through
 the native `AreaDestructibles` entity for the affected chunk. Live updates
@@ -824,7 +848,8 @@ when its native ID arrives in a `fallenTrees` update. The server skips older
 tree catalogs that could contain those IDs. Fallen trees no
 longer block hulls in the server. The native `fallenTrees` record carries the
 object index, the maximum pitch, the fall direction and the initial speed
-step. The server estimates the pitch limit against terrain and standing
+step. Each drive contact supplies its own direction and speed, including when a
+tank breaks several objects during one movement update. The server estimates the pitch limit against terrain and standing
 scenery. The client animates the fall and applies the settled state on entry.
 
 The extractor reads Havok collision data for placed models through its
@@ -836,9 +861,10 @@ Rapier resolves contact between live tanks, wrecks and arena boundaries.
 Momentum can pass through several vehicles. A tank or wreck at the far end
 can break a tree or wall with the motion it receives. When vehicles first
 collide, their closing speed, mass, contact armor and fitted loadout determine
-the damage to surviving tanks. Continued pushing does no additional ramming
-damage until the vehicles separate. The friendly fire setting controls teammate
-ramming damage. See the [ramming model and replay evidence](ramming.md).
+the damage to surviving tanks. A sustained side push can move both vehicles.
+When one tank supports another, both can take periodic pressure damage.
+A survivor that rests against a wreck can continue to take world collision damage.
+The friendly fire setting controls damage between live teammates. See the [ramming model and replay evidence](ramming.md).
 
 The equipped turret housing is a second collider on the same body. Its
 local transform follows the mounted turret pivot and solved traverse angle.
@@ -881,6 +907,12 @@ bonus capabilities for the native recovery text and icon. Attaching a client to
 a retained vehicle during the countdown restores the remaining time. A full
 logout still removes the battle participant. Losing the ground contact,
 exceeding either speed limit, or righting the hull cancels the countdown.
+Taking ramming damage while tipped restarts the settling period, including
+repeated enemy pressure on a stationary vehicle. If the countdown expires after a
+vehicle impact in the same tick, Battles resolves the HP loss before attempting
+upright placement. A harmless impact leaves the countdown eligible to finish
+on that tick. A teammate applying powered
+track force into the tipped hull also interrupts settling while the push lasts.
 At expiry, Battles checks the upright hull and traversed turret for clearance.
 If another object blocks the placement, the countdown closes and the server
 retries while the tank stays settled. A successful recovery places the tank
@@ -915,7 +947,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | Remaining gap | What is missing |
 | --- | --- |
 | Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
-| Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Fall collisions with tanks and other trees and authoritative debris motion remain open. Two recorded AP rounds reproduce continuation through broken cover. Scenery damage rolls and splash destruction still need production measurements. |
+| Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Contact between a falling tree and a tank or another tree, and authoritative debris motion, remain open. Two recorded AP rounds reproduce continuation through broken cover. Scenery damage rolls and splash destruction still need production measurements. |
 | Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Mapped water surfaces can trigger [drowning](#drowning) and round elimination. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
@@ -1073,7 +1105,8 @@ Fragments whose collision permits shells to pass consume no penetration.
 
 On an exterior HE burst, Battles measures the distance to each destructible
 collision surface and applies scenery damage once per fragment. A tree uses
-its standing trunk. The server applies the vehicle blast exposure against
+its full resource height for blast range. Trees and columns felled by splash
+fall away from the burst toward their placement pivot. The server applies the vehicle blast exposure against
 the scenery present at impact, then breaks eligible scenery and publishes
 its persistent state to native clients. The scene explosion carries each
 representable native chunk, item and struck material. An FV4005 ground burst
@@ -1225,7 +1258,7 @@ material and applies the mounted equipment factor.
 | Ammunition rack | Damage slows reloading. Destruction can detonate a loaded rack and destroy the vehicle regardless of its remaining HP. The archive gives an exception for an empty rack. |
 | Crew | Loss of a crew member impairs the corresponding role. Loss of the full crew can end participation with hull HP remaining. First aid restores eligible incapacitated crew. |
 | Passive and active repair | Crew repair can restore a destroyed module to a functional but damaged state. Repair kits can restore modules fully, with scope and cooldown depending on the consumable. Verify module HP thresholds, timer inputs and cooldowns. |
-| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Training and Admin Battles implement [ramming HP damage](ramming.md). [Fall damage](#fall-damage) applies to qualifying landings. Grounded crashes into scenery remain open. |
+| Ramming and falling | Vehicle collisions can impart motion and deal damage. The archive's ramming model depends on relative speed, vehicle mass, contact armor and modifiers such as Spall Liner and Controlled Impact. Training and Admin Battles implement [ramming HP damage](ramming.md). [Fall damage](#fall-damage) applies to qualifying landings. Controlled tests cover grounded impacts with solid walls and breakable props. A production HP rule for striking a fixed wall on level ground remains unverified. |
 
 #### Crew seats and remaining hull HP
 

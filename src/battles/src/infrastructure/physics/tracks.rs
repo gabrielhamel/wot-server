@@ -21,6 +21,7 @@ pub(super) struct Support {
     pub planted: bool,
     pub grounded: bool,
     pub running_gear_contacts: u8,
+    pub surface_mask: u8,
     pub landing_point: Option<Vec3>,
     pub scenery: bool,
     pub rejected_impulse: bool,
@@ -322,25 +323,41 @@ pub(super) fn drive(
     let angular = body.angvel();
     let center = body.center_of_mass();
     let mass = body.mass();
-    let ground = if contacts.iter().flatten().all(|c| c.on_scenery) {
-        GroundContact {
-            surfaces: [4, 0, 0],
-            pitch: direction.y,
-        }
-    } else {
-        terrain.ground_contact(
-            game_vec(body.translation()).xz(),
-            direction.z,
-            chassis.track_half_width,
-            direction.y,
-        )
+    let mut ground = GroundContact {
+        surface_loads: [0.0; 3],
+        pitch: direction.y,
     };
-    let driven = tank.drive_demand(STEP_SECONDS, ground, linear.dot(forward), angular.dot(up));
-    let grip = ground.average([
+    let surface_grip = [
         parameters.hard_surface_grip,
         parameters.medium_surface_grip,
         parameters.soft_surface_grip,
-    ]);
+    ];
+    let loads = contacts.map(|contact| {
+        contact.map(|contact| {
+            let normal = contact.terrain_normal;
+            let velocity = linear + angular.cross(contact.position - center);
+            let spring = f64::from(gravity_load * normal.y)
+                + stiffness * f64::from(travel - contact.distance);
+            let load = spring - damping * f64::from(velocity.dot(normal));
+            let load = load.clamp(0.0, f64::from(MAX_GRAVITY)) as f32;
+            let surface = if contact.on_scenery {
+                0
+            } else {
+                terrain
+                    .surface_at(game_vec(contact.position).xz())
+                    .unwrap_or(1)
+            };
+            ground.surface_loads[surface] += load;
+            if load > 0.0 {
+                supported.surface_mask |= 1 << surface;
+            }
+            (contact, load, surface_grip[surface])
+        })
+    });
+    let average_load =
+        loads.iter().flatten().map(|(_, load, _)| load).sum::<f32>() / SUPPORT_POINTS as f32;
+    let driven = tank.drive_demand(STEP_SECONDS, ground, linear.dot(forward), angular.dot(up));
+    let grip = ground.average(surface_grip);
     let mass_per_point = mass / SUPPORT_POINTS as f32;
     let Some(body) = world.bodies.get_mut(chassis.body) else {
         return supported;
@@ -354,18 +371,6 @@ pub(super) fn drive(
         }
         body.wake_up(true);
     }
-    let loads = contacts.map(|contact| {
-        contact.map(|contact| {
-            let normal = contact.terrain_normal;
-            let velocity = linear + angular.cross(contact.position - center);
-            let spring = f64::from(gravity_load * normal.y)
-                + stiffness * f64::from(travel - contact.distance);
-            let load = spring - damping * f64::from(velocity.dot(normal));
-            (contact, load.clamp(0.0, f64::from(MAX_GRAVITY)) as f32)
-        })
-    });
-    let average_load =
-        loads.iter().flatten().map(|(_, load)| load).sum::<f32>() / SUPPORT_POINTS as f32;
     let drive_reference_load = average_load.max(parameters.gravity_mps2).max(f32::EPSILON);
     supported.brake_drift = driven.brake_drift
         && parameters.brake_drift_grip_scale < 1.0
@@ -398,7 +403,7 @@ pub(super) fn drive(
         }
     }
     let hold_grade = !driven.requests_travel && !driven.track_locked;
-    for (contact, normal_acceleration) in loads.into_iter().flatten() {
+    for (contact, normal_acceleration, grip) in loads.into_iter().flatten() {
         let normal = contact.terrain_normal;
         let tangent = (forward - normal * normal.dot(forward)).normalize_or_zero();
         let right = normal.cross(tangent);

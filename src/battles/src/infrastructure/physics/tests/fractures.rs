@@ -51,6 +51,48 @@ fn approach(walls: &[Wall], speed: f32, on_deck: bool) -> (Fixture, Scenery, Ste
 }
 
 #[test]
+fn a_fast_vehicle_can_break_the_client_catalogs_400_hp_barricade_on_first_contact() {
+    let barricade = [(0.01, Some((1, 400)))];
+    for (speed, broken) in [(12.0, false), (15.0, true)] {
+        let (_, _, state) = approach(&barricade, speed, false);
+        assert_eq!(!state.damage.broken.is_empty(), broken, "speed {speed}");
+    }
+}
+
+#[test]
+fn two_columns_broken_in_one_frame_keep_their_own_contact_directions_and_speeds() {
+    use crate::infrastructure::{obstacles::Fragment, scenery::BreakageCause};
+    use wot_resources::maps::collision::Object;
+
+    let mut scene = Scenery::default();
+    let mut motion = SceneryMotion::new(30_000.0);
+    for (native, normal, speed) in [(1, -Vec2::Y, 8.0), (2, Vec2::X, 2.0)] {
+        let column = Fragment {
+            object: Object::Native(native),
+            part: 2,
+            health: 1,
+            cascade: 0,
+        };
+        assert!(motion.damage_contact(&mut scene, column, normal, speed, 0.0));
+    }
+    let contacts: Vec<_> = motion
+        .broken
+        .iter()
+        .map(|b| match b.cause {
+            BreakageCause::Contact { yaw, speed } => (b.native, yaw, speed),
+            BreakageCause::Shot { .. } => panic!("expected drive contact"),
+        })
+        .collect();
+    assert_eq!(
+        contacts,
+        [
+            (Some(1), 0.0, 8.0),
+            (Some(2), -std::f32::consts::FRAC_PI_2, 2.0)
+        ]
+    );
+}
+
+#[test]
 fn breaking_the_nearest_fragment_shortens_the_reach_to_the_next() {
     for (gap, expected_parts) in [(0.10, vec![1, 2]), (0.158, vec![1])] {
         let (scene, _, state) =

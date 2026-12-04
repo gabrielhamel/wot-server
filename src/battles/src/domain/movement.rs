@@ -11,19 +11,23 @@ pub(crate) const BRAKE: u8 = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GroundContact {
-    pub surfaces: [u8; 3],
+    pub surface_loads: [f32; 3],
     pub pitch: f32,
 }
 
 impl GroundContact {
     pub(crate) fn average(self, coefficients: [f32; 3]) -> f32 {
+        let total: f64 = self.surface_loads.into_iter().map(f64::from).sum();
+        if total == 0.0 {
+            return 0.0;
+        }
         (self
-            .surfaces
+            .surface_loads
             .into_iter()
             .zip(coefficients)
-            .map(|(count, coefficient)| f64::from(count) * f64::from(coefficient))
+            .map(|(load, coefficient)| f64::from(load) * f64::from(coefficient))
             .sum::<f64>()
-            * 0.25) as f32
+            / total) as f32
     }
 }
 

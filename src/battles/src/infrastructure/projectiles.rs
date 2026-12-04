@@ -457,9 +457,10 @@ impl Battle {
             Contact::Scene(Some(hit)) => {
                 if let Some(fragment) = hit.fragment {
                     let amount = shot.ballistics.obstacle_damage_hp(shot.damage);
-                    let broken = self
-                        .obstacles
-                        .damage_by_shell(fragment, amount, hit.material);
+                    let yaw = shot.direction.x.atan2(shot.direction.z);
+                    let broken =
+                        self.obstacles
+                            .damage_by_shell(fragment, amount, hit.material, yaw);
                     let penetration = shot.penetration_at(distance);
                     let loss = shot
                         .ballistics
@@ -485,13 +486,7 @@ impl Battle {
                     span.record("output.obstacle.fragment_destroyed", !broken.is_empty());
                     if !broken.is_empty() {
                         collision_changed = true;
-                        let yaw = shot.direction.x.atan2(shot.direction.z);
-                        destructibles = self.publish_breakages(
-                            delivery,
-                            wire,
-                            &broken,
-                            scenery::BreakageCause::Shot { yaw },
-                        );
+                        destructibles = self.publish_breakages(delivery, wire, &broken);
                     }
                 }
                 if continuation.is_some() {
@@ -848,7 +843,7 @@ impl Battle {
                             peer,
                             &target.tank,
                             device_events,
-                            attacker,
+                            wire::DamageInfoSource::Shot(attacker),
                             (now, time),
                         )?;
                     }
@@ -858,8 +853,7 @@ impl Battle {
                         delivery,
                         peer,
                         injured_crew.iter().copied(),
-                        attacker,
-                        false,
+                        wire::DamageInfoSource::Shot(attacker),
                     )?;
                 }
                 if visible
@@ -917,28 +911,29 @@ impl Battle {
                 if feedback && criticals > 0 {
                     delivery.send_avatar(
                         peer,
-                        AvatarUpdate::BattleEvents(BattleEvent::critical_hit(
+                        AvatarUpdate::BattleEvents(vec![BattleEvent::critical_hit(
                             if received { attacker } else { id },
                             criticals,
                             received,
-                            shot.effects,
-                        )),
+                            DamageSource::Shot(shot.effects),
+                        )]),
                     )?;
                 }
                 if received && blocked && protected_flags.is_none() {
                     delivery.send_avatar(
                         peer,
-                        AvatarUpdate::BattleEvents(BattleEvent::blocked_shot(
+                        AvatarUpdate::BattleEvents(vec![BattleEvent::blocked_shot(
                             attacker,
                             shot.damage,
                             shot.effects,
-                        )),
+                        )]),
                     )?;
                 }
                 if damage > 0 && feedback {
                     delivery.send_damage_feedback(
                         peer,
                         DamageFeedback {
+                            count: 1,
                             other_vehicle: if received { attacker } else { id },
                             amount: damage as u16,
                             received,

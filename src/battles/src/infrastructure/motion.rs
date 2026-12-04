@@ -1,5 +1,4 @@
 use super::obstacles::Breakage;
-use super::scenery::BreakageCause;
 use super::*;
 use glam::Vec3Swizzles;
 use tracing::Span;
@@ -15,9 +14,9 @@ pub(in crate::infrastructure) struct MotionUpdate {
     pub parent: Option<Span>,
     pub changed: bool,
     pub recovered: bool,
+    pub recovery_after_impacts: bool,
     pub aiming: bool,
     pub broken: Vec<Breakage>,
-    pub cause: BreakageCause,
     pub impacts: Vec<physics::VehicleImpact>,
     pub landing: Option<physics::Landing>,
     pub landing_parent: Option<Span>,
@@ -160,6 +159,7 @@ impl Battle {
             if changed
                 || parent.is_some()
                 || !motion.broken.is_empty()
+                || !motion.impacts.is_empty()
                 || motion.landing.is_some()
                 || player.tank.recovery.status != player.last_overturn_status
             {
@@ -195,9 +195,11 @@ impl Battle {
                     "output.world.pitch_radians" = player.vehicle.direction.y,
                     "output.world.lateral_speed_mps" = motion.lateral_speed_mps,
                     "output.world.vertical_speed_mps" = motion.vertical_speed_mps,
+                    "output.world.peer_traction" = motion.peer_traction,
                     "output.world.scenery_support" = motion.scenery_support,
                     "output.world.grounded" = motion.grounded,
                     "output.world.supported_tracks" = motion.supported_tracks,
+                    "output.world.surface_mask" = i64::from(motion.surface_mask),
                     "output.world.running_gear_contacts" = i64::from(motion.running_gear_contacts),
                     "output.world.rebound_corrections" = i64::from(motion.rebound_corrections),
                     "output.world.brake_drift" = motion.brake_drift,
@@ -231,9 +233,9 @@ impl Battle {
                 parent,
                 changed,
                 recovered: motion.recovered,
+                recovery_after_impacts: motion.recovery_after_impacts,
                 aiming: motion.aiming,
                 broken: motion.broken,
-                cause: motion.fall,
                 impacts: motion.impacts,
                 landing: motion.landing,
                 landing_parent,

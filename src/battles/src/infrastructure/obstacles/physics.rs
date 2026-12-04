@@ -428,7 +428,12 @@ mod tests {
             [2., 3., 4., 5.]
         );
         let part = physics.fragment(before[0].1).unwrap();
-        assert_eq!(scene.damage(part, 10).len(), 2);
+        assert_eq!(
+            scene
+                .damage(part, 10, BreakageCause::Shot { yaw: 0.0 })
+                .len(),
+            2
+        );
         physics.sync(&scene, &mut world.colliders);
         let after = hits(&world.colliders);
         assert_eq!(after.iter().map(|hit| hit.0).collect::<Vec<_>>(), [3., 5.]);

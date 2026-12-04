@@ -12,6 +12,47 @@ pub(super) struct SceneryContact {
     pressure: f32,
 }
 
+impl Chassis {
+    pub(super) fn receives_righting_push(
+        &self,
+        world: &PhysicsWorld,
+        team: u8,
+        players: &HashMap<ParticipantId, Participant>,
+    ) -> bool {
+        self.active_contacts(world).any(|(own, pair)| {
+            let first = pair.collider1 == own;
+            let (other, toward) = if first {
+                (pair.collider2, -pair.total_impulse())
+            } else {
+                (pair.collider1, pair.total_impulse())
+            };
+            let peer = world
+                .colliders
+                .get(other)
+                .and_then(vehicle_id)
+                .and_then(|id| players.get(&id));
+            peer.is_some_and(|p| {
+                p.team == team
+                    && p.tank.powered_travel_direction() != 0.0
+                    && p.tank.scenery_push_direction().dot(game_vec(toward).xz()) > 0.0
+            })
+        })
+    }
+}
+
+pub(super) fn collider_point(
+    manifold: &rapier3d::geometry::ContactManifold,
+    contact: &rapier3d::geometry::Contact,
+    first: bool,
+) -> Vector {
+    let (point, child) = if first {
+        (contact.local_p1, manifold.subshape_pos1())
+    } else {
+        (contact.local_p2, manifold.subshape_pos2())
+    };
+    child.map_or(point, |pose| pose.transform_point(point))
+}
+
 pub(super) fn vehicle_id(collider: &Collider) -> Option<ParticipantId> {
     collider.parent()?;
     Some(ParticipantId(
@@ -209,7 +250,7 @@ impl StepState {
             let normal = game_vec(hit.normal1).xz().normalize_or_zero();
             let contact_velocity = motion.linvel + angular.cross(hit.witness1 - mass_center);
             let approach_mps = -contact_velocity.dot(hit.normal1);
-            let speed = approach_mps.clamp(0.0, 25.0);
+            let speed = approach_mps.clamp(0.0, MAX_LINEAR_SPEED);
             if world.colliders.get(handle).is_some_and(Collider::is_sensor) {
                 if !self
                     .damage
@@ -319,11 +360,7 @@ impl StepState {
             } else {
                 manifold.data.normal
             };
-            let local = if first {
-                contact.local_p1
-            } else {
-                contact.local_p2
-            };
+            let local = collider_point(manifold, contact, first);
             let Some(part) = world.colliders.get(own) else {
                 continue;
             };
@@ -363,8 +400,8 @@ impl StepState {
     ) {
         let impulse = (-push_impulse.dot(hit.normal)).max(0.0);
         self.motion.scenery_push_impulse_ns = self.motion.scenery_push_impulse_ns.max(impulse);
-        let incoming_speed = hit.approach_mps.clamp(0.0, 25.0);
-        let speed = (hit.approach_mps + impulse / self.damage.mass_kg).clamp(0.0, 25.0);
+        let incoming_speed = hit.approach_mps.clamp(0.0, MAX_LINEAR_SPEED);
+        let speed = (hit.approach_mps + impulse / self.damage.mass_kg).clamp(0.0, MAX_LINEAR_SPEED);
         let load = hit.pressure.max(impulse * pressure_per_impulse);
         // The same impulse can arrive as an impact or sustained pressure against a barrier.
         // Charge its larger contribution once.

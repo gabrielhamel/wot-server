@@ -1,6 +1,5 @@
 use super::motion::SceneryMotion;
 use super::obstacles::{Breakage, Scenery, SceneryColliders};
-use super::scenery::BreakageCause;
 use super::terrain::Terrain;
 use super::{BattleParameters, Participant, ParticipantId, Result, Tank, Vec2, Vec3};
 use crate::domain::parameters::{
@@ -24,6 +23,7 @@ pub(super) use impacts::VehicleImpact;
 pub(super) use landing::Landing;
 mod tracks;
 mod turret;
+mod vehicle_traction;
 
 const MAX_STEPS_PER_TICK: u32 = 12;
 
@@ -32,7 +32,7 @@ pub(super) struct ArenaPhysics {
     ground_frame: RigidBodyHandle,
     scenery: SceneryColliders,
     chassis: BTreeMap<u64, Chassis>,
-    touching_vehicles: HashSet<(u64, u64)>,
+    touching_vehicles: HashMap<(u64, u64), impacts::SupportedLoad>,
     turret_shapes: turret::ShapeCache,
     collision_shapes: running_gear::ShapeCache,
     parameters: BattleParameters,
@@ -78,6 +78,7 @@ struct Chassis {
     query_radius: f32,
     supported_by: [Option<ColliderHandle>; tracks::SUPPORT_POINTS],
     airborne_steps: u64,
+    drove_on_vehicle: bool,
     support_joint: rapier3d::prelude::ImpulseJointHandle,
 }
 
@@ -85,6 +86,7 @@ pub(super) struct PhysicsMotion {
     pub client: ParticipantId,
     pub grounded: bool,
     pub recovered: bool,
+    pub recovery_after_impacts: bool,
     pub recovery_eligible: Option<bool>,
     pub aiming: bool,
     pub body_contact: bool,
@@ -92,10 +94,12 @@ pub(super) struct PhysicsMotion {
     pub turret_contact: bool,
     pub supported_tracks: u8,
     pub running_gear_contacts: u8,
+    pub surface_mask: u8,
     pub climbing: bool,
     pub brake_drift: bool,
     pub planted: bool,
     pub scenery_support: bool,
+    pub peer_traction: bool,
     pub contact_peers: Vec<ParticipantId>,
     pub vehicle_contacts: u32,
     pub rebound_corrections: u32,
@@ -106,7 +110,6 @@ pub(super) struct PhysicsMotion {
     pub post_solve_fractures: usize,
     pub light_fragile_fractures: usize,
     pub broken: Vec<Breakage>,
-    pub fall: BreakageCause,
     pub scenery_speed_scale: f32,
     pub scenery_push_impulse_ns: f32,
     pub lateral_speed_mps: Option<f32>,
@@ -191,7 +194,7 @@ impl ArenaPhysics {
             world,
             scenery,
             chassis: BTreeMap::new(),
-            touching_vehicles: HashSet::new(),
+            touching_vehicles: HashMap::new(),
             turret_shapes: Default::default(),
             collision_shapes: Default::default(),
             parameters,
@@ -328,6 +331,7 @@ impl ArenaPhysics {
         );
         self.scenery.sync(scenery, &mut self.world.colliders);
         let mut earlier_turret_travel = 0.0;
+        let mut peer_traction = vehicle_traction::VehicleTraction::default();
         for state in &mut frame.states {
             let id = state.motion.client;
             let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get_mut(&id.0))
@@ -366,10 +370,15 @@ impl ArenaPhysics {
                 &mut player.tank,
                 &self.parameters,
             );
+            if !supported.grounded {
+                peer_traction.drive(&self.world, chassis, &mut player.tank);
+            }
+            state.motion.peer_traction |= peer_traction.configure_hook(&mut self.world, chassis);
             frame.rejected_track_impulse |= supported.rejected_impulse;
             state.motion.grounded = supported.grounded;
             state.track_landing_point = supported.landing_point;
             state.motion.supported_tracks = supported.tracks;
+            state.motion.surface_mask |= supported.surface_mask;
             state.motion.running_gear_contacts = state
                 .motion
                 .running_gear_contacts
@@ -384,7 +393,7 @@ impl ArenaPhysics {
                 state.capture_velocity(body);
             }
         }
-        self.world.step();
+        self.world.step_with_events(&peer_traction, &());
         let quarantine = self.world.quarantine();
         if !quarantine.is_empty() {
             tracing::Span::current().record("otel.status_code", "ERROR");
@@ -396,10 +405,23 @@ impl ArenaPhysics {
         }
         self.record_vehicle_impacts(&mut frame.states, substep, battle_active);
         collision_response::damp_rebounds(&mut self.world, &self.scenery, &mut frame.states);
+        let pending_impacts: HashSet<_> = frame
+            .states
+            .iter()
+            .flat_map(|state| &state.motion.impacts)
+            .flat_map(|impact| impact.participants)
+            .collect();
         for state in &mut frame.states {
             let id = state.motion.client;
-            let (Some(player), Some(chassis)) = (players.get_mut(&id), self.chassis.get_mut(&id.0))
-            else {
+            let Some(chassis) = self.chassis.get_mut(&id.0) else {
+                continue;
+            };
+            let being_righted = players.get(&id).is_some_and(|p| {
+                battle_active
+                    && p.tank.is_tipped()
+                    && chassis.receives_righting_push(&self.world, p.team, players)
+            });
+            let Some(player) = players.get_mut(&id) else {
                 continue;
             };
             state.record_landing(
@@ -443,18 +465,35 @@ impl ArenaPhysics {
             let recovery_eligible = (battle_active
                 && player.tank.health > 0
                 && player.tank.is_tipped())
-            .then(|| can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track));
+            .then(|| {
+                !being_righted
+                    && can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
+            });
             state.motion.recovery_eligible = recovery_eligible;
-            if player.tank.recovery.placement_due(
+            let due = player.tank.recovery.placement_due(
                 recovery_eligible.unwrap_or(false),
                 step_time,
                 parameters,
-            ) {
-                let recovered = recover_upright(&mut self.world, chassis, player);
-                player.tank.recovery.placement_result(recovered, step_time);
-                state.motion.recovered |= recovered;
+            );
+            state.motion.recovery_after_impacts = due && pending_impacts.contains(&id);
+            if due && !state.motion.recovery_after_impacts {
+                state.motion.recovered |= self.place_upright(id, player, step_time);
             }
         }
+    }
+
+    pub(super) fn place_upright(
+        &mut self,
+        id: ParticipantId,
+        player: &mut Participant,
+        arena_time: f64,
+    ) -> bool {
+        let placed = self
+            .chassis
+            .get(&id.0)
+            .is_some_and(|chassis| recover_upright(&mut self.world, chassis, player));
+        player.tank.recovery.placement_result(placed, arena_time);
+        placed
     }
 
     pub(super) fn finish_frame(&self, frame: PhysicsFrame) -> Vec<PhysicsMotion> {
@@ -468,7 +507,6 @@ impl ArenaPhysics {
             .map(|mut state| {
                 state.motion.broken = state.damage.broken;
                 state.motion.light_fragile_fractures = state.damage.light_fragile_fractures;
-                state.motion.fall = state.damage.fall;
                 state.motion.scenery_speed_scale = state.damage.speed_scale;
                 state.motion.vehicle_contacts = state.motion.contact_peers.len() as u32;
                 if let Some(body) = self
@@ -678,6 +716,7 @@ impl Chassis {
         Self {
             support_joint,
             airborne_steps: 0,
+            drove_on_vehicle: false,
             body,
             collider,
             turret: None,
@@ -713,6 +752,7 @@ impl StepState {
                 client,
                 grounded: false,
                 recovered: false,
+                recovery_after_impacts: false,
                 recovery_eligible: None,
                 aiming: false,
                 body_contact: false,
@@ -720,10 +760,12 @@ impl StepState {
                 turret_contact: false,
                 supported_tracks: 0,
                 running_gear_contacts: 0,
+                surface_mask: 0,
                 climbing: false,
                 brake_drift: false,
                 planted: false,
                 scenery_support: false,
+                peer_traction: false,
                 contact_peers: Vec::new(),
                 vehicle_contacts: 0,
                 rebound_corrections: 0,
@@ -734,7 +776,6 @@ impl StepState {
                 broken: Vec::new(),
                 post_solve_fractures: 0,
                 light_fragile_fractures: 0,
-                fall: damage.fall,
                 scenery_speed_scale: 1.0,
                 scenery_push_impulse_ns: 0.0,
                 lateral_speed_mps: None,

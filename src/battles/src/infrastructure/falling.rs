@@ -128,8 +128,7 @@ impl Battle {
                                 delivery,
                                 peer,
                                 criticals.injured_crew.iter().copied(),
-                                entity,
-                                false,
+                                wire::DamageInfoSource::WorldCollision(entity),
                             )?;
                         }
                         if events.iter().any(Option::is_some) {
@@ -138,7 +137,7 @@ impl Battle {
                                 peer,
                                 &player.tank,
                                 events,
-                                entity,
+                                wire::DamageInfoSource::WorldCollision(entity),
                                 clock,
                             )?;
                         }
@@ -155,6 +154,14 @@ impl Battle {
                     }
                 }
             }
+            self.publish_parked_collision_damage(
+                delivery,
+                wire,
+                motion.client,
+                &criticals,
+                wire::DamageInfoSource::WorldCollision(entity),
+                clock,
+            );
             span.record("output.damage", previous - health);
             span.record("output.delivered.count", delivered);
             span.record("output.outcome", outcome);

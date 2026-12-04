@@ -39,6 +39,13 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
         &["-p", "bot-quickybaby", "--lib", "--", "--ignored"][..],
         &[
             "-p",
+            "wot-accounts",
+            "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
+            "--",
+            "--ignored",
+        ],
+        &[
+            "-p",
             "wot-battles",
             "bots::observations::",
             "--",

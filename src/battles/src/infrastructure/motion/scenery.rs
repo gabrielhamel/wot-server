@@ -11,7 +11,6 @@ pub(in crate::infrastructure) struct SceneryMotion {
     pub(in crate::infrastructure) light_fragile_fractures: usize,
     attempted: Vec<Fragment>,
     pub(in crate::infrastructure) speed_scale: f32,
-    pub(in crate::infrastructure) fall: BreakageCause,
 }
 
 impl SceneryMotion {
@@ -22,10 +21,6 @@ impl SceneryMotion {
             light_fragile_fractures: 0,
             attempted: Vec::new(),
             speed_scale: 1.0,
-            fall: BreakageCause::Contact {
-                yaw: 0.0,
-                speed: 0.0,
-            },
         }
     }
 
@@ -80,7 +75,7 @@ impl SceneryMotion {
     }
 
     pub(in crate::infrastructure) fn impact_damage(&self, speed: f32, pressure: f32) -> u32 {
-        (self.kinetic_damage(speed) + pressure).clamp(1.0, 250.0) as u32
+        (self.kinetic_damage(speed) + pressure).max(1.0) as u32
     }
 
     fn begin_contact(&mut self, fragment: Fragment) -> bool {
@@ -101,16 +96,16 @@ impl SceneryMotion {
         speed: f32,
         damage: u32,
     ) -> bool {
-        let broken = scenery.damage(fragment, damage);
+        let direction = -normal;
+        let cause = BreakageCause::Contact {
+            yaw: direction.x.atan2(direction.y),
+            speed,
+        };
+        let broken = scenery.damage(fragment, damage, cause);
         if broken.is_empty() {
             return false;
         }
         self.broken.extend(broken);
-        let direction = -normal;
-        self.fall = BreakageCause::Contact {
-            yaw: direction.x.atan2(direction.y),
-            speed,
-        };
         true
     }
 }

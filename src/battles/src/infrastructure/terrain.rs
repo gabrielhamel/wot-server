@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::movement::GroundContact;
 use rapier3d::parry::shape::{HeightFieldCellStatus, HeightFieldFlags};
 use rapier3d::prelude::{Array2, ColliderBuilder, ColliderSet, HeightField, SharedShape, Vector};
 use std::sync::OnceLock;
@@ -75,28 +74,6 @@ impl Terrain {
         for (center, shape) in tiles {
             colliders.insert(ColliderBuilder::new(shape.clone()).translation(*center));
         }
-    }
-
-    pub(super) fn ground_contact(
-        &self,
-        point: Vec2,
-        yaw: f32,
-        half_width: f32,
-        pitch: f32,
-    ) -> GroundContact {
-        let forward = Vec2::new(yaw.sin(), yaw.cos()) * TRACK_HALF_LENGTH;
-        let right = Vec2::new(yaw.cos(), -yaw.sin()) * half_width;
-        let mut surfaces = [0; 3];
-        for offset in [
-            forward + right,
-            forward - right,
-            -forward + right,
-            -forward - right,
-        ] {
-            let surface = self.surface_at(point + offset).unwrap_or(1);
-            surfaces[surface] += 1;
-        }
-        GroundContact { surfaces, pitch }
     }
 
     pub(super) fn vehicle_pose(&self, point: Vec2, yaw: f32) -> Option<(Vec3, Vec3)> {
@@ -226,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn surface_tiles_use_the_ground_nibble_and_blend_across_signed_chunks() {
+    fn surface_tiles_use_the_ground_nibble_in_signed_chunks() {
         use flate2::{Compression, write::ZlibEncoder};
         use std::io::Write;
 
@@ -254,8 +231,7 @@ mod tests {
                 .with_surface_tile((-1, 0), &tile[..40])
                 .is_err()
         );
-        let contact = terrain.ground_contact(Vec2::new(0.0, 75.0), 0.0, 1.25, 0.0);
-        assert_eq!(contact.surfaces, [0, 2, 2]);
+        assert_eq!(terrain.surface_at(Vec2::new(0.0, 75.0)), None);
     }
 
     #[test]

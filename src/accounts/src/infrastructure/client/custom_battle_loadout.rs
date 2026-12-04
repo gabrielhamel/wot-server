@@ -673,6 +673,10 @@ impl GarageCatalog {
                 modifiers.damage_dealt_factor,
                 loadout.ramming_dealt_multiplier,
             );
+            modifiers.suspension_damage_received_factor = scale(
+                modifiers.suspension_damage_received_factor,
+                loadout.ramming_received_multiplier,
+            );
             modifiers.damage_received_factor = scale(
                 modifiers.damage_received_factor,
                 loadout.ramming_received_multiplier,

@@ -452,7 +452,8 @@ span reports its final sideways and vertical speeds, whether it uses the
 mesh-derived hull collider, how many tracks have
 support, whether the suspension constrains tilt and whether the turret touched
 a surface during the tick. It records the peak number of stations using track
-or wheel surface contacts, whether a driven track engaged a solid lip or incline,
+or wheel surface contacts, the combined hard/medium/soft mask of surfaces that
+carried a suspension load, whether a driven track engaged a solid lip or incline,
 whether Space braking reduced lateral response, and the count of collision
 rebound corrections. After track damage, the existing
 `output.drive.speed_mps` and yaw-rate fields show the braking response under
@@ -463,11 +464,14 @@ obstacle gives way. The world-motion span also counts drive-through fragile
 fractures, and the battle preparation span records the selected durability limit.
 For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.
-Successful upright placement records `output.outcome=recovered`. Its pose
+Upright placement during a physics step records `output.outcome=recovered`. Its pose
 delivery follows the world-motion span. The driver's `battles.overturn_recovery`
 span records countdown start, cancellation, blocked placement, recovery or
 synchronization on entry. It carries the HUD state, countdown duration when
-applicable, enqueue count and delivery outcome.
+applicable, enqueue count and delivery outcome. If placement awaits unresolved
+vehicle contacts, the motion span describes the solved pose at contact. A
+damaging ram parents the HUD cancellation, while a harmless contact allows
+the HUD to report recovery on that tick.
 `battles.fixed_aim` follows motion into or out of a roof-down pose, or the
 arena entry when a driver attaches to a roof-down hull. It records whether
 aim was fixed or released and counts the owner-only delivery. A failed enqueue
@@ -482,18 +486,29 @@ that parent through delivery. Outcomes include `no_damage`, `damaged`,
 `battles.ramming` follows the world-motion span of the vehicle with the greater
 velocity toward the other. An impact records the vehicle IDs, closing speed,
 whether either vehicle was a wreck, the friendly fire setting, sampled armor,
-modeled energy, both HP losses, module damage counts and crew injuries. Damage events, visible health,
+modeled energy, both HP losses, module damage counts and crew injuries. A sustained pressure interval also records the vertical support impulse in kN·s. Damage events, visible health,
 driver HUD, collision effect and any resulting elimination retain that parent
 through the delivery queue. A round decided by simultaneous lethal impacts links
 its period span to the other lethal impacts in that physics step. The ramming
 span counts intended and successfully queued recipients. Outcomes are `allied_contact`, `no_damage`, `damaged` and
 `delivery_failed`. A failed enqueue marks the span as an error and disconnects
-the affected peer. Loadout projection records the three applied ramming modifiers,
-and arena preparation records the two effective damage settings.
+the affected peer. Loadout projection records the outgoing, incoming, suspension and armor ramming modifiers,
+and arena preparation records the two effective damage settings. An immediate
+ramming critical-hit cue reaches the connector under a child
+`battles.bot.delivery` span with the critical count, direction and
+opponent ID visible to that seat.
+
+A `battles.ramming_feedback` span starts as a child of the first eligible
+impact for a seat, opponent and direction. It stays open through the native
+damage-log wait and the outgoing delivery. Entries due for one recipient
+share a delivery parent with links to the other entries in that batch. The
+span records summed HP and native hit count on delivery, and the outcome on
+a view reset, arena closure or delivery failure.
+
 
 `battles.scenery` follows the world-motion or shot span for each nonempty batch
 of newly broken fragments. It counts fragments with native identities, changed
-chunks, numbered tree falls, projectile references and queued peer deliveries.
+chunks, numbered tree and column falls, projectile references and queued peer deliveries.
 Map collision loading counts numbered trunks available for contact. An arena element
 delivery retains this span as its parent through the gateway. A batch without
 native identities records `no_native_identity`. A queue error marks the span
@@ -967,6 +982,9 @@ position records `invalid_camera`. The driver's departure span counts observers
 returned to follow view and parents the camera reset and reattachment deliveries.
 While a spectator follows a parked tank, `battles.parked_vehicle_hud` records
 changes to the selected vehicle’s HUD and their delivery to the spectator.
+A collision that injures crew or damages a module parents that HUD delivery
+under `battles.ramming` or `battles.fall_damage`. The next spotting update
+compares against the delivered condition and sends any new repair timers.
 Auto-aim commands record the requested target and magnetic flag. An accepted
 lock retains a `battles.auto_aim` span until release, replacement or loss.
 The `battles.auto_aim_lost` child records the reason and the owning client's

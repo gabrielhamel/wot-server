@@ -322,10 +322,28 @@ impl BotPeer {
             input.arena.tick = tick,
             input.bot.event = kind,
             input.request_id = request_id,
+            input.feedback.other_vehicle = tracing::field::Empty,
+            input.feedback.received = tracing::field::Empty,
+            input.feedback.criticals = tracing::field::Empty,
             output.outcome = tracing::field::Empty,
             output.coalesced = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
+        if let BotEvent::Combat {
+            event:
+                crate::application::bots::BotCombatEvent::CriticalHit {
+                    vehicle,
+                    received,
+                    criticals,
+                    ..
+                },
+            ..
+        } = &event
+        {
+            span.record("input.feedback.other_vehicle", vehicle);
+            span.record("input.feedback.received", received);
+            span.record("input.feedback.criticals", criticals);
+        }
         self.sequence = self.sequence.saturating_add(1);
         let message = BotDelivery {
             sequence: self.sequence,
@@ -538,6 +556,7 @@ impl Battle {
         id: ParticipantId,
         entered: bool,
     ) {
+        self.ramming_feedback.clear(id);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -742,6 +761,7 @@ mod tests {
             (DamageSource::Ramming, true, 2),
         ] {
             let feedback = DamageFeedback {
+                count: 1,
                 other_vehicle: 57,
                 amount: 319,
                 received,
@@ -762,6 +782,7 @@ mod tests {
                 BotCombatEvent::Damage {
                     vehicle: if received { 0 } else { 57 },
                     damage: 319,
+                    count: 1,
                     received,
                     reason
                 }

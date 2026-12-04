@@ -14,7 +14,23 @@ pub(crate) struct RammingVehicle {
 #[derive(Default)]
 pub(crate) struct RammingDamage {
     pub hp: [u16; 2],
+    pub suspension_hp: [u16; 2],
     pub energy_kilojoules: f32,
+}
+
+pub(crate) fn pressure(
+    impulse_kns: f32,
+    modifiers: [RammingModifiers; 2],
+    parameters: &BattleParameters,
+) -> RammingDamage {
+    let damage = f64::from(impulse_kns) * f64::from(parameters.pressure_damage_per_kns);
+    RammingDamage {
+        hp: [damage.round() as u16; 2],
+        suspension_hp: modifiers.map(|vehicle| {
+            (damage * f64::from(vehicle.suspension_damage_received_factor)).round() as u16
+        }),
+        energy_kilojoules: 0.0,
+    }
 }
 
 pub(crate) fn resolve(
@@ -33,26 +49,32 @@ pub(crate) fn resolve(
     let [first, second] = vehicles;
     let kinetic_kj_per_kg = 0.5 * f64::from(approach_speed_mps).powi(2) / 1000.0;
     let combined_mass = f64::from(first.mass_kg) + f64::from(second.mass_kg);
-    let incoming_hp = |receiver: RammingVehicle, other: RammingVehicle| {
+    let incoming = |receiver: RammingVehicle, other: RammingVehicle| {
         let kinetic_hp = kinetic_kj_per_kg
             * f64::from(other.mass_kg)
             * f64::from(parameters.ramming_damage_per_kilojoule);
         let absorbed_hp = f64::from(receiver.armor_mm)
             * f64::from(parameters.ramming_armor_absorption_per_mm)
             * f64::from(receiver.modifiers.armor_protection_factor);
-        let damage = (kinetic_hp - absorbed_hp).max(0.0)
-            * f64::from(other.modifiers.damage_dealt_factor)
-            * f64::from(receiver.modifiers.damage_received_factor);
-        damage.round().clamp(0.0, f64::from(u16::MAX)) as u16
+        let damage =
+            (kinetic_hp - absorbed_hp).max(0.0) * f64::from(other.modifiers.damage_dealt_factor);
+        [
+            receiver.modifiers.damage_received_factor,
+            receiver.modifiers.suspension_damage_received_factor,
+        ]
+        .map(|factor| (damage * f64::from(factor)).round() as u16)
     };
+    let [first_hp, first_suspension] = incoming(first, second);
+    let [second_hp, second_suspension] = incoming(second, first);
     RammingDamage {
-        hp: [incoming_hp(first, second), incoming_hp(second, first)],
+        hp: [first_hp, second_hp],
+        suspension_hp: [first_suspension, second_suspension],
         energy_kilojoules: (combined_mass * kinetic_kj_per_kg).min(f64::from(f32::MAX)) as f32,
     }
 }
 
 pub(crate) fn critical_strikes(
-    hp: u16,
+    (hp, suspension_hp): (u16, u16),
     maximum_hp: i16,
     point: Vec3,
     normal: Vec3,
@@ -69,8 +91,13 @@ pub(crate) fn critical_strikes(
     } else {
         Device::TrackRight
     };
+    let module_hp = if matches!(module, Device::TrackLeft | Device::TrackRight) {
+        suspension_hp
+    } else {
+        hp
+    };
     impact_strikes(
-        hp,
+        (hp, module_hp),
         maximum_hp,
         module,
         if turret { 2 } else { 0 },
@@ -90,6 +117,28 @@ mod tests {
             armor_mm,
             modifiers: RammingModifiers::default(),
         }
+    }
+
+    #[test]
+    fn supported_weight_costs_equal_hull_hp_and_uses_each_suspension_factor() {
+        let modifiers = [
+            RammingModifiers::default(),
+            RammingModifiers {
+                damage_received_factor: 0.75,
+                suspension_damage_received_factor: 0.5,
+                ..Default::default()
+            },
+        ];
+        let parameters = BattleParameters::default();
+        let damage = pressure(40.0, modifiers, &parameters);
+        assert_eq!(damage.hp, [20, 20]);
+        assert_eq!(damage.suspension_hp, [20, 10]);
+        let disabled = BattleParameters {
+            pressure_damage_per_kns: 0.0,
+            ..parameters
+        };
+        assert_eq!(pressure(40.0, modifiers, &disabled).hp, [0; 2]);
+        assert_eq!(pressure(f32::MAX, modifiers, &parameters).hp, [u16::MAX; 2]);
     }
 
     #[test]
@@ -121,6 +170,11 @@ mod tests {
         let mut pair = [vehicle(30_000.0, 0.0); 2];
         pair[0].modifiers.damage_dealt_factor = 1.2;
         pair[0].modifiers.damage_received_factor = 0.75;
+        pair[0].modifiers.suspension_damage_received_factor = 0.5;
+        assert_eq!(
+            resolve(10.0, pair, &BattleParameters::default()).suspension_hp,
+            [75, 180]
+        );
         assert_eq!(
             resolve(10.0, pair, &BattleParameters::default()).hp,
             [113, 180]

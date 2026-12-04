@@ -178,6 +178,7 @@ struct Battle {
     areas: scenery::SceneryAreas,
     spotting: crate::domain::spotting::Spotting,
     pending_spotting_alerts: HashMap<u32, tracing::Span>,
+    ramming_feedback: ramming::RammingFeedback,
     arena_type: i32,
     players: HashMap<ParticipantId, Participant>,
     started_at: Instant,
@@ -459,6 +460,9 @@ impl BattleRuntime {
         input.battle.ramming.module_damage_multiplier = launch.parameters.ramming_module_damage_multiplier,
         input.battle.ramming.crew_injury_threshold_percent = launch.parameters.ramming_crew_injury_threshold_percent,
         input.battle.ramming.injured_crew_traverse_multiplier = launch.parameters.ramming_injured_crew_traverse_multiplier,
+        input.battle.pressure.interval_steps = launch.parameters.pressure_interval_steps,
+        input.battle.pressure.damage_per_kns = launch.parameters.pressure_damage_per_kns,
+        input.battle.pressure.minimum_vertical_normal = launch.parameters.pressure_minimum_vertical_normal,
         input.battle.ramming.damage_per_kilojoule = launch.parameters.ramming_damage_per_kilojoule,
         input.battle.ramming.armor_absorption_per_mm = launch.parameters.ramming_armor_absorption_per_mm,
         input.battle.brake_drift_grip_scale = launch.parameters.brake_drift_grip_scale,
@@ -689,6 +693,7 @@ impl BattleRuntime {
                 areas: scenery::SceneryAreas::default(),
                 spotting: Default::default(),
                 pending_spotting_alerts: HashMap::new(),
+                ramming_feedback: Default::default(),
                 arena_type,
                 players,
                 started_at: now,
@@ -1044,6 +1049,7 @@ impl BattleSimulation {
     fn tick_with_delivery(&mut self, delivery: &mut impl ArenaDelivery, now: Instant) -> Vec<u32> {
         let mut ending = Vec::new();
         for (&battle_id, battle) in &mut self.active {
+            battle.ramming_feedback.deliver_due(delivery, now);
             if battle.round.ended(now) {
                 battle.end_projectile_flight(now);
                 ending.push(battle_id);
@@ -1151,6 +1157,7 @@ impl BattleSimulation {
         player.remote_camera = None;
         player.detached_camera = None;
         player.observer_fpv = false;
+        battle.ramming_feedback.clear(client);
         player.departed = true;
         player.entered = false;
         player.entry_pending = false;

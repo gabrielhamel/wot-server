@@ -89,8 +89,11 @@ fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_a
         };
         let damage =
             |battle: &mut Battle, part: Fragment, amount, delivery: &mut QueuedDelivery| {
-                let breaks = battle.obstacles.damage(part, amount);
-                battle.publish_breakages(delivery, &wire, &breaks, BreakageCause::Shot { yaw: 0. });
+                let breaks =
+                    battle
+                        .obstacles
+                        .damage(part, amount, BreakageCause::Shot { yaw: 0.0 });
+                battle.publish_breakages(delivery, &wire, &breaks);
             };
         damage(battle, fragment, 99, &mut delivery);
         damage(

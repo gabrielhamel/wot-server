@@ -28,20 +28,32 @@ pub(super) const IMPACT_DESTRUCTION_HEALTH: i16 = -2;
 pub(super) const WORLD_COLLISION_ATTACK_REASON: u8 = 3;
 pub(super) const NO_ATTACK_REASON: u8 = 16;
 
+impl DamageSource {
+    fn hud_fields(self, received: bool) -> (u8, Option<ShellEffects>) {
+        match self {
+            Self::Shot(shell) => (SHOT_ATTACK_REASON, received.then_some(shell)),
+            Self::Fire => (FIRE_ATTACK_REASON, None),
+            Self::Ramming => (RAMMING_ATTACK_REASON, None),
+        }
+    }
+}
+
 impl BattleEvent {
     pub(super) fn critical_hit(
         other_vehicle: u32,
         criticals: u8,
         received: bool,
-        shell: ShellEffects,
+        source: DamageSource,
     ) -> Self {
-        let shell_type = shell.damage_log_type.filter(|_| received);
+        let (reason, shell) = source.hud_fields(received);
+        let shell_type = shell.and_then(|effects| effects.damage_log_type);
         Self {
             eventType: if received { 9 } else { 6 },
             targetID: EntityId(other_vehicle),
             details: (u64::from(criticals) << 24)
+                | (u64::from(reason) << 16)
                 | (u64::from(shell_type.unwrap_or(127)) << 9)
-                | (u64::from(shell_type.is_some() && shell.premium) << 8)
+                | (u64::from(shell_type.is_some() && shell.is_some_and(|s| s.premium)) << 8)
                 | u64::from(NO_ATTACK_REASON)
                 | (255 << 41),
             count: 1,
@@ -90,12 +102,8 @@ impl From<DamageFeedback> for BattleEvent {
     fn from(feedback: DamageFeedback) -> Self {
         const DAMAGE_DEALT: u8 = 7;
         const DAMAGE_RECEIVED: u8 = 10;
-        let (reason, shell) = match feedback.source {
-            DamageSource::Shot(shell) => (SHOT_ATTACK_REASON, feedback.received.then_some(shell)),
-            DamageSource::Fire => (FIRE_ATTACK_REASON, None),
-            DamageSource::Ramming => (RAMMING_ATTACK_REASON, None),
-        };
-        Self::damage_event(
+        let (reason, shell) = feedback.source.hud_fields(feedback.received);
+        let mut event = Self::damage_event(
             if feedback.received {
                 DAMAGE_RECEIVED
             } else {
@@ -105,7 +113,9 @@ impl From<DamageFeedback> for BattleEvent {
             feedback.amount,
             reason,
             shell,
-        )
+        );
+        event.count = feedback.count;
+        event
     }
 }
 
@@ -182,7 +192,7 @@ pub(crate) enum AvatarUpdate {
         reason: u8,
     },
     ShotResults(Vec<ShotResult>),
-    BattleEvents(BattleEvent),
+    BattleEvents(Vec<BattleEvent>),
     ContactHealth {
         vehicle: u32,
         health: i16,
@@ -263,7 +273,7 @@ impl AvatarUpdate {
             }
             Self::AutoAimLost { reason } => avatar.onAutoAimVehicleLost(reason),
             Self::ShotResults(results) => avatar.showShotResults(results),
-            Self::BattleEvents(event) => avatar.onBattleEvents(vec![event]),
+            Self::BattleEvents(events) => avatar.onBattleEvents(events),
             Self::ContactHealth { vehicle, health } => {
                 avatar.onVehicleHealthChanged(EntityId(vehicle), health, EntityId(0), 0, -1)
             }

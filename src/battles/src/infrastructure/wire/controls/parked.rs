@@ -26,6 +26,68 @@ pub(super) fn device_states(tank: &Tank) -> [Option<DeviceEvent>; 4] {
     })
 }
 
+impl Battle {
+    pub(in crate::infrastructure) fn publish_parked_collision_damage(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        victim: ParticipantId,
+        criticals: &crate::domain::devices::Criticals,
+        source: DamageInfoSource,
+        clock: (Instant, f32),
+    ) {
+        let events = criticals.hud_events();
+        if !events.iter().any(Option::is_some) && criticals.injured_crew.is_empty() {
+            return;
+        }
+        let Some(target) = self.players.get(&victim).filter(|target| target.departed) else {
+            return;
+        };
+        let entity = target.vehicle.entity_id;
+        let viewers: Vec<_> = self
+            .players
+            .iter()
+            .filter_map(|(&peer, viewer)| {
+                (viewer.entered && viewer.spectating == Some(entity) && viewer.parked_hud.is_some())
+                    .then_some(peer)
+            })
+            .collect();
+        for viewer in viewers {
+            let [Some(target), Some(observer)] = self.players.get_disjoint_mut([&victim, &viewer])
+            else {
+                continue;
+            };
+            let Some(previous) = observer.parked_hud.as_mut() else {
+                continue;
+            };
+            let mut current = previous.clone();
+            for (slot, (event, state)) in events
+                .into_iter()
+                .zip(device_states(&target.tank))
+                .enumerate()
+            {
+                if event.is_some() {
+                    current.devices[slot] = state;
+                }
+            }
+            for &id in &criticals.injured_crew {
+                if let Err(index) = current.crew.binary_search(&id) {
+                    current.crew.insert(index, id);
+                }
+            }
+            if let Err(error) =
+                current.publish_changes((previous, source), wire, delivery, viewer, target, clock)
+            {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+                error!(%error, participant = viewer.0, "Parked collision HUD delivery failed");
+                delivery.disconnect(viewer);
+            } else {
+                *previous = current;
+            }
+        }
+    }
+}
+
 impl ParkedHud {
     pub(in crate::infrastructure) fn capture(target: &Participant) -> Self {
         let tank = &target.tank;
@@ -58,13 +120,14 @@ impl ParkedHud {
     ), err)]
     pub(in crate::infrastructure) fn publish_changes(
         &self,
-        previous: &Self,
+        previous: (&Self, DamageInfoSource),
         wire: &ArenaWire,
         delivery: &mut impl ArenaDelivery,
         viewer: ParticipantId,
         target: &Participant,
         clock: (Instant, f32),
     ) -> Result<()> {
+        let (previous, source) = previous;
         let component = wire
             .dispatch
             .entity_from_id(wire.own_vehicle_type)
@@ -101,7 +164,8 @@ impl ParkedHud {
             (before, after) if before != after => after,
             _ => None,
         });
-        let (mut damage, mut repairs) = wire.device_hud_rows(component, tank, events, 0, clock)?;
+        let (mut damage, mut repairs) =
+            wire.device_hud_rows(component, tank, events, source, clock)?;
         if previous.repairs != self.repairs {
             if self.health <= 0 {
                 repairs.extend(wire.cancelled_repair_rows(
@@ -118,8 +182,7 @@ impl ParkedHud {
                     .iter()
                     .copied()
                     .filter(|id| !previous.crew.contains(id)),
-                0,
-                false,
+                source,
             )?,
         );
         damage.extend(
@@ -130,8 +193,7 @@ impl ParkedHud {
                     .iter()
                     .copied()
                     .filter(|id| !self.crew.contains(id)),
-                0,
-                true,
+                DamageInfoSource::Repair,
             )?,
         );
         if !damage.is_empty() {

@@ -4,6 +4,7 @@ use rapier3d::prelude::{Collider, ContactManifold};
 #[derive(Clone, Copy, Debug)]
 pub(in crate::infrastructure) struct VehicleImpact {
     pub participants: [ParticipantId; 2],
+    pub pressure_impulse_kns: Option<f32>,
     pub closing_speed_mps: f32,
     pub approach_mps: [f32; 2],
     pub world_point: Vec3,
@@ -14,6 +15,19 @@ pub(in crate::infrastructure) struct VehicleImpact {
     pub substep: u32,
 }
 
+#[derive(Default)]
+pub(super) struct SupportedLoad {
+    steps: u32,
+    impulse_kns: f64,
+}
+
+#[derive(Default)]
+struct ContactSample {
+    impact: Option<VehicleImpact>,
+    support: Option<(f64, VehicleImpact)>,
+    vertical_impulse_ns: f64,
+}
+
 impl ArenaPhysics {
     pub(super) fn record_vehicle_impacts(
         &mut self,
@@ -21,8 +35,8 @@ impl ArenaPhysics {
         substep: u32,
         battle_active: bool,
     ) {
-        let mut touching = HashSet::new();
-        let mut impacts = BTreeMap::<(usize, u64), VehicleImpact>::new();
+        let mut touching = HashMap::new();
+        let mut samples = BTreeMap::<(usize, u64), ContactSample>::new();
         for (index, state) in states.iter().enumerate() {
             let id = state.motion.client.0;
             let Some(chassis) = self.chassis.get(&id) else {
@@ -42,10 +56,6 @@ impl ArenaPhysics {
                     continue;
                 };
                 let key = (id, peer.0);
-                if self.touching_vehicles.contains(&key) {
-                    touching.insert(key);
-                    continue;
-                }
                 let Some(own_part) = self.world.colliders.get(own) else {
                     continue;
                 };
@@ -58,7 +68,7 @@ impl ArenaPhysics {
                 {
                     continue;
                 }
-                touching.insert(key);
+                touching.entry(key).or_insert_with(SupportedLoad::default);
                 if !battle_active {
                     continue;
                 }
@@ -71,7 +81,20 @@ impl ArenaPhysics {
                 else {
                     continue;
                 };
+                let new_contact = !self.touching_vehicles.contains_key(&key);
                 for manifold in pair.solver_manifolds() {
+                    let vertical = if first {
+                        manifold.data.normal.y
+                    } else {
+                        -manifold.data.normal.y
+                    };
+                    let supporting = !new_contact
+                        && self.parameters.pressure_damage_per_kns > 0.0
+                        && vertical.abs() >= self.parameters.pressure_minimum_vertical_normal
+                        && vertical * (peer_state.mass_center.y - state.mass_center.y) > 0.0;
+                    if !new_contact && !supporting {
+                        continue;
+                    }
                     let Some(impact) = VehicleImpact::from_manifold(
                         manifold,
                         first,
@@ -82,19 +105,57 @@ impl ArenaPhysics {
                     ) else {
                         continue;
                     };
-                    let strongest = impacts.entry((index, peer.0)).or_insert(impact);
-                    if impact.closing_speed_mps > strongest.closing_speed_mps {
-                        *strongest = impact;
+                    let sample = samples.entry((index, peer.0)).or_default();
+                    if supporting {
+                        let impulse_ns = f64::from(vertical.abs())
+                            * manifold
+                                .points
+                                .iter()
+                                .map(|point| f64::from(point.data.impulse))
+                                .sum::<f64>();
+                        if impulse_ns > 0.0 {
+                            sample.vertical_impulse_ns += impulse_ns;
+                            if sample
+                                .support
+                                .is_none_or(|(strongest, _)| impulse_ns > strongest)
+                            {
+                                sample.support = Some((impulse_ns, impact));
+                            }
+                        }
+                    } else if impact.closing_speed_mps > 0.0
+                        && sample
+                            .impact
+                            .is_none_or(|other| impact.closing_speed_mps > other.closing_speed_mps)
+                    {
+                        sample.impact = Some(impact);
                     }
                 }
             }
         }
-        self.touching_vehicles = touching;
-        for ((index, _), impact) in impacts {
-            if let Some(state) = states.get_mut(index) {
+        for ((index, peer), sample) in samples {
+            let Some(state) = states.get_mut(index) else {
+                continue;
+            };
+            if let Some(impact) = sample.impact {
                 state.motion.impacts.push(impact);
             }
+            if let Some((_, mut contact)) = sample.support {
+                let key = (state.motion.client.0, peer);
+                let mut load = self.touching_vehicles.remove(&key).unwrap_or_default();
+                load.steps = load.steps.saturating_add(1);
+                load.impulse_kns += sample.vertical_impulse_ns / 1000.0;
+                if load.steps >= self.parameters.pressure_interval_steps {
+                    if load.impulse_kns.is_finite() && load.impulse_kns > 0.0 {
+                        contact.pressure_impulse_kns =
+                            Some(load.impulse_kns.min(f64::from(f32::MAX)) as f32);
+                        state.motion.impacts.push(contact);
+                    }
+                } else {
+                    touching.insert(key, load);
+                }
+            }
         }
+        self.touching_vehicles = touching;
     }
 }
 
@@ -112,8 +173,8 @@ impl VehicleImpact {
         let mut count = 0;
         for contact in &manifold.points {
             if contact.data.impulse > 0.0 || contact.dist <= skin {
-                points[0] += contact.local_p1;
-                points[1] += contact.local_p2;
+                points[0] += contacts::collider_point(manifold, contact, true);
+                points[1] += contacts::collider_point(manifold, contact, false);
                 count += 1;
             }
         }
@@ -148,17 +209,17 @@ impl VehicleImpact {
             local_points[i] = game_vec(point);
         }
         let closing_speed_mps = approach_mps[0] + approach_mps[1];
-        (closing_speed_mps.is_finite() && closing_speed_mps > 0.0 && contact_center.is_finite())
-            .then_some(Self {
-                participants: states.map(|s| s.motion.client),
-                closing_speed_mps,
-                approach_mps,
-                world_point: game_vec(contact_center),
-                local_points,
-                local_normals,
-                turret_contacts,
-                turret_yaw,
-                substep,
-            })
+        (closing_speed_mps.is_finite() && contact_center.is_finite()).then_some(Self {
+            participants: states.map(|s| s.motion.client),
+            pressure_impulse_kns: None,
+            closing_speed_mps: closing_speed_mps.max(0.0),
+            approach_mps,
+            world_point: game_vec(contact_center),
+            local_points,
+            local_normals,
+            turret_contacts,
+            turret_yaw,
+            substep,
+        })
     }
 }

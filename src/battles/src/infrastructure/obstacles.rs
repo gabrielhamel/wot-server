@@ -1,3 +1,4 @@
+use super::scenery::BreakageCause;
 use super::*;
 use glam::Affine3A;
 pub(super) use wot_resources::maps::collision::Fragment;
@@ -62,6 +63,7 @@ impl std::ops::Deref for Obstacles {
 pub(super) struct Breakage {
     pub native: Option<u32>,
     pub part: u32,
+    pub cause: BreakageCause,
     shot_material: Option<u8>,
 }
 
@@ -75,6 +77,7 @@ impl Breakage {
 }
 
 pub(super) const FRAGILE_PART: u32 = 1;
+pub(super) const COLUMN_PART: u32 = 2;
 type PartKey = (Object, u32);
 
 #[derive(Default)]
@@ -162,15 +165,21 @@ impl Scenery {
         fragment: Fragment,
         amount: u32,
         material: u32,
+        yaw: f32,
     ) -> Vec<Breakage> {
-        let mut broken = self.damage(fragment, amount);
+        let mut broken = self.damage(fragment, amount, BreakageCause::Shot { yaw });
         if let Some(first) = broken.first_mut() {
             first.shot_material = u8::try_from(material).ok();
         }
         broken
     }
 
-    pub fn damage(&mut self, fragment: Fragment, amount: u32) -> Vec<Breakage> {
+    pub fn damage(
+        &mut self,
+        fragment: Fragment,
+        amount: u32,
+        cause: BreakageCause,
+    ) -> Vec<Breakage> {
         if amount == 0 {
             return Vec::new();
         }
@@ -191,6 +200,7 @@ impl Scenery {
         let mut broken = vec![Breakage {
             native,
             part: fragment.part,
+            cause,
             shot_material: None,
         }];
         let mut cascade = fragment.cascade;
@@ -202,6 +212,7 @@ impl Scenery {
                 broken.push(Breakage {
                     native,
                     part,
+                    cause,
                     shot_material: u8::try_from(part).ok(),
                 });
             }
@@ -373,7 +384,7 @@ mod tests {
                     let mut data = header.to_vec();
                     data.extend(native.to_le_bytes());
                     data.extend(3u32.to_le_bytes());
-                    for value in [0.0f32, 0.0, 0.0, 1.0, 3.0] {
+                    for value in [0.0f32, 0.0, 0.0, 1.0, 12.0] {
                         data.extend(value.to_le_bytes());
                     }
                     fs::write(map.join("trees.bin"), data).unwrap();
@@ -386,7 +397,8 @@ mod tests {
                         [(-Vec3::ONE, Vec3::ONE)],
                     );
                     assert_eq!(world.colliders.len(), expected_count);
-                    let breaks = scene.blast_scenery(Vec3::ZERO, 1.0, 10.0);
+                    assert!(scene.blast_scenery(Vec3::Y * 14.0, 1.0, 10.0).is_empty());
+                    let breaks = scene.blast_scenery(Vec3::Y * 11.0, 1.0, 10.0);
                     assert_eq!(breaks.len(), expected_count);
                     if let Some(tree) = breaks.first() {
                         assert_eq!((tree.native, tree.part), (Some(native), TREE_PART));
@@ -449,13 +461,13 @@ mod tests {
                     if !hits_fragment(&scene) {
                         return None;
                     }
-                    let broken = scene.damage(fragment, fragment.health);
+                    let broken = scene.damage(fragment, fragment.health, BreakageCause::Shot { yaw: 0.0 });
                     assert!(!hits_fragment(&scene));
                     assert_eq!(broken.len(), 1 + fragment.cascade.count_ones() as usize);
                     for broken in broken {
                         assert!(matches!(fragment.object, Object::Native(id) if Some(id) == broken.native));
                         assert!(scene.damage.destroyed(Fragment { part: broken.part, ..fragment }));
-                        assert!(scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX).is_empty());
+                        assert!(scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX, BreakageCause::Shot { yaw: 0.0 }).is_empty());
                     }
                     Some((origin, -normal, fragment))
                 })

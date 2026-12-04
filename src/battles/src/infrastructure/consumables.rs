@@ -258,7 +258,14 @@ impl Battle {
         }
         if player.entered {
             if events.iter().any(Option::is_some) {
-                wire.publish_device_damage(delivery, peer, &player.tank, events, 0, (now, time))?;
+                wire.publish_device_damage(
+                    delivery,
+                    peer,
+                    &player.tank,
+                    events,
+                    wire::DamageInfoSource::Repair,
+                    (now, time),
+                )?;
             }
             wire.publish_crew_damage(
                 delivery,
@@ -274,8 +281,7 @@ impl Battle {
                             None
                         }
                     }),
-                0,
-                true,
+                wire::DamageInfoSource::Repair,
             )?;
             wire.publish_own_state(delivery, peer, entity, &player.tank, now, time)?;
         }
