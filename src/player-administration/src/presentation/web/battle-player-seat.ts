@@ -4,11 +4,14 @@ import type {
   CustomBattleLoadout,
 } from "../../application/admin-contracts";
 
+import type { SavedPlayer } from "./last-battle";
+
 type Unselected = { kind: "unselected" };
 type GarageSeat = Unselected | { kind: "observer" } | { kind: "owned"; inventoryId: number };
 type CatalogSeat = Unselected | { kind: "custom"; loadout: CustomBattleLoadout };
 
 export type PlayerDraft = {
+  name: string;
   account_id: number;
   team: number;
   picker: "garage" | "catalog";
@@ -29,49 +32,58 @@ export function garageChoice(seat: GarageSeat): number | undefined {
   return seat.kind === "observer" ? observerChoice : undefined;
 }
 
-export function rosterForLaunch(
+export function rosterBlockers(
   options: BattleOptions,
   players: PlayerDraft[],
   bots: AdminBattleSetup["bots"],
-): AdminBattleSetup["players"] | undefined {
-  if (!players.length || players.length + bots.length > options.limits.max_entrants) return;
-
-  const combatTeams = new Set(bots.map(({ team }) => team));
-  const roster: AdminBattleSetup["players"] = [];
+): string[] {
+  const issues: string[] = [];
+  if (!players.length) issues.push("Add a connected player.");
+  if (players.length + bots.length > options.limits.max_entrants)
+    issues.push(`Remove entrants to meet the limit of ${options.limits.max_entrants}.`);
+  const combatTeams = new Set(bots.filter((bot) => bot.loadout.vehicle).map((bot) => bot.team));
   for (const player of players) {
-    const { account_id, team } = player;
-    const available = options.players.find(({ id }) => id === account_id);
-    if (!available || available.unavailable_reason) return;
-
+    const available = options.players.find((choice) => choice.id === player.account_id);
+    const reason = available ? available.unavailable_reason : "Offline";
+    if (reason)
+      issues.push(
+        `Cannot start while ${player.name} is unavailable (${reason}). Refresh players when they return to the garage.`,
+      );
     const seat = player.picker === "garage" ? player.garageSeat : player.catalogSeat;
-    switch (seat.kind) {
-      case "unselected":
-        return;
-      case "observer":
-        if (!options.observer_available) return;
-        roster.push({ account_id, team, inventory_id: null });
-        break;
-      case "owned":
-        if (
-          !available.vehicles.some(
-            ({ id, unavailable_reason }) => id === seat.inventoryId && !unavailable_reason,
-          )
-        )
-          return;
-        roster.push({
-          account_id,
-          team,
-          inventory_id: seat.inventoryId,
-          owned_overrides: player.ownedEdits[seat.inventoryId],
-        });
-        combatTeams.add(team);
-        break;
-      case "custom":
-        if (!options.custom_vehicles.some(({ id }) => id === seat.loadout.vehicle)) return;
-        roster.push({ account_id, team, inventory_id: null, loadout: seat.loadout });
-        combatTeams.add(team);
-        break;
+    if (seat.kind === "unselected" || (seat.kind === "observer" && !options.observer_available)) {
+      issues.push(`Select an available seat for ${player.name}.`);
+    } else if (seat.kind === "owned" || seat.kind === "custom") {
+      combatTeams.add(player.team);
+      const choice =
+        seat.kind === "owned"
+          ? available?.vehicles.find((vehicle) => vehicle.id === seat.inventoryId)
+          : options.custom_vehicles.find((vehicle) => vehicle.id === seat.loadout.vehicle);
+      if (available && (!choice || ("unavailable_reason" in choice && choice.unavailable_reason))) {
+        issues.push(`Select an available vehicle for ${player.name}.`);
+      }
     }
   }
-  if (combatTeams.has(1) && combatTeams.has(2)) return roster;
+  for (const team of [1, 2]) {
+    if (!combatTeams.has(team)) issues.push(`Assign a combat vehicle to Team ${team}.`);
+  }
+  return issues;
+}
+
+export function restorePlayer(player: SavedPlayer): PlayerDraft {
+  return {
+    account_id: player.account_id,
+    name: player.name,
+    team: player.team,
+    picker: player.loadout ? "catalog" : "garage",
+    garageSeat: garageSeatFromChoice(
+      player.unselected || player.loadout ? undefined : (player.inventory_id ?? observerChoice),
+    ),
+    catalogSeat: player.loadout
+      ? { kind: "custom", loadout: player.loadout }
+      : { kind: "unselected" },
+    ownedEdits:
+      player.inventory_id && player.owned_overrides
+        ? { [player.inventory_id]: player.owned_overrides }
+        : {},
+  };
 }

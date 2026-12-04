@@ -339,13 +339,19 @@ export const dataProvider: AdminDataProvider = {
   },
 };
 
-export function getBattleOptions(signal: AbortSignal) {
-  return webOperation(owner, "web.admin.battle_options", {}, async (parent, span) => {
-    const options = await adminRequest<BattleOptions>(parent, "/battles", { signal });
-    span.setAttribute("output.maps.count", options.maps.length);
-    span.setAttribute("output.players.count", options.players.length);
-    return options;
-  });
+export function getBattleOptions(signal: AbortSignal, workflow?: Context) {
+  return webOperation(
+    owner,
+    "web.admin.battle_options",
+    {},
+    async (parent, span) => {
+      const options = await adminRequest<BattleOptions>(parent, "/battles", { signal });
+      span.setAttribute("output.maps.count", options.maps.length);
+      span.setAttribute("output.players.count", options.players.length);
+      return options;
+    },
+    workflow,
+  );
 }
 
 export function getBotConnectors(signal: AbortSignal) {
@@ -358,7 +364,7 @@ export function getBotConnectors(signal: AbortSignal) {
   });
 }
 
-export function getBattleLoadout(vehicle: number, signal: AbortSignal) {
+export function getBattleLoadout(vehicle: number, signal: AbortSignal, workflow?: Context) {
   return webOperation(
     owner,
     "web.admin.battle_loadout",
@@ -368,10 +374,16 @@ export function getBattleLoadout(vehicle: number, signal: AbortSignal) {
         path: `/battles/vehicles/${vehicle}`,
         signal,
       }),
+    workflow,
   );
 }
 
-export function getOwnedBattleLoadout(account: number, inventory: number, signal: AbortSignal) {
+export function getOwnedBattleLoadout(
+  account: number,
+  inventory: number,
+  signal: AbortSignal,
+  workflow?: Context,
+) {
   return webOperation(
     owner,
     "web.admin.owned_battle_loadout",
@@ -385,10 +397,11 @@ export function getOwnedBattleLoadout(account: number, inventory: number, signal
           signal,
         },
       ),
+    workflow,
   );
 }
 
-export function startBattle(body: AdminBattleSetup) {
+export function startBattle(body: AdminBattleSetup, workflow?: Context) {
   return webOperation(
     owner,
     "web.admin.start_battle",
@@ -415,5 +428,6 @@ export function startBattle(body: AdminBattleSetup) {
       span.setAttribute("output.players.handoff_count", result.players_handed_off);
       return result;
     },
+    workflow,
   );
 }

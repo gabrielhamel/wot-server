@@ -48,8 +48,9 @@ export async function webOperation<T>(
   name: string,
   attributes: Attributes,
   work: (parent: Context, span: Span) => Promise<T>,
+  parent?: Context,
 ): Promise<T> {
-  const { span, context } = webSpan(owner, name, attributes);
+  const { span, context } = webSpan(owner, name, attributes, parent);
   try {
     const result = await work(context, span);
     span.setAttribute("output.outcome", "success");

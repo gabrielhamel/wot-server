@@ -171,6 +171,12 @@ of player seats with custom loadouts and owned tanks with overrides. A
 separate authenticated lookup traces the selected account and inventory ID
 when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.
+Named saves, explicit loads and launches in the admin Battles panel trace their
+owned-vehicle lookups, current options, launch request and browser storage
+writes under the corresponding browser workflow. Storage spans distinguish
+named saves from successful-start history. They record arena ID and seat
+counts. Setup names, player names and serialized configurations stay local.
+
 The browser, HTTP handler and gateway record the count of requested battle
 parameter overrides. Arena preparation records the effective loading,
 countdown and results durations, the health switches, and the regeneration
