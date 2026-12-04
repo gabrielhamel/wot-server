@@ -1023,7 +1023,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | --- | --- |
 | Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Contact between a falling tree and a tank or another tree, and authoritative debris motion, remain open. Two recorded AP rounds reproduce continuation through broken cover. Scenery damage rolls and splash destruction still need production measurements. |
-| Rollover fidelity and feedback | [Mountain Pass and Glacier replays](battle-replays.md#drowning-warnings-crew-loss-and-firing-while-tipped) show side recovery, firing in a roll and changing gun angles in freefall. Resource-backed tests decode the affected driver's lock, warning, countdown, cancellation and recovery. A controlled live graphical session against this server and a retail roof-destruction capture remain outstanding. |
+| Rollover fidelity and feedback | [Mountain Pass and Glacier replays](battle-replays.md#drowning-warnings-crew-loss-and-firing-while-tipped) show side recovery, firing in a roll and changing gun angles in freefall. In a [live Lakeville battle on this server](battle-replays.md#live-local-training-battles-on-lakeville), the upside-down driver saw the firing rejection, recovery countdown and blocked placement. A retail classic roof-destruction capture remains outstanding. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Mapped water surfaces can trigger [drowning](#drowning) and round elimination. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
 | Full modifier fidelity | Situational perks, crew directive effects beyond the implemented equipment directives, progression slot overrides and field modifications, special equipment/vehicle overrides, and exact crew and perk stacking need further work. |
@@ -1557,8 +1557,8 @@ events and verify cue selection in the client.
 - **Modules and crew.** Fill gaps in the internal hit geometry, implement the
   remaining module and crew penalties, and handle full crew incapacitation.
   The client's `Avatar.updateVehicleHealth` enters postmortem with positive
-  hull HP when `isCrewActive` is false. Training currently enters postmortem
-  from hull destruction. A production recording of the last crew injury
+  hull HP when `isCrewActive` is false. Training enters postmortem
+  on hull destruction and on drowning with hull HP remaining. A production recording of the last crew injury
   would establish the public and private packet sequence for this case.
   Calibrate fire damage and passive module repair timing.
 - **Tracers and aim.** Verify strategic viewport selection for hidden non-SPG tracers. Capture the current native lock transitions and compare client

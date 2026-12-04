@@ -1802,6 +1802,19 @@ and the running `win64/WorldOfTanks.exe` SHA-256 was
 [Native drowning countdown](replay-samples/wotlytics-1787-drowning.jpg) ·
 [Native caution icon](replay-samples/wotlytics-1787-caution.jpg)
 
+The Abbey Leo retains engine control during danger. Vehicle property 15
+(`engineMode`) reports reverse input at 373.775 s (`03 02`, offset 4769584)
+and 374.075 s (`02 02`, offset 4772613). The hull backs uphill from
+−7.38 m at 373.075 s to −7.08 m at 374.575 s before the warning falls to
+caution. The driver receives gear and RPM changes during that interval.
+Vehicle property 5 (`isCrewActive`) stays unchanged. [Abbey replay](replay-samples/wotlytics-1787.wotreplay)
+
+Entering water hides the flames of an existing fire while its damage can
+continue. In the installed #1011 `scripts.pkg`, `Fire.onUnderWaterSwitch`
+stops the local effect when submerged and plays it again after surfacing if
+the vehicle is still burning. Wargaming also describes its decision to keep
+entering water from extinguishing a vehicle. [Fire effect handler](references/wot-src/sources/res/scripts/client/Fire.py#L114) · [Vehicle water sensor callback](references/wot-src/sources/res/scripts/client/vehicle_systems/CompoundAppearance.py#L712) · [Wargaming’s water-effects article](https://worldoftanks.com/en/news/general-news/update-1-0-remastered-graphics-2/)
+
 On Lakeville the recorder sees an allied E 25 (19834837) enter the lake.
 At 64.105 s, Vehicle method 4 reports a drop from 830 to 770 HP with
 world-collision reason 3. At 72.805 s, a roster update assigns the E 25 its own
@@ -1845,6 +1858,54 @@ cargo wot-replay records docs/replay-samples/wotlytics-1725.wotreplay 2879688 28
 These captures establish the driver's warning clock, a teammate's view of
 drowning and a shot during a roll. The precise water sensors, rejected shot
 commands and classic roof-down destruction still need a matching live capture.
+
+### Live local Training battles on Lakeville
+
+On 2026-12-04 the installed EU `#1011` graphical client connected to the
+loopback server at commit `0fa289b`. A disposable T1 Cunningham driver and
+one stationary opposing Leichttraktor entered Lakeville Standard Battle through
+Admin. The client recorded each battle from the driver’s seat using 12-byte
+playback record headers. The executable hashes match the Abbey playback above.
+
+The first run used the default ten-second drowning timer. After driving off
+the northern shore, the driver had 90 of 250 HP remaining. At 78.185 s,
+`OwnVehicle.drownLevel` publishes DANGER with server-clock bounds 84.8083
+and 94.8083 s (inflated offset 225714). At 88.185 s the client receives SAFE
+at offset 262785, the owner health row with 90 HP and reason 5 at 262836,
+a self-attributed roster death at 263013 and `Vehicle.isCrewActive = false`
+at 263172. The client displayed the orange timer underwater, then the defeat
+screen with the same 90/250 HP. The recording contains 6,599 records and has
+SHA-256 `51b5020b1f6ccc483f6a24c214cb156207d4a1f31bab806b94087af2cade2d34`.
+[Driver recording](replay-samples/local-lakeville-drowning.wotreplay) ·
+[Countdown at 00:08](replay-samples/local-lakeville-drowning.jpg) ·
+[Defeat and remaining HP](replay-samples/local-lakeville-drowning-defeat.jpg)
+
+In the second run, the T1 fired from the dry shoreline at 34.910 s. Avatar
+method 37 records the launch at offset 113594. The tank then rolled upside
+down against the rocky bank. At 60.510 s the driver received `Avatar.isGunLocked = true` at offset 191808 and `OwnVehicle.fixAngles` at 191833. The green
+recovery countdown began at 64.810 s (204756). Pressing the same trigger
+with a ready gun showed “Unable to Fire.” at 00:03 and left the ammunition
+at 239. The position remained unsuitable for righting the tank. The replay
+records level 3 (blocked) at 79.810 s (246855). Fall damage was disabled for
+this run. The recording contains 7,547 records and has SHA-256
+`674418250f1ba48cca0a96ebb9b60dd4427813d9386f836d480018eefc5b7912`.
+[Driver recording](replay-samples/local-lakeville-roof.wotreplay) ·
+[Upside-down trigger rejection](replay-samples/local-lakeville-roof-trigger.jpg)
+
+The third run disabled fall damage and extended the drowning timer to 35 s.
+A dry-shore launch at 28.735 s (96921) reduced the shell count from 240 to
+239. The T1 entered deep water at 39.830 s (132513) and rolled as it fell.
+The hull righted itself underwater. The roof lock cleared at 42.430 s
+(142536). A subsequent trigger press showed “Unable to Fire.” with 00:25
+remaining, 250/250 HP and 239 rounds. The dry-shore shot is the only launch
+in the recording. At 74.930 s the warning clears (238177) and the driver
+receives death reason 5 with 250 HP (238228). The recording contains 5,965
+records and has SHA-256
+`8213ba68d4f152a042be059e4d607bf0540b8dfb3d37a1c4d8c920a603ab31a3`.
+The three shots during CAUTION in the public Abbey recording above provide
+the firing evidence for shallow water.
+[Driver recording](replay-samples/local-lakeville-underwater-trigger.wotreplay) ·
+[Submerged trigger rejection](replay-samples/local-lakeville-underwater-trigger.jpg)
 
 ## Postmortem target switches on Munich, Glacier and Pilsen
 

@@ -225,7 +225,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -523,6 +523,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             serde_json::from_value(custom_loadout).unwrap();
         let descriptor = garage.custom_battle_vehicle(&custom, None).unwrap().unwrap().descriptor;
 
+        let parameter_count = battle["parameters"].as_object().unwrap().len();
         let (status, launched) = request("POST", "/battles", &cookie, battle.clone());
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 1);
@@ -1151,7 +1152,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0))
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0), parameter_count)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1658,8 +1659,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
     for span in [launch, handler] {
         assert_eq!(
-            get(span, "input.battle.parameters.count").as_deref(),
-            Some("27")
+            get(span, "input.battle.parameters.count"),
+            Some(parameter_count.to_string())
         );
     }
     assert!(spans.iter().any(|span| {
