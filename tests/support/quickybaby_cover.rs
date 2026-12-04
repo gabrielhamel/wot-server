@@ -25,6 +25,7 @@ fn cover_bundle() -> tempfile::TempDir {
     let public = Path::new(&source).join("res");
     for relative in [
         "scripts/arena_defs",
+        "scripts/destructibles.xml",
         "scripts/item_defs/vehicles/usa",
         "scripts/item_defs/vehicles/common",
         "system/data/material_kinds.xml",
