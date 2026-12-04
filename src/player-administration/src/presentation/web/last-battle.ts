@@ -1,3 +1,8 @@
+import type { Context } from "@opentelemetry/api";
+import {
+  webOperation,
+  WebFailure,
+} from "../../../../shared-infrastructure/src/infrastructure/web/telemetry";
 import type {
   AdminBattleSetup,
   BattleOptions,
@@ -6,8 +11,13 @@ import type {
 import { getBattleLoadout } from "../../infrastructure/admin-api";
 
 export const lastBattleKey = "wot.admin.last-battle.v1";
+export type SavedPlayer = AdminBattleSetup["players"][number] & {
+  name: string;
+  unselected?: boolean;
+};
 export type LastBattle = Omit<AdminBattleSetup, "players" | "parameters"> & {
   parameters: Record<string, number>;
+  players?: SavedPlayer[];
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -59,50 +69,114 @@ type StoredBot = Omit<LastBattle["bots"][number], "behavior"> & {
 
 type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
 
-function read(maxEntrants: number): StoredBattle | undefined {
-  try {
-    const raw = localStorage.getItem(lastBattleKey);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!record(parsed)) return;
-    const { dummies: legacyBots, ...setup } = parsed;
-    const data: Record<string, unknown> = { ...setup, bots: setup.bots ?? legacyBots };
-    if (
-      !integer(data.arena_type) ||
-      !integer(data.duration_seconds) ||
-      !record(data.parameters) ||
-      !Object.values(data.parameters).every(Number.isFinite) ||
-      !Array.isArray(data.bots) ||
-      data.bots.length >= maxEntrants ||
-      !data.bots.every(
-        (bot) =>
-          record(bot) &&
-          (bot.team === 1 || bot.team === 2) &&
-          (bot.behavior === undefined ||
-            bot.behavior === "stationary" ||
-            bot.behavior === "quickybaby" ||
-            (bot.behavior === "connector" && typeof bot.connector_id === "string")) &&
-          loadout(bot.loadout),
-      )
+function decode(parsed: unknown, maxEntrants: number): StoredBattle | undefined {
+  if (!record(parsed)) return;
+  const { dummies: legacyBots, ...setup } = parsed;
+  const data: Record<string, unknown> = { ...setup, bots: setup.bots ?? legacyBots };
+  if (
+    !integer(data.arena_type) ||
+    !integer(data.duration_seconds) ||
+    !record(data.parameters) ||
+    !Object.values(data.parameters).every(Number.isFinite) ||
+    !Array.isArray(data.bots) ||
+    data.bots.length > maxEntrants ||
+    (data.players !== undefined &&
+      (!Array.isArray(data.players) ||
+        data.players.length + data.bots.length > maxEntrants ||
+        !data.players.every(
+          (player) =>
+            record(player) &&
+            integer(player.account_id) &&
+            typeof player.name === "string" &&
+            (player.team === 1 || player.team === 2) &&
+            (player.inventory_id === null || integer(player.inventory_id)) &&
+            (player.loadout === undefined || loadout(player.loadout)) &&
+            (player.owned_overrides === undefined || loadout(player.owned_overrides)),
+        ))) ||
+    !data.bots.every(
+      (bot) =>
+        record(bot) &&
+        (bot.team === 1 || bot.team === 2) &&
+        (bot.behavior === undefined ||
+          bot.behavior === "stationary" ||
+          bot.behavior === "quickybaby" ||
+          (bot.behavior === "connector" && typeof bot.connector_id === "string")) &&
+        loadout(bot.loadout),
     )
-      return;
-    return data as StoredBattle;
-  } catch {
-    return undefined;
-  }
+  )
+    return;
+  return data as StoredBattle;
 }
 
-export function saveLastBattle(setup: LastBattle) {
+export type BattleEntry = { name: string; mapName: string; setup: LastBattle };
+export type Collection = "saved" | "history";
+const storageKey = (collection: Collection) => `wot.admin.battles.${collection}.v1`;
+
+export function battleEntries(collection: Collection): BattleEntry[] {
   try {
-    localStorage.setItem(lastBattleKey, JSON.stringify(setup));
-    return true;
+    const rows: unknown = JSON.parse(localStorage.getItem(storageKey(collection)) ?? "[]");
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(
+      (row) =>
+        record(row) &&
+        typeof row.name === "string" &&
+        typeof row.mapName === "string" &&
+        decode(row.setup, Number.MAX_SAFE_INTEGER),
+    );
   } catch {
-    return false;
+    return [];
   }
 }
 
-export async function restoreLastBattle(options: BattleOptions, signal: AbortSignal) {
-  const saved = read(options.limits.max_entrants);
+export function storeEntry(collection: Collection, entry: BattleEntry, workflow?: Context) {
+  return webOperation(
+    "player_administration",
+    collection === "saved" ? "web.admin.save_battle_setup" : "web.admin.record_battle_start",
+    {
+      "input.players.count": entry.setup.players?.length ?? 0,
+      "input.bots.count": entry.setup.bots.length,
+      "input.arena_type_id": entry.setup.arena_type,
+    },
+    async () => {
+      const write = () => {
+        const rows = battleEntries(collection);
+        if (
+          collection === "saved" &&
+          rows.some((row) => row.name.toLowerCase() === entry.name.toLowerCase())
+        ) {
+          throw new WebFailure(
+            "A setup with this name already exists. Choose another name.",
+            "conflict",
+          );
+        }
+        rows.unshift(entry);
+        localStorage.setItem(
+          storageKey(collection),
+          JSON.stringify(collection === "history" ? rows.slice(0, 30) : rows),
+        );
+      };
+      if (navigator.locks) await navigator.locks.request(storageKey(collection), write);
+      else write();
+    },
+    workflow,
+  );
+}
+
+export async function restoreLastBattle(
+  options: BattleOptions,
+  signal: AbortSignal,
+  entry?: BattleEntry,
+  workflow?: Context,
+) {
+  let parsed: unknown = entry?.setup ?? battleEntries("history")[0]?.setup;
+  if (!parsed) {
+    try {
+      parsed = JSON.parse(localStorage.getItem(lastBattleKey) ?? "null");
+    } catch {
+      return;
+    }
+  }
+  const saved = decode(parsed, options.limits.max_entrants);
   if (!saved) return;
   const warnings: string[] = [];
   const map = options.maps.some((choice) => choice.id === saved.arena_type)
@@ -147,7 +221,7 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
         if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
           let request = catalogs.get(loadout.vehicle);
           if (!request) {
-            request = getBattleLoadout(loadout.vehicle, signal);
+            request = getBattleLoadout(loadout.vehicle, signal, workflow);
             catalogs.set(loadout.vehicle, request);
           }
           try {
@@ -163,7 +237,7 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
               if (items.some((id, i) => id !== 0 && id !== current[i])) {
                 warnings.push(`${name}: review ${kind}. A saved selection is unavailable.`);
               }
-              loadout[kind] = current;
+              loadout = { ...loadout, [kind]: current };
             }
           } catch {
             warnings.push(`${name}: could not verify saved equipment and consumables.`);
@@ -173,5 +247,12 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
       },
     ),
   );
-  return { map, duration: String(saved.duration_seconds / 60), parameters, bots, warnings };
+  return {
+    map,
+    duration: String(saved.duration_seconds / 60),
+    parameters,
+    players: saved.players ?? [],
+    bots,
+    warnings,
+  };
 }

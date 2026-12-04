@@ -1,3 +1,5 @@
+import type { Context } from "@opentelemetry/api";
+import { webOperation } from "../../../../shared-infrastructure/src/infrastructure/web/telemetry";
 import {
   Alert,
   Autocomplete,
@@ -21,16 +23,19 @@ import type {
 } from "../../application/admin-contracts";
 import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/admin-api";
 import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
-import { restoreLastBattle, saveLastBattle } from "./last-battle";
+import { restoreLastBattle, battleEntries, storeEntry, type BattleEntry } from "./last-battle";
+import { BattleLibrary } from "./battle-library";
+import { snapshotPlayer } from "./battle-snapshot";
 import { BattleParameterEditor } from "./battle-parameters";
 import { ChoiceSelect } from "./battle-select";
 import { BattleLoadoutConfiguration } from "./battle-loadout-configuration";
 
 import {
+  restorePlayer,
   garageChoice,
   garageSeatFromChoice,
   observerChoice,
-  rosterForLaunch,
+  rosterBlockers,
   type PlayerDraft,
 } from "./battle-player-seat";
 
@@ -108,6 +113,10 @@ function emptyLoadout(vehicle = 0): CustomBattleLoadout {
   return { vehicle, equipment: [], consumables: [], crew_perks: [] };
 }
 
+function readLibrary() {
+  return { saved: battleEntries("saved"), history: battleEntries("history") };
+}
+
 export function BattleSetup() {
   const [options, setOptions] = useState<BattleOptions>();
   const [connectors, setConnectors] = useState<BotConnectorChoice[]>([]);
@@ -125,6 +134,14 @@ export function BattleSetup() {
   const [receipt, setReceipt] = useState<{ joined: number; requested: number }>();
   const nextBot = useRef(0);
 
+  const [entryToLoad, setEntryToLoad] = useState<BattleEntry>();
+  const [library, setLibrary] = useState(readLibrary);
+  useEffect(() => {
+    const changed = () => setLibrary(readLibrary());
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
+  const [notice, setNotice] = useState("");
   const initialized = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [source, setSource] = useState<"initial" | "restored" | "modified" | "reset" | "saved">(
@@ -133,6 +150,7 @@ export function BattleSetup() {
   const [warnings, setWarnings] = useState<string[]>([]);
 
   function markEdited() {
+    setNotice("");
     setSource((previous) =>
       previous === "restored" || previous === "saved" || previous === "modified"
         ? "modified"
@@ -141,6 +159,7 @@ export function BattleSetup() {
   }
 
   function reset() {
+    setNotice("");
     setMap("");
     setDuration(options ? String(options.limits.default_duration_seconds / 60) : "");
     setParameterDrafts({});
@@ -156,35 +175,53 @@ export function BattleSetup() {
 
   useEffect(() => {
     const controller = new AbortController();
-    getBattleOptions(controller.signal).then(
-      async (data) => {
+    const load = async (parent?: Context) => {
+      const data = await getBattleOptions(controller.signal, parent);
+      if (controller.signal.aborted) return;
+      if (!initialized.current || entryToLoad) {
+        const saved = await restoreLastBattle(data, controller.signal, entryToLoad, parent);
         if (controller.signal.aborted) return;
-        if (!initialized.current) {
-          const saved = await restoreLastBattle(data, controller.signal);
-          if (controller.signal.aborted) return;
-          initialized.current = true;
-          setDuration(saved?.duration ?? String(data.limits.default_duration_seconds / 60));
-          if (saved) {
-            setMap(saved.map);
-            setParameterDrafts(saved.parameters);
-            setBots(saved.bots.map((bot) => ({ ...bot, key: ++nextBot.current })));
-            setWarnings(saved.warnings);
-            setSource("restored");
-          }
+        if (entryToLoad && !saved)
+          throw new Error("This setup exceeds the current battle limits or is invalid.");
+        initialized.current = true;
+        setDuration(saved?.duration ?? String(data.limits.default_duration_seconds / 60));
+        if (saved) {
+          setPlayers(saved.players.map(restorePlayer));
+          setConfiguring(undefined);
+          setReceipt(undefined);
+          setPlayerSearch("");
+          setNotice(entryToLoad ? `Loaded ${entryToLoad.name}.` : "");
+          setMap(saved.map);
+          setParameterDrafts(saved.parameters);
+          setBots(saved.bots.map((bot) => ({ ...bot, key: ++nextBot.current })));
+          setWarnings(saved.warnings);
+          setSource(entryToLoad ? "initial" : "restored");
         }
-        if (controller.signal.aborted) return;
-        setOptions(data);
-        setConnectors(data.bot_connectors);
-        setLoading(false);
-      },
-      (failure) => {
-        if (controller.signal.aborted) return;
-        setError(errorMessage(failure, "Could not load battle options."));
-        setLoading(false);
-      },
-    );
+      }
+      if (controller.signal.aborted) return;
+      setOptions(data);
+      setConnectors(data.bot_connectors);
+      setLoading(false);
+    };
+    const request = entryToLoad
+      ? webOperation(
+          "player_administration",
+          "web.admin.load_battle_setup",
+          {
+            "input.arena_type_id": entryToLoad.setup.arena_type,
+            "input.players.count": entryToLoad.setup.players?.length ?? 0,
+            "input.bots.count": entryToLoad.setup.bots.length,
+          },
+          load,
+        )
+      : load();
+    request.catch((failure) => {
+      if (controller.signal.aborted) return;
+      setError(errorMessage(failure, "Could not load battle options."));
+      setLoading(false);
+    });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, entryToLoad]);
 
   const hasBots = bots.length > 0;
   useEffect(() => {
@@ -215,10 +252,12 @@ export function BattleSetup() {
   function refresh() {
     setError("");
     setLoading(true);
+    setEntryToLoad(undefined);
     setAttempt((value) => value + 1);
   }
 
   function updatePlayer(id: number, edit: Partial<PlayerDraft>) {
+    markEdited();
     setPlayers((roster) =>
       roster.map((player) => (player.account_id === id ? { ...player, ...edit } : player)),
     );
@@ -249,21 +288,73 @@ export function BattleSetup() {
     durationSeconds >= limits.min_duration_seconds &&
     durationSeconds <= limits.max_duration_seconds &&
     (durationSeconds - limits.min_duration_seconds) % limits.duration_step_seconds === 0;
-  const roster = options && rosterForLaunch(options, players, bots);
-  const canLaunch =
-    map !== "" &&
-    validDuration &&
-    !parameterFields.some(({ invalid }) => invalid) &&
-    !saving &&
-    !loading &&
-    options !== undefined &&
-    roster !== undefined &&
-    options.maps.some(({ id }) => id === map) &&
-    bots.every(
-      ({ loadout, behavior, connector_id }) =>
-        options.custom_vehicles.some(({ id }) => id === loadout.vehicle) &&
-        (behavior === "stationary" || connectors.some(({ id }) => id === connector_id)),
+  const blockers = options ? rosterBlockers(options, players, bots) : [];
+  if (!options?.maps.some((choice) => choice.id === map)) blockers.unshift("Select a map.");
+  if (!validDuration) blockers.push("Enter a valid battle duration.");
+  if (parameterFields.some((field) => field.invalid))
+    blockers.push("Review the highlighted battle parameters.");
+  bots.forEach((bot, index) => {
+    if (!options?.custom_vehicles.some((choice) => choice.id === bot.loadout.vehicle))
+      blockers.push(`Select a vehicle for Bot ${index + 1}.`);
+    if (
+      bot.behavior === "connector" &&
+      !connectors.some((choice) => choice.id === bot.connector_id)
+    )
+      blockers.push(`Select an available behavior for Bot ${index + 1}.`);
+  });
+  const canLaunch = options && !saving && !loading && blockers.length === 0;
+  const mapName = options?.maps.find((choice) => choice.id === map)?.name ?? "Unavailable map";
+  const workflowAttributes = {
+    "input.players.count": players.length,
+    "input.bots.count": bots.length,
+    "input.arena_type_id": Number(map),
+  };
+  async function snapshot(parent: Context) {
+    if (!options || map === "") throw new Error("Select a map.");
+    const parameters = Object.fromEntries(
+      parameterFields.map(({ key, value }) => [key, Number(value)]),
     );
+    const seats = [];
+    const signal = new AbortController().signal;
+    for (const player of players) seats.push(await snapshotPlayer(player, options, signal, parent));
+    return {
+      arena_type: map,
+      players: seats,
+      duration_seconds: durationSeconds,
+      parameters,
+      bots: bots.map(({ team, behavior, connector_id, loadout }) => ({
+        team,
+        behavior,
+        connector_id,
+        loadout,
+      })),
+    };
+  }
+
+  async function saveNamed(name: string) {
+    setSaving(true);
+    setError("");
+    try {
+      await webOperation(
+        "player_administration",
+        "web.admin.capture_battle_setup",
+        workflowAttributes,
+        async (parent) => {
+          const setup = await snapshot(parent);
+          await storeEntry("saved", { name, mapName, setup }, parent);
+        },
+      );
+      setLibrary(readLibrary());
+      setSource("initial");
+      setNotice(`Saved ${name}.`);
+      return true;
+    } catch (failure) {
+      setError(errorMessage(failure, "This browser could not save the setup."));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function launch() {
     if (!canLaunch) return;
@@ -271,33 +362,44 @@ export function BattleSetup() {
     setError("");
     setReceipt(undefined);
     try {
-      const parameters = Object.fromEntries(
-        parameterFields
-          .filter((field) => Number(field.value) !== field.default)
-          .map(({ key, value }) => [key, Number(value)]),
+      await webOperation(
+        "player_administration",
+        "web.admin.launch_battle_setup",
+        workflowAttributes,
+        async (parent) => {
+          const setup = await snapshot(parent);
+          const started = await startBattle(
+            {
+              ...setup,
+              parameters: Object.fromEntries(
+                parameterFields
+                  .filter((field) => Number(field.value) !== field.default)
+                  .map((field) => [field.key, Number(field.value)]),
+              ),
+              players: setup.players.map(
+                ({ name: _name, unselected: _unselected, ...seat }) => seat,
+              ),
+            },
+            parent,
+          );
+          try {
+            await storeEntry(
+              "history",
+              { name: new Date().toLocaleString(), mapName, setup },
+              parent,
+            );
+            setLibrary(readLibrary());
+            setSource("saved");
+            setNotice("");
+            setWarnings([]);
+          } catch {
+            setWarnings(["The battle started, but this browser could not save its settings."]);
+          }
+          setReceipt({ joined: started.players_handed_off, requested: players.length });
+          setPlayers(setup.players.map(restorePlayer));
+          refresh();
+        },
       );
-      const setup = {
-        arena_type: map,
-        duration_seconds: durationSeconds,
-        parameters,
-        bots: bots.map(({ team, behavior, connector_id, loadout }) => ({
-          team,
-          behavior,
-          connector_id,
-          loadout,
-        })),
-      };
-      const started = await startBattle({ ...setup, players: roster });
-      if (saveLastBattle(setup)) {
-        setSource("saved");
-        setWarnings([]);
-      } else {
-        setSource("initial");
-        setWarnings(["The battle started, but this browser could not save its settings."]);
-      }
-      setReceipt({ joined: started.players_handed_off, requested: players.length });
-      setPlayers([]);
-      refresh();
     } catch (failure) {
       setError(errorMessage(failure, "The battle could not be started."));
     } finally {
@@ -393,6 +495,7 @@ export function BattleSetup() {
               />
             </Stack>
             <Stack spacing={1} alignItems="start">
+              {notice && <Alert severity="success">{notice}</Alert>}
               {status && <Alert severity="info">{status}</Alert>}
               {warnings.map((message) => (
                 <Alert key={message} severity="warning">
@@ -403,6 +506,19 @@ export function BattleSetup() {
                 Reset battle setup
               </Button>
             </Stack>
+            <BattleLibrary
+              {...library}
+              canSave={
+                map !== "" && validDuration && !parameterFields.some((field) => field.invalid)
+              }
+              onSave={saveNamed}
+              onLoad={(entry) => {
+                setError("");
+                setLoading(true);
+                setEntryToLoad(entry);
+                setAttempt((value) => value + 1);
+              }}
+            />
             <BattleParameterEditor
               fields={parameterFields}
               expanded={expanded}
@@ -420,9 +536,7 @@ export function BattleSetup() {
                 <Button onClick={refresh}>Refresh players</Button>
               </Stack>
               {options.players.length === 0 && (
-                <Alert severity="info">
-                  Players appear here when connected and available in the garage.
-                </Alert>
+                <Alert severity="info">Players appear here when connected.</Alert>
               )}
               <Autocomplete
                 disabled={full || loading || saving}
@@ -437,14 +551,15 @@ export function BattleSetup() {
                 getOptionLabel={({ name, unavailable_reason }) =>
                   unavailable_reason ? `${name} · ${unavailable_reason}` : name
                 }
-                getOptionDisabled={({ unavailable_reason }) => Boolean(unavailable_reason)}
                 getOptionKey={({ id }) => id}
                 onChange={(_, player) => {
                   if (player) {
+                    markEdited();
                     setPlayerSearch("");
                     setPlayers([
                       ...players,
                       {
+                        name: player.name,
                         account_id: player.id,
                         team: 1,
                         picker: "garage",
@@ -461,7 +576,7 @@ export function BattleSetup() {
               />
               {players.map((player) => {
                 const available = options.players.find(({ id }) => id === player.account_id);
-                const name = available?.name ?? "Unavailable player";
+                const name = available?.name ?? player.name;
                 const playerUnavailable =
                   available?.unavailable_reason ??
                   (available ? null : "This player is no longer available.");
@@ -484,7 +599,10 @@ export function BattleSetup() {
                   <RosterCard
                     key={player.account_id}
                     title={name}
-                    remove={() => setPlayers(players.filter((entry) => entry !== player))}
+                    remove={() => {
+                      markEdited();
+                      setPlayers(players.filter((entry) => entry !== player));
+                    }}
                   >
                     {playerUnavailable && <Alert severity="warning">{playerUnavailable}</Alert>}
                     <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
@@ -657,8 +775,23 @@ export function BattleSetup() {
                 Include a connected player and at least one vehicle on each team. Up to{" "}
                 {limits.max_entrants} entrants.
               </Typography>
-              <Button variant="contained" disabled={!canLaunch} onClick={() => void launch()}>
-                {saving ? "Starting battle…" : "Start battle"}
+              {blockers.length > 0 && (
+                <Alert severity="info" id="battle-launch-blockers">
+                  <Typography variant="subtitle2">Before starting the battle</Typography>
+                  <Box component="ul" sx={{ m: 0, pl: 2 }}>
+                    {blockers.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </Box>
+                </Alert>
+              )}
+              <Button
+                variant="contained"
+                aria-describedby={blockers.length ? "battle-launch-blockers" : undefined}
+                disabled={!canLaunch}
+                onClick={() => void launch()}
+              >
+                Start battle
               </Button>
             </Stack>
           </Stack>

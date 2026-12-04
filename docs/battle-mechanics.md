@@ -314,13 +314,20 @@ traverse limits and intervening cover still apply to centered shots.
 
 ### Per-battle simulation parameters
 
-After a successful admin launch, the browser replaces its last battle setup
-in local storage with the map, duration, simulation overrides and stationary
-bots (including teams and loadouts). Players and their tank configurations
-are selected afresh for each launch. Reopening the panel restores the setup
-with **Battle parameters** collapsed. The setup status and **Reset battle setup**
-button appear below the map and duration.
-Reset clears the entire current form. Reloading still restores the last successful launch.
+Admin → Battles keeps named setups and the latest 30 successful launches in
+separate collections in this browser’s local storage. Both store the map,
+duration, simulation parameter values, teams, player seats, bot behaviors and tank
+configurations. Ready garage tanks include their current loadout and any
+admin edits. Saving a draft with an unavailable garage tank retains its
+inventory selection and existing edits. Names are unique ignoring case and
+surrounding spaces. History is newest first and evicts the oldest launch.
+
+Reopening Battles restores the latest launch, including setups from the older
+single-slot format. Explicitly loading a saved or historical setup asks for
+confirmation and fetches current player availability before replacing the
+form. Offline players keep their seats. Refresh players after they reconnect
+or return to the garage. The panel lists launch blockers and the gateway
+rechecks every player before preparing the battle. Reset clears the form.
 
 Every adjustable mechanic and hardcoded gameplay tuning value owned by
 Battles belongs in the admin Battle parameters panel. Define validated

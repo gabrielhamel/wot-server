@@ -7,7 +7,7 @@ import { adminHandlers } from "../../../../server-runtime/src/infrastructure/web
 import { captureTraces } from "../../../../server-runtime/src/infrastructure/web/test/traces";
 import type { AdminSession, Garage, Grant, PlayerRecord } from "../../application/admin-contracts";
 import type { StoreOffer } from "../../../../store/src/web";
-import { lastBattleKey } from "./last-battle";
+import { battleEntries, lastBattleKey, storeEntry } from "./last-battle";
 import Admin from "./admin-page";
 
 const origin = "http://localhost:8080/api/admin";
@@ -1322,10 +1322,9 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     expect(duration).toHaveAttribute("step", "2");
     const playerPicker = screen.getByRole("combobox", { name: "Add connected player" });
     await user.type(playerPicker, "Scout");
-    expect(await screen.findByRole("option", { name: "Scout · In battle" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    await user.click(await screen.findByRole("option", { name: "Scout · In battle" }));
+    expect(screen.getByText(/Cannot start while Scout/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Remove Scout" }));
     for (const name of ["Commander", "Wingmate"]) {
       const picker = screen.getByRole("combobox", { name: "Add connected player" });
       await user.clear(picker);
@@ -1596,7 +1595,18 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
           inventory_id: 210,
           owned_overrides: {
             vehicle: 81,
-            modules: { Chassis: 602, Turret: 702, Gun: 802, Engine: 902 },
+            modules: {
+              ...loadoutOptions.stock_modules,
+              Chassis: 602,
+              Turret: 702,
+              Gun: 802,
+              Engine: 902,
+            },
+            equipment: [120],
+            consumables: [121],
+            crew_perks: [[9], []],
+            crew_perk_efficiency: [62, 100],
+            ammunition: [[403, 45]],
           },
         },
       ],
@@ -1622,7 +1632,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       ],
     });
     const accepted = posts[1]?.body as Record<string, unknown>;
-    expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual({
+    expect(battleEntries("history")[0]?.setup).toMatchObject({
+      players: accepted.players,
       arena_type: accepted.arena_type,
       duration_seconds: accepted.duration_seconds,
       parameters: accepted.parameters,
@@ -1663,6 +1674,14 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "/api/admin/battles",
       200,
     );
+    const workflow = telemetry
+      .spans()
+      .find((span) => span.spanContext().spanId === parent?.parentSpanContext?.spanId);
+    expect(workflow?.name).toBe("web.admin.launch_battle_setup");
+    expect(
+      telemetry.spans().find((span) => span.name === "web.admin.record_battle_start")
+        ?.parentSpanContext?.spanId,
+    ).toBe(workflow?.spanContext().spanId);
     expect(http?.attributes["ddd.bounded_context.name"]).toBe("player_administration");
     expect(parent?.attributes).toMatchObject({
       "ddd.bounded_context.name": "player_administration",
@@ -1677,12 +1696,13 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "output.battle.id": 7,
     });
   } finally {
-    localStorage.removeItem(lastBattleKey);
+    localStorage.clear();
     await telemetry.stop();
   }
 });
 
-it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
+it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
+  let commanderOnline = true;
   const previous = {
     arena_type: 5,
     duration_seconds: 600,
@@ -1800,7 +1820,9 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
             integer: true,
           },
         ],
-        players: [{ id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] }],
+        players: commanderOnline
+          ? [{ id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] }]
+          : [],
         bot_connectors: [quickyBabyConnector],
         custom_vehicles: [{ id: 81, name: "T-34" }],
         observer_available: false,
@@ -1812,6 +1834,9 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         equipment_slots: 3,
         equipment: [{ id: 120, name: "Hardening" }],
       }),
+    ),
+    http.get(`${origin}/battles/players/123/vehicles/209`, () =>
+      HttpResponse.json({ stock_modules: {}, weapons: [], current: { vehicle: 81 } }),
     ),
     http.post(`${origin}/battles`, async ({ request }) => {
       launchTraces.push(request.headers.get("traceparent"));
@@ -1889,9 +1914,47 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     expect(screen.queryByLabelText("Vehicle for Bot 1")).toBeNull();
     expect(screen.queryByLabelText("Vehicle for Commander")).toBeNull();
     expect(localStorage.getItem(lastBattleKey)).toBe(stored);
-    await first.user.click(screen.getByRole("button", { name: "Refresh players" }));
+    await first.user.click(await screen.findByRole("button", { name: "Refresh players" }));
     await waitFor(() => expect(screen.queryByLabelText("Loading battle options")).toBeNull());
     expect(screen.getByLabelText("Map and battle type")).toHaveValue("");
+    await first.user.selectOptions(screen.getByLabelText("Map and battle type"), "5");
+    await addPlayer(first.user);
+    await first.user.type(screen.getByLabelText("Setup name"), "Training night");
+    await first.user.click(screen.getByRole("button", { name: "Save setup" }));
+    expect(await screen.findByText("Saved Training night.")).toBeVisible();
+    expect(battleEntries("history")).toHaveLength(0);
+    expect(
+      telemetry.spans().find((span) => span.name === "web.admin.save_battle_setup")?.attributes,
+    ).toMatchObject({ "input.players.count": 1, "output.outcome": "success" });
+    await first.user.type(screen.getByLabelText("Setup name"), "training NIGHT");
+    expect(screen.getByRole("button", { name: "Save setup" })).toBeDisabled();
+    await first.user.click(screen.getByRole("button", { name: "Saved battles (1)" }));
+    await first.user.click(screen.getByRole("button", { name: "Reset battle setup" }));
+    await first.user.click(await screen.findByRole("button", { name: "Load Training night" }));
+    expect(screen.getByText(/Any unsaved changes will be lost/)).toBeVisible();
+    await first.user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Map and battle type")).toHaveValue("");
+    commanderOnline = false;
+    await first.user.click(await screen.findByRole("button", { name: "Load Training night" }));
+    await first.user.click(screen.getByRole("button", { name: "Load battle" }));
+    expect(await screen.findByText(/Cannot start while Commander.*Offline/)).toBeVisible();
+    const loaded = telemetry.spans().find((span) => span.name === "web.admin.load_battle_setup");
+    expect(loaded?.attributes).toMatchObject({
+      "input.players.count": 1,
+      "output.outcome": "success",
+    });
+    expect(
+      telemetry
+        .spans()
+        .some(
+          (span) =>
+            span.name === "web.admin.battle_options" &&
+            span.parentSpanContext?.spanId === loaded?.spanContext().spanId,
+        ),
+    ).toBe(true);
+    commanderOnline = true;
+    await first.user.click(await screen.findByRole("button", { name: "Refresh players" }));
+    await waitFor(() => expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("T-34"));
     first.unmount();
     const second = await open();
     await second.user.click(screen.getByRole("button", { name: "Battle parameters" }));
@@ -1999,7 +2062,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         },
       ],
     };
-    expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual(updated);
+    expect(battleEntries("history")[0]?.setup).toMatchObject(updated);
     expect(posts[1]).toMatchObject({ parameters: updated.parameters });
     expect(posts[1]).not.toHaveProperty("parameters.parked_vehicle_pose_interval_ticks");
     expect(posts[1]).not.toHaveProperty("parameters.bot_waypoint_metres");
@@ -2037,12 +2100,12 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     await restored.user.click(restoredToggle);
     const restoredDuration = screen.getByLabelText("Battle duration (minutes)");
     const restoredStart = screen.getByRole("button", { name: "Start battle" });
-    await addPlayer(restored.user);
+    expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("T-34");
     await restored.user.clear(restoredDuration);
     await restored.user.type(restoredDuration, "14");
     await restored.user.click(restoredStart);
     await waitFor(() =>
-      expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual({
+      expect(battleEntries("history")[0]?.setup).toMatchObject({
         ...updated,
         duration_seconds: 840,
       }),
@@ -2051,14 +2114,33 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
       throw new Error("Storage unavailable");
     });
     try {
-      await addPlayer(restored.user);
+      expect(screen.getByLabelText("Vehicle for Commander")).toHaveValue("T-34");
       await restored.user.click(restoredStart);
       expect(await screen.findByText(/could not save its settings/)).toBeVisible();
     } finally {
       write.mockRestore();
     }
   } finally {
-    localStorage.removeItem(lastBattleKey);
+    localStorage.clear();
     await telemetry.stop();
+  }
+});
+
+it("retains the newest 30 starts independently of named setups", async () => {
+  const entry = {
+    name: "Practice",
+    mapName: "Map",
+    setup: { arena_type: 1, duration_seconds: 900, players: [], bots: [], parameters: {} },
+  };
+  try {
+    await storeEntry("saved", entry);
+    for (let i = 1; i <= 31; i++) await storeEntry("history", { ...entry, name: String(i) });
+    const history = battleEntries("history");
+    expect(history).toHaveLength(30);
+    expect(history[0]?.name).toBe("31");
+    expect(history.at(-1)?.name).toBe("2");
+    expect(battleEntries("saved")).toEqual([entry]);
+  } finally {
+    localStorage.clear();
   }
 });
