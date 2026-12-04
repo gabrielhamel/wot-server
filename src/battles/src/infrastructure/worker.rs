@@ -567,6 +567,7 @@ mod tests {
                     geometry: String::new(),
                     spawns: [Vec2::ZERO; 2],
                     bounds: [Vec2::ZERO; 2],
+                    base_ids: Vec::new(),
                 },
                 ground: Arc::new(Terrain::empty()),
                 obstacles: Scenery::default(),

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use glam::Vec2;
@@ -22,6 +22,7 @@ pub struct ArenaLayout {
     pub camouflage_kind: Option<String>,
     pub bounds: [Vec2; 2],
     pub spawns: [Vec2; 2],
+    pub base_ids: Vec<i32>,
 }
 
 #[derive(Clone, Copy)]
@@ -152,7 +153,47 @@ fn layout(
             .get_child_string("vehicleCamouflageKind")
             .map(str::to_owned),
         spawns: [spawn("team1")?, spawn("team2")?],
+        base_ids: base_ids(variant),
     })
+}
+
+fn base_ids(variant: &Element) -> Vec<i32> {
+    let mut ids = Vec::new();
+    let mut add_points = |team: i32, first_number: i32, count: usize| {
+        if count == 1 {
+            ids.push(team << 4);
+        } else {
+            ids.extend(
+                (first_number..16)
+                    .take(count)
+                    .map(|number| team << 4 | number),
+            );
+        }
+    };
+    let valid_point = |value: &pxml::Value| value.as_vec2().is_some_and(|point| point.is_finite());
+    let neutral = variant
+        .iter_children("controlPoint")
+        .filter(|value| valid_point(value))
+        .count();
+    add_points(0, 2, neutral);
+    for (team, key) in [(1, "team1"), (2, "team2")] {
+        if let Some(bases) = variant
+            .get_child_element("teamBasePositions")
+            .and_then(|teams| teams.get_child_element(key))
+        {
+            let positions: BTreeSet<_> = bases
+                .iter_children_all()
+                .filter_map(|(name, value)| {
+                    if !valid_point(value) {
+                        return None;
+                    }
+                    name.strip_prefix("position")?.parse::<u32>().ok()
+                })
+                .collect();
+            add_points(team, 1, positions.len());
+        }
+    }
+    ids
 }
 
 pub(super) fn visibility_mask(
@@ -182,4 +223,28 @@ pub(super) fn visibility_mask(
     };
     anyhow::ensure!(bit < 20, "Invalid gameplay visibility bit");
     Ok(1 << bit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pxml::Value;
+
+    #[test]
+    fn marker_numbers_follow_counts_of_neutral_points_and_distinct_team_bases() {
+        let point = Value::String("3 4".into());
+        let mut variant = Element::new();
+        assert!(base_ids(&variant).is_empty());
+        variant.add_children("controlPoint", point.clone());
+        assert_eq!(base_ids(&variant), [0]);
+        variant.add_children("controlPoint", point.clone());
+        let mut bases = Element::new();
+        for name in ["position3", "position9", "position9"] {
+            bases.add_children(name, point.clone());
+        }
+        let mut teams = Element::new();
+        teams.add_children("team2", Value::Element(Box::new(bases)));
+        variant.add_children("teamBasePositions", Value::Element(Box::new(teams)));
+        assert_eq!(base_ids(&variant), [2, 3, 33, 34]);
+    }
 }

@@ -174,8 +174,8 @@ the catalog vehicle for each custom player or bot seat, its loadout
 counts, lowest configured perk efficiency and requested HP. The projection
 records the final HP and loaded rounds. The shared options lookup records
 stock HP, shell type count and ammunition capacity. Custom player projections
-carry the selected account ID. The dashboard launch spans record the number
-of player seats with custom loadouts and owned tanks with overrides. A
+carry the selected account ID. The dashboard launch spans count player seats
+with custom loadouts, owned tank overrides or a tactical unit assignment separately. A
 separate authenticated lookup traces the selected account and inventory ID
 when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.

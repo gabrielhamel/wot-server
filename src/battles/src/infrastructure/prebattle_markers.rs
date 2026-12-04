@@ -1,14 +1,39 @@
 use super::{
     ArenaDelivery, AvatarUpdate, Battle, ParticipantId, RoundPhase, avatar::MessengerArgs,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use wot_platform::mercury::app::entity::Bytes;
-use wot_resources::maps::PrebattleMarker;
+use wot_resources::{ResourceBundle, maps::PrebattleMarker};
 
 pub(super) struct TeamMarker {
     pub(super) id: i32,
     pub(super) team: u8,
     pub(super) marker: PrebattleMarker,
+}
+
+impl TeamMarker {
+    pub(super) fn load(
+        resources: &ResourceBundle,
+        geometry: &str,
+        arena_type: i32,
+        pings: &mut super::tactical_pings::TacticalPings,
+    ) -> Result<Vec<Self>> {
+        let mut markers = Vec::new();
+        for marker in resources.prebattle_markers(geometry, arena_type)? {
+            for (team, visible) in [1, 2].into_iter().zip(marker.teams) {
+                if visible {
+                    markers.push(Self {
+                        id: pings
+                            .next_location_id()
+                            .context("Prebattle marker IDs exhausted")?,
+                        team,
+                        marker: marker.clone(),
+                    });
+                }
+            }
+        }
+        Ok(markers)
+    }
 }
 
 impl Battle {

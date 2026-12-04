@@ -401,6 +401,10 @@ impl Battle {
                 }
             }
         }
+        if previous == RoundPhase::Countdown && self.round.phase != RoundPhase::Countdown {
+            self.prebattle_markers.clear();
+            self.pings.clear_prebattle_commitments();
+        }
         span.record("output.delivered.count", delivered);
     }
 }
@@ -741,27 +745,21 @@ impl BattleRuntime {
                     error!(%error, arena_type, "Could not prepare arena hull physics");
                 })?;
         physics.warm_spawns(&obstacles, &players);
+        let mut pings = tactical_pings::TacticalPings::default();
+        let prebattle_markers = prebattle_markers::TeamMarker::load(
+            &self.resources,
+            &map.geometry,
+            arena_type,
+            &mut pings,
+        )
+        .inspect_err(|error| {
+            span.record("output.outcome", "prebattle_markers_unavailable");
+            span.record("otel.status_code", "ERROR");
+            error!(%error, arena_type, "Could not prepare countdown waypoints");
+        })?;
         span.record("output.players.count", players.len());
         span.record("output.outcome", "prepared");
         let now = Instant::now();
-        let mut pings = tactical_pings::TacticalPings::default();
-        let mut prebattle_markers = Vec::new();
-        for marker in self
-            .resources
-            .prebattle_markers(&map.geometry, arena_type)?
-        {
-            for team in [1u8, 2] {
-                if marker.teams[usize::from(team - 1)] {
-                    prebattle_markers.push(prebattle_markers::TeamMarker {
-                        id: pings
-                            .next_location_id()
-                            .context("Prebattle marker IDs exhausted")?,
-                        team,
-                        marker: marker.clone(),
-                    });
-                }
-            }
-        }
         Ok(BattlePreparation::Ready(Box::new(PreparedBattle {
             id: battle_id,
             battle: Battle {

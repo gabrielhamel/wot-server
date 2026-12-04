@@ -234,7 +234,9 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 #[tracing::instrument(name = "admin.start_battle", skip_all, fields(
     ddd.bounded_context.name = "player_administration", input.arena_type_id = tracing::field::Empty,
     input.round_length.seconds = tracing::field::Empty, input.players.count = tracing::field::Empty,
-    input.bots.count = tracing::field::Empty, input.bots.connector_count = tracing::field::Empty, input.players.custom_loadout_count = tracing::field::Empty, input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
+    input.bots.count = tracing::field::Empty, input.bots.connector_count = tracing::field::Empty,
+    input.players.custom_loadout_count = tracing::field::Empty, input.players.tactical_unit_member_count = tracing::field::Empty,
+    input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
     output.players.handoff_count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
@@ -265,6 +267,14 @@ pub(super) async fn start(
             .players
             .iter()
             .filter(|player| player.loadout.is_some())
+            .count(),
+    );
+    span.record(
+        "input.players.tactical_unit_member_count",
+        setup
+            .players
+            .iter()
+            .filter(|player| player.tactical_unit.is_some())
             .count(),
     );
     span.record(

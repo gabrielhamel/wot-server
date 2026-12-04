@@ -62,6 +62,7 @@ Two EU Random Battle replays use the same XML label as the registered client,
 | --- | --- | --- |
 | [Ruinberg download](https://wotlytics.com/api/v1/replays/1806/download/) · [retained sample](replay-samples/wotlytics-1806.wotreplay) | `a68562e3cdf457db3a69d50a86f9dd880c56140eafb0511c0bbba9e27473101f` | Action 19 opens arena chat at 0.000 s (offset 97970). At 3.210 s action 79 places four countdown waypoints. The map's first standard-mode `PrebattleMarker` and the replay agree on the location name and all twelve position bytes at 133399. At 33.105 s action 74 removes the four markers. |
 | [Lakeville download](https://wotlytics.com/api/v1/replays/1809/download/) · [retained sample](replay-samples/wotlytics-1809.wotreplay) | `f210beda9b2bb4d88b1b60c4122b23450a8d9d65f68232c7dfe60979ba973819` | Actions 19 and 127 arrive at 0.000 s (70315 and 70509). Action 127 carries unit type 1, the native squad channel. At 18.705 s action 29 places a player's attention marker with ID 6 at (−381.39, 14.69, 158.67), offset 274889. At 106 s the recorder sees green team text (1312688). |
+| [Westfield download](https://wotlytics.com/api/v1/replays/1657/download/) · [retained sample](replay-samples/wotlytics-1657.wotreplay) | `d630a2768ae95d138386a88219da85c03c8fe02d9d6f92a79979abc93824e92c` | This EU3 recording carries the earlier XML label `v.2.4.2.0 #1007`. Of its 37 rendered chat lines, 34 have an orange message body and three have a green body. At 22.620 s (273652) both the sender and the UTF-8 message body use the tactical-unit color `#FFC364`. |
 
 Replay type `0x31` stores a length-prefixed callback name followed by a
 length-prefixed pickle. `bw_chat2.onActionReceived` carries the action,
@@ -71,7 +72,13 @@ contains the arena unique ID. In Ruinberg, SPG action 38 places a marker at
 (−40.96, 4.45, 45.31) at 247.415 s. The same player repeats the ping at
 264.215 s with identical coordinates. Its marker ID advances from 9 to 10.
 At 347.415 s action 36 marks base 16. Action 30 at 347.715 s references the
-same base and carries the command name `ATTACK_BASE`.
+same base and carries the command name `ATTACK_BASE`. In the extracted
+`08_ruinberg.xml`, standard battle has one base per team (IDs 16 and 32).
+Its reversed assault variant has two team-one bases (17 and 18), and
+encounter has a single neutral control point (0). The native minimap uses
+the selected variant's point numbers to construct these IDs.
+[Arena point numbering](references/wot-src/sources/res/scripts/client/gui/battle_control/arena_visitor.py) ·
+[Minimap base markers](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/classic/minimap.py)
 
 Replay type `0x23` records the rendered chat line with its byte length and
 a trailing byte. On Ruinberg the ally's typed message at 141.125 s uses
@@ -85,6 +92,7 @@ and supporting fire, followed by the ally's typed message, in the team feed.
 ```sh
 cargo wot-replay records docs/replay-samples/wotlytics-1806.wotreplay 133399 3324927 3474178 4262426 4265567 2040664
 cargo wot-replay records docs/replay-samples/wotlytics-1809.wotreplay 70315 70509 274889 1312688
+cargo wot-replay records docs/replay-samples/wotlytics-1657.wotreplay 273652
 ```
 
 These recordings show delivery to one player. The outgoing method and its

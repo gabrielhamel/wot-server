@@ -54,7 +54,6 @@ pub(super) fn committed(action: i16) -> bool {
 pub(super) fn replied_action(name: &[u8]) -> Option<i16> {
     Some(match name {
         b"HELPME" => HELP,
-        b"POSITIVE" => POSITIVE,
         b"NEGATIVE" => NEGATIVE,
         b"AFFIRMATIVE" => AFFIRMATIVE,
         b"HELPMEEX" => HELP_ME,
@@ -72,7 +71,6 @@ pub(super) fn replied_action(name: &[u8]) -> Option<i16> {
         b"GOING_THERE" => GOING_THERE,
         b"SPG_AIM_AREA" => SPG_AIM_AREA,
         b"PREBATTLE_WAYPOINT" => PREBATTLE_WAYPOINT,
-        b"CONFIRM" => CONFIRM,
         b"RELOADINGGUN" => RELOADING,
         b"OVERHEATEDGUN" => OVERHEATED,
         b"RELOADING_READY" => RELOAD_READY,
@@ -87,7 +85,6 @@ pub(super) fn vehicle_marker(action: i16) -> bool {
             | RELOADING
             | TURN_BACK
             | THANKS
-            | POSITIVE
             | NEGATIVE
             | AFFIRMATIVE
             | OVERHEATED
@@ -96,6 +93,5 @@ pub(super) fn vehicle_marker(action: i16) -> bool {
             | ATTACK_ENEMY
             | ATTACKING_ENEMY
             | SUPPORTING_ALLY
-            | CONFIRM
     )
 }

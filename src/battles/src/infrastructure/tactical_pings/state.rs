@@ -63,11 +63,18 @@ impl TacticalPings {
         self.set_commitment(peer, None);
     }
 
+    pub(crate) fn clear_prebattle_commitments(&mut self) {
+        self.commitments
+            .retain(|_, key| key.action != PREBATTLE_WAYPOINT);
+    }
+
     pub(crate) fn vehicle_destroyed(&mut self, peer: ParticipantId, vehicle: u32) {
         self.leave(peer);
         self.markers.retain(|key, _| {
-            !key.private_pair.is_some_and(|pair| pair.contains(&vehicle))
-                && !(vehicle_marker(key.action) && u32::try_from(key.target) == Ok(vehicle))
+            let private_recipient = key.private_pair.is_some_and(|pair| pair.contains(&vehicle));
+            let marked_vehicle =
+                vehicle_marker(key.action) && u32::try_from(key.target) == Ok(vehicle);
+            !(private_recipient || marked_vehicle)
         });
         self.commitments
             .retain(|_, key| self.markers.contains_key(key) || key.action == PREBATTLE_WAYPOINT);

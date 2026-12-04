@@ -1,5 +1,5 @@
 use crate::ResourceBundle;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use byteorder::{LE, ReadBytesExt};
 use glam::{Affine3A, Vec3};
 use std::collections::HashMap;

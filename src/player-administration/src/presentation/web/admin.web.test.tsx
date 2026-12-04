@@ -1708,6 +1708,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
       "input.battle.parameters.count": 5,
       "input.players.count": 2,
       "input.players.custom_loadout_count": 1,
+      "input.players.tactical_unit_member_count": 2,
       "input.players.owned_override_count": 1,
       "input.bots.count": 1,
       "input.bots.connector_count": 1,

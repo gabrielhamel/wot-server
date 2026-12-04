@@ -75,6 +75,11 @@ impl Gateway {
                         .iter()
                         .filter(|p| matches!(p.seat, TrainingBattleSeat::Custom(_)))
                         .count(),
+                    "input.players.tactical_unit_member_count" = setup
+                        .players
+                        .iter()
+                        .filter(|player| player.tactical_unit.is_some())
+                        .count(),
                     "input.players.owned_override_count" = setup
                         .players
                         .iter()

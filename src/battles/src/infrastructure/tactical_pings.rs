@@ -7,13 +7,13 @@ use super::{
 use anyhow::Result;
 use glam::{Vec2, Vec3};
 use std::time::Instant;
+use tracing::{Span, error, field::Empty};
 
 mod commands;
 mod state;
 use commands::*;
 use state::MarkerKey;
 pub(super) use state::TacticalPings;
-use tracing::{Span, error, field::Empty};
 
 #[derive(Clone, Copy)]
 enum Rejection {
@@ -153,7 +153,6 @@ impl Battle {
                 action,
                 HELP | HELP_ME
                     | GOING_THERE
-                    | PREBATTLE_WAYPOINT
                     | SUPPORTING_ALLY
                     | ATTACKING_ENEMY
                     | ATTACKING_BASE
@@ -185,10 +184,11 @@ impl Battle {
         let mut private_target = None;
         let mut reply = None;
         match action {
-            HELP | NEGATIVE | AFFIRMATIVE | RELOAD_READY | OUT_OF_AMMO | CONFIRM => {}
+            HELP | NEGATIVE | AFFIRMATIVE | RELOADING | RELOAD_READY | OUT_OF_AMMO | OVERHEATED
+            | CONFIRM => {}
             ATTENTION_TO_CELL if (0..100).contains(&target) => out.int32Arg1 = target,
             ATTENTION_TO_CELL => return Err(Rejection::Invalid),
-            ATTENTION_TO_POSITION | GOING_THERE | SPG_AIM_AREA | PREBATTLE_WAYPOINT => {
+            ATTENTION_TO_POSITION | GOING_THERE | SPG_AIM_AREA => {
                 if !valid_position(&args.strArg2.0, self.map.bounds) {
                     return Err(Rejection::Invalid);
                 }
@@ -216,17 +216,10 @@ impl Battle {
                     private_target = Some(target_id);
                 }
             }
-            RELOADING | RELOADING_CLIP | CLIP_READY | OVERHEATED => {
-                if matches!(action, RELOADING_CLIP | CLIP_READY) {
-                    if target < 0 {
-                        return Err(Rejection::Invalid);
-                    }
-                    out.int32Arg1 = target;
-                }
-            }
+            RELOADING_CLIP | CLIP_READY if target > 0 => out.int32Arg1 = target,
+            RELOADING_CLIP | CLIP_READY => return Err(Rejection::Invalid),
             ATTACK_BASE | DEFEND_BASE | ATTACKING_BASE | DEFENDING_BASE => {
-                // Team or neutral base and four-bit point number, from getUniqueTeamOrControlPointID.
-                if !(0..48).contains(&target) {
+                if !self.map.base_ids.contains(&target) {
                     return Err(Rejection::Invalid);
                 }
                 let base_team = target >> 4;
@@ -279,17 +272,20 @@ impl Battle {
                 out.int32Arg1 = target;
                 out.strArg1 = args.strArg1;
             }
-            // Frontline, event mode and map-training commands, and server-issued commendations.
-            32..=35 | 50 | 52..=73 | 81..=87 => return Err(Rejection::Unavailable),
+            // Only the arena creates named prebattle waypoints. The remaining actions
+            // belong to Frontline, events, map training and server-issued commendations.
+            PREBATTLE_WAYPOINT | 32..=35 | 50 | 52..=73 | 81..=87 => {
+                return Err(Rejection::Unavailable);
+            }
             _ => return Err(Rejection::Unknown),
         }
         if matches!(
             action,
             SPG_AIM_AREA | ATTACK_WITH_SPG | RELOADING | RELOADING_CLIP | OVERHEATED
         ) {
-            if !args.floatArg1.is_finite()
-                || !(-1.0..=f64::from(i32::MAX)).contains(&args.floatArg1)
-            {
+            let spg_empty =
+                matches!(action, SPG_AIM_AREA | ATTACK_WITH_SPG) && args.floatArg1 == -1.0;
+            if !spg_empty && !(0.0..=f64::from(i32::MAX)).contains(&args.floatArg1) {
                 return Err(Rejection::Invalid);
             }
             out.floatArg1 = args.floatArg1;

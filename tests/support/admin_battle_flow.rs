@@ -1202,6 +1202,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let chat_launch = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_admin_battle"
+                && get(span, "output.battle.id") == Some(transition_battle.to_string())
+        })
+        .unwrap();
+    let chat_handler = spans
+        .iter()
+        .find(|span| {
+            span.name == "admin.start_battle"
+                && span.span_context.span_id() == chat_launch.parent_span_id
+        })
+        .unwrap();
+    for span in [chat_handler, chat_launch] {
+        assert_eq!(
+            get(span, "input.players.tactical_unit_member_count").as_deref(),
+            Some("3")
+        );
+    }
     for method in ["switchViewPointOrBindToVehicle", "bindToVehicle"] {
         let request = spans
             .iter()
@@ -1658,6 +1678,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(
             get(span, "input.players.custom_loadout_count").as_deref(),
             Some("1")
+        );
+        assert_eq!(
+            get(span, "input.players.tactical_unit_member_count").as_deref(),
+            Some("0")
         );
     }
     let player_projection = spans
