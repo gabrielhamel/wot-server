@@ -267,6 +267,7 @@ impl Scenery {
                 .map(|(vertices, fragment)| Triangle {
                     vertices,
                     material: 1,
+                    impact_material: 1,
                     pass_flags: 0,
                     fragment: fragment.map(|(part, health)| (part, health, 0)),
                 })
@@ -442,6 +443,7 @@ mod tests {
             triangles: vec![Triangle {
                 vertices,
                 material,
+                impact_material: material,
                 pass_flags: 0,
                 fragment: None,
             }],

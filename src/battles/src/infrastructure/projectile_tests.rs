@@ -245,6 +245,7 @@ struct ImpactDelivery {
     tracers: Vec<(i32, bool, f32)>,
     tracer_paths: Vec<(Vec3, Vec3)>,
     ground_impacts: Vec<Vec3>,
+    scene_impact_details: Vec<(i32, u8, Vec<u32>)>,
     tracer_recipients: Vec<ParticipantId>,
     stops: Vec<i32>,
     health_changes: Vec<u32>,
@@ -373,9 +374,17 @@ impl ArenaDelivery for ImpactDelivery {
                     self.tracer_paths.push((start, velocity));
                 }
             }
-            AvatarUpdate::Impact { endpoint, .. } if recipient == SHOOTER => {
+            AvatarUpdate::Impact {
+                id,
+                endpoint,
+                material,
+                destructibles,
+                ..
+            } if recipient == SHOOTER => {
                 let _delivery = tracing::info_span!("test.scene_impact_delivery").entered();
                 self.ground_impacts.push(endpoint);
+                self.scene_impact_details
+                    .push((id, material, destructibles));
             }
             AvatarUpdate::StopTracer { id, .. } if recipient == SHOOTER => {
                 self.stops.push(id);

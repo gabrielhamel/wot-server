@@ -410,6 +410,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.damage_log.shell_type`](../src/battles/src/infrastructure/projectiles.rs) | Client damage-log shell type ID for a vehicle hit when known. |
 | [`output.scene_impact.distance_metres`](../src/battles/src/infrastructure/projectiles/flight.rs) | Cumulative distance in metres from the muzzle to a ground or obstacle impact. |
 | [`output.obstacle.material_kind`](../src/battles/src/infrastructure/projectiles.rs) | Raw client material kind of the hit obstacle collision triangle, including 0 when the triangle carries no material. |
+| [`output.obstacle.impact_material_kind`](../src/battles/src/infrastructure/projectiles/flight.rs) | Client material kind used to select the obstacle's impact effect. Uses the authored destructible surface when available and the triangle's raw kind otherwise. Emitted on obstacle contact. |
 | [`output.target.entity_id`](../src/battles/src/infrastructure/projectiles.rs) | Vehicle entity struck by a shot, recorded for vehicle hits. |
 | [`input.target.entity_id`](../src/battles/src/domain/armor.rs), [auto-aim](../src/battles/src/infrastructure/auto_aim.rs) | Arena vehicle entity ID examined by the armor resolver, or associated with a native auto-aim request, lock or loss. |
 | [`input.shell.range_metres`](../src/battles/src/domain/armor.rs) | Remaining projectile range in metres when resolving against the selected target. |

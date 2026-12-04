@@ -136,6 +136,7 @@ impl Battle {
         output.damage_stickers.count = tracing::field::Empty,
         output.scene_impact.distance_metres = tracing::field::Empty,
         output.obstacle.material_kind = tracing::field::Empty,
+        output.obstacle.impact_material_kind = tracing::field::Empty,
         output.obstacle.fragment_destroyed = tracing::field::Empty,
         output.shot.id = tracing::field::Empty,
         output.obstacles_pierced.count = tracing::field::Empty,
@@ -567,7 +568,7 @@ impl Battle {
                         shot_id,
                         shot,
                         distance,
-                        (obstacle.map(|hit| hit.material), &destructibles),
+                        (obstacle.map(|hit| hit.impact_material), &destructibles),
                     );
                 }
                 if projectile.context.tracer_peers.contains(&peer)

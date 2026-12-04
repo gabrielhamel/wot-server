@@ -538,6 +538,11 @@ along their approach to nearby obstacles. When a fragment gives way under
 the impact, the tank pays its horizontal speed cost and the suspension can
 reach the ground beneath it. Solid surfaces and surviving fragments still
 support or deflect the hull. Armor intersections and HP decisions use the Battles rules.
+The map extractor attaches vehicle-only structural wall helpers to the
+destructible module with the same authored Havok material kind. Those helpers
+are removed with their module unless explicitly marked for retention.
+Independent ramps continue to support vehicles.
+See the [Malinovka replay evidence](battle-replays.md#malinovka-gun-emplacement-from-2026-12-04).
 Hulls collide with other vehicles and wrecks. A tank perched entirely on
 another hull needs to regain contact with map geometry before its tracks
 can propel it. The suspension treats support entirely on scenery as hard
@@ -1045,6 +1050,12 @@ for the next segment. An earlier shell can break cover
 before a later shell reaches it. Vehicle-driven scenery damage is sampled
 at the movement step boundary. Losing sight of a target changes aiming
 and feedback eligibility. Collision still follows the physical path.
+
+After a railway carriage or locomotive breaks, later shells can hit its
+authored damaged collision mesh. The contact stops the shell without
+destroying the same object again. Destructible scene impacts use the
+surface in the client catalog for the impact effect.
+See the [Ensk replay evidence](battle-replays.md#ensk-railway-impacts-from-2026-12-04).
 
 The maximum ballistic segments and ballistic integration step settings
 set a per-leg time budget for curved flight. The physics timeline may

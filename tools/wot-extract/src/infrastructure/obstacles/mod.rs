@@ -82,9 +82,10 @@ pub(crate) fn extract(
                     Some(triangles) if !triangles.is_empty() => {
                         let path = mesh_root.join(format!("{id:08x}.mesh"));
                         let mut output = BufWriter::new(File::create(&path)?);
-                        output.write_all(b"WCM5")?;
+                        output.write_all(b"WCM6")?;
                         for triangle in triangles {
                             output.write_u32::<LE>(triangle.material)?;
+                            output.write_u32::<LE>(triangle.impact_material)?;
                             output.write_u32::<LE>(triangle.pass_flags)?;
                             let (part, health, cascade) =
                                 triangle.fragment.map_or((0, 0, 0), |fragment| {

@@ -317,6 +317,32 @@ request the existing service-brake deceleration and steering stop, while
 retaining ground contact, gravity and collision forces. The moving-track
 regression covers forward and reverse momentum and existing grade holding.
 
+## Malinovka gun emplacement from 2026-12-04
+
+The EU client recorded the AMX 30 on `Local Mac` at 15:18:52 Paris time,
+map `02_malinovka`, vehicle entity `1867624425`. The client XML label is
+`v.2.4.2.1 #1011`. The executable reports `2.4.2.0` and has SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The local working copy is `.local/replays/malinovka-2026-12-04-1518.wotreplay`
+with SHA-256 `8ecc9c5848b90f986cabe86eada0c20652d4e569e7849752eb3e6d6675f33ea9`.
+
+The 45-byte type-`0x0a` position records at inflated offsets 155550 and
+155951 show the tank approaching at 17.8 m/s. At 46.815 s, the
+AreaDestructibles property record at offset 156304 reports a contact fracture
+of material kind 74 on chunk-local object 2. At 46.915 s the tank is at
+`(-231.71, 9.59, -8.81)` (offset 156540), recoils on the next sample, and
+continues to move around the same obstacle until it reverses away.
+
+The matching `WGDE` object `0x7c7e0002` uses
+`hd_mle_UNI_204_AreaForGun_02.havok`. Its two vehicle-only helpers
+`s_wall_1` and `s_wall_2` have Havok material kinds 73 and 74. The old
+extractor used the numeric suffix as a zero-based module slot. That assigned
+`s_wall_1` to kind 74 and left `s_wall_2` permanently solid after kind 74 broke.
+The [extractor](../tools/wot-extract/src/infrastructure/obstacles/destructibles.rs)
+now uses the authored material kind for helper ownership.
+The ramp has material kind 108 and remains independent. Re-extract the
+client resources to apply the corrected module assignments.
+
 ## Malinovka Training capture from 2026-11-29
 
 The EU client recorded the Carro da Combattimento 45 t on `WoT Server Public`
@@ -781,6 +807,37 @@ victim-only delivery and shot traces for armor blocks, ricochets and screen
 stops.
 
 ## Scene impacts and gun audio
+
+### Ensk railway impacts from 2026-12-04
+
+The AMX 30 replay from `Local Mac` at 15:28:10 Paris time uses
+`06_ensk` and EU client XML label `v.2.4.2.1 #1011`. Its working copy is
+`.local/replays/ensk-2026-12-04-1528.wotreplay` with SHA-256
+`f7cb4263889b6b89b521b508d2e1e4f5ecb0ffde7fd1554c5be0c8ac3bbd3170`.
+The executable SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+All five type-`0x08` `showTracer` records have a matching
+`explodeProjectile` endpoint on a destructible. The first shot hit a factory
+building. The four remaining shots hit rail cars. Each impact used material
+effect index 0 (ground) even though each hit an authored metal surface.
+Shot 3 launched at 38.10 s (inflated offset 128543) and ended near
+`(61.377, 2.172, -133.140)` (offset 129161), breaking object
+`0x7f7d0011`, the `hd_rw_UNI_004_Carriage_04.havok` car.
+
+The car has an intact `n_metal0` body (material kind 73), a vehicle-only
+`s_wall_0` helper, and a damaged `c_c_metal0` body. The latter is listed in
+Havok's flag data as `c_metal0` with material kind 87 and flags 0. Previously
+the intact body disappeared from shell collision on destruction and the
+extractor omitted the damaged body. A follow-up shell could then pass through
+the damaged car. The recorded shots each broke a different car or building.
+The [Ensk regression](../src/battles/src/infrastructure/projectile_tests/flight.rs)
+repeats shot 3 through the same car. With the original bundle, the second
+impact was 8.8 m beyond the first. With regenerated resources, both shots
+terminated on the car and used the metal impact effect. Re-extract the
+bundle to update the collision data.
+
+### Scene impact records
 
 The two tracked EU replays carry Avatar method `explodeProjectile` at exposed
 index 67 in record type `0x08`. Match its first field to `showTracer`'s shot ID

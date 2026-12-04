@@ -478,6 +478,7 @@ impl ContactGeometry {
                 );
                 if let Some(hit) = obstacle {
                     span.record("output.obstacle.material_kind", hit.material);
+                    span.record("output.obstacle.impact_material_kind", hit.impact_material);
                 }
                 (self.distance, Contact::Scene(obstacle))
             }

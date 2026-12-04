@@ -10,7 +10,7 @@ use std::{
 use wot_resources::ResourceBundle;
 
 // Increment when extraction changes the bundle for an existing client build.
-const RESOURCE_LAYOUT_REVISION: u32 = 2;
+const RESOURCE_LAYOUT_REVISION: u32 = 3;
 
 pub fn prepare(workspace: &Path, cache: &Path) -> Result<()> {
     let game = cache.join("eu-sd-en");

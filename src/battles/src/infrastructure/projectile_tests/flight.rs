@@ -1138,3 +1138,131 @@ fn wrecks_without_equipped_hull_triangles_use_the_physical_hull_bounds() {
         assert_eq!(field(shot, "output.outcome"), "wreck_impact");
     }
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with regenerated Ensk collision data"]
+fn ensk_carriage_stops_shells_and_sends_metal_impacts_before_and_after_breaking() {
+    let spans = record_flight(|| {
+        let parameters =
+            BattleParameters::from_overrides(&[("combat_rng".into(), 0.0)].into()).unwrap();
+        let (id, mut battle, wire) = flight_battle_with_parameters(0.0, &[1, 2], parameters);
+        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(std::path::Path::new(&root)).unwrap();
+        let scenery = obstacles::Obstacles::load(&resources, "spaces/06_ensk", 6).unwrap();
+        battle.obstacles = obstacles::Scenery::new(Arc::new(scenery));
+        let mut area_ids = 100..;
+        battle
+            .areas
+            .assign(&battle.obstacles, || area_ids.next().unwrap());
+
+        let origin = Vec3::new(54.868423, 2.5263963, -125.64656);
+        let velocity = Vec3::new(576.70087, -31.324183, -663.9539);
+        let direction = velocity.normalize();
+        let shooter = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+        shooter.yaw = direction.x.atan2(direction.z);
+        shooter.set_hull_tilt(Vec3::Y * -direction.y.asin());
+        shooter.position += origin - shooter.gun_ray().origin;
+        let shell = shooter
+            .performance
+            .as_mut()
+            .unwrap()
+            .gun
+            .shell_ballistics
+            .get_mut(&10)
+            .unwrap();
+        shell.speed = velocity.length();
+        shell.gravity = 6.278401;
+        shell.obstacle_damage = Some(100.0);
+
+        let mut delivery = ImpactDelivery::default();
+        for delay in [0, 3] {
+            let at = battle.started_at + Duration::from_secs(delay);
+            let request = tracing::info_span!("test.ensk_shot");
+            request.in_scope(|| {
+                assert_eq!(
+                    battle.control(
+                        &mut delivery,
+                        &wire,
+                        id,
+                        VehicleControl {
+                            participant: SHOOTER,
+                            entity_id: 11,
+                            method: "vehicle_shoot".into(),
+                            argument_count: 0,
+                            command: VehicleCommand::Shoot,
+                        },
+                        at,
+                        &request,
+                    ),
+                    "launched"
+                );
+            });
+            battle.advance_projectiles(&mut delivery, &wire, id, at + Duration::from_millis(100));
+        }
+        let [
+            (first_id, first_material, broken),
+            (second_id, second_material, remains),
+        ] = delivery.scene_impact_details.as_slice()
+        else {
+            panic!(
+                "expected two carriage impacts at {:?}",
+                delivery.ground_impacts
+            );
+        };
+        let [intact, damaged] = delivery.ground_impacts.as_slice() else {
+            panic!("expected two carriage impact positions");
+        };
+        let recorded = Vec3::new(61.37745, 2.1723835, -133.14038);
+        assert!(
+            intact.distance(recorded) < 0.1,
+            "intact impact at {intact:?}"
+        );
+        assert!(
+            damaged.distance(recorded) < 5.0,
+            "damaged impact at {damaged:?}"
+        );
+        assert_eq!((*first_id, *first_material), (1, 5));
+        assert_eq!((*second_id, *second_material), (2, 5));
+        assert_eq!(broken, &[0x7f7d_1100]);
+        assert!(remains.is_empty());
+    });
+    let requests: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "test.ensk_shot")
+        .collect();
+    assert_eq!(requests.len(), 2);
+    for (request, (kind, broke)) in requests
+        .into_iter()
+        .zip([("73", Some("true")), ("87", None)])
+    {
+        let control = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.control"
+                    && span.parent_span_id == request.span_context.span_id()
+            })
+            .unwrap();
+        let shot = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.shot" && span.parent_span_id == control.span_context.span_id()
+            })
+            .unwrap();
+        assert_eq!(field(shot, "output.outcome"), "obstacle_impact");
+        assert_eq!(
+            field(shot, "output.projectile.termination"),
+            "scene_contact"
+        );
+        assert_eq!(field(shot, "output.obstacle.material_kind"), kind);
+        assert_eq!(field(shot, "output.obstacle.impact_material_kind"), "112");
+        if let Some(broke) = broke {
+            assert_eq!(field(shot, "output.obstacle.fragment_destroyed"), broke);
+        }
+        assert!(
+            spans
+                .iter()
+                .any(|span| span.name == "test.scene_impact_delivery"
+                    && span.parent_span_id == shot.span_context.span_id())
+        );
+    }
+}

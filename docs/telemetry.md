@@ -520,6 +520,9 @@ deliveries. The same span parents the immediate muzzle and tracer deliveries
 and records the shell kind, caliber, launch velocity, gravity, tracer recipient
 count, effective range and scheduled flight time. The explosion span records
 the direct blast target, when present, and whether the shell carries stun.
+Obstacle contacts record both the raw collision material and the material used
+to select the impact effect. An intact carriage and its damaged mesh report
+distinct raw kinds and use the same authored metal effect.
 A nonpenetrating HE hit that causes hull HP loss records `spall` for direct
 spall or fragments and `direct_blast` for artillery blast against the struck
 plate. The shot span reports that HP loss once and records the visible target's
