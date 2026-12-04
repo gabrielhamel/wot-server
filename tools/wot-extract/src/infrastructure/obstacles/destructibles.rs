@@ -19,23 +19,12 @@ pub(super) enum Model {
 }
 
 impl Model {
-    pub(super) fn fragment(&self, name: &str, material: u32, flags: u32) -> Option<Fragment> {
+    pub(super) fn fragment(&self, name: &str, material: u32) -> Option<Fragment> {
         match self {
             Self::Single(fragment) => Some(*fragment),
             Self::Structure(parts) => parts
                 .get(material_name(name))
-                .or_else(|| {
-                    let kind = if flags & 8 != 0 {
-                        material_name(name)
-                            .strip_prefix("wall_")
-                            .and_then(|index| index.parse::<u32>().ok())
-                            .filter(|&index| index < MAX_MODULES as u32)
-                            .map_or(material, |index| FIRST_MODULE_KIND + index)
-                    } else {
-                        material
-                    };
-                    parts.values().find(|fragment| fragment.part == kind)
-                })
+                .or_else(|| parts.values().find(|fragment| fragment.part == material))
                 .copied(),
         }
     }
@@ -251,5 +240,21 @@ mod tests {
                 (kind, 100, cascade)
             );
         }
+    }
+
+    #[test]
+    fn assigns_vehicle_wall_helpers_by_havok_material_kind() {
+        let mut modules = pxml::Element::new();
+        for name in ["n_wood0_1", "n_wood0_2"] {
+            let mut module = pxml::Element::new();
+            module.add_children("matName", pxml::Value::String(name.into()));
+            module.add_children("health", pxml::Value::Integer(10));
+            modules.add_children("module", pxml::Value::Element(Box::new(module)));
+        }
+        let model = Model::Structure(structure(&modules));
+
+        assert_eq!(model.fragment("s_wall_1", 73).unwrap().part, 73);
+        assert_eq!(model.fragment("s_wall_2", 74).unwrap().part, 74);
+        assert!(model.fragment("s_ramp_0", 108).is_none());
     }
 }

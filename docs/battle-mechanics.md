@@ -538,6 +538,11 @@ along their approach to nearby obstacles. When a fragment gives way under
 the impact, the tank pays its horizontal speed cost and the suspension can
 reach the ground beneath it. Solid surfaces and surviving fragments still
 support or deflect the hull. Armor intersections and HP decisions use the Battles rules.
+The map extractor attaches vehicle-only structural wall helpers to the
+destructible module with the same authored Havok material kind. Those helpers
+are removed with their module unless explicitly marked for retention.
+Independent ramps continue to support vehicles.
+See the [Malinovka replay evidence](battle-replays.md#malinovka-gun-emplacement-from-2026-12-04).
 Hulls collide with other vehicles and wrecks. A tank perched entirely on
 another hull needs to regain contact with map geometry before its tracks
 can propel it. The suspension treats support entirely on scenery as hard

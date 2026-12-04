@@ -65,7 +65,7 @@ pub(super) fn triangles(
             if name.starts_with("c_") || flags & 3 == 3 {
                 continue;
             }
-            let fragment = model.and_then(|model| model.fragment(name, material, flags as u32));
+            let fragment = model.and_then(|model| model.fragment(name, material));
             let collision_flags = (flags as u32 & 3)
                 | if railway_stock
                     && flags & 8 != 0
