@@ -32,15 +32,18 @@ impl Tank {
         } else {
             1.0
         };
-        (f64::from(profile.gun.dispersion_multiplier) * f64::from(damage)
+        (f64::from(profile.gun.dispersion_multiplier)
+            * f64::from(damage)
+            * f64::from(self.posture_factors().dispersion)
             / self.gunner_efficiency())
         .min(f64::from(f32::MAX)) as f32
     }
 
     pub(crate) fn aiming_time(&self) -> f32 {
         self.performance.as_ref().map_or(1.0, |p| {
-            (f64::from(p.gun.aiming_time) / self.gunner_efficiency())
-                .clamp(f64::from(f32::from_bits(1)), f64::from(f32::MAX)) as f32
+            (f64::from(p.gun.aiming_time) * f64::from(self.posture_factors().aiming_time)
+                / self.gunner_efficiency())
+            .clamp(f64::from(f32::from_bits(1)), f64::from(f32::MAX)) as f32
         })
     }
 
@@ -51,8 +54,14 @@ impl Tank {
         let factor = self.gunner_efficiency()
             * f64::from(self.stun_traverse.unwrap_or(1.0))
             * f64::from(self.impact_crew_traverse.unwrap_or(1.0));
-        [profile.gun.turret_traverse, profile.gun.gun_traverse]
-            .map(|rate| (f64::from(rate) * factor).min(f64::from(f32::MAX)) as f32)
+        let side = self.posture_factors();
+        [
+            (profile.gun.turret_traverse, side.turret_rotation),
+            (profile.gun.gun_traverse, side.gun_rotation),
+        ]
+        .map(|(rate, posture)| {
+            (f64::from(rate) * factor * f64::from(posture)).min(f64::from(f32::MAX)) as f32
+        })
     }
 
     pub(crate) fn targeting_modifiers(&self) -> [f32; 4] {

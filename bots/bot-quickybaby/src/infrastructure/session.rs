@@ -524,6 +524,7 @@ fn command_reason(value: &str) -> &'static str {
         "stale_request" => "stale_request",
         "vehicle_unavailable" => "vehicle_unavailable",
         "vehicle_overturned" => "vehicle_overturned",
+        "barrel_under_water" => "barrel_under_water",
         "loading" => "loading",
         "gun_reloading" => "gun_reloading",
         "empty_ammo" => "empty_ammo",

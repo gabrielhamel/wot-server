@@ -593,6 +593,8 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
                 dispersion_additive_multiplier: 1.0,
                 dispersion_while_damaged: 1.0,
                 shot_position: Some(Vec3::ZERO),
+                barrel_tip_z: None,
+                overturned_shot_interval_factor: 1.0,
                 loading: GunLoading {
                     capacity: 1,
                     reload_time: 1.0,

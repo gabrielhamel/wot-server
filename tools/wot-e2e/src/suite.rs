@@ -40,16 +40,18 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
         &[
             "-p",
             "wot-accounts",
-            "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
             "--",
             "--ignored",
+            "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
+            "reads_equipped_battle_performance_from_the_client_bundle",
         ],
         &[
             "-p",
             "wot-battles",
-            "bots::observations::",
             "--",
             "--ignored",
+            "bots::observations::",
+            "driver_hazards_remain_private_until_a_death_is_announced_in_the_roster",
         ],
         &["-p", "wot-battles", "projectile_tests", "--", "--ignored"][..],
         &[

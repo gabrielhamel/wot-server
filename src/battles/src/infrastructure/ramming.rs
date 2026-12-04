@@ -40,6 +40,7 @@ impl Participant {
             self.impact_death_reason = (health == 0).then_some(reason);
             if health > 0
                 && health < previous
+                && self.tank.parameters.auto_flip_enabled
                 && self.tank.is_tipped()
                 && reason == RAMMING_ATTACK_REASON
             {

@@ -1,6 +1,136 @@
 use super::*;
+use crate::domain::recovery::SideFactors;
+
+pub(super) struct OverturnExtras {
+    pub(super) overturn: SideFactors,
+    pub(super) lift_over: SideFactors,
+}
+
+pub(super) fn read_overturn_extras(resources: &ResourceBundle) -> Result<OverturnExtras> {
+    let common = resources.vehicle_defaults()?;
+    let read = |name| -> Result<_> {
+        let extra = common
+            .get_child_element("extras")
+            .and_then(|extras| extras.get_child_element(name))
+            .with_context(|| format!("Missing vehicle extra {name}"))?;
+        let factors = extra
+            .get_child_element("gameplayFactors")
+            .context("Missing overturn gameplay factors")?;
+        let factor = |field| {
+            factors
+                .get_child_float(field)
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .with_context(|| format!("Invalid {name} gameplay factor {field}"))
+        };
+        Ok(SideFactors {
+            reload_time: factor("reloadTime")?,
+            turret_rotation: factor("turretRotationSpeed")?,
+            gun_rotation: factor("gunRotationSpeed")?,
+            aiming_time: factor("aimingTime")?,
+            dispersion: factor("shotDispersion")?,
+            vision: factor("visionRadius")?,
+            firing_allowed: extra
+                .get_child_boolean("isOnboardShotAllowed")
+                .context("Missing onboard shot policy")?,
+        })
+    };
+    Ok(OverturnExtras {
+        overturn: read("overturn")?,
+        lift_over: read("lift_over")?,
+    })
+}
+
+pub(super) struct HazardDeath {
+    pub(super) peer: ParticipantId,
+    pub(super) entity: u32,
+    pub(super) attacker: u32,
+    pub(super) previous: i16,
+    pub(super) reason: u8,
+    pub(super) span: tracing::Span,
+}
+
+impl Participant {
+    pub(super) fn roof_destruction_time(&self) -> Option<[f64; 2]> {
+        if self.tank.parameters.auto_flip_enabled || !self.tank.gun_locked_by_overturn() {
+            return None;
+        }
+        let OverturnStatus::Countdown { start, deadline } = self.tank.recovery.status else {
+            return None;
+        };
+        Some([start, deadline])
+    }
+}
 
 impl Battle {
+    pub(super) fn advance_vehicle_hazards(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        battle_id: u32,
+        now: Instant,
+        motions: &[motion::MotionUpdate],
+    ) {
+        if self.round.phase != RoundPhase::Battle {
+            return;
+        }
+        let mut deaths = self.advance_drowning(delivery, wire, battle_id, now, motions);
+        if !self.parameters.auto_flip_enabled {
+            let time = now.saturating_duration_since(self.started_at).as_secs_f64();
+            for (&peer, player) in &mut self.players {
+                let Some([start, deadline]) = player.roof_destruction_time() else {
+                    continue;
+                };
+                if time < deadline {
+                    continue;
+                }
+                let entity = player.vehicle.entity_id;
+                let attacker = player.tank.recovery.pusher.unwrap_or(entity);
+                let parent = player.overturn_parent.as_ref().or_else(|| {
+                    motions
+                        .iter()
+                        .find(|m| m.client == peer)
+                        .and_then(|m| m.parent.as_ref())
+                });
+                let span = tracing::info_span!(parent: parent.unwrap_or(&tracing::Span::none()),
+                    "battles.overturn_destruction", ddd.bounded_context.name = "battles",
+                    input.battle.id = battle_id, input.entity_id = entity, input.attacker.entity_id = attacker,
+                    input.recovery.duration_seconds = deadline - start, output.outcome = "destroyed");
+                let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
+                deaths.push(HazardDeath {
+                    peer,
+                    entity,
+                    attacker,
+                    previous,
+                    reason: avatar::OVERTURN_ATTACK_REASON,
+                    span,
+                });
+            }
+        }
+        deaths.sort_unstable_by_key(|death| death.entity);
+        for death in &deaths {
+            death.span.in_scope(|| {
+                self.publish_death(
+                    delivery,
+                    wire,
+                    death.peer,
+                    death.attacker,
+                    death.previous,
+                    death.reason,
+                )
+            });
+        }
+        if let Some((last, others)) = deaths.split_last() {
+            last.span.in_scope(|| {
+                self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
+            });
+            if let Some(finish) = &self.finish_span {
+                for other in others {
+                    finish.follows_from(other.span.id());
+                }
+            }
+        }
+    }
+
     #[tracing::instrument(name = "battles.clear_vehicle_hazards", skip_all, fields(
         ddd.bounded_context.name = "battles", input.entity_id = tracing::field::Empty,
         input.damage.reason = reason, input.drowning.active = tracing::field::Empty,
@@ -20,7 +150,13 @@ impl Battle {
         };
         let span = tracing::Span::current();
         let entity = player.vehicle.entity_id;
+        player.overturn_parent = Some(span.clone());
+        player.publish_gun_lock_if_changed(delivery, wire, victim, Some(&span));
+        if player.entered || !delivery.observer_huds().following(victim).is_empty() {
+            player.publish_fixed_aim_if_changed(delivery, wire, victim, Some(&span));
+        }
         let row = player.roster_row;
+        let time = self.started_at.elapsed().as_secs_f64();
         let owner_entered = player.entered;
         let drowning = player.drowning.take();
         if let Some(state) = &drowning {
@@ -71,7 +207,7 @@ impl Battle {
                     .publish_overturn(
                         delivery,
                         peer,
-                        entity,
+                        (viewer.vehicle.entity_id, true),
                         OverturnStatus::Safe,
                         0.0,
                         "cancelled",
@@ -84,10 +220,16 @@ impl Battle {
             }
             let result = (|| -> Result<()> {
                 if own && drowning.is_some() {
-                    wire.publish_drowning(delivery, peer, 0, [0.0; 2])?;
+                    wire.publish_drowning(delivery, peer, None, time, true)?;
                 }
                 if watched && reset_hud {
-                    wire.clear_observed_hazards(delivery, peer, drowning.is_some(), overturn)?;
+                    wire.clear_observed_hazards(
+                        delivery,
+                        peer,
+                        drowning.is_some(),
+                        overturn,
+                        time,
+                    )?;
                 }
                 if stop_fire {
                     wire.publish_fire_stop(delivery, peer, row)?;

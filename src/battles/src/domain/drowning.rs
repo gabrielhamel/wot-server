@@ -1,63 +1,89 @@
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrownWarning {
+    Caution,
+    Danger { deadline: Duration },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Immersion {
+    Dry,
+    Shallow,
+    Deep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrowningTransition {
     Unchanged,
-    Started { deadline: Duration },
-    Surfaced,
+    Changed(Option<DrownWarning>),
     Drowned,
 }
 
 pub(crate) fn advance(
-    deadline: Option<Duration>,
-    immersed: bool,
+    current: Option<DrownWarning>,
+    immersion: Immersion,
     arena_time: Duration,
     submersion_time: Duration,
 ) -> DrowningTransition {
+    use DrownWarning::*;
     use DrowningTransition::*;
 
-    match (deadline, immersed) {
-        (Some(_), false) => Surfaced,
-        (Some(end), true) if arena_time >= end => Drowned,
-        (None, true) if submersion_time.is_zero() => Drowned,
-        (None, true) => Started {
-            deadline: arena_time.saturating_add(submersion_time),
-        },
-        _ => Unchanged,
+    let next = match immersion {
+        Immersion::Dry => None,
+        Immersion::Shallow => Some(Caution),
+        Immersion::Deep => {
+            let deadline = match current {
+                Some(Danger { deadline }) => deadline,
+                _ => arena_time.saturating_add(submersion_time),
+            };
+            if arena_time >= deadline {
+                return Drowned;
+            }
+            Some(Danger { deadline })
+        }
+    };
+    if next == current {
+        Unchanged
+    } else {
+        Changed(next)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DrowningTransition::*, *};
+    use super::{DrownWarning::*, DrowningTransition::*, Immersion::*, *};
 
     #[test]
-    fn continuous_submersion_expires_at_the_deadline_and_surfacing_cancels_it() {
+    fn the_clock_runs_only_during_continuous_deep_immersion() {
         let delay = Duration::from_secs(3);
         let start = Duration::from_secs(8);
-        let end = Duration::from_secs(11);
-        assert_eq!(advance(None, false, start, delay), Unchanged);
-        assert_eq!(advance(None, true, start, delay), Started { deadline: end });
+        let deadline = start + delay;
+        let danger = Some(Danger { deadline });
+        assert_eq!(advance(None, Dry, start, delay), Unchanged);
+        assert_eq!(advance(None, Shallow, start, delay), Changed(Some(Caution)));
+        assert_eq!(advance(Some(Caution), Shallow, deadline, delay), Unchanged);
+        assert_eq!(advance(Some(Caution), Deep, start, delay), Changed(danger));
         assert_eq!(
-            advance(Some(end), true, end - Duration::from_nanos(1), delay),
+            advance(danger, Deep, deadline - Duration::from_nanos(1), delay),
             Unchanged
         );
-        assert_eq!(advance(Some(end), true, end, delay), Drowned);
-        assert_eq!(advance(Some(end), false, end, delay), Surfaced);
+        assert_eq!(advance(danger, Deep, deadline, delay), Drowned);
         assert_eq!(
-            advance(None, true, end, delay),
-            Started {
-                deadline: end + delay
-            }
+            advance(danger, Shallow, deadline, delay),
+            Changed(Some(Caution))
         );
-    }
-
-    #[test]
-    fn zero_duration_drowns_on_first_immersion() {
-        assert_eq!(advance(None, true, Duration::ZERO, Duration::ZERO), Drowned);
+        assert_eq!(advance(danger, Dry, deadline, delay), Changed(None));
         assert_eq!(
-            advance(None, false, Duration::ZERO, Duration::ZERO),
-            Unchanged
+            advance(Some(Caution), Deep, deadline, delay),
+            Changed(Some(Danger {
+                deadline: deadline + delay
+            }))
+        );
+        assert_eq!(advance(None, Deep, start, Duration::ZERO), Drowned);
+        assert_eq!(
+            advance(None, Shallow, start, Duration::ZERO),
+            Changed(Some(Caution))
         );
     }
 }

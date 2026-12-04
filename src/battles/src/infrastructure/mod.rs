@@ -6,6 +6,7 @@ use super::{
         ParticipantId, VehicleLoadout,
     },
     domain::{
+        drowning::DrownWarning,
         parameters::BattleParameters,
         recovery::OverturnStatus,
         round::{Round, RoundEvent, RoundOutcome, RoundPhase},
@@ -122,6 +123,11 @@ impl Entrant {
 
     fn configured_tank(&self, wire: &ArenaWire) -> Tank {
         let mut tank = self.tank();
+        tank.side_factors = if self.parameters.auto_flip_enabled {
+            wire.overturn_extras.lift_over
+        } else {
+            wire.overturn_extras.overturn
+        };
         tank.consumables = wire.installed_consumables(&self.vehicle.fittings.consumables);
         tank
     }
@@ -210,6 +216,7 @@ struct Participant {
     departed: bool,
     death: Option<vehicle_damage::VehicleDeath>,
     drowning: Option<drowning::Drowning>,
+    tracked_by: [Option<(Instant, u32)>; 2],
     entered: bool,
     ready: bool,
     tank: Tank,
@@ -228,6 +235,7 @@ struct Participant {
     last_wheels: [Vec<u8>; 2],
     last_gun_angles: u16,
     last_fixed_aim: Option<[f32; 2]>,
+    last_gun_locked: bool,
     last_gun_marker: Option<(crate::domain::vehicle::GunRay, f32)>,
     last_targeting: [f32; 4],
     targeting_parent: Option<tracing::Span>,
@@ -441,6 +449,8 @@ impl BattleRuntime {
         input.battle.regeneration_delay_seconds = launch.parameters.regeneration_delay_seconds,
         input.battle.weight_multiplier = launch.parameters.weight_multiplier,
         input.battle.friendly_fire = launch.parameters.friendly_fire,
+        input.battle.auto_flip_enabled = launch.parameters.auto_flip_enabled,
+        input.battle.overturn_destruction_time_seconds = launch.parameters.overturn_destruction_time_seconds,
         input.battle.combat_rng = launch.parameters.combat_rng,
         input.battle.shot_radial_standard_deviation = launch.parameters.shot_radial_standard_deviation,
         input.battle.shot_bullseye_radius_fraction = launch.parameters.shot_bullseye_radius_fraction,
@@ -622,6 +632,7 @@ impl BattleRuntime {
                         departed: false,
                         death: None,
                         drowning: None,
+                        tracked_by: [None; 2],
                         entered: false,
                         ready: player.bot_behavior.is_some(),
                         tank,
@@ -642,6 +653,7 @@ impl BattleRuntime {
                         last_wheels: Default::default(),
                         last_gun_angles: player.initial_gun_angles(),
                         last_fixed_aim: None,
+                        last_gun_locked: false,
                         last_gun_marker: None,
                         server_marker: false,
                         auto_aim: None,
@@ -861,11 +873,33 @@ impl BattleSimulation {
             )?;
             span.record("output.avatar_control", "server");
             if let Some(wire) = &self.wire {
+                let tipped =
+                    player.tank.is_resting_on_side() || player.tank.gun_locked_by_overturn();
+                if !player.observer && tipped {
+                    wire.publish_targeting_info(delivery, client, &player.tank, true)?;
+                }
+                if !player.observer
+                    && (tipped || player.tank.reload_timers().iter().any(Option::is_some))
+                {
+                    let now = Instant::now();
+                    wire.publish_own_state(
+                        delivery,
+                        client,
+                        player,
+                        true,
+                        now,
+                        now.saturating_duration_since(battle.started_at)
+                            .as_secs_f32(),
+                    )?;
+                }
+                if !player.observer && player.tank.gun_lock_active() {
+                    wire.publish_gun_lock(delivery, client, true)?;
+                }
                 if let Some(angles) = player.tank.fixed_aim().filter(|_| !player.observer) {
                     wire.publish_fixed_aim(
                         delivery,
                         client,
-                        player.vehicle.entity_id,
+                        (player.vehicle.entity_id, true),
                         Some(angles),
                     )?;
                 }
@@ -873,10 +907,19 @@ impl BattleSimulation {
                     wire.publish_overturn(
                         delivery,
                         client,
-                        player.vehicle.entity_id,
+                        (player.vehicle.entity_id, true),
                         player.tank.recovery.status,
                         battle.started_at.elapsed().as_secs_f64(),
                         "synchronized",
+                    )?;
+                }
+                if let Some(warning) = player.drown_warning() {
+                    wire.publish_drowning(
+                        delivery,
+                        client,
+                        Some(warning),
+                        battle.started_at.elapsed().as_secs_f64(),
+                        true,
                     )?;
                 }
                 let scenery_chunks = battle.areas.snapshot(delivery, wire, client)?;
@@ -893,12 +936,21 @@ impl BattleSimulation {
                             .impact_death_reason
                             .or_else(|| other.death.map(|death| death.reason))
                         {
-                            wire.publish_own_health(
+                            if other.visible_health() > 0 {
+                                wire.vehicle_properties(
+                                    delivery,
+                                    client,
+                                    other.vehicle.entity_id,
+                                    [("isCrewActive", ScriptValue::UInt8(0))],
+                                )?;
+                            }
+                            wire.publish_vehicle_hud_health(
                                 delivery,
                                 client,
                                 other.vehicle.entity_id,
                                 other.visible_health(),
-                                reason as i8,
+                                Some(reason as i8),
+                                true,
                             )?;
                         }
                     }
@@ -957,6 +1009,7 @@ impl BattleSimulation {
                     player.entry_pending = false;
                     player.entered = true;
                     player.last_overturn_status = player.tank.recovery.status;
+                    player.last_gun_locked = !player.observer && player.tank.gun_lock_active();
                     player.last_fixed_aim = player.tank.fixed_aim().filter(|_| !player.observer);
                     player.visible_vehicles.insert(player.vehicle.entity_id);
                     player.fire_roots = fire_roots;
@@ -1077,7 +1130,7 @@ impl BattleSimulation {
             if battle.round.phase == RoundPhase::Finished
                 && let Some(wire) = &self.wire
             {
-                battle.end_round_damage(delivery, wire, battle_id);
+                battle.end_round_damage(delivery, wire, battle_id, now);
             }
             if !snapshot_due {
                 continue;

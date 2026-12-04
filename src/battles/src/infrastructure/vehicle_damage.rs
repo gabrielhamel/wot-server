@@ -18,6 +18,7 @@ pub(super) struct VehicleDeath {
     pub victim: u32,
     pub attacker: u32,
     pub reason: u8,
+    pub hull_health: i16,
 }
 
 impl Participant {
@@ -60,6 +61,7 @@ impl Participant {
         &mut self,
         strikes: &[Option<DeviceStrike>],
         nonpenetrating: bool,
+        attacker: u32,
         now: Instant,
         cause: &tracing::Span,
     ) -> Criticals {
@@ -82,6 +84,11 @@ impl Participant {
         }
         let criticals =
             self.track_targeting_change(Some(cause), |tank| tank.apply_criticals(&eligible, now));
+        for (index, event) in criticals.tracks.iter().enumerate() {
+            if event.is_some_and(DeviceEvent::starts_repair) {
+                self.tracked_by[index] = Some((now, attacker));
+            }
+        }
         self.retain_device_repair_causes(&criticals, cause);
         criticals
     }
@@ -102,7 +109,9 @@ impl Participant {
     }
 
     pub(super) fn visible_health(&self) -> i16 {
-        if self.impact_death_reason.is_some() {
+        if let Some(death) = self.death {
+            death.hull_health
+        } else if self.impact_death_reason.is_some() {
             IMPACT_DESTRUCTION_HEALTH
         } else {
             self.tank.health
@@ -181,6 +190,11 @@ impl Battle {
             victim: player.vehicle.entity_id,
             attacker,
             reason,
+            hull_health: if reason == avatar::DROWNING_ATTACK_REASON {
+                previous
+            } else {
+                player.visible_health()
+            },
         };
         player.death = Some(death);
         let health = player.visible_health();
@@ -246,7 +260,8 @@ impl Battle {
                 continue;
             }
             let result = (|| -> Result<()> {
-                if player.entered && player.visible_vehicles.contains(&death.victim) {
+                let visible = player.entered && player.visible_vehicles.contains(&death.victim);
+                if visible && health <= 0 {
                     wire.publish_vehicle_health(
                         delivery,
                         peer,
@@ -262,12 +277,20 @@ impl Battle {
                         peer,
                         death.victim,
                         health,
-                        i8::try_from(reason)?,
+                        Some(i8::try_from(reason)?),
                         player.entered,
                     )?;
                 }
                 if player.entered {
                     wire.roster_death(delivery, peer, self.roster_count, row, death)?;
+                }
+                if visible && health > 0 {
+                    wire.vehicle_properties(
+                        delivery,
+                        peer,
+                        death.victim,
+                        [("isCrewActive", ScriptValue::UInt8(0))],
+                    )?;
                 }
                 Ok(())
             })();
@@ -388,11 +411,18 @@ impl Battle {
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
         battle_id: u32,
+        now: Instant,
     ) {
         let mut stopped = Vec::new();
-        for player in self.players.values_mut() {
+        let time = now.saturating_duration_since(self.started_at).as_secs_f64();
+        for (&peer, player) in &mut self.players {
             if let Some(state) = player.drowning.take() {
                 state.span.record("output.outcome", "round_finished");
+                if player.entered || !delivery.observer_huds().following(peer).is_empty() {
+                    state.span.in_scope(|| {
+                        drowning::publish_warning(delivery, wire, peer, None, time, player.entered)
+                    });
+                }
             }
             player.consumable_activations.clear();
             if let Some(pending) = player.regeneration_span.take() {

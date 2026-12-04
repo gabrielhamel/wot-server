@@ -49,6 +49,8 @@ pub(super) struct ArenaWire {
     wheels_steering_element: u8,
     hull_aim_element: u8,
     engine_gear_element: u8,
+    gun_lock_element: u8,
+    pub(super) overturn_extras: super::hazards::OverturnExtras,
     damage_stickers_element: u8,
     impact_materials: ImpactMaterials,
     pub(super) track_extras: [u8; 2],
@@ -84,6 +86,14 @@ impl ArenaWire {
         let gun_marker_type = type_id("GunMarkerComponent")?;
         let schema = Self {
             dispatch: dispatch.clone(),
+            overturn_extras: super::hazards::read_overturn_extras(resources)?,
+            gun_lock_element: Self::bind_fixed_property(
+                &dispatch,
+                avatar_type,
+                "isGunLocked",
+                &WireValue::UInt8(0),
+                1,
+            )?,
             impact_materials: ImpactMaterials::load(resources)?,
             track_extras: controls::track_extras(resources)?,
             consumables: super::consumables::load(resources)?,
@@ -173,10 +183,24 @@ impl ArenaWire {
         let (bonus_type, gui_type) = match mode {
             BattleMode::Training => (2, 2),
         };
-        let caps = if player.parameters.friendly_fire {
-            wot_platform::pickle!({"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}})
+        let mut add = std::collections::BTreeSet::new();
+        let mut remove = std::collections::BTreeSet::new();
+        for (cap, enabled) in [
+            ("LIFT_OVER", player.parameters.auto_flip_enabled),
+            ("NO_ALLY_DAMAGE", !player.parameters.friendly_fire),
+            (
+                "CUSTOM_ALLY_DAMAGE_EFFECT",
+                !player.parameters.friendly_fire,
+            ),
+        ] {
+            if enabled { &mut add } else { &mut remove }.insert(cap.into());
+        }
+        let add = wot_platform::client_formats::pickle::Value::Set(add);
+        let caps = if remove.is_empty() {
+            wot_platform::pickle!({"add": add})
         } else {
-            wot_platform::pickle!({"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}})
+            let remove = wot_platform::client_formats::pickle::Value::Set(remove);
+            wot_platform::pickle!({"add": add, "remove": remove})
         };
         let base_properties = dict(
             &avatar.data_ty,

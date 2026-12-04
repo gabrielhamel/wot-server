@@ -152,6 +152,7 @@ fn state_message(value: bot::BotState) -> api::State {
                 name: row.name,
                 team: row.team.into(),
                 ready: row.ready,
+                destroyed: row.destroyed,
             })
             .collect(),
         own: Some(own_vehicle(value.own)),
@@ -186,10 +187,13 @@ fn state_message(value: bot::BotState) -> api::State {
 }
 
 fn own_vehicle(value: bot::BotOwnVehicle) -> api::OwnVehicle {
-    use api::own_vehicle::Overturn;
+    use api::own_vehicle::{DrownWarning, Overturn};
     let overturn = match value.overturn {
         bot::BotOverturnStatus::Safe => Overturn::Safe(api::Empty {}),
         bot::BotOverturnStatus::Countdown { ends_at_ms } => Overturn::OverturnEndsAtMs(ends_at_ms),
+        bot::BotOverturnStatus::OnSide { ends_at_ms } => {
+            Overturn::OnSide(api::Timer { ends_at_ms })
+        }
         bot::BotOverturnStatus::Blocked => Overturn::Blocked(api::Empty {}),
     };
     let timer = |ends_at_ms| api::Timer { ends_at_ms };
@@ -217,6 +221,11 @@ fn own_vehicle(value: bot::BotOwnVehicle) -> api::OwnVehicle {
         on_fire: value.on_fire,
         stunned: value.stunned,
         overturn: Some(overturn),
+        gun_locked: value.gun_locked,
+        drown_warning: value.drown_warning.map(|warning| match warning {
+            bot::BotDrownWarning::Caution => DrownWarning::DrownCaution(api::Empty {}),
+            bot::BotDrownWarning::Danger { ends_at_ms } => DrownWarning::DrownEndsAtMs(ends_at_ms),
+        }),
     }
 }
 
@@ -366,6 +375,88 @@ fn destroyed_fragment(part: bot::BotDestroyedFragment) -> api::DestroyedFragment
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+    fn driver_hazards_remain_private_until_a_death_is_announced_in_the_roster() {
+        use crate::domain::drowning::DrownWarning;
+        use crate::infrastructure::{
+            ParticipantId, avatar::DROWNING_ATTACK_REASON, drowning::Drowning,
+            projectile_tests::prepare_projectile_battle, vehicle_damage::VehicleDeath,
+        };
+        use std::time::Duration;
+
+        let (_, mut battle, _) = prepare_projectile_battle(&[1, 1, 2], Default::default(), None);
+        let driver = ParticipantId(1);
+        let viewers = [ParticipantId(2), ParticipantId(3)];
+        let entity = battle.players[&driver].vehicle.entity_id;
+        for peer in viewers {
+            battle
+                .players
+                .get_mut(&peer)
+                .unwrap()
+                .visible_vehicles
+                .insert(entity);
+        }
+        let public_state = viewers.map(|peer| battle.bot_state(&battle.players[&peer], None));
+
+        let deadline = Duration::from_millis(12_300);
+        let stages = [
+            (
+                Some(DrownWarning::Caution),
+                Some(api::own_vehicle::DrownWarning::DrownCaution(api::Empty {})),
+            ),
+            (
+                Some(DrownWarning::Danger { deadline }),
+                Some(api::own_vehicle::DrownWarning::DrownEndsAtMs(12_300)),
+            ),
+            (None, None),
+        ];
+        for (warning, expected) in stages {
+            let driver_state = battle.players.get_mut(&driver).unwrap();
+            driver_state.drowning = warning.map(|warning| Drowning {
+                warning,
+                pusher: None,
+                span: tracing::Span::none(),
+            });
+            driver_state.last_gun_locked = warning.is_some();
+            let own = state_message(battle.bot_state(&battle.players[&driver], None))
+                .own
+                .unwrap();
+            assert_eq!(own.drown_warning, expected);
+            assert_eq!(own.gun_locked, warning.is_some());
+            assert_eq!(
+                viewers.map(|peer| battle.bot_state(&battle.players[&peer], None)),
+                public_state
+            );
+        }
+
+        battle.players.get_mut(&driver).unwrap().death = Some(VehicleDeath {
+            victim: entity,
+            attacker: entity,
+            reason: DROWNING_ATTACK_REASON,
+            hull_health: 320,
+        });
+        for peer in [driver, viewers[0], viewers[1]] {
+            let state = state_message(battle.bot_state(&battle.players[&peer], None));
+            assert!(
+                state
+                    .roster
+                    .iter()
+                    .any(|entry| entry.vehicle == entity && entry.destroyed)
+            );
+            if peer == driver {
+                assert_eq!(state.own.unwrap().health, 320);
+            } else {
+                assert!(
+                    state
+                        .visible
+                        .iter()
+                        .any(|contact| contact.vehicle == entity && contact.health == 320)
+                );
+            }
+        }
+    }
 
     #[test]
     fn connector_critical_hit_preserves_the_hud_count_direction_and_redacted_vehicle() {

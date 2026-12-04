@@ -40,7 +40,7 @@ impl ArenaWire {
                 controls::OBSERVED_ENTITY_NODE,
                 &target.tank,
                 (now, now.saturating_duration_since(started_at).as_secs_f32()),
-                target.drowning.as_ref().map(|state| state.deadline),
+                target.drown_warning(),
             )?;
             delivery.send_arena_element(peer, hud)?;
         }

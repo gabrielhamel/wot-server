@@ -21,7 +21,7 @@ impl std::ops::Deref for Terrain {
 }
 
 impl Terrain {
-    fn new(ground: TerrainGeometry) -> Self {
+    pub(super) fn new(ground: TerrainGeometry) -> Self {
         Self {
             ground,
             physics_tiles: OnceLock::new(),

@@ -225,7 +225,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let mut peer = Peer::new(None);
         peer.connect(login, &login_name, "password");
@@ -277,6 +277,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(switch["control"], "switch");
             assert_eq!(switch["default"], 0.0);
         }
+        let flip = parameters.iter().find(|p| p["key"] == "auto_flip_enabled").unwrap();
+        assert_eq!(flip["control"], "switch");
+        assert_eq!(flip["default"], 1.0);
+        let overturn = parameters.iter().find(|p| p["key"] == "overturn_destruction_time_seconds").unwrap();
+        assert_eq!(overturn["default"], 30.0);
+        assert_eq!(overturn["min"], 0.0);
         let rng = parameters.iter().find(|p| p["key"] == "combat_rng").unwrap();
         assert_eq!(rng["control"], "switch");
         assert_eq!(rng["default"], 1.0);
@@ -437,6 +443,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"hull_rotation_speed_multiplier": -1}),
             json!({"turret_rotation_speed_multiplier": -1}),
             json!({"friendly_fire": 0.5}),
+            json!({"auto_flip_enabled": 0.5}),
+            json!({"overturn_destruction_time_seconds": -1}),
             json!({"reload_time_multiplier": 1e40}),
             json!({"shell_velocity_multiplier": -0.5}),
             json!({"disable_module_damage": 0.5}),
@@ -454,6 +462,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "hull_rotation_speed_multiplier": 1.25,
             "turret_rotation_speed_multiplier": 2.5,
             "friendly_fire": 1,
+            "auto_flip_enabled": 0,
+            "overturn_destruction_time_seconds": 19,
             "reload_time_multiplier": 0.5,
             "shell_velocity_multiplier": 2.0,
             "disable_module_damage": 1,
@@ -513,6 +523,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             serde_json::from_value(custom_loadout).unwrap();
         let descriptor = garage.custom_battle_vehicle(&custom, None).unwrap().unwrap().descriptor;
 
+        let parameter_count = battle["parameters"].as_object().unwrap().len();
         let (status, launched) = request("POST", "/battles", &cookie, battle.clone());
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 1);
@@ -528,6 +539,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(peer.entered_arena, Some((battle_id, arena)));
         assert_eq!(peer.friendly_fire, Some(true));
+        assert_eq!(peer.auto_flip, Some(false));
         let (vehicle_type, schema) = script.entity_from_name("Vehicle").unwrap();
         peer.until(&script, |p| p.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type).count() == 4);
@@ -885,6 +897,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.enable_entities();
         guest.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(guest.friendly_fire, Some(false));
+        assert_eq!(guest.auto_flip, Some(true));
         metrics.assert_snapshot(2, 2, true);
 
         let observe_updates = |peer: &mut Peer, frames| {
@@ -1139,7 +1152,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0))
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0), parameter_count)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1646,8 +1659,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
     for span in [launch, handler] {
         assert_eq!(
-            get(span, "input.battle.parameters.count").as_deref(),
-            Some("27")
+            get(span, "input.battle.parameters.count"),
+            Some(parameter_count.to_string())
         );
     }
     assert!(spans.iter().any(|span| {
@@ -1800,6 +1813,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ("hull_rotation_speed_multiplier", "1.25"),
         ("turret_rotation_speed_multiplier", "2.5"),
         ("friendly_fire", "true"),
+        ("auto_flip_enabled", "false"),
+        ("overturn_destruction_time_seconds", "19"),
         ("reload_time_multiplier", "0.5"),
         ("shell_velocity_multiplier", "2"),
         ("disable_module_damage", "true"),

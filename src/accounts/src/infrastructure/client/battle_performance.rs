@@ -243,6 +243,8 @@ pub(super) fn gun(
         dispersion_after_shot: dispersion_factor(local, base, "afterShot").unwrap_or(0.0),
         dispersion_while_damaged: dispersion_factor(local, base, "whileGunDamaged").unwrap_or(1.0),
         shot_position: geometry.shot_position,
+        barrel_tip_z: None,
+        overturned_shot_interval_factor: 1.0,
         loading: GunLoading {
             capacity,
             reload_time: positive(number(local, base, "reloadTime")?)?,
@@ -317,7 +319,18 @@ mod tests {
         assert_eq!(t1.gun.dispersion_after_shot, 4.0);
         assert_eq!(t1.gun.dispersion_while_damaged, 2.0);
         assert_eq!(t1.gunner_materials, [41]); // The commander is also the gunner.
+        assert_eq!(t1.gun.overturned_shot_interval_factor, 1.0);
+        assert_eq!(
+            performance("usa:A191_Ares_90_C")
+                .gun
+                .overturned_shot_interval_factor,
+            1.25
+        );
         assert!(t1.armor.iter().all(Option::is_some));
+        assert_eq!(
+            t1.gun.barrel_tip_z,
+            Some(t1.armor[3].as_ref().unwrap().mesh.bounds[1].z)
+        );
         let hull = &t1.armor[1].as_ref().unwrap().mesh;
         if has_visuals {
             let engine = hull.engine_compartment.unwrap();

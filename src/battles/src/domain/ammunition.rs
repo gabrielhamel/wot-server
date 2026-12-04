@@ -7,6 +7,8 @@ pub(super) struct Ammunition {
     next: usize,
     loaded: u16,
     unlimited: bool,
+    reload_factor: f32,
+    shot_interval_factor: f32,
     cooldown: Option<Reload>,
     refill: Option<Reload>,
 }
@@ -14,12 +16,19 @@ pub(super) struct Ammunition {
 #[derive(Clone, Copy)]
 pub(crate) struct Reload {
     pub seconds: f32,
+    base_seconds: f32,
     pub(crate) deadline: Instant,
 }
 
+pub(super) fn scaled_reload_time(seconds: f32, factor: f32) -> f32 {
+    (f64::from(seconds) * f64::from(factor)).min(super::parameters::MAX_ARENA_SECONDS as f64) as f32
+}
+
 impl Reload {
-    fn new(now: Instant, seconds: f32) -> Self {
+    fn new(now: Instant, base_seconds: f32, factor: f32) -> Self {
+        let seconds = scaled_reload_time(base_seconds, factor);
         Self {
+            base_seconds,
             seconds,
             deadline: now + Duration::from_secs_f32(seconds),
         }
@@ -47,6 +56,8 @@ impl Ammunition {
             next: current,
             loaded,
             unlimited,
+            reload_factor: 1.0,
+            shot_interval_factor: 1.0,
             cooldown: None,
             refill: None,
         }
@@ -70,6 +81,33 @@ impl Ammunition {
         } else {
             [self.cooldown, self.refill]
         }
+    }
+
+    pub fn update_reload_factors(&mut self, now: Instant, reload: f32, shot_interval: f32) -> bool {
+        let mut changed = false;
+        for (active, timer, factor) in [
+            (&mut self.reload_factor, &mut self.refill, reload),
+            (
+                &mut self.shot_interval_factor,
+                &mut self.cooldown,
+                shot_interval,
+            ),
+        ] {
+            if *active != factor {
+                *active = factor;
+                changed = true;
+                if let Some(timer) = timer
+                    .as_mut()
+                    .filter(|t| t.deadline > now && t.seconds > 0.0)
+                {
+                    let fraction = (timer.remaining(now) / timer.seconds).min(1.0);
+                    let mut adjusted = Reload::new(now, timer.base_seconds, factor);
+                    adjusted.deadline = now + Duration::from_secs_f32(adjusted.seconds * fraction);
+                    *timer = adjusted;
+                }
+            }
+        }
+        changed
     }
 
     pub fn cancel_reload(&mut self) {
@@ -163,7 +201,11 @@ impl Ammunition {
         if self.loaded == 0 && (gun.autoreload_times.is_empty() || self.next != self.current) {
             self.load_magazine(gun, now, false);
         } else {
-            self.cooldown = Some(Reload::new(now, gun.intra_clip_time));
+            self.cooldown = Some(Reload::new(
+                now,
+                gun.intra_clip_time,
+                self.shot_interval_factor,
+            ));
             self.refill = self.refill_timer(gun, now);
         }
         Ok(())
@@ -204,9 +246,10 @@ impl Ammunition {
         self.current = self.next;
         self.cooldown = None;
         self.refill = if forced && gun.forced_reload_time > 0.0 {
-            Some(Reload::new(now, gun.forced_reload_time))
+            Some(Reload::new(now, gun.forced_reload_time, self.reload_factor))
         } else if gun.autoreload_times.is_empty() {
-            (self.stock(self.current) > 0).then(|| Reload::new(now, gun.reload_time))
+            (self.stock(self.current) > 0)
+                .then(|| Reload::new(now, gun.reload_time, self.reload_factor))
         } else {
             self.refill_timer(gun, now)
         };
@@ -218,7 +261,11 @@ impl Ammunition {
             return None;
         }
         let index = usize::from(missing).min(gun.autoreload_times.len() - 1);
-        Some(Reload::new(now, *gun.autoreload_times.get(index)?))
+        Some(Reload::new(
+            now,
+            *gun.autoreload_times.get(index)?,
+            self.reload_factor,
+        ))
     }
 }
 
@@ -233,6 +280,20 @@ mod tests {
             intra_clip_time: 2.0,
             forced_reload_time: 5.0,
             autoreload_times: vec![],
+        }
+    }
+
+    #[test]
+    fn magazine_loading_and_the_interval_between_shots_have_separate_posture_factors() {
+        let gun = magazine();
+        let now = Instant::now();
+        for (shot_interval, expected) in [(1.0, 2.0), (1.25, 2.5)] {
+            let mut ammo = Ammunition::new(vec![(10, 10)], gun.capacity, false);
+            ammo.update_reload_factors(now, 2.0, shot_interval);
+            ammo.fire(&gun, now).unwrap();
+            assert_eq!(ammo.cooldown.unwrap().seconds, expected);
+            assert_eq!(ammo.manual_reload(&gun, now), "reload_started");
+            assert_eq!(ammo.refill.unwrap().seconds, 16.0);
         }
     }
 

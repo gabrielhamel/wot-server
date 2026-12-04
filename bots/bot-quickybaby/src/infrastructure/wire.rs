@@ -35,17 +35,12 @@ impl From<api::State> for domain::State {
                     vehicle: row.vehicle,
                     team: row.team,
                     ready: row.ready,
+                    destroyed: row.destroyed,
                     observer: row.vehicle_type_id.is_none(),
                 })
                 .collect(),
             own: state.own.map(|own| domain::OwnVehicle {
-                overturn_active: matches!(
-                    own.overturn,
-                    Some(
-                        api::own_vehicle::Overturn::OverturnEndsAtMs(_)
-                            | api::own_vehicle::Overturn::Blocked(_)
-                    )
-                ),
+                gun_locked: own.gun_locked,
                 health: own.health,
                 selected_shell: own.selected_shell,
                 available_shells: own
@@ -93,6 +88,7 @@ impl From<api::Poses> for domain::Poses {
             own: poses.own.map(pose),
             visible: poses.visible.into_iter().map(pose).collect(),
             motion: None,
+            aim_fixed: poses.own_fixed_aim.is_some(),
         }
     }
 }

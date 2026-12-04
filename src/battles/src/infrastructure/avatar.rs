@@ -21,6 +21,7 @@ wot_platform::script_dict! {
 
 pub(super) const SHOT_ATTACK_REASON: u8 = 0;
 pub(super) const DROWNING_ATTACK_REASON: u8 = 5;
+pub(super) const OVERTURN_ATTACK_REASON: u8 = 7;
 pub(super) const ABANDONED_ATTACK_REASON: u8 = SHOT_ATTACK_REASON;
 pub(super) const FIRE_ATTACK_REASON: u8 = 1;
 pub(super) const RAMMING_ATTACK_REASON: u8 = 2;

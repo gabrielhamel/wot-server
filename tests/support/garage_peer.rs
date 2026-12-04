@@ -85,6 +85,7 @@ pub struct Peer {
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
     pub friendly_fire: Option<bool>,
+    pub auto_flip: Option<bool>,
     pub cell: Option<client::arena::CreateCellPlayer>,
     pub geometry: Option<client::arena::GeometryMapping>,
     pub arena_entities: Vec<client::arena::CreateArenaEntity>,
@@ -150,6 +151,7 @@ impl Peer {
             player_entity_id: 0,
             entered_arena: None,
             friendly_fire: None,
+            auto_flip: None,
             cell: None,
             geometry: None,
             arena_entities: Vec::new(),
@@ -503,13 +505,25 @@ impl Peer {
                                     panic!("Avatar arena extra data");
                                 };
                                 let caps = &extra[&"bonusCapsOverrides".into()];
-                                let enabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER"}, "remove": {"NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}});
-                                let disabled = wot_platform::pickle!({2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}});
-                                assert!(
-                                    caps == &enabled || caps == &disabled,
-                                    "unexpected Training capabilities {caps}"
-                                );
-                                self.friendly_fire = Some(caps == &enabled);
+                                let pickle::Value::Dict(by_mode) = caps else {
+                                    panic!("expected arena capabilities");
+                                };
+                                let pickle::Value::Dict(overrides) = &by_mode[&2.into()] else {
+                                    panic!("expected Training capabilities");
+                                };
+                                let pickle::Value::Set(add) = &overrides[&"add".into()] else {
+                                    panic!("expected added capabilities");
+                                };
+                                let removed = |name: &str| matches!(overrides.get(&"remove".into()), Some(pickle::Value::Set(remove)) if remove.contains(&name.into()));
+                                let auto_flip = add.contains(&"LIFT_OVER".into());
+                                assert_ne!(removed("LIFT_OVER"), auto_flip);
+                                let friendly_fire = removed("NO_ALLY_DAMAGE");
+                                assert_eq!(removed("CUSTOM_ALLY_DAMAGE_EFFECT"), friendly_fire);
+                                for cap in ["NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"] {
+                                    assert_ne!(add.contains(&cap.into()), friendly_fire);
+                                }
+                                self.friendly_fire = Some(friendly_fire);
+                                self.auto_flip = Some(auto_flip);
                                 self.entered_arena = Some((arena, map));
                                 continue;
                             }
@@ -650,6 +664,7 @@ impl Peer {
                             self.shown = false;
                             self.entered_arena = None;
                             self.friendly_fire = None;
+                            self.auto_flip = None;
                             self.cell = None;
                             self.positions.clear();
                             self.vehicle_position_frames.clear();

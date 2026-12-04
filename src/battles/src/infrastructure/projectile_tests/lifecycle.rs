@@ -822,10 +822,7 @@ fn destruction_cancels_both_reload_timers_and_equipment_cooldown_without_restock
             .ammunition_command(later, AmmunitionCommand::ReloadMagazine),
         "vehicle_unavailable"
     );
-    assert_eq!(
-        player.tank.fire(later, false).err(),
-        Some("vehicle_unavailable")
-    );
+    assert_eq!(player.tank.fire(later).err(), Some("vehicle_unavailable"));
     assert_eq!(player.tank.rounds().collect::<Vec<_>>(), shells);
     assert_eq!(player.tank.consumables[0].quantity, quantity);
     assert_eq!(
@@ -929,6 +926,7 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
         .build();
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("drowning")));
+    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(subscriber);
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
     battle.players.get_mut(&VICTIM).unwrap().pending_drive =
@@ -942,10 +940,10 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
     let wet = Vec3::new(2.0, 0.0, 4.0);
     battle.players.get_mut(&VICTIM).unwrap().tank.position = wet;
     let mut delivery = ImpactDelivery::default();
-    battle.advance_drowning(&mut delivery, &wire, id, now, &motions);
+    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &motions);
     assert!(battle.players[&VICTIM].drowning.is_some());
     battle.players.get_mut(&VICTIM).unwrap().tank.position = Vec3::X * 50.0;
-    battle.advance_drowning(
+    battle.advance_vehicle_hazards(
         &mut delivery,
         &wire,
         id,
@@ -954,7 +952,7 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
     );
     assert!(battle.players[&VICTIM].drowning.is_none());
     battle.players.get_mut(&VICTIM).unwrap().tank.position = wet;
-    battle.advance_drowning(
+    battle.advance_vehicle_hazards(
         &mut delivery,
         &wire,
         id,
@@ -962,7 +960,41 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
         &motions,
     );
     assert_eq!(battle.players[&VICTIM].tank.health, 100);
-    battle.advance_drowning(&mut delivery, &wire, id, now + Duration::from_secs(2), &[]);
+    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now + Duration::from_secs(2), &[]);
+    assert_eq!(battle.players[&VICTIM].visible_health(), 100);
+    assert!(delivery.health_changes.is_empty());
+    let rows = owner_hud_updates(&delivery, &wire, VICTIM, "vehicleHealthInfo");
+    let [ScriptValue::Dict(row)] = rows.as_slice() else {
+        panic!("expected the drowned driver's final HUD")
+    };
+    assert_eq!(row["health"], ScriptValue::Int16(100));
+    assert_eq!(row["isCrewActive"], ScriptValue::UInt8(0));
+    assert_eq!(row["deathReasonID"], ScriptValue::Int8(5));
+    let vehicle = wire.dispatch.entity_from_name("Vehicle").unwrap().1;
+    let crew = vehicle
+        .properties
+        .iter()
+        .position(|p| &*p.name == "isCrewActive")
+        .unwrap() as u8;
+    for recipient in [VICTIM, SHOOTER] {
+        let updates: Vec<_> = delivery
+            .track_updates
+            .iter()
+            .filter(|(peer, _, _)| *peer == recipient)
+            .collect();
+        let index = updates
+            .iter()
+            .position(|(_, kind, bytes)| {
+                *kind == ArenaEntityProperties::ID && bytes == &[1, crew, 0]
+            })
+            .unwrap();
+        assert!(
+            updates[..index]
+                .iter()
+                .any(|(_, kind, bytes)| *kind == NrlData::ID
+                    && bytes.ends_with(&[22, 0, 0, 0, 22, 0, 0, 0, 5, 0, 0, 1, 0]))
+        );
+    }
     let death = battle.players[&VICTIM].death.unwrap();
     assert_eq!(
         (death.victim, death.attacker, death.reason),
@@ -1005,7 +1037,7 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
                         field.key.as_str() == "output.outcome" && field.value.to_string() == outcome
                     })
             })
-            .unwrap();
+            .unwrap_or_else(|| panic!("expected {outcome} countdown under the vehicle's motion"));
         assert!(
             countdown
                 .attributes
@@ -1013,8 +1045,18 @@ fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
                 .any(|field| field.key.as_str() == "input.drowning.seconds"
                     && field.value.to_string() == "1")
         );
+        let warning = spans
+            .iter()
+            .find(|span| {
+                span.name == "battles.drowning_warning"
+                    && span.parent_span_id == countdown.span_context.span_id()
+                    && span.attributes.iter().any(|a| {
+                        a.key.as_str() == "input.drowning.level" && a.value.to_string() == "danger"
+                    })
+            })
+            .unwrap();
         assert!(spans.iter().any(|span| span.name == "test.track_delivery"
-            && span.parent_span_id == countdown.span_context.span_id()));
+            && span.parent_span_id == warning.span_context.span_id()));
         if outcome == "destroyed" {
             assert!(spans.iter().any(|span| span.name == "battles.vehicle_death"
                 && span.parent_span_id == countdown.span_context.span_id()));

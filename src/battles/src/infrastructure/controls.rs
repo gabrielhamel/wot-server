@@ -249,8 +249,8 @@ impl Battle {
                         if let Err(error) = wire.publish_own_state(
                             delivery,
                             event.participant,
-                            player.vehicle.entity_id,
-                            &player.tank,
+                            player,
+                            true,
                             now,
                             time,
                         ) {
@@ -321,7 +321,7 @@ impl Battle {
         if now < self.round.deadline {
             self.resolve_ramming(delivery, wire, battle_id, now, &motions);
             self.resolve_landings(delivery, wire, battle_id, now, &motions);
-            self.advance_drowning(delivery, wire, battle_id, now, &motions);
+            self.advance_vehicle_hazards(delivery, wire, battle_id, now, &motions);
         }
         for mut motion in motions {
             let client = motion.client;
@@ -346,17 +346,18 @@ impl Battle {
                 motion.changed |= motion.recovered;
             }
             let movement_parent = motion.parent.as_ref();
-            if player.entered {
+            player.publish_gun_lock_if_changed(delivery, wire, client, movement_parent);
+            if player.entered || !delivery.observer_huds().following(client).is_empty() {
                 player.publish_fixed_aim_if_changed(delivery, wire, client, movement_parent);
-                player.publish_overturn_if_changed(
-                    delivery,
-                    wire,
-                    client,
-                    arena_time.as_secs_f64(),
-                    motion.recovered,
-                    movement_parent,
-                );
             }
+            player.publish_overturn_if_changed(
+                delivery,
+                wire,
+                client,
+                arena_time.as_secs_f64(),
+                motion.recovered,
+                movement_parent,
+            );
             if motion.changed
                 && let Some(parent) = movement_parent
             {
@@ -431,6 +432,7 @@ impl Battle {
                 let parent = player
                     .targeting_parent
                     .clone()
+                    .or_else(|| movement_parent.cloned())
                     .or_else(|| self.launch.clone());
                 deliver_state(parent, "targeting_info", entity_id, &[client], |client| {
                     wire.publish_targeting_info(delivery, client, &player.tank, player.entered)?;
@@ -490,7 +492,28 @@ impl Participant {
         );
     }
 
-    fn publish_fixed_aim_if_changed(
+    pub(super) fn publish_gun_lock_if_changed(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        wire: &ArenaWire,
+        client: ParticipantId,
+        parent: Option<&tracing::Span>,
+    ) {
+        let locked = self.tank.gun_lock_active();
+        if !self.entered || self.last_gun_locked == locked {
+            return;
+        }
+        let mut publish = || wire.publish_gun_lock(delivery, client, locked);
+        let result = match self.overturn_parent.as_ref().or(parent) {
+            Some(parent) => parent.in_scope(publish),
+            None => publish(),
+        };
+        if result.is_ok() {
+            self.last_gun_locked = locked;
+        }
+    }
+
+    pub(super) fn publish_fixed_aim_if_changed(
         &mut self,
         delivery: &mut impl ArenaDelivery,
         wire: &ArenaWire,
@@ -501,8 +524,14 @@ impl Participant {
         if self.last_fixed_aim == angles {
             return;
         }
-        let mut publish =
-            || wire.publish_fixed_aim(delivery, client, self.vehicle.entity_id, angles);
+        let mut publish = || {
+            wire.publish_fixed_aim(
+                delivery,
+                client,
+                (self.vehicle.entity_id, self.entered),
+                angles,
+            )
+        };
         let result = match self.overturn_parent.as_ref().or(movement_parent) {
             Some(parent) => parent.in_scope(publish),
             None => publish(),
@@ -527,18 +556,23 @@ impl Participant {
         let status = self.tank.recovery.status;
         self.pending_recovery_completion =
             status == OverturnStatus::Safe && (recovered || self.pending_recovery_completion);
+        if !self.entered && delivery.observer_huds().following(client).is_empty() {
+            self.last_overturn_status = status;
+        }
         if self.last_overturn_status != status {
             let outcome = match status {
                 OverturnStatus::Safe if self.pending_recovery_completion => "recovered",
                 OverturnStatus::Safe => "cancelled",
-                OverturnStatus::Countdown { .. } => "started",
+                OverturnStatus::OnSide { countdown: None } => "on_side",
+                OverturnStatus::OnSide { countdown: Some(_) }
+                | OverturnStatus::Countdown { .. } => "started",
                 OverturnStatus::Blocked => "blocked",
             };
             let mut publish = || {
                 wire.publish_overturn(
                     delivery,
                     client,
-                    self.vehicle.entity_id,
+                    (self.vehicle.entity_id, self.entered),
                     status,
                     arena_time,
                     outcome,
@@ -574,10 +608,10 @@ impl Participant {
             } else {
                 self.pending_reload.take()
             };
-            if self.entered {
+            if self.entered || !delivery.observer_huds().following(client).is_empty() {
                 let entity = self.vehicle.entity_id;
                 deliver_state(reload, "ammunition", entity, &[client], |client| {
-                    wire.publish_own_state(delivery, client, entity, &self.tank, now, time)
+                    wire.publish_own_state(delivery, client, self, self.entered, now, time)
                 });
             }
         }
@@ -593,7 +627,7 @@ impl Participant {
         );
         if self.auto_aim.is_some() {
             "auto_aim_active"
-        } else if self.tank.is_roof_down() {
+        } else if self.tank.gun_locked_by_overturn() {
             "vehicle_overturned"
         } else if self.tank.aim_at(aim) {
             self.pending_aim = Some(span.clone());

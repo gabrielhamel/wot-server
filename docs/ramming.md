@@ -7,7 +7,7 @@ can push each other and produce the collision effect.
 
 A destroyed vehicle keeps its mass, momentum, suspension, hull and turret
 colliders. A live tank that rams an enemy wreck can take damage from the
-impact. The wreck stays at zero HP. An unpowered tank or wreck can push
+impact. A defeated vehicle retains its final hull HP through further impacts. An unpowered tank or wreck can push
 further vehicles through Rapier contacts. A vehicle pushed against a tree or
 breakable wall can damage the fragment with its incoming speed or with the
 impulse it receives during that same physics step.

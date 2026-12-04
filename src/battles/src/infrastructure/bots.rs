@@ -447,6 +447,9 @@ impl BattleSimulation {
             .ok_or(BotControlError::BotUnavailable)?;
         let (visible, minimap) = battle.project_visibility(viewer);
         if let Some(viewer) = battle.players.get_mut(&id) {
+            viewer.last_gun_locked = viewer.tank.gun_lock_active();
+            viewer.last_overturn_status = viewer.tank.recovery.status;
+            viewer.last_fixed_aim = viewer.tank.fixed_aim();
             viewer.visible_vehicles = visible;
             viewer.minimap_positions = minimap;
         }
@@ -603,6 +606,7 @@ fn command_result(action: BotAction, outcome: &'static str) -> &'static str {
             | "round_inactive"
             | "vehicle_unavailable"
             | "vehicle_overturned"
+            | "barrel_under_water"
             | "invalid_aim"
             | "invalid_flags"
             | "auto_aim_active"

@@ -89,8 +89,13 @@ that gameplay variant. Positions are metres in `[x, y, z]`, with
 increases toward positive `x`. Use Y-X-Z hull rotation order for yaw, pitch and
 roll. Gun angles are relative to the hull. Minimap coordinates are rounded to
 metres. The connector estimates speed and turn rate from successive own poses.
-It derives the muzzle from its local mount and pose and checks its own visible
-overturn status and hull orientation before firing.
+It derives the muzzle from its local mount and pose. The driver's `Avatar.isGunLocked`
+gates shooting. `OwnVehicle.fixAngles` holds the current aim while the turret is
+fixed. A tank on its side can still aim and shoot when those restrictions are clear.
+The driver's `OwnVehicle.drownLevel` exposes shallow-water caution or a deep-water
+deadline on the arena clock. The warning clears on surfacing or elimination.
+The map and equipped gun geometry supply the information for estimating barrel
+immersion locally.
 
 The assignment identifies the seat’s vehicle, equipped modules, equipment,
 consumables, directive and seasonal outfit. The connector uses the selected
@@ -101,7 +106,8 @@ range is capped by damage falloff. A seat with an unknown arena or fitted
 vehicle stays idle. QuickyBaby skips individual shells it cannot resolve.
 
 The native roster supplies names, teams, assigned combat vehicles and avatar
-readiness. Readiness stays set after a player disconnects. Observer seats have
+readiness. A roster death announcement marks the vehicle destroyed even when its
+hull retains positive HP after drowning. Readiness stays set after a player disconnects. Observer seats have
 no assigned combat vehicle type. On attachment and each native period
 announcement, the seat receives the countdown or battle deadline on the arena
 tick clock. Later state updates retain that announced timestamp.

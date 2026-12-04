@@ -50,14 +50,14 @@ fn a_successful_shot_adds_recoil_to_current_motion_and_a_rejection_adds_none() {
     let now = Instant::now();
     let pre_shot = tank.dispersion_angle().unwrap();
     let center = tank.gun_ray().direction;
-    let shot = tank.fire(now, false).unwrap();
+    let shot = tank.fire(now).unwrap();
     assert!(center.angle_between(shot.direction) <= pre_shot + 1e-5);
     let bloomed = 0.005 * (1.0_f32 + 9.0 + 16.0).sqrt();
     assert_close(tank.dispersion_angle().unwrap(), bloomed);
     tank.advance_gun(0.1);
     let recovered = tank.dispersion_angle().unwrap();
     assert!(recovered < bloomed);
-    assert_eq!(tank.fire(now, false).err(), Some("reloading"));
+    assert_eq!(tank.fire(now).err(), Some("reloading"));
     assert_close(tank.dispersion_angle().unwrap(), recovered);
     tank.parameters.combat_rng = false;
     assert_eq!(tank.dispersion_angle(), Some(0.0));

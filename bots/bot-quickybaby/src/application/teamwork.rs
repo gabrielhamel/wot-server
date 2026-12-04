@@ -135,6 +135,7 @@ mod tests {
                 vehicle,
                 team,
                 observer,
+                destroyed: false,
                 ready: true,
             });
             if vehicle != 15 {

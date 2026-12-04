@@ -13,30 +13,34 @@ pub(super) struct SceneryContact {
 }
 
 impl Chassis {
-    pub(super) fn receives_righting_push(
+    pub(super) fn powered_pusher(
         &self,
         world: &PhysicsWorld,
-        team: u8,
         players: &HashMap<ParticipantId, Participant>,
-    ) -> bool {
-        self.active_contacts(world).any(|(own, pair)| {
-            let first = pair.collider1 == own;
-            let (other, toward) = if first {
-                (pair.collider2, -pair.total_impulse())
-            } else {
-                (pair.collider1, pair.total_impulse())
-            };
-            let peer = world
-                .colliders
-                .get(other)
-                .and_then(vehicle_id)
-                .and_then(|id| players.get(&id));
-            peer.is_some_and(|p| {
-                p.team == team
-                    && p.tank.powered_travel_direction() != 0.0
-                    && p.tank.scenery_push_direction().dot(game_vec(toward).xz()) > 0.0
+        team: Option<u8>,
+    ) -> Option<u32> {
+        self.active_contacts(world)
+            .filter_map(|(own, pair)| {
+                let (other, toward) = if pair.collider1 == own {
+                    (pair.collider2, -pair.total_impulse())
+                } else {
+                    (pair.collider1, pair.total_impulse())
+                };
+                let peer = vehicle_id(world.colliders.get(other)?)?;
+                let player = players.get(&peer)?;
+                if team.is_some_and(|team| player.team != team)
+                    || player.tank.powered_travel_direction() == 0.0
+                {
+                    return None;
+                }
+                let push = player
+                    .tank
+                    .scenery_push_direction()
+                    .dot(game_vec(toward).xz());
+                (push > 0.0).then_some((push, player.vehicle.entity_id))
             })
-        })
+            .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+            .map(|(_, entity)| entity)
     }
 }
 
