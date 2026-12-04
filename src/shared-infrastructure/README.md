@@ -5,7 +5,11 @@ The `wot-platform` library publishes shared client formats, Mercury transport, H
 Platform is the shared technical boundary. It supplies tracing and
 client-format codecs and Mercury transport without depending on runtime domain contexts. Contexts
 own their protocol policy, SQL, and trace semantics. Server composition selects
-and configures the telemetry exporters.
+and configures the telemetry exporters. Player Sessions and Battles bind the
+same native messenger argument dictionary on their Account and Avatar proxies.
+The codec preserves the bytes of its two string fields so ordinary text,
+compressed histories and packed map positions round-trip exactly.
+[Messenger wire representation](src/mercury/app/messenger.rs)
 
 | Layer | Responsibility |
 | --- | --- |

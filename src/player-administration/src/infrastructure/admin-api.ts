@@ -413,6 +413,9 @@ export function startBattle(body: AdminBattleSetup, workflow?: Context) {
       "input.bots.connector_count": body.bots.filter(({ behavior }) => behavior === "connector")
         .length,
       "input.players.custom_loadout_count": body.players.filter(({ loadout }) => loadout).length,
+      "input.players.tactical_unit_member_count": body.players.filter(
+        ({ tactical_unit }) => tactical_unit !== undefined,
+      ).length,
       "input.players.owned_override_count": body.players.filter(
         ({ owned_overrides }) => owned_overrides,
       ).length,

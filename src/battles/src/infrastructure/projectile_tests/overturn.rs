@@ -370,7 +370,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     assert_eq!(
         avatar["arenaExtraData"],
         ScriptValue::Python(wot_platform::mercury::script::PythonValue::Decoded(
-            wot_platform::pickle!({"bonusCapsOverrides": {2: {"add": {"LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}}, "battleLevel": 1})
+            wot_platform::pickle!({"bonusCapsOverrides": {2: {"add": {"COMMON_CHAT", "LIFT_OVER", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}}}, "battleLevel": 1})
         ))
     );
     player.tank.recovery.status = OverturnStatus::Countdown {
@@ -516,7 +516,7 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
             avatar["arenaExtraData"],
             ScriptValue::Python(wot_platform::mercury::script::PythonValue::Decoded(
                 wot_platform::pickle!({
-                    "bonusCapsOverrides": {2: {"add": {"NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}, "remove": {"LIFT_OVER"}}},
+                    "bonusCapsOverrides": {2: {"add": {"COMMON_CHAT", "NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"}, "remove": {"LIFT_OVER"}}},
                     "battleLevel": 1
                 })
             ))

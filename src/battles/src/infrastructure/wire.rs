@@ -186,6 +186,7 @@ impl ArenaWire {
         let mut add = std::collections::BTreeSet::new();
         let mut remove = std::collections::BTreeSet::new();
         for (cap, enabled) in [
+            ("COMMON_CHAT", player.parameters.global_chat_enabled),
             ("LIFT_OVER", player.parameters.auto_flip_enabled),
             ("NO_ALLY_DAMAGE", !player.parameters.friendly_fire),
             (
@@ -206,6 +207,17 @@ impl ArenaWire {
             &avatar.data_ty,
             [
                 ("name", string(&player.name)),
+                ("sessionID", string(&player.avatar_session_id())),
+                (
+                    "battleChatRestriction",
+                    dict(
+                        field(&avatar.data_ty, "battleChatRestriction")?,
+                        [
+                            ("isBattleChatDisabled", WireValue::UInt8(0)),
+                            ("restrictionReasonID", WireValue::Int8(-1)),
+                        ],
+                    )?,
+                ),
                 ("arenaUniqueID", WireValue::UInt64(u64::from(space_id))),
                 ("arenaTypeID", WireValue::Int32(arena_type)),
                 ("arenaBonusType", WireValue::UInt8(bonus_type)),
@@ -416,17 +428,20 @@ impl ArenaWire {
                         ),
                         ("team", WireValue::Int8(i8::try_from(player.team)?)),
                         (
+                            "prebattleID",
+                            id(
+                                &rows.ty,
+                                "prebattleID",
+                                player.tactical_unit.map_or(0, |unit| {
+                                    u32::from(u16::from_be_bytes([player.team, unit.get()]))
+                                }),
+                            )?,
+                        ),
+                        (
                             "accountDBID",
                             WireValue::UInt64(u64::try_from(player.account_id)?),
                         ),
-                        (
-                            "avatarSessionID",
-                            if player.bot_behavior.is_some() {
-                                string("")
-                            } else {
-                                string(&player.avatar_id.to_string())
-                            },
-                        ),
+                        ("avatarSessionID", string(&player.avatar_session_id())),
                         ("maxHealth", WireValue::Int16(player.vehicle.health)),
                         ("badges", python(wot_platform::pickle!(([], [])))),
                         ("ranked", WireValue::Seq(vec![WireValue::UInt16(0); 2])),
@@ -806,6 +821,49 @@ impl ImpactMaterials {
 mod tests {
     use super::*;
     use wot_platform::mercury::script;
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+    fn chat_tactical_units_have_team_scoped_native_roster_ids() {
+        let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
+        let dispatch = Arc::new(ScriptDispatch::new(script::load(&resources).unwrap()));
+        let wire = ArenaWire::bind(dispatch.clone(), &resources).unwrap();
+        let entrants = [(1, 0), (1, 1), (1, 1), (2, 1), (1, 2)].map(|(team, unit)| {
+            let mut entrant = Entrant::sample();
+            entrant.team = team;
+            entrant.tactical_unit = std::num::NonZeroU8::new(unit);
+            entrant
+        });
+        let peers = entrants.iter().collect::<Vec<_>>();
+        let node = wire.roster(&dispatch, 3, &peers).unwrap();
+        let schema = dispatch.entity_from_id(wire.roster_component).unwrap();
+        let children = schema.properties.len() + schema.client_methods.len() + 1;
+        // Two create-node headers, child presence bytes, marker and initial-property mask.
+        let mut properties = &node.0[19 + children + children.div_ceil(8)..];
+        let property = schema
+            .properties
+            .iter()
+            .find(|p| p.name.as_ref() == "vehiclesInfo")
+            .unwrap();
+        let WireValue::Seq(rows) = WireValue::read(&mut properties, &property.ty).unwrap() else {
+            panic!("expected roster rows")
+        };
+        let ids = rows
+            .iter()
+            .map(|row| {
+                let WireValue::Dict(row) = row else {
+                    panic!("expected roster row")
+                };
+                row["prebattleID"].as_i64().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids[0], 0);
+        assert!(ids[1] > 0);
+        assert_eq!(ids[1], ids[2]);
+        assert_ne!(ids[1], ids[3]);
+        assert_ne!(ids[1], ids[4]);
+    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]

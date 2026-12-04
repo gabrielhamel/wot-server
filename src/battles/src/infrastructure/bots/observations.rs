@@ -439,10 +439,11 @@ mod state_tests {
         );
         assert_eq!(state.phase_ends_at_ms, None);
         for (phase, remaining) in [(RoundPhase::Countdown, 5), (RoundPhase::Battle, 200)] {
+            let previous = battle.round.phase;
             battle.round.phase = phase;
             let now = battle.started_at + TICK * 5 + Duration::from_millis(7);
             battle.round.deadline = now + Duration::from_secs(remaining);
-            battle.publish_period(&mut delivery, id, now);
+            battle.publish_period(&mut delivery, id, now, previous);
             let expected = 5 * TICK.as_millis() as u64 + remaining * 1000;
             assert_eq!(delivery.bots[&seat].phase_ends_at_ms, Some(expected));
             battle.round.deadline += Duration::from_secs(1);
@@ -470,7 +471,12 @@ mod state_tests {
         assert_eq!(snapshot.state.phase_ends_at_ms, Some(reattached_end));
         let battle = simulation.active.get_mut(&id).unwrap();
         battle.round.phase = RoundPhase::Finished;
-        battle.publish_period(&mut delivery, id, battle.started_at + TICK * 6);
+        battle.publish_period(
+            &mut delivery,
+            id,
+            battle.started_at + TICK * 6,
+            RoundPhase::Battle,
+        );
         assert!(
             battle
                 .bot_state(

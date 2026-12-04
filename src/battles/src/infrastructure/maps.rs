@@ -12,6 +12,7 @@ pub(super) struct ArenaMap {
     pub(super) name: String,
     pub(super) spawns: [Vec2; 2],
     pub(super) bounds: [Vec2; 2],
+    pub(super) base_ids: Vec<i32>,
 }
 
 impl From<ArenaLayout> for ArenaMap {
@@ -44,6 +45,7 @@ impl From<ArenaLayout> for ArenaMap {
         Self {
             bounds: layout.bounds,
             spawns: layout.spawns,
+            base_ids: layout.base_ids,
             season,
             geometry: layout.geometry,
             name: format!("{label} · {mode}"),

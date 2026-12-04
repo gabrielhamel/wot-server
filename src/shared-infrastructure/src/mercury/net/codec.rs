@@ -257,9 +257,15 @@ impl SimpleCodec for StringValue {
             return Ok(Self::Python(v));
         }
 
+        Ok(Self::from_bytes(raw))
+    }
+}
+
+impl StringValue {
+    fn from_bytes(raw: Vec<u8>) -> Self {
         match String::from_utf8(raw) {
-            Ok(s) => Ok(Self::String(s)),
-            Err(e) => Ok(Self::Raw(e.into_bytes())),
+            Ok(text) => Self::String(text),
+            Err(error) => Self::Raw(error.into_bytes()),
         }
     }
 }
@@ -371,7 +377,14 @@ impl Codec<Ty> for Value {
                 } else {
                     let mut map = BTreeMap::new();
                     for prop in &dict.properties {
-                        map.insert(prop.name.clone(), Value::read(read, &prop.ty)?);
+                        let value = if config.name() == "GENERIC_MESSENGER_ARGS_chat2"
+                            && matches!(prop.ty.kind(), TyKind::String)
+                        {
+                            Value::String(StringValue::from_bytes(read.read_blob_variable()?))
+                        } else {
+                            Value::read(read, &prop.ty)?
+                        };
+                        map.insert(prop.name.clone(), value);
                     }
                     Value::Dict(map)
                 }

@@ -23,6 +23,7 @@ pub(super) struct Space<'a> {
     pub placements: Vec<Placement>,
     pub trees: Vec<PlacedTree>,
     pub water: Vec<[Vec3; 2]>,
+    pub user_data_objects: Option<&'a [u8]>,
 }
 
 impl<'a> Space<'a> {
@@ -41,6 +42,7 @@ impl<'a> Space<'a> {
         let mut destruction = None;
         let mut trees = None;
         let mut water = None;
+        let mut user_data_objects = None;
         for _ in 0..sections {
             let mut id = [0; 4];
             bytes.read_exact(&mut id)?;
@@ -48,6 +50,7 @@ impl<'a> Space<'a> {
             let offset = usize::try_from(bytes.read_u64::<LE>()?)?;
             let size = usize::try_from(bytes.read_u64::<LE>()?)?;
             let target = match &id {
+                b"UDOS" => (&mut user_data_objects, 1),
                 b"BWST" => (&mut strings, 2),
                 b"BSMO" => (&mut models, 3),
                 b"BSMI" => (&mut instances, 3),
@@ -119,6 +122,7 @@ impl<'a> Space<'a> {
         }
 
         Ok(Some(Self {
+            user_data_objects,
             water: water.map(water_bounds).transpose()?.unwrap_or_default(),
             paths: paths(strings)?,
             placements,

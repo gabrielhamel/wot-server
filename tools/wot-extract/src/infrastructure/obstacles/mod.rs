@@ -44,6 +44,26 @@ pub(crate) fn extract(
         let (directory, _) = path.rsplit_once('/').context("Missing map directory")?;
         let map_root = root.join(directory);
         create_dir_all(&map_root)?;
+        if let Some(data) = space.user_data_objects {
+            let objects = wot_resources::pxml::from_bytes(data)?;
+            let mut markers = wot_resources::pxml::Element::new();
+            for (_, object) in objects.iter_child_elements() {
+                if object.get_child_string("type") == Some("PrebattleMarker") {
+                    markers.add_children(
+                        "marker",
+                        wot_resources::pxml::Value::Element(Box::new(object.clone())),
+                    );
+                }
+            }
+            if !markers.is_empty() {
+                let path = map_root.join("prebattle_markers.xml");
+                let mut output = BufWriter::new(File::create(&path)?);
+                wot_resources::pxml::to_writer(&mut output, &markers)?;
+                output.flush()?;
+                files += 1;
+                bytes += path.metadata()?.len();
+            }
+        }
         if !space.water.is_empty() {
             let path = map_root.join("water.bin");
             let mut output = BufWriter::new(File::create(&path)?);

@@ -77,6 +77,23 @@ impl<'a> MercuryArena<'a> {
         }
         match self.base.decode::<AvatarBase>(event.entity, &event.call) {
             Ok((_, AvatarBase::SetClientReady {})) => Some(AvatarCommand::Ready),
+            Ok((
+                _,
+                AvatarBase::MessengerOnActionByClientChat2 {
+                    action,
+                    request,
+                    args,
+                },
+            )) => {
+                event.span.record("input.request_id", request);
+                let bounded = args.strArg1.0.len() <= super::battle_chat::MAX_REQUEST_BYTES
+                    && args.strArg2.0.len() <= super::battle_chat::MAX_REQUEST_BYTES;
+                Some(AvatarCommand::Messenger {
+                    action,
+                    request,
+                    args: bounded.then_some(args),
+                })
+            }
             Ok((_, AvatarBase::LeaveArena {})) => Some(AvatarCommand::Leave),
             Err(error) => {
                 let outcome = if matches!(error, MethodDecodeError::Unimplemented) {

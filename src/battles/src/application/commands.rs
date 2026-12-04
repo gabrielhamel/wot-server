@@ -2,10 +2,15 @@ use super::ParticipantId;
 use glam::Vec3;
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum AvatarCommand {
     Ready,
     Leave,
+    Messenger {
+        action: i16,
+        request: u16,
+        args: Option<wot_platform::mercury::app::messenger::MessengerArgs>,
+    },
 }
 
 pub struct VehicleControl {

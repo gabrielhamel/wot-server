@@ -55,6 +55,8 @@ limits, turret and muzzle offsets, and chassis carrying points. Accounts uses
 the catalog to choose available offers, grant limits, garage defaults and
 equipped battle profiles.
 
+The map reader resolves prebattle waypoint positions and localized name keys for the arena variant and its participating teams.
+
 ## Glossary
 
 - **Bundle** is the extractor's manifest and `res/` tree, distributed together.

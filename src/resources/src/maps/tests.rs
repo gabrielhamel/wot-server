@@ -269,3 +269,52 @@ fn munich_replay_fragile_is_a_driving_contact_in_the_resource_map() -> Result<()
     ));
     Ok(())
 }
+
+#[test]
+fn prebattle_waypoints_follow_the_gameplay_mask_and_authored_team() -> Result<()> {
+    use crate::pxml::{Element, Value, Vector};
+    let directory = flat_map()?;
+    let bundle = ResourceBundle::open(directory.path())?;
+    let geometry = "spaces/test";
+    assert!(bundle.prebattle_markers(geometry, 7)?.is_empty());
+    let mut objects = Element::new();
+    let position = Vec3::new(-350.00644, 1.982673, -43.315254);
+    let matrix = Affine3A::from_translation(position).to_cols_array();
+    for (visibility, team) in [(1, "both"), (2, "team2"), (2, "team1")] {
+        let mut props = Element::new();
+        props.add_children("Teams", Value::String(team.into()));
+        props.add_children("LocationName", Value::String("Location".into()));
+        let mut marker = Element::new();
+        marker.add_children("visibilityMask", Value::Integer(visibility));
+        marker.add_children(
+            "transform",
+            Value::Vector(Vector::from_smallvec(smallvec::SmallVec::from_slice(
+                &matrix,
+            ))),
+        );
+        marker.add_children("properties", Value::Element(Box::new(props)));
+        objects.add_children("marker", Value::Element(Box::new(marker)));
+    }
+    crate::pxml::to_writer(
+        fs::File::create(
+            directory
+                .path()
+                .join("res/spaces/test/prebattle_markers.xml"),
+        )?,
+        &objects,
+    )?;
+    let standard = bundle.prebattle_markers(geometry, 7)?;
+    assert_eq!(standard.len(), 1);
+    assert_eq!(standard[0].teams, [true, true]);
+    assert_eq!(standard[0].position, position);
+    assert_eq!(standard[0].name, "Location");
+    let encounter = bundle.prebattle_markers(geometry, (1 << 16) | 7)?;
+    assert_eq!(
+        encounter
+            .iter()
+            .map(|marker| marker.teams)
+            .collect::<Vec<_>>(),
+        [[false, true], [true, false]]
+    );
+    Ok(())
+}

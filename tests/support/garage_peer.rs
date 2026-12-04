@@ -85,6 +85,7 @@ pub struct Peer {
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
     pub friendly_fire: Option<bool>,
+    pub global_chat_enabled: Option<bool>,
     pub auto_flip: Option<bool>,
     pub cell: Option<client::arena::CreateCellPlayer>,
     pub geometry: Option<client::arena::GeometryMapping>,
@@ -151,6 +152,7 @@ impl Peer {
             player_entity_id: 0,
             entered_arena: None,
             friendly_fire: None,
+            global_chat_enabled: None,
             auto_flip: None,
             cell: None,
             geometry: None,
@@ -522,6 +524,9 @@ impl Peer {
                                 for cap in ["NO_ALLY_DAMAGE", "CUSTOM_ALLY_DAMAGE_EFFECT"] {
                                     assert_ne!(add.contains(&cap.into()), friendly_fire);
                                 }
+                                let global_chat_enabled = add.contains(&"COMMON_CHAT".into());
+                                assert_ne!(removed("COMMON_CHAT"), global_chat_enabled);
+                                self.global_chat_enabled = Some(global_chat_enabled);
                                 self.friendly_fire = Some(friendly_fire);
                                 self.auto_flip = Some(auto_flip);
                                 self.entered_arena = Some((arena, map));
@@ -664,6 +669,7 @@ impl Peer {
                             self.shown = false;
                             self.entered_arena = None;
                             self.friendly_fire = None;
+                            self.global_chat_enabled = None;
                             self.auto_flip = None;
                             self.cell = None;
                             self.positions.clear();
