@@ -323,7 +323,7 @@ impl Battle {
             self.resolve_landings(delivery, wire, battle_id, now, &motions);
             self.advance_drowning(delivery, wire, battle_id, now, &motions);
         }
-        for motion in motions {
+        for mut motion in motions {
             let client = motion.client;
             if !motion.broken.is_empty() {
                 let mut publish = || self.publish_breakages(delivery, wire, &motion.broken);
@@ -335,6 +335,16 @@ impl Battle {
             let Some(player) = self.players.get_mut(&client) else {
                 continue;
             };
+            if motion.recovery_after_impacts
+                && player.tank.health > 0
+                && self.round.phase == RoundPhase::Battle
+                && player.tank.recovery.status != OverturnStatus::Safe
+            {
+                motion.recovered =
+                    self.physics
+                        .place_upright(client, player, arena_time.as_secs_f64());
+                motion.changed |= motion.recovered;
+            }
             let movement_parent = motion.parent.as_ref();
             if player.entered {
                 player.publish_fixed_aim_if_changed(delivery, wire, client, movement_parent);

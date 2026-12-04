@@ -125,6 +125,8 @@ the other vehicle. A visible muzzle flash identifies the firing vehicle. A
 visible tracer carries its segment’s start and unit direction. Artillery tracers
 enter the recipient’s 565 m draw sphere during flight. The shooter can be
 outside it. Opposing seats also receive the terminal minimap impact marker.
+Ramming delivers the native critical-hit cue immediately and groups repeated
+HP losses by opponent and direction for the damage log.
 [Bot combat observations](src/infrastructure/bots/observations.rs)
 
 Battles projects native scenery destruction to each living seat using draw range and

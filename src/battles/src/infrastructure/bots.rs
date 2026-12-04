@@ -322,10 +322,28 @@ impl BotPeer {
             input.arena.tick = tick,
             input.bot.event = kind,
             input.request_id = request_id,
+            input.feedback.other_vehicle = tracing::field::Empty,
+            input.feedback.received = tracing::field::Empty,
+            input.feedback.criticals = tracing::field::Empty,
             output.outcome = tracing::field::Empty,
             output.coalesced = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
+        if let BotEvent::Combat {
+            event:
+                crate::application::bots::BotCombatEvent::CriticalHit {
+                    vehicle,
+                    received,
+                    criticals,
+                    ..
+                },
+            ..
+        } = &event
+        {
+            span.record("input.feedback.other_vehicle", vehicle);
+            span.record("input.feedback.received", received);
+            span.record("input.feedback.criticals", criticals);
+        }
         self.sequence = self.sequence.saturating_add(1);
         let message = BotDelivery {
             sequence: self.sequence,

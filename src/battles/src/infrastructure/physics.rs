@@ -12,7 +12,7 @@ use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld, Pose, QueryFilter, Ray, RigidBody,
     RigidBodyBuilder, RigidBodyHandle, Rotation, SharedShape, Vector,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod collision_response;
 mod contacts;
@@ -86,6 +86,7 @@ pub(super) struct PhysicsMotion {
     pub client: ParticipantId,
     pub grounded: bool,
     pub recovered: bool,
+    pub recovery_after_impacts: bool,
     pub recovery_eligible: Option<bool>,
     pub aiming: bool,
     pub body_contact: bool,
@@ -404,6 +405,12 @@ impl ArenaPhysics {
         }
         self.record_vehicle_impacts(&mut frame.states, substep, battle_active);
         collision_response::damp_rebounds(&mut self.world, &self.scenery, &mut frame.states);
+        let pending_impacts: HashSet<_> = frame
+            .states
+            .iter()
+            .flat_map(|state| &state.motion.impacts)
+            .flat_map(|impact| impact.participants)
+            .collect();
         for state in &mut frame.states {
             let id = state.motion.client;
             let Some(chassis) = self.chassis.get_mut(&id.0) else {
@@ -463,16 +470,30 @@ impl ArenaPhysics {
                     && can_settle_overturned(&self.world, chassis, parameters, resting_on_one_track)
             });
             state.motion.recovery_eligible = recovery_eligible;
-            if player.tank.recovery.placement_due(
+            let due = player.tank.recovery.placement_due(
                 recovery_eligible.unwrap_or(false),
                 step_time,
                 parameters,
-            ) {
-                let recovered = recover_upright(&mut self.world, chassis, player);
-                player.tank.recovery.placement_result(recovered, step_time);
-                state.motion.recovered |= recovered;
+            );
+            state.motion.recovery_after_impacts = due && pending_impacts.contains(&id);
+            if due && !state.motion.recovery_after_impacts {
+                state.motion.recovered |= self.place_upright(id, player, step_time);
             }
         }
+    }
+
+    pub(super) fn place_upright(
+        &mut self,
+        id: ParticipantId,
+        player: &mut Participant,
+        arena_time: f64,
+    ) -> bool {
+        let placed = self
+            .chassis
+            .get(&id.0)
+            .is_some_and(|chassis| recover_upright(&mut self.world, chassis, player));
+        player.tank.recovery.placement_result(placed, arena_time);
+        placed
     }
 
     pub(super) fn finish_frame(&self, frame: PhysicsFrame) -> Vec<PhysicsMotion> {
@@ -731,6 +752,7 @@ impl StepState {
                 client,
                 grounded: false,
                 recovered: false,
+                recovery_after_impacts: false,
                 recovery_eligible: None,
                 aiming: false,
                 body_contact: false,

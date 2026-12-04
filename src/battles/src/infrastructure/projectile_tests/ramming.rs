@@ -672,3 +672,111 @@ fn an_allied_driver_can_interrupt_recovery_with_a_slow_push() {
         matches!(simulation.active[&id].players[&VICTIM].tank.recovery.status, OverturnStatus::Countdown { start, .. } if start >= 6.0)
     );
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn pressure_at_recovery_expiry_only_allows_an_unharmed_vehicle_to_stand_up() {
+    for (team, pressure, damaged) in [(2, 0.5, true), (1, 0.5, false), (2, 0.0001, false)] {
+        let parameters = BattleParameters {
+            pressure_interval_steps: 1,
+            pressure_damage_per_kns: pressure,
+            ramming_damage_per_kilojoule: 0.0,
+            settle_time_seconds: 10_000.0,
+            ..Default::default()
+        };
+        let (id, mut battle, wire) = prepare_projectile_battle(&[1, team, 2], parameters, None);
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            [Vec2::splat(-100.0), Vec2::splat(100.0)],
+            parameters,
+        )
+        .unwrap();
+        for (&id, player) in &mut battle.players {
+            let lower = id == SHOOTER;
+            let position = match id {
+                SHOOTER => Vec3::Y * 2.0,
+                VICTIM => Vec3::new(-0.5, 4.2, 0.0),
+                _ => Vec3::X * 30.0,
+            };
+            let direction = if lower {
+                Vec3::X * std::f32::consts::FRAC_PI_2
+            } else {
+                Vec3::ZERO
+            };
+            let width = if lower { 2.0 } else { 0.4 };
+            let performance = player.tank.performance.as_mut().unwrap();
+            performance.armor = Default::default();
+            performance.mobility.collision_bounds =
+                Some([Vec3::new(-width, 0.0, -2.0), Vec3::new(width, 1.0, 2.0)]);
+            player.tank.max_health = 30_000;
+            player.tank.health = 30_000;
+            player.vehicle.position = position;
+            player.vehicle.direction = direction;
+            player
+                .tank
+                .sync_physics(position, direction, 0.0, 0.0, false);
+        }
+        let started = battle.started_at;
+        let mut delivery = ImpactDelivery::default();
+        for tick in 1..=15 {
+            battle.advance_vehicles(&mut delivery, &wire, id, started + TICK * tick);
+        }
+        let lower = battle.players.get_mut(&SHOOTER).unwrap();
+        let previous = lower.tank.health;
+        assert!(lower.tank.is_tipped());
+        assert_eq!(previous < 30_000, damaged);
+        lower.tank.parameters.settle_time_seconds = 0.0;
+        lower.tank.parameters.recovery_time_seconds = 0.05;
+        lower.tank.recovery = Default::default();
+        assert!(
+            !lower
+                .tank
+                .recovery
+                .placement_due(true, 1.5, &lower.tank.parameters)
+        );
+
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("recovery-expiry")));
+        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        tracing::subscriber::with_default(subscriber, || {
+            battle
+                .players
+                .get_mut(&SHOOTER)
+                .unwrap()
+                .publish_overturn_if_changed(&mut delivery, &wire, SHOOTER, 1.5, false, None);
+            battle.advance_vehicles(&mut delivery, &wire, id, started + TICK * 16);
+        });
+        let lower = &battle.players[&SHOOTER].tank;
+        assert_eq!(lower.health < previous, damaged);
+        assert_eq!(
+            lower.is_tipped(),
+            damaged,
+            "damaged={damaged}, health={}, direction={:?}",
+            lower.health,
+            battle.players[&SHOOTER].vehicle.direction
+        );
+        drop(battle);
+        let spans = exporter.get_finished_spans().unwrap();
+        let expected = if damaged { "cancelled" } else { "recovered" };
+        let hud = spans
+            .iter()
+            .find(|s| {
+                s.name == "battles.overturn_recovery"
+                    && s.attributes.iter().any(|a| {
+                        a.key.as_str() == "output.outcome" && a.value.to_string() == expected
+                    })
+            })
+            .unwrap();
+        if damaged {
+            assert!(
+                spans.iter().any(|s| s.name == "battles.ramming"
+                    && s.span_context.span_id() == hud.parent_span_id)
+            );
+        }
+    }
+}

@@ -24,7 +24,7 @@ pub(super) struct SupportedLoad {
 #[derive(Default)]
 struct ContactSample {
     impact: Option<VehicleImpact>,
-    support: Option<VehicleImpact>,
+    support: Option<(f64, VehicleImpact)>,
     vertical_impulse_ns: f64,
 }
 
@@ -107,13 +107,21 @@ impl ArenaPhysics {
                     };
                     let sample = samples.entry((index, peer.0)).or_default();
                     if supporting {
-                        sample.support = Some(impact);
-                        sample.vertical_impulse_ns += f64::from(vertical.abs())
+                        let impulse_ns = f64::from(vertical.abs())
                             * manifold
                                 .points
                                 .iter()
                                 .map(|point| f64::from(point.data.impulse))
                                 .sum::<f64>();
+                        if impulse_ns > 0.0 {
+                            sample.vertical_impulse_ns += impulse_ns;
+                            if sample
+                                .support
+                                .is_none_or(|(strongest, _)| impulse_ns > strongest)
+                            {
+                                sample.support = Some((impulse_ns, impact));
+                            }
+                        }
                     } else if impact.closing_speed_mps > 0.0
                         && sample
                             .impact
@@ -131,7 +139,7 @@ impl ArenaPhysics {
             if let Some(impact) = sample.impact {
                 state.motion.impacts.push(impact);
             }
-            if let Some(mut contact) = sample.support {
+            if let Some((_, mut contact)) = sample.support {
                 let key = (state.motion.client.0, peer);
                 let mut load = self.touching_vehicles.remove(&key).unwrap_or_default();
                 load.steps = load.steps.saturating_add(1);

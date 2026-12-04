@@ -908,7 +908,10 @@ a retained vehicle during the countdown restores the remaining time. A full
 logout still removes the battle participant. Losing the ground contact,
 exceeding either speed limit, or righting the hull cancels the countdown.
 Taking ramming damage while tipped restarts the settling period, including
-repeated enemy pressure on a stationary vehicle. A teammate applying powered
+repeated enemy pressure on a stationary vehicle. If the countdown expires after a
+vehicle impact in the same tick, Battles resolves the HP loss before attempting
+upright placement. A harmless impact leaves the countdown eligible to finish
+on that tick. A teammate applying powered
 track force into the tipped hull also interrupts settling while the push lasts.
 At expiry, Battles checks the upright hull and traversed turret for clearance.
 If another object blocks the placement, the countdown closes and the server

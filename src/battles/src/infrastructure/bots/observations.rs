@@ -63,9 +63,19 @@ impl BotPeer {
                 vehicle,
                 received: true,
                 ..
+            }
+            | BotCombatEvent::CriticalHit {
+                vehicle,
+                received: true,
+                ..
             } if !identified(*vehicle) => {
                 *vehicle = 0;
             }
+            BotCombatEvent::CriticalHit {
+                vehicle,
+                received: false,
+                ..
+            } if !identified(*vehicle) => return,
             _ => {}
         }
         self.send(BotEvent::Combat {
@@ -307,6 +317,9 @@ impl Battle {
 
 #[cfg(test)]
 mod scenery_tests;
+
+#[cfg(test)]
+mod ramming_tests;
 
 #[cfg(test)]
 mod state_tests {

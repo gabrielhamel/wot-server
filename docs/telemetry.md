@@ -464,11 +464,14 @@ obstacle gives way. The world-motion span also counts drive-through fragile
 fractures, and the battle preparation span records the selected durability limit.
 For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.
-Successful upright placement records `output.outcome=recovered`. Its pose
+Upright placement during a physics step records `output.outcome=recovered`. Its pose
 delivery follows the world-motion span. The driver's `battles.overturn_recovery`
 span records countdown start, cancellation, blocked placement, recovery or
 synchronization on entry. It carries the HUD state, countdown duration when
-applicable, enqueue count and delivery outcome.
+applicable, enqueue count and delivery outcome. If placement awaits unresolved
+vehicle contacts, the motion span describes the solved pose at contact. A
+damaging ram parents the HUD cancellation, while a harmless contact allows
+the HUD to report recovery on that tick.
 `battles.fixed_aim` follows motion into or out of a roof-down pose, or the
 arena entry when a driver attaches to a roof-down hull. It records whether
 aim was fixed or released and counts the owner-only delivery. A failed enqueue
@@ -490,7 +493,10 @@ its period span to the other lethal impacts in that physics step. The ramming
 span counts intended and successfully queued recipients. Outcomes are `allied_contact`, `no_damage`, `damaged` and
 `delivery_failed`. A failed enqueue marks the span as an error and disconnects
 the affected peer. Loadout projection records the outgoing, incoming, suspension and armor ramming modifiers,
-and arena preparation records the two effective damage settings.
+and arena preparation records the two effective damage settings. An immediate
+ramming critical-hit cue reaches the connector under a child
+`battles.bot.delivery` span with the critical count, direction and
+opponent ID visible to that seat.
 
 A `battles.ramming_feedback` span starts as a child of the first eligible
 impact for a seat, opponent and direction. It stays open through the native

@@ -270,6 +270,12 @@ pub enum BotCombatEvent {
         x_metres: i16,
         z_metres: i16,
     },
+    CriticalHit {
+        vehicle: u32,
+        criticals: u8,
+        received: bool,
+        reason: u8,
+    },
     ShotResult {
         vehicle: u32,
         hit_flags: u32,

@@ -86,7 +86,8 @@ contact impulses between each pair's colliders. Each contact normal must point
 toward the upper vehicle and meet the minimum vertical component below. Each
 completed interval deals the same rounded HP loss to both vehicles, capped by
 each vehicle's remaining health. The interval restarts on loss of support.
-Pressure between live opponents can also damage a contact module. The Siegfried
+Pressure between live opponents can also damage a module. The strongest
+load-bearing contact in the triggering step determines which module is hit. The Siegfried
 Line recording includes a track critical during the repeated exchange. The
 suspension damage factor applies to the contact-side track.
 Friendly fire governs pressure between two live allies. The server treats a
@@ -157,7 +158,7 @@ bounded to the damage representation and the vehicle's remaining HP.
 
 ## Loadout and client evidence
 
-The installed EU research fixture reports `v.2.4.2.0 #1007`. Its
+The EU installation used to verify this change reported `v.2.4.2.1 #1011`. Its
 `WorldOfTanks.exe` SHA-256 from `cargo game-client status --json` is
 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
 In `res/packages/scripts.pkg` the following definitions provide the loadout

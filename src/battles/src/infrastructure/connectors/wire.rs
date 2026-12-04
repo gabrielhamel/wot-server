@@ -326,6 +326,17 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
                 z_metres: z_metres.into(),
             })
         }
+        bot::BotCombatEvent::CriticalHit {
+            vehicle,
+            criticals,
+            received,
+            reason,
+        } => Event::CriticalHit(api::CriticalHit {
+            vehicle,
+            criticals: criticals.into(),
+            received,
+            reason: reason.into(),
+        }),
         bot::BotCombatEvent::ShotResult { vehicle, hit_flags } => {
             Event::ShotResult(api::ShotResult { vehicle, hit_flags })
         }
@@ -355,6 +366,33 @@ fn destroyed_fragment(part: bot::BotDestroyedFragment) -> api::DestroyedFragment
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_critical_hit_preserves_the_hud_count_direction_and_redacted_vehicle() {
+        for (vehicle, received, reason) in [(0, true, 2), (31, false, 0)] {
+            let envelope = event(bot::BotEvent::Combat {
+                tick: 47,
+                event: bot::BotCombatEvent::CriticalHit {
+                    vehicle,
+                    criticals: 3,
+                    received,
+                    reason,
+                },
+            });
+            assert_eq!(
+                envelope,
+                api::server_message::Message::Combat(api::Combat {
+                    tick: 47,
+                    event: Some(api::combat::Event::CriticalHit(api::CriticalHit {
+                        vehicle,
+                        criticals: 3,
+                        received,
+                        reason: u32::from(reason),
+                    })),
+                })
+            );
+        }
+    }
 
     #[test]
     fn strategic_aim_requires_a_finite_point_and_a_native_zoom_byte() {

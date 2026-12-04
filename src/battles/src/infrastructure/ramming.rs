@@ -501,15 +501,29 @@ impl RammedVehicle {
                 .filter(|hit| matches!(hit.damage, crate::domain::devices::DeviceDamage::Critical))
                 .fold(self.criticals.destroyed, |count, _| count.saturating_add(1));
             if criticals > 0 {
-                delivery.send_avatar(
-                    peer,
-                    AvatarUpdate::BattleEvents(vec![avatar::BattleEvent::critical_hit(
-                        feedback.other_vehicle,
+                if let Some(bot) = delivery.bot(peer) {
+                    let vehicle = if viewer.visible_vehicles.contains(&feedback.other_vehicle) {
+                        feedback.other_vehicle
+                    } else {
+                        0
+                    };
+                    bot.send_combat(crate::application::bots::BotCombatEvent::CriticalHit {
+                        vehicle,
                         criticals,
-                        feedback.received,
-                        DamageSource::Ramming,
-                    )]),
-                )?;
+                        received: feedback.received,
+                        reason: self.reason,
+                    });
+                } else {
+                    delivery.send_avatar(
+                        peer,
+                        AvatarUpdate::BattleEvents(vec![avatar::BattleEvent::critical_hit(
+                            feedback.other_vehicle,
+                            criticals,
+                            feedback.received,
+                            DamageSource::Ramming,
+                        )]),
+                    )?;
+                }
             }
         }
         Ok(())
