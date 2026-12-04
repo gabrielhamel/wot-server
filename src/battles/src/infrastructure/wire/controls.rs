@@ -418,6 +418,33 @@ impl ArenaWire {
         Ok(())
     }
 
+    #[tracing::instrument(name = "battles.gun_lock", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.participant.id = client.0, input.aim.locked = locked,
+        otel.status_code = tracing::field::Empty, output.delivered.count = tracing::field::Empty,
+    ), err)]
+    pub(in super::super) fn publish_gun_lock(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        locked: bool,
+    ) -> Result<()> {
+        let result = delivery.send_arena_property(
+            client,
+            None,
+            self.gun_lock_element,
+            FixedEntityProperty {
+                element_id: self.gun_lock_element,
+                bytes: [u8::from(locked)],
+            },
+        );
+        let span = tracing::Span::current();
+        span.record("output.delivered.count", u8::from(result.is_ok()));
+        if result.is_err() {
+            span.record("otel.status_code", "ERROR");
+        }
+        Ok(result?)
+    }
+
     pub(in super::super) fn publish_engine_gear(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -551,7 +578,13 @@ impl ArenaWire {
             .context("Missing OwnVehicle")?;
         fixed_aim_value(own, Some([0.0, 0.0]))?;
         fixed_aim_value(own, None)?;
-        drown_level(own, 2, [0.0, 1.0])?;
+        drown_level(
+            own,
+            Some(DrownWarning::Danger {
+                deadline: Duration::from_secs(1),
+            }),
+            0.0,
+        )?;
         overturn_value(
             own,
             OverturnStatus::Countdown {
@@ -654,7 +687,7 @@ impl ArenaWire {
     }
 
     #[tracing::instrument(name = "battles.fixed_aim", skip_all, fields(
-        ddd.bounded_context.name = "battles", input.entity_id = entity_id,
+        ddd.bounded_context.name = "battles", input.entity_id = vehicle.0,
         input.participant.id = client.0, input.aim.locked = angles.is_some(),
         output.outcome = tracing::field::Empty, output.delivered.count = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
@@ -663,7 +696,7 @@ impl ArenaWire {
         &self,
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
-        entity_id: u32,
+        vehicle: (u32, bool),
         angles: Option<[f32; 2]>,
     ) -> Result<()> {
         let span = tracing::Span::current();
@@ -673,11 +706,12 @@ impl ArenaWire {
                 .entity_from_id(self.own_vehicle_type)
                 .context("Missing OwnVehicle")?;
             let value = fixed_aim_value(component, angles)?;
-            self.publish_own_properties(
+            self.publish_vehicle_hud_properties(
                 delivery,
                 client,
                 component,
                 BTreeMap::from([("fixAngles", value)]),
+                vehicle.1,
             )
         })();
         span.record("output.delivered.count", u8::from(result.is_ok()));
@@ -714,7 +748,7 @@ impl ArenaWire {
         node: u16,
         tank: &Tank,
         clock: (Instant, f32),
-        drowning_deadline: Option<Duration>,
+        warning: Option<DrownWarning>,
     ) -> Result<NrlCreateNode> {
         let component = self
             .dispatch
@@ -732,14 +766,10 @@ impl ArenaWire {
         )?);
         fields.insert("vehicleDamageInfoList", WireValue::Seq(damaged));
         fields.insert("destroyedDevicesIsRepairing", WireValue::Seq(repairs));
-        if let Some(deadline) = drowning_deadline {
+        if warning.is_some() {
             fields.insert(
                 "drownLevel",
-                drown_level(
-                    component,
-                    2,
-                    [f64::from(arena_time), deadline.as_secs_f64()],
-                )?,
+                drown_level(component, warning, f64::from(arena_time))?,
             );
         }
         if tank.recovery.status != OverturnStatus::Safe {
@@ -751,26 +781,7 @@ impl ArenaWire {
         if let Some(angles) = tank.fixed_aim() {
             fields.insert("fixAngles", fixed_aim_value(component, Some(angles))?);
         }
-        let ty = property_type(component, "syncVehicleAttrs")?;
-        fields.insert(
-            "syncVehicleAttrs",
-            dict(
-                ty,
-                [
-                    (
-                        "circularVisionRadius",
-                        WireValue::UInt16(
-                            tank.performance
-                                .as_ref()
-                                .and_then(|profile| profile.spotting)
-                                .map_or(0, |profile| profile.view_range as u16),
-                        ),
-                    ),
-                    ("gunPiercing", WireValue::Float32(1.0)),
-                    ("gunShotsSpeed", WireValue::Float32(1.0)),
-                ],
-            )?,
-        );
+        fields.insert("syncVehicleAttrs", synced_attributes(component, tank)?);
         fields.insert("targetingInfo", targeting_info(component, tank)?);
         component_tree(component, self.own_vehicle_nrl_type, vehicle, node, fields)
     }
@@ -790,13 +801,16 @@ impl ArenaWire {
             delivery,
             client,
             component,
-            Fields::from([("targetingInfo", targeting_info(component, tank)?)]),
+            Fields::from([
+                ("targetingInfo", targeting_info(component, tank)?),
+                ("syncVehicleAttrs", synced_attributes(component, tank)?),
+            ]),
             driver_entered,
         )
     }
 
     #[tracing::instrument(name = "battles.overturn_recovery", skip_all, fields(
-        ddd.bounded_context.name = "battles", input.entity_id = entity_id, input.participant.id = client.0,
+        ddd.bounded_context.name = "battles", input.entity_id = vehicle.0, input.participant.id = client.0,
         input.recovery.state = status.name(), input.recovery.duration_seconds = tracing::field::Empty,
         output.outcome = tracing::field::Empty, output.delivered.count = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
@@ -805,13 +819,13 @@ impl ArenaWire {
         &self,
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
-        entity_id: u32,
+        vehicle: (u32, bool),
         status: OverturnStatus,
         arena_time: f64,
         outcome: &'static str,
     ) -> Result<()> {
         let span = tracing::Span::current();
-        if let OverturnStatus::Countdown { start, deadline } = status {
+        if let Some([start, deadline]) = status.countdown() {
             span.record("input.recovery.duration_seconds", deadline - start);
         }
         let result = (|| {
@@ -820,11 +834,12 @@ impl ArenaWire {
                 .entity_from_id(self.own_vehicle_type)
                 .context("Missing OwnVehicle")?;
             let value = overturn_value(component, status, arena_time)?;
-            self.publish_own_properties(
+            self.publish_vehicle_hud_properties(
                 delivery,
                 client,
                 component,
                 BTreeMap::from([("overturnLevel", value)]),
+                vehicle.1,
             )
         })();
         if let Err(error) = &result {
@@ -884,6 +899,7 @@ impl ArenaWire {
         peer: ParticipantId,
         drowning: bool,
         overturn: bool,
+        time: f64,
     ) -> Result<()> {
         let component = self
             .dispatch
@@ -891,7 +907,7 @@ impl ArenaWire {
             .context("Missing OwnVehicle")?;
         let mut fields = Fields::new();
         if drowning {
-            fields.insert("drownLevel", drown_level(component, 0, [0.0; 2])?);
+            fields.insert("drownLevel", drown_level(component, None, time)?);
         }
         if overturn {
             fields.insert(
@@ -907,24 +923,36 @@ impl ArenaWire {
         )
     }
 
+    #[tracing::instrument(name = "battles.drowning_warning", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.participant.id = client.0,
+        input.drowning.level = match warning { None => "safe", Some(DrownWarning::Caution) => "caution", Some(DrownWarning::Danger { .. }) => "danger" },
+        input.arena.time_seconds = time, otel.status_code = tracing::field::Empty,
+    ), err)]
     pub(in super::super) fn publish_drowning(
         &self,
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
-        level: u8,
-        times: [f64; 2],
+        warning: Option<DrownWarning>,
+        time: f64,
+        driver_entered: bool,
     ) -> Result<()> {
-        let own = self
-            .dispatch
-            .entity_from_id(self.own_vehicle_type)
-            .context("Missing OwnVehicle")?;
-        let state = drown_level(own, level, times)?;
-        self.publish_own_properties(
-            delivery,
-            client,
-            own,
-            BTreeMap::from([("drownLevel", state)]),
-        )
+        let result = (|| {
+            let own = self
+                .dispatch
+                .entity_from_id(self.own_vehicle_type)
+                .context("Missing OwnVehicle")?;
+            self.publish_vehicle_hud_properties(
+                delivery,
+                client,
+                own,
+                BTreeMap::from([("drownLevel", drown_level(own, warning, time)?)]),
+                driver_entered,
+            )
+        })();
+        if result.is_err() {
+            tracing::Span::current().record("otel.status_code", "ERROR");
+        }
+        result
     }
 
     pub(in super::super) fn publish_own_health(
@@ -935,7 +963,14 @@ impl ArenaWire {
         health: i16,
         reason: i8,
     ) -> Result<()> {
-        self.publish_vehicle_hud_health(delivery, client, vehicle, health, reason, true)
+        self.publish_vehicle_hud_health(
+            delivery,
+            client,
+            vehicle,
+            health,
+            (health <= 0).then_some(reason),
+            true,
+        )
     }
 
     pub(in super::super) fn publish_vehicle_hud_health(
@@ -944,7 +979,7 @@ impl ArenaWire {
         client: ParticipantId,
         vehicle: u32,
         health: i16,
-        reason: i8,
+        death_reason: Option<i8>,
         driver_entered: bool,
     ) -> Result<()> {
         let component = self
@@ -957,7 +992,7 @@ impl ArenaWire {
             component,
             BTreeMap::from([(
                 "vehicleHealthInfo",
-                own_health(component, vehicle, health, reason)?,
+                own_health(component, vehicle, health, death_reason)?,
             )]),
             driver_entered,
         )
@@ -967,8 +1002,8 @@ impl ArenaWire {
         &self,
         delivery: &mut impl ArenaDelivery,
         client: ParticipantId,
-        vehicle_id: u32,
-        tank: &Tank,
+        target: &Participant,
+        driver_entered: bool,
         now: Instant,
         time: f32,
     ) -> Result<()> {
@@ -976,8 +1011,8 @@ impl ArenaWire {
             .dispatch
             .entity_from_id(self.own_vehicle_type)
             .context("Missing OwnVehicle")?;
-        let values = own_state(component, vehicle_id, tank, now, time)?;
-        self.publish_own_properties(delivery, client, component, values)
+        let values = own_state(component, target.vehicle.entity_id, &target.tank, now, time)?;
+        self.publish_vehicle_hud_properties(delivery, client, component, values, driver_entered)
     }
 
     pub(in super::super) fn publish_destroyed_vehicle_hud(
@@ -1465,6 +1500,20 @@ fn rows(ty: &Ty) -> Result<&Ty> {
     }
 }
 
+fn synced_attributes(component: &EntityDispatch, tank: &Tank) -> Result<WireValue> {
+    dict(
+        property_type(component, "syncVehicleAttrs")?,
+        [
+            (
+                "circularVisionRadius",
+                WireValue::UInt16(tank.view_range() as u16),
+            ),
+            ("gunPiercing", WireValue::Float32(1.0)),
+            ("gunShotsSpeed", WireValue::Float32(1.0)),
+        ],
+    )
+}
+
 fn fixed_aim_value(component: &EntityDispatch, angles: Option<[f32; 2]>) -> Result<WireValue> {
     let ty = property_type(component, "fixAngles")?;
     anyhow::ensure!(
@@ -1490,6 +1539,10 @@ fn overturn_value(
 ) -> Result<WireValue> {
     let (level, start, end) = match status {
         OverturnStatus::Safe => (0, arena_time, arena_time),
+        OverturnStatus::OnSide { countdown: None } => (1, arena_time, arena_time),
+        OverturnStatus::OnSide {
+            countdown: Some([start, deadline]),
+        } => (1, start.max(arena_time).min(deadline), deadline),
         OverturnStatus::Countdown { start, deadline } => {
             (2, start.max(arena_time).min(deadline), deadline)
         }
@@ -1561,7 +1614,12 @@ fn own_state(
     )?;
     fields.insert(
         "vehicleHealthInfo",
-        own_health(component, vehicle_id, tank.health, 0)?,
+        own_health(
+            component,
+            vehicle_id,
+            tank.health,
+            (tank.health <= 0).then_some(0),
+        )?,
     );
     Ok(fields)
 }
@@ -1648,7 +1706,7 @@ fn weapon_state(
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let (reload_time, clip_time_value) = reload_state(component, tank, gun, clock)?;
+    let (reload_time, clip_time_value) = reload_state(component, tank, clock)?;
     Ok(BTreeMap::from([
         ("vehicleAmmoList", WireValue::Seq(ammo)),
         ("vehicleSettings", WireValue::Seq(settings)),
@@ -1660,7 +1718,6 @@ fn weapon_state(
 fn reload_state(
     component: &EntityDispatch,
     tank: &Tank,
-    gun: Option<&wot_shared_kernel::GunLoading>,
     clock: Option<(Instant, f32)>,
 ) -> Result<(WireValue, WireValue)> {
     let reload_ty = property_type(component, "vehicleGunReloadTime")?;
@@ -1669,12 +1726,9 @@ fn reload_state(
         return Ok((dict(reload_ty, [])?, dict(clip_reload_ty, [])?));
     };
     let [gun_reload, clip_reload] = tank.reload_timers();
-    let clip_time = gun.map_or(0.0, |gun| gun.intra_clip_time);
+    let [base_reload_time, clip_time, first_round_time] = tank.base_reload_times();
     let reload_left = gun_reload.map_or(0.0, |timer| timer.remaining(now));
-    let base_time = gun_reload.map_or_else(
-        || gun.map_or(0.0, |gun| gun.reload_time),
-        |timer| timer.seconds,
-    );
+    let base_time = gun_reload.map_or(base_reload_time, |timer| timer.seconds);
     let reload_time = dict(
         reload_ty,
         [
@@ -1685,10 +1739,6 @@ fn reload_state(
         ],
     )?;
     let refill_left = clip_reload.map_or(0.0, |timer| timer.remaining(now));
-    let first_round_time = gun
-        .and_then(|gun| gun.autoreload_times.last())
-        .copied()
-        .unwrap_or(0.0);
     let clip_time_value = dict(
         clip_reload_ty,
         [
@@ -1705,7 +1755,16 @@ fn reload_state(
     Ok((reload_time, clip_time_value))
 }
 
-fn drown_level(component: &EntityDispatch, level: u8, times: [f64; 2]) -> Result<WireValue> {
+fn drown_level(
+    component: &EntityDispatch,
+    warning: Option<DrownWarning>,
+    time: f64,
+) -> Result<WireValue> {
+    let (level, times) = match warning {
+        None => (0, [time, 0.0]),
+        Some(DrownWarning::Caution) => (1, [time, 0.0]),
+        Some(DrownWarning::Danger { deadline }) => (2, [time, deadline.as_secs_f64()]),
+    };
     dict(
         property_type(component, "drownLevel")?,
         [
@@ -1722,7 +1781,7 @@ fn own_health(
     component: &EntityDispatch,
     vehicle_id: u32,
     health: i16,
-    reason: i8,
+    death_reason: Option<i8>,
 ) -> Result<WireValue> {
     let health_ty = property_type(component, "vehicleHealthInfo")?;
     dict(
@@ -1730,12 +1789,12 @@ fn own_health(
         [
             ("id", id(health_ty, "id", vehicle_id)?),
             ("health", WireValue::Int16(health)),
-            (
-                "deathReasonID",
-                WireValue::Int8(if health > 0 { -1 } else { reason }),
-            ),
+            ("deathReasonID", WireValue::Int8(death_reason.unwrap_or(-1))),
             ("deathReasonExtID", WireValue::Int8(-1)),
-            ("isCrewActive", WireValue::UInt8(u8::from(health > 0))),
+            (
+                "isCrewActive",
+                WireValue::UInt8(u8::from(death_reason.is_none())),
+            ),
         ],
     )
 }

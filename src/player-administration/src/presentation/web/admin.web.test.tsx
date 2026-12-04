@@ -1811,6 +1811,10 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
             max: 100,
           },
           gameplay("friendly_fire", "Friendly fire", 0),
+          {
+            ...gameplay("auto_flip_enabled", "Automatically right immobilized vehicles", 1),
+            group: "Hull physics",
+          },
           gameplay("combat_rng", "Combat RNG", 1),
           gameplay("disable_module_damage", "Disable module damage", 0),
           {
@@ -1994,6 +1998,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
       "Regeneration",
       "Combat RNG",
       "Disable module damage",
+      "Automatically right immobilized vehicles",
       "Friendly fire",
     ]) {
       await second.user.click(screen.getByRole("switch", { name }));
@@ -2057,6 +2062,7 @@ it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
         hull_rotation_speed_multiplier: 1.5,
         turret_rotation_speed_multiplier: 2.5,
         friendly_fire: 1,
+        auto_flip_enabled: 0,
         reload_time_multiplier: 0.5,
         shell_velocity_multiplier: 2,
         disable_module_damage: 1,

@@ -80,3 +80,28 @@ fn a_parked_vehicle_keeps_ground_contact_when_an_inclined_vehicle_face_pushes_it
     }
     assert!(hit && scene.body().translation().z < -3.0);
 }
+
+#[test]
+fn an_overturned_tank_supported_by_another_vehicle_has_its_gun_locked() {
+    let mut scene = Fixture::new(Vec3::Y * 7.0);
+    scene.physics.world.bodies[scene.chassis.body]
+        .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
+    let (_, platform) = scene.physics.world.insert(
+        RigidBodyBuilder::fixed().translation(Vector::Y * 3.0),
+        ColliderBuilder::cuboid(5.0, 0.5, 5.0).user_data(3),
+    );
+    for _ in 0..180 {
+        scene.step();
+    }
+    assert!(
+        scene
+            .chassis
+            .active_contacts(&scene.physics.world)
+            .all(|(_, pair)| { pair.collider1 == platform || pair.collider2 == platform })
+    );
+    assert!(scene.tank.is_roof_down() && scene.body().translation().y > 3.5);
+    scene
+        .tank
+        .set_body_support(scene.chassis.body_supported_by_world(&scene.physics.world));
+    assert!(scene.tank.gun_locked_by_overturn());
+}

@@ -466,16 +466,20 @@ For a tipped vehicle in an active round, the span also records whether its
 support, sliding speed and rotation speed allow it to settle for recovery.
 Upright placement during a physics step records `output.outcome=recovered`. Its pose
 delivery follows the world-motion span. The driver's `battles.overturn_recovery`
-span records countdown start, cancellation, blocked placement, recovery or
+span records side warnings, countdown start, cancellation, blocked placement, recovery or
 synchronization on entry. It carries the HUD state, countdown duration when
 applicable, enqueue count and delivery outcome. If placement awaits unresolved
 vehicle contacts, the motion span describes the solved pose at contact. A
 damaging ram parents the HUD cancellation, while a harmless contact allows
-the HUD to report recovery on that tick.
-`battles.fixed_aim` follows motion into or out of a roof-down pose, or the
-arena entry when a driver attaches to a roof-down hull. It records whether
-aim was fixed or released and counts the owner-only delivery. A failed enqueue
-marks the span as an error. Aim commands while roof-down record `vehicle_overturned`.
+the HUD to report recovery on that tick. With auto-flip disabled, a supported
+roof can start a fatal countdown. At expiry `battles.overturn_destruction`
+records the vehicle, attacker, countdown duration and `destroyed` outcome in
+the originating motion trace. Death delivery and round resolution follow that
+span.
+`battles.fixed_aim` follows motion into or out of supported roof contact, or
+arena entry when a driver attaches to a vehicle resting on its roof. It records whether
+aim was fixed or released and counts deliveries to the driver and following spectators. A failed enqueue
+marks the span as an error. Aim commands with a supported roof record `vehicle_overturned`.
 
 `battles.fall_damage` retains the takeoff motion trace while the vehicle is
 airborne. The span records downward speed, airtime, HP, the module selected
@@ -522,8 +526,11 @@ records the pre-shot dispersion and the actual angular deviation at launch.
 With Combat RNG disabled both measurements are zero. A rejected reload records
 its outcome before sampling. The owner gun-marker replication records its current
 dispersion as bloom changes. On a shoot command, `battles.shot` records whether the
-roof is down and supported by the world. That contact rejects the command
-with `vehicle_overturned` before ammunition is consumed. A shell stopped by
+roof is down and supported by terrain, scenery or another vehicle. That contact rejects the command
+with `vehicle_overturned` before ammunition is consumed. A submerged muzzle
+records `barrel_under_water` on both the control and shot spans. The owner's
+`battles.gun_lock` span records the requested lock or release and the delivery
+result under movement or arena entry. A shell stopped by
 a wreck or a protected teammate records `vehicle_contact` as its terminal event,
 the target entity ID, zero direct damage and the outcome `wreck_impact` or
 `friendly_fire_disabled`. The shot and explosion spans carry the friendly fire
@@ -993,4 +1000,8 @@ callback delivery.
 `battles.activate_consumable` records manual and automatic activation outcomes.
 The cooldown completion uses `battles.consumable_ready` as a child of activation.
 `battles.drowning` uses the movement span when available and remains open until
-the vehicle surfaces, drowns, is otherwise destroyed or the round ends. The arena uses the domain countdown result to publish the driver warning or the vehicle death under that span.
+the vehicle surfaces, drowns, is otherwise destroyed or the round ends. The
+`battles.drowning_warning` child records the new warning level and its arena
+time whenever a driver or follower receives a transition. Entry synchronization
+uses the same operation under the entry trace. `battles.vehicle_death` carries
+the credited attacker and reason at expiry.

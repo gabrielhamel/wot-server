@@ -229,7 +229,8 @@ impl Battle {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
             };
-            let criticals = target.apply_projectile_criticals(&strikes, true, now, span);
+            let criticals =
+                target.apply_projectile_criticals(&strikes, true, blast.attacker, now, span);
             let damage = if criticals.detonated {
                 u16::MAX
             } else {

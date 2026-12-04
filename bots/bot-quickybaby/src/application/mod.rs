@@ -100,10 +100,7 @@ impl Bot {
 
     pub(crate) fn observe_hull(&mut self, bot: u32, poses: &mut Poses) {
         let own_pose = poses.own.as_ref().filter(|own| own.vehicle == bot);
-        if own_pose
-            .zip(self.assignment.state.own.as_ref())
-            .is_some_and(|(pose, vehicle)| pose.overturned(vehicle))
-        {
+        if poses.aim_fixed {
             self.previous_aim = None;
         }
         let current = own_pose.and_then(|own| {
@@ -145,6 +142,8 @@ impl Bot {
             input.arena.tick = poses.tick,
             input.bot.teammates = poses.teammates.members,
             input.bot.artillery = self.assignment.loadout.artillery,
+            input.bot.aim_fixed = poses.aim_fixed,
+            input.bot.gun_locked = self.assignment.state.own.as_ref().map(|own| own.gun_locked),
             output.bot.crushing_scenery = tracing::field::Empty,
             output.bot.shot_intent = tracing::field::Empty,
             output.bot.cover_fragments = tracing::field::Empty,

@@ -293,6 +293,24 @@ impl VehicleModules {
         let mut chassis_armor = BTreeMap::new();
         let mut turret_armor = BTreeMap::new();
         let mut turret_bounds = BTreeMap::new();
+        let overturned_shot_interval = vehicle
+            .get_child_element("mechanics")
+            .and_then(|mechanics| mechanics.get_child_element("reactiveDebuffs"))
+            .and_then(|debuffs| debuffs.get_child_element("overturn"))
+            .and_then(|debuff| {
+                debuff.iter_children("mul").find_map(|value| {
+                    let change = value.as_element()?;
+                    if change.get_child_string("name")?.trim()
+                        == "autoShootAttrs/shotIntervalMultFactor"
+                    {
+                        change.get_child_float("value")
+                    } else {
+                        None
+                    }
+                })
+            })
+            .filter(|factor| factor.is_finite() && *factor > 0.0)
+            .unwrap_or(1.0);
         let mut gun_armor = BTreeMap::new();
         let hull_armor = match vehicle.get_child_element("hull") {
             Some(hull) => armor.mesh(fs, None, hull)?,
@@ -635,6 +653,21 @@ impl VehicleModules {
                                 )
                             })
                         {
+                            performance.barrel_tip_z = match gun_armor.get(&(id, gun)) {
+                                Some(part) => Some(part.mesh.bounds[1].z),
+                                None => {
+                                    battle_performance::collision_bounds(fs, gun_local, gun_base)?
+                                        .map(|[_, max]| max.z)
+                                }
+                            };
+                            if gun_local
+                                .and_then(|gun| gun.get_child_element("autoShoot"))
+                                .or_else(|| gun_base.get_child_element("autoShoot"))
+                                .is_some()
+                            {
+                                performance.overturned_shot_interval_factor =
+                                    overturned_shot_interval;
+                            }
                             performance.shell_ballistics = ballistics;
                             gun_performance.insert((id, gun), performance);
                         }

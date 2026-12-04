@@ -22,14 +22,18 @@ impl State {
     pub(crate) fn active_team(&self, vehicle: u32) -> Option<u32> {
         self.roster
             .iter()
-            .find(|row| row.vehicle == vehicle && row.ready && !row.observer)
+            .find(|row| row.vehicle == vehicle && row.ready && !row.observer && !row.destroyed)
             .map(|row| row.team)
     }
 
     pub(super) fn destroyed(&self, vehicle: u32) -> bool {
-        self.visible
+        self.roster
             .iter()
-            .any(|c| c.vehicle == vehicle && c.health <= 0)
+            .any(|row| row.vehicle == vehicle && row.destroyed)
+            || self
+                .visible
+                .iter()
+                .any(|c| c.vehicle == vehicle && c.health <= 0)
             || self
                 .minimap
                 .iter()
@@ -80,7 +84,7 @@ impl State {
         let mut targets: Vec<_> = self
             .roster
             .iter()
-            .filter(|row| row.team != team && row.ready && !row.observer)
+            .filter(|row| row.team != team && row.ready && !row.observer && !row.destroyed)
             .filter_map(|row| self.known_vehicle(poses, row.vehicle))
             .collect();
         targets.sort_unstable_by_key(|target| {
@@ -117,7 +121,13 @@ impl State {
     ) -> Option<Vec2> {
         self.roster
             .iter()
-            .filter(|row| row.vehicle != own && row.team == team && row.ready && !row.observer)
+            .filter(|row| {
+                row.vehicle != own
+                    && row.team == team
+                    && row.ready
+                    && !row.observer
+                    && !row.destroyed
+            })
             .filter(|row| !self.destroyed(row.vehicle))
             .filter_map(|row| {
                 let point = self.known_vehicle(poses, row.vehicle)?.position;

@@ -300,12 +300,15 @@ impl Battle {
         span.record("input.entity_id", shooter.vehicle.entity_id);
         let shell = shooter.tank.shell_settings()[0];
         span.record("input.ammunition.shell", shell);
-        let body_supported = self.physics.body_supported_by_world(client);
         span.record(
             "input.vehicle.roof_ground_contact",
-            shooter.tank.is_roof_down() && body_supported,
+            shooter.tank.gun_locked_by_overturn(),
         );
-        let shot = match shooter.tank.fire(now, body_supported) {
+        if self.ground.submerged(shooter.tank.barrel_tip()) {
+            span.record("output.outcome", "barrel_under_water");
+            return Ok("barrel_under_water");
+        }
+        let shot = match shooter.tank.fire(now) {
             Ok(shot) => shot,
             Err(reason) => {
                 span.record("output.outcome", reason);
@@ -382,14 +385,7 @@ impl Battle {
                     )?;
                 }
                 if peer == client {
-                    wire.publish_own_state(
-                        delivery,
-                        peer,
-                        participant.vehicle.entity_id,
-                        &participant.tank,
-                        now,
-                        time,
-                    )?;
+                    wire.publish_own_state(delivery, peer, participant, true, now, time)?;
                 }
                 Ok(())
             })();
@@ -529,6 +525,7 @@ impl Battle {
                         victim.apply_projectile_criticals(
                             &hit.devices,
                             hit.outcome != ArmorOutcome::Penetrated,
+                            attacker,
                             now,
                             &span,
                         )
@@ -943,7 +940,14 @@ impl Battle {
                 }
                 if peer == victim && damage > 0 && health > 0 {
                     let time = now.saturating_duration_since(self.started_at).as_secs_f32();
-                    wire.publish_own_state(delivery, peer, id, &participant.tank, now, time)?;
+                    wire.publish_own_state(
+                        delivery,
+                        peer,
+                        participant,
+                        participant.entered,
+                        now,
+                        time,
+                    )?;
                 }
                 Ok(())
             })();

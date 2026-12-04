@@ -3,17 +3,20 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(in crate::infrastructure) struct ParkedHud {
     health: i16,
+    death_reason: Option<i8>,
     rounds: Vec<(i32, u16, u16)>,
     shells: [i32; 2],
     reload: [Option<Instant>; 2],
+    base_reload_times: [f32; 3],
     equipment: Vec<(u16, Option<Instant>)>,
     devices: [Option<DeviceEvent>; 4],
     repairs: [Option<(Instant, Instant)>; 4],
     crew: Vec<u32>,
-    drowning: Option<Duration>,
+    drowning: Option<DrownWarning>,
     overturn: OverturnStatus,
     fixed_aim: Option<[f32; 2]>,
     targeting: [f32; 4],
+    view_range: u16,
 }
 
 pub(super) fn device_states(tank: &Tank) -> [Option<DeviceEvent>; 4] {
@@ -95,9 +98,11 @@ impl ParkedHud {
         let [engine, fuel] = ENGINE_AND_FUEL;
         Self {
             health: target.visible_health(),
+            death_reason: target.death.map(|death| death.reason as i8),
             rounds: tank.rounds().collect(),
             shells: tank.shell_settings(),
             reload: tank.reload_timers().map(|timer| timer.map(|r| r.deadline)),
+            base_reload_times: tank.base_reload_times(),
             equipment: tank
                 .consumables
                 .iter()
@@ -106,10 +111,11 @@ impl ParkedHud {
             devices: device_states(tank),
             repairs: [left, right, engine, fuel].map(|device| tank.condition.repair(device)),
             crew: tank.condition.injured_crew().collect(),
-            drowning: target.drowning.as_ref().map(|state| state.deadline),
+            drowning: target.drown_warning(),
             overturn: tank.recovery.status,
             fixed_aim: tank.fixed_aim(),
             targeting: tank.targeting_modifiers(),
+            view_range: tank.view_range() as u16,
         }
     }
 
@@ -135,25 +141,26 @@ impl ParkedHud {
         let vehicle = target.vehicle.entity_id;
         let tank = &target.tank;
         let (now, time) = clock;
-        let mut fields = if (previous.health > 0 && self.health <= 0)
+        let mut fields = if (previous.death_reason.is_none() && self.death_reason.is_some())
             || previous.rounds != self.rounds
             || previous.shells != self.shells
+            || previous.base_reload_times != self.base_reload_times
             || previous.reload != self.reload
             || previous.equipment != self.equipment
         {
-            own_state(component, vehicle, tank, now, time)?
+            weapon_state(
+                component,
+                vehicle,
+                tank,
+                (tank.health > 0).then_some((now, time)),
+            )?
         } else {
             Fields::new()
         };
-        if previous.health != self.health {
+        if previous.health != self.health || previous.death_reason != self.death_reason {
             fields.insert(
                 "vehicleHealthInfo",
-                own_health(
-                    component,
-                    vehicle,
-                    self.health,
-                    target.death.map_or(0, |death| death.reason as i8),
-                )?,
+                own_health(component, vehicle, self.health, self.death_reason)?,
             );
         }
         let events = std::array::from_fn(|i| match (previous.devices[i], self.devices[i]) {
@@ -167,7 +174,7 @@ impl ParkedHud {
         let (mut damage, mut repairs) =
             wire.device_hud_rows(component, tank, events, source, clock)?;
         if previous.repairs != self.repairs {
-            if self.health <= 0 {
+            if self.death_reason.is_some() {
                 repairs.extend(wire.cancelled_repair_rows(
                     component,
                     previous.repairs.map(|repair| repair.is_some()),
@@ -200,16 +207,19 @@ impl ParkedHud {
             fields.insert("vehicleDamageInfoList", WireValue::Seq(damage));
         }
         if previous.drowning != self.drowning {
-            let (level, times) = self.drowning.map_or((0, [0.0; 2]), |end| {
-                (2, [f64::from(time), end.as_secs_f64()])
-            });
-            fields.insert("drownLevel", drown_level(component, level, times)?);
+            fields.insert(
+                "drownLevel",
+                drown_level(component, self.drowning, f64::from(time))?,
+            );
         }
         if previous.overturn != self.overturn {
             fields.insert(
                 "overturnLevel",
                 overturn_value(component, self.overturn, f64::from(time))?,
             );
+        }
+        if previous.view_range != self.view_range {
+            fields.insert("syncVehicleAttrs", synced_attributes(component, tank)?);
         }
         if previous.targeting != self.targeting {
             fields.insert("targetingInfo", targeting_info(component, tank)?);
@@ -218,7 +228,7 @@ impl ParkedHud {
             fields.insert("fixAngles", fixed_aim_value(component, self.fixed_aim)?);
         }
         tracing::Span::current().record("output.properties.count", fields.len());
-        let fatal_health = if self.health <= 0 {
+        let fatal_health = if self.death_reason.is_some() {
             fields.remove_entry("vehicleHealthInfo")
         } else {
             None

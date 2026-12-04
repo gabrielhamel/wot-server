@@ -294,3 +294,152 @@ fn a_three_tank_impact_transfers_momentum_through_a_wreck_into_scenery() {
         }
     }
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn drowning_attributes_a_powered_push_across_the_waterline() {
+    let (id, mut simulation) = prepare(2);
+    let (pusher, victim) = (ParticipantId(1), ParticipantId(2));
+    let battle = simulation.active.get_mut(&id).unwrap();
+    let victim_z = battle.players[&victim].tank.collision_extents().0.z * 2.0
+        + 2.0 * battle.parameters.contact_skin_metres;
+    place(battle.players.get_mut(&pusher).unwrap(), Vec3::ZERO, 0.0);
+    place(
+        battle.players.get_mut(&victim).unwrap(),
+        Vec3::Z * victim_z,
+        0.0,
+    );
+    let start_water = battle.players[&victim].tank.water_sensor_points()[1].z + 1.0;
+    battle.ground = Arc::new(terrain::Terrain::flat_with_material(0).with_water(
+        Vec3::new(-8., 4., start_water),
+        Vec3::new(8., 4., start_water + 30.),
+    ));
+    battle.obstacles = obstacles::Scenery::default();
+    battle.parameters.drowning_seconds = 0.5;
+    battle.physics = physics::ArenaPhysics::new(
+        &battle.ground,
+        &battle.obstacles,
+        battle.map.bounds,
+        battle.parameters,
+    )
+    .unwrap();
+    let health = battle.players[&victim].tank.health;
+    let start = battle.started_at;
+    let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
+    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+    drive(&mut simulation, &mut delivery, 1, 1);
+    for tick in 1..=80 {
+        simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
+        while receiver.try_recv().is_ok() {}
+        if simulation.active[&id].players[&victim].death.is_some() {
+            break;
+        }
+    }
+    let target = &simulation.active[&id].players[&victim];
+    let death = target
+        .death
+        .expect("powered contact pushed the stationary vehicle into water");
+    assert_eq!(
+        (death.reason, death.attacker, death.hull_health),
+        (avatar::DROWNING_ATTACK_REASON, 12, health)
+    );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn drowning_after_separation_credits_the_push_until_the_vehicle_drives_again() {
+    use wot_resources::maps::terrain::Terrain as TerrainGeometry;
+
+    for (independently_driven, wait_until_stopped) in [(false, false), (true, false), (true, true)]
+    {
+        let (id, mut simulation) = prepare(2);
+        let (pusher, victim) = (ParticipantId(1), ParticipantId(2));
+        let battle = simulation.active.get_mut(&id).unwrap();
+        let spacing = battle.players[&victim].tank.collision_extents().0.z * 2.0
+            + 2.0 * battle.parameters.contact_skin_metres;
+        let edge = if independently_driven { 38 } else { 20 };
+        let heights = (0..69_i32)
+            .flat_map(|z| std::iter::repeat_n(if z <= edge + 2 { 0 } else { -4_000 }, 69))
+            .collect();
+        let bank = TerrainGeometry::empty().with_height_tile((0, 0), 64.0, 69, 69, heights);
+        battle.ground = Arc::new(terrain::Terrain::new(bank).with_water(
+            Vec3::new(1.0, -1.5, edge as f32),
+            Vec3::new(63.0, -1.5, 63.0),
+        ));
+        place(
+            battle.players.get_mut(&pusher).unwrap(),
+            Vec3::new(32., 0., 8.),
+            0.0,
+        );
+        place(
+            battle.players.get_mut(&victim).unwrap(),
+            Vec3::new(32., 0., 8. + spacing),
+            0.0,
+        );
+        battle.obstacles = obstacles::Scenery::default();
+        battle.parameters.drowning_seconds = 0.5;
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            battle.map.bounds,
+            battle.parameters,
+        )
+        .unwrap();
+        let start = battle.started_at;
+        let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
+        let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        drive(&mut simulation, &mut delivery, 1, 1);
+        let mut released = false;
+        let mut entered_after_separation = false;
+        let mut restarted = false;
+        for tick in 1..=240 {
+            simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
+            while receiver.try_recv().is_ok() {}
+            let battle = &simulation.active[&id];
+            let target = &battle.players[&victim];
+            if matches!(target.drown_warning(), Some(DrownWarning::Danger { .. })) {
+                assert!(!battle.physics.touching_vehicles(pusher, victim));
+                entered_after_separation = true;
+            }
+            if target.death.is_some() {
+                break;
+            }
+            if wait_until_stopped
+                && released
+                && !restarted
+                && battle.physics.environmental_pusher(victim).is_none()
+            {
+                assert!(target.tank.drive_readback().1.abs() < 0.1);
+                drive(&mut simulation, &mut delivery, 2, 1);
+                restarted = true;
+            } else if !released && target.tank.position.z > 20.0 {
+                assert_eq!(battle.physics.environmental_pusher(victim), Some(12));
+                released = true;
+                drive(
+                    &mut simulation,
+                    &mut delivery,
+                    1,
+                    crate::domain::movement::BRAKE,
+                );
+                if independently_driven && !wait_until_stopped {
+                    drive(&mut simulation, &mut delivery, 2, 1);
+                }
+            }
+        }
+        let target = &simulation.active[&id].players[&victim];
+        assert!(
+            released && entered_after_separation && (!wait_until_stopped || restarted),
+            "independent={independently_driven}, position={:?}, death={:?}",
+            target.tank.position,
+            target.death.map(|death| (death.reason, death.attacker))
+        );
+        let death = target.death.expect("the lead vehicle fell into deep water");
+        assert_eq!(
+            (death.reason, death.attacker),
+            (
+                avatar::DROWNING_ATTACK_REASON,
+                if independently_driven { 22 } else { 12 }
+            )
+        );
+    }
+}

@@ -290,7 +290,10 @@ battle_parameters! {
         hard_surface_grip: f32 = 0.58, 0.0, f32::MAX, false, "Hard surface grip";
         medium_surface_grip: f32 = 0.50, 0.0, f32::MAX, false, "Medium surface grip";
         soft_surface_grip: f32 = 0.42, 0.0, f32::MAX, false, "Soft surface grip";
-        tip_terrain_roll_radians: f32 = 1.0, 0.0, std::f32::consts::PI, false, "Tip roll threshold (radians)";
+        tip_terrain_roll_radians: f32 = 1.2217304763960306, 0.0, std::f32::consts::PI, false, "Side tilt threshold (radians)";
+        overturn_roll_radians: f32 = 2.0943951023931953, 0.0, std::f32::consts::PI, false, "Roof-down tilt threshold (radians)";
+        auto_flip_enabled: bool = 1, 0, 1, true, "Automatically right immobilized vehicles", ParameterControl::Switch;
+        overturn_destruction_time_seconds: f32 = 30.0, 0.0, MAX_ARENA_SECONDS, false, "Roof-down survival time without auto-flip (seconds)";
         recovery_max_linear_speed_mps: f32 = 1.0, 0.0, MAX_LINEAR_SPEED, false, "Overturned recovery maximum sliding speed (m/s)";
         recovery_max_angular_speed_rad_per_second: f32 = 0.35, 0.0, MAX_ANGULAR_SPEED, false, "Overturned recovery maximum rotation speed (rad/s)";
         settle_time_seconds: f32 = 3.0, 0.0, MAX_ARENA_SECONDS, false, "Overturned settling time (seconds)";
@@ -351,6 +354,8 @@ battle_parameters! {
     }
     "Drowning" {
         drowning_enabled: bool = 1, 0, 1, true, "Allow vehicles to drown", ParameterControl::Switch;
+        drowning_warning_height_ratio: f32 = 0.5, 0.0, 1.0, false, "Deep-water caution height (fraction of critical water-sensor height)";
+        drowning_warning_entry_margin_metres: f32 = 0.08, 0.0, MAX_PHYSICS_DISTANCE, false, "Additional depth to enter deep-water caution (metres)";
         drowning_seconds: f32 = 10.0, 0.0, MAX_ARENA_SECONDS, false, "Submersion time before drowning (seconds)";
     }
     "Tracks" {

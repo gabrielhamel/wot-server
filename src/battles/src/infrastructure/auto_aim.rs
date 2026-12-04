@@ -113,7 +113,7 @@ impl Battle {
             || !player.has_combat_vehicle()
             || player.tank.health <= 0
             || player.tank.performance.is_none()
-            || player.tank.is_roof_down()
+            || player.tank.gun_locked_by_overturn()
         {
             return Err(LockLoss::Invalid);
         }

@@ -1136,6 +1136,8 @@ pub(super) fn profile() -> VehiclePerformance {
             dispersion_additive_multiplier: 1.0,
             dispersion_while_damaged: 1.0,
             shot_position: None,
+            barrel_tip_z: None,
+            overturned_shot_interval_factor: 1.0,
             loading: GunLoading {
                 capacity: 1,
                 reload_time: 1.0,

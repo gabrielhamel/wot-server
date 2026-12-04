@@ -202,18 +202,46 @@ HUD update before the camera switches to a surviving tank.
 
 ### Drowning
 
-The server compares the estimated engine-compartment point against the water
-surfaces in the map bundle. Continuous submersion starts the driver's warning
-timer. The [drowning rule](../src/battles/src/domain/drowning.rs) uses elapsed arena time to decide when the countdown starts, cancels on surfacing, or expires. At expiry the arena destroys the vehicle and
-publishes the drowning reason. The water data describes horizontal rectangular
-bounds, and the engine point uses the hull proportions already used by the engine
-damage model. A fresh extraction supplies the water records.
+The driver's water warning has three levels. Caution shows the water icon.
+Danger starts a ten-second countdown. Returning to caution or dry ground
+cancels the deadline, so a later deep immersion gets a fresh countdown.
+The driver and anyone following that vehicle receive `OwnVehicle.drownLevel`.
+Every transition carries the current arena time. Only danger supplies a nonzero
+end time. Entering the arena or switching the postmortem camera during danger
+uses the remaining time. Finishing the round clears an active warning for both
+the driver and followers. [Client timer handler](references/wot-src/sources/res/scripts/client/Avatar.py#L1341)
+
+Battles tests the installed map's rectangular horizontal water surfaces against
+the transformed vehicle water sensor. The client places its underwater sensor
+at the mounted turret pivot. The simulation starts caution when water rises 8 cm
+above half the critical sensor height. It clears caution when the water falls below
+that half-height point. These estimated thresholds reproduce all six transitions at
+the recorded 100 ms positions in the Leo's two immersions in Abbey replay 1787.
+The production thresholds on other vehicles remain unverified. If the pivot is
+unavailable the server estimates the critical point from the configured engine compartment dimensions
+and hull bounds. [Water sensor assembly](references/wot-src/sources/res/scripts/client/vehicle_systems/model_assembler.py#L529) · [Abbey recording](https://wotlytics.com/api/v1/replays/1787/download/)
+
+At expiry the crew becomes inactive and the hull keeps its remaining HP. All
+players receive the roster death with reason 5. Clients with the vehicle in view
+then receive `Vehicle.isCrewActive=false`. The driver and followers also receive
+final `vehicleHealthInfo` with the retained HP, inactive crew and death reason.
+Lakeville replay 1665 shows the visible ally's roster death, then inactive crew,
+with 770 HP remaining. [Vehicle crew setter](references/wot-src/sources/res/scripts/client/Vehicle.py#L724) · [Avatar health handler](references/wot-src/sources/res/scripts/client/Avatar.py#L1113) · [Lakeville recording](https://wotlytics.com/api/v1/replays/1665/download/)
+
+Training credits the most recent shot that keeps a track disabled through expiry.
+Otherwise it credits the vehicle whose powered push carried the victim into
+deep water. The simulation follows the unpowered coast or fall after contact
+breaks, and clears that attribution once the victim comes to rest or drives
+again on supporting tracks. With neither cause the victim is its own killer.
+Wargaming documents tracking and pushing credit. This movement-based rule and
+the priority of competing attackers are inferences awaiting a matching replay. [Tracking credit](https://worldoftanks.eu/uk/content/docs/release_notes/release-notes-93/) · [Physics kill credit](https://worldoftanks.eu/ru/content/docs/release_notes/release-notes-86/)
 
 Under **Admin → Battles → Battle parameters → Drowning**, drowning is enabled by
-default. Submersion time defaults to 10 seconds and accepts zero through the
-technical limit of the arena clock. A zero timer destroys the submerged vehicle
-on the first detected tick. The default comes from the
-[official survival guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/).
+default. The caution-height ratio defaults to 0.5 and accepts zero through one.
+The entry margin defaults to 0.08 m and accepts nonnegative physics distances.
+Submersion time defaults to 10 seconds and accepts zero through the technical
+limit of the arena clock. A zero timer defeats the crew on the first deep tick.
+[Official survival guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/) · [Drowning rule](../src/battles/src/domain/drowning.rs)
 
 ### Consumables
 
@@ -880,18 +908,46 @@ and the [client roof calculation](references/wot-src/sources/res/scripts/common/
 The installed client exposes a turret `physicsShape` float tuple. Its mapping
 to native collision geometry remains unverified.
 
-Tipping disables powered drive. A tank can fire in midair at any roll angle
-and while resting on its side. A roof-down tank is blocked from firing while
-its hull or turret has a supporting contact with terrain or scenery. On either
-side, the turret can still traverse within its collision clearance. The turret and
-gun hold their last hull-relative angles once the roof faces more toward
-the ground than sideways. Battles sends those angles to the owner through
-`OwnVehicle.fixAngles` so the client holds the same aim. Leaving the roof-down
-position clears the property and accepts fresh aim input. The lock also
-applies during reattachment to a retained roof-down vehicle. The installed EU
-`#1007` client (`WorldOfTanks.exe` SHA-256
-`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
-contains the setter and both aim handlers in `OwnVehicleBase.pyc`. The
+Tipping disables powered drive. The hull-up direction, including both pitch and
+roll, defines the default side threshold of 70° and roof threshold of 120°.
+Both angles are adjustable under **Admin → Battles → Battle parameters → Hull
+physics**. The EU client's packed `constants.OVERTURN_CONDITION` supplies the
+defaults. The same class defines `IGNORING_DELAY` (0.3) and `HULL_PRESSURE`
+(0.1). The installed script package has no call site for either name. Their
+relationship to the server's contact and lock timing remains unverified.
+
+On either side, a supported tank can traverse and fire. The two vehicle extras
+`overturn` and `lift_over` in the current bundle both double reload time,
+aiming time and shot dispersion, and halve turret traverse, gun elevation
+speed and view range. Battles reads the extra for the selected mode. A reload
+in progress keeps its completed fraction when the tank tips or rights itself.
+The owner and a following spectator receive updated targeting, view range and
+reload values. The physical spotting check uses the same range. A magazine gun retains its
+ordinary interval between rounds. An automatic gun with a vehicle-defined
+`reactiveDebuffs/overturn` shot interval factor uses that value.
+[Vehicle extra definitions](references/wot-src/sources/res/scripts/item_defs/vehicles/common/vehicle.xml#L205)
+
+A tank can fire in midair at any roll angle if the muzzle is clear of water.
+A roof-down tank cannot fire while its hull or turret rests on terrain, scenery
+or another tank. The driver receives `Avatar.isGunLocked` so the native client
+disables shooting and changes camera mode as needed. The turret and gun hold
+their last hull-relative angles while the roof is supported. In freefall
+the gun can keep traversing even past 120°, as the Manticore's packed
+gun angles show in the [Mountain Pass recording](battle-replays.md#drowning-warnings-crew-loss-and-firing-while-tipped). `OwnVehicle.fixAngles` fixes
+the client aim and clears when the hull lifts off or rolls back. Reattaching to a retained
+tank restores the applicable locks. The muzzle check uses the mounted gun's
+collision-box maximum Z, gun pitch, turret yaw and hull pose. A shot request
+with a submerged muzzle consumes no shell and starts no reload. The client
+computes its underwater trigger warning locally.
+[Avatar firing checks](references/wot-src/sources/res/scripts/client/Avatar.py#L2024) ·
+[Barrel point](references/wot-src/sources/res/scripts/common/physics_shared.py#L820)
+
+The registered EU installation on 2026-12-04 reports `v.2.4.2.1 #1011`.
+Its package contains the setter and both aim handlers in `OwnVehicleBase.pyc`.
+The selected `WorldOfTanks.exe` SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The running `win64/WorldOfTanks.exe` SHA-256 is
+`19719934fe1a737ce6dca8a88f5f9dac3bb15cc899fa900f1683d1310a0fdcaf`. The
 [client reference](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L157)
 shows how the setter fixes or releases the aim.
 
@@ -902,10 +958,13 @@ supported by terrain or scenery can also settle. By default, its total speed
 must be at most 1.0 m/s and its rotation speed at most 0.35 rad/s for three
 seconds before Training starts a 15-second recovery countdown. Both durations and both speed
 limits are per-battle settings. The driver receives the start and deadline on its
-`OwnVehicle.overturnLevel` property. Training adds `LIFT_OVER` to the arena's
-bonus capabilities for the native recovery text and icon. Attaching a client to
-a retained vehicle during the countdown restores the remaining time. A full
-logout still removes the battle participant. Losing the ground contact,
+`OwnVehicle.overturnLevel` property. Training and admin launches enable **Automatically right immobilized vehicles**
+by default and advertise `LIFT_OVER` for the native recovery text and icon.
+This is a server Training customization. In the installed
+`scripts/item_defs/bonus_caps_config.xml`, retail `REGULAR` includes
+`LIFT_OVER` and retail `TRAINING` omits it.
+Level 1 identifies a tank on its side and level 2 identifies a tank on its roof. Attaching a client to
+a retained vehicle during the countdown restores the remaining time. Losing the ground contact,
 exceeding either speed limit, or righting the hull cancels the countdown.
 Taking ramming damage while tipped restarts the settling period, including
 repeated enemy pressure on a stationary vehicle. If the countdown expires after a
@@ -919,6 +978,22 @@ retries while the tank stays settled. A successful recovery places the tank
 on its tracks, clears its velocity, and publishes its new pose. See the
 [client timer reader](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py#L381)
 and [Wargaming's auto-flip notes][eu-recovery].
+
+With automatic righting disabled, a supported tank can stay on its side until
+someone rights it. Roof support starts the destruction countdown, which
+defaults to 30 seconds. Losing support or rolling back onto a side cancels
+that countdown. Expiry ends the vehicle's participation with the overturn
+death reason (7). At roof contact, the server credits the vehicle applying a
+powered push or the vehicle whose push set off the continuous, unpowered
+coast or fall. Coming to rest or resuming powered travel ends that earlier
+attribution. This rule approximates retail physics kill credit. Its exact
+production cutoff remains unmeasured.
+Battles resolves all drowning and overturn deaths in the tick before deciding
+the winner. If both hazards expire for one vehicle, the earlier deadline
+determines the reason. Drowning takes precedence on an exact tie.
+
+[Wargaming survival guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/) ·
+[Overturn kill credit](https://worldoftanks.com/en/content/docs/release_notes/update-1-5-1-list-of-changes/)
 
 On 2026-11-28 the EU `#1007` client’s packed `OwnVehicleBase` bytecode
 confirmed that the timer subtracts the supplied start from the deadline. On
@@ -948,7 +1023,7 @@ the Toolkit's matching captured battle in its `WGDE` decoder and
 | --- | --- |
 | Scenery and ground contact fidelity | Six suspension stations and convex track or cylindrical wheel surfaces approximate the contact footprint. Native suspension tuning and grip at mixed-material contacts still need calibration. |
 | Destruction coverage and fidelity | Unnumbered scenery lacks native synchronization. Trunk shapes, contact loads, pitch limits and foliage volumes are estimates. Contact between a falling tree and a tank or another tree, and authoritative debris motion, remain open. Two recorded AP rounds reproduce continuation through broken cover. Scenery damage rolls and splash destruction still need production measurements. |
-| Rollover fidelity and feedback | Training delivers the native auto-flip timer. Visual confirmation in a graphical client and calibration against production rollovers remain open. |
+| Rollover fidelity and feedback | [Mountain Pass and Glacier replays](battle-replays.md#drowning-warnings-crew-loss-and-firing-while-tipped) show side recovery, firing in a roll and changing gun angles in freefall. Resource-backed tests decode the affected driver's lock, warning, countdown, cancellation and recovery. A controlled live graphical session against this server and a retail roof-destruction capture remain outstanding. |
 | Environmental hazards | Airborne motion lands on the height map or a supporting surface. Training and Admin Battles apply [fall damage](#fall-damage) on qualifying landings. Mapped water surfaces can trigger [drowning](#drowning) and round elimination. |
 | Damage and vehicle abilities | Damaged-engine power loss, reserve tracks, crew incapacitation, emergency and active repair interactions, wheeled mode switching, and vehicle-specific boosts still need implementation or further wire evidence. |
 | Full modifier fidelity | Situational perks, crew directive effects beyond the implemented equipment directives, progression slot overrides and field modifications, special equipment/vehicle overrides, and exact crew and perk stacking need further work. |

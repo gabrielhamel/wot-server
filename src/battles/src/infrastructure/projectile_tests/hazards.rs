@@ -71,7 +71,10 @@ fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overtu
     assert!(target.active_fire.is_some());
     target.tank.health = 1;
     target.drowning = Some(drowning::Drowning {
-        deadline: Duration::from_secs(8),
+        pusher: None,
+        warning: DrownWarning::Danger {
+            deadline: Duration::from_secs(8),
+        },
         span: tracing::Span::none(),
     });
     target.tank.recovery.status = OverturnStatus::Countdown {
@@ -197,7 +200,10 @@ fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
     assert!(!target.entered);
     target.tank.recovery.status = OverturnStatus::Blocked;
     target.drowning = Some(drowning::Drowning {
-        deadline: Duration::from_secs(1),
+        pusher: None,
+        warning: DrownWarning::Danger {
+            deadline: Duration::from_secs(1),
+        },
         span: tracing::Span::none(),
     });
     battle.ground = Arc::new(
@@ -210,7 +216,7 @@ fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
     );
     delivery.track_updates.clear();
     let now = battle.started_at + Duration::from_secs(1);
-    battle.advance_drowning(&mut delivery, &wire, id, now, &[]);
+    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
     assert_eq!(battle.players[&bot].tank.health, 0);
     assert_eq!(
         hazard_levels(&delivery, &wire, true, "drownLevel"),
@@ -238,4 +244,258 @@ fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
                     && packet.starts_with(&node))
         );
     }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with Abbey water and the Leo vehicle definition"]
+fn abbey_drowning_replay_warns_the_driver_and_follower_until_the_leo_surfaces() {
+    use wot_resources::catalog::{VehicleSection, module_vector, turret_position};
+
+    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    let resources = ResourceBundle::open(std::path::Path::new(
+        &std::env::var_os("WOT_RESOURCE_DIR").unwrap(),
+    ))
+    .unwrap();
+    battle.ground = Arc::new(terrain::Terrain::load(&resources, "spaces/19_monastery").unwrap());
+    let catalog = resources
+        .vehicle_catalog_by_name("sweden", "S13_Leo")
+        .unwrap();
+    let vehicle = catalog.vehicle("S13_Leo").unwrap();
+    let modules = catalog.module_index().unwrap();
+    let stock = resources.stock_vehicle("sweden", "S13_Leo").unwrap();
+    let chassis = modules
+        .mounted_modules(VehicleSection::Chassis, &vehicle)
+        .map(Result::unwrap)
+        .find(|module| module.id == stock.chassis)
+        .unwrap();
+    let hull_position = module_vector(chassis.local, chassis.base, "hullPosition").unwrap();
+    let turret = turret_position(vehicle.get_child_element("hull").unwrap()).unwrap();
+    battle
+        .players
+        .get_mut(&VICTIM)
+        .unwrap()
+        .tank
+        .performance
+        .as_mut()
+        .unwrap()
+        .turret_pivot = Some(hull_position + turret);
+    battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank.health = 0;
+    let mut delivery = ImpactDelivery::default();
+    assert_eq!(
+        battle.spectate(&mut delivery, &wire, NEARBY_VICTIM, 22, "requested"),
+        "spectating"
+    );
+    delivery.track_updates.clear();
+    for (ms, position, angles) in [
+        (
+            369_275,
+            [-287.0439, -6.4571953, -37.17829],
+            [-0.059943385, 0.034335192, 1.5075324],
+        ),
+        (
+            369_375,
+            [-286.28458, -6.507298, -37.14739],
+            [-0.04906443, 0.028204137, 1.5466989],
+        ),
+        (
+            371_975,
+            [-268.61948, -7.0838814, -37.883724],
+            [-0.24948269, -0.021576446, 1.4994751],
+        ),
+        (
+            372_075,
+            [-267.95984, -7.133508, -37.828197],
+            [-0.27982107, -0.020200394, 1.5090414],
+        ),
+        (
+            374_675,
+            [-269.1566, -7.0395107, -37.48147],
+            [-0.3423285, 0.10226043, 1.5277283],
+        ),
+        (
+            374_775,
+            [-269.5779, -6.995806, -37.498447],
+            [-0.34106234, 0.08173033, 1.5380893],
+        ),
+        (
+            378_175,
+            [-287.79453, -6.420274, -37.573055],
+            [-0.06707885, 0.06563007, 1.5745035],
+        ),
+        (
+            378_275,
+            [-288.33685, -6.3791456, -37.575436],
+            [-0.0631226, 0.06236618, 1.5589519],
+        ),
+        (
+            390_275,
+            [-287.48868, -6.494104, -38.167953],
+            [-0.10110017, 0.039259873, 1.3534595],
+        ),
+        (
+            390_375,
+            [-287.02118, -6.522765, -38.05614],
+            [-0.10101036, 0.03045385, 1.3153737],
+        ),
+        (
+            406_275,
+            [-289.33215, -6.4197536, -39.006084],
+            [-0.13414064, 0.07452198, 1.4041421],
+        ),
+        (
+            406_375,
+            [-289.83002, -6.3799167, -39.074997],
+            [-0.14495021, 0.09191622, 1.4411497],
+        ),
+    ] {
+        let now = battle.started_at + Duration::from_millis(ms);
+        battle.players.get_mut(&VICTIM).unwrap().tank.sync_physics(
+            Vec3::from_array(position),
+            Vec3::from_array(angles),
+            0.0,
+            0.0,
+            true,
+        );
+        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
+    }
+    let updates = owner_hud_updates(&delivery, &wire, VICTIM, "drownLevel");
+    assert_eq!(updates.len(), 6);
+    for (value, (level, start, end)) in updates.iter().zip([
+        (1, 369.375, 0.),
+        (2, 372.075, 382.075),
+        (1, 374.775, 0.),
+        (0, 378.275, 0.),
+        (1, 390.375, 0.),
+        (0, 406.375, 0.),
+    ]) {
+        let ScriptValue::Dict(row) = value else {
+            panic!("expected a drowning update")
+        };
+        assert_eq!(row["level"], ScriptValue::UInt8(level));
+        assert_eq!(
+            row["times"],
+            ScriptValue::Seq(vec![ScriptValue::Float64(start), ScriptValue::Float64(end)])
+        );
+    }
+    assert_eq!(
+        hazard_levels(&delivery, &wire, true, "drownLevel"),
+        [1, 2, 1, 0, 1, 0].map(|level| (NEARBY_VICTIM, level))
+    );
+    assert!(battle.players[&VICTIM].death.is_none());
+    let now = battle.started_at + Duration::from_secs(410);
+    battle.players.get_mut(&VICTIM).unwrap().tank.position = Vec3::new(-268., -9., -37.8);
+    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
+    assert!(matches!(
+        battle.players[&VICTIM].drown_warning(),
+        Some(DrownWarning::Danger { .. })
+    ));
+    delivery.track_updates.clear();
+    battle.end_round_damage(&mut delivery, &wire, id, now + Duration::from_secs(1));
+    battle.end_round_damage(&mut delivery, &wire, id, now + Duration::from_secs(2));
+    assert_eq!(
+        hazard_levels(&delivery, &wire, false, "drownLevel"),
+        [(VICTIM, 0)]
+    );
+    assert_eq!(
+        hazard_levels(&delivery, &wire, true, "drownLevel"),
+        [(NEARBY_VICTIM, 0)]
+    );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn drowning_credits_the_shooter_only_while_the_shot_keeps_the_track_broken() {
+    use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
+    use wot_shared_kernel::{Device, DeviceHealth};
+
+    for (repair_seconds, attacker) in [(0.5, 22), (2., 12)] {
+        let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+        let now = battle.started_at;
+        let victim = battle.players.get_mut(&VICTIM).unwrap();
+        victim.apply_projectile_criticals(
+            &[Some(DeviceStrike {
+                explosion: false,
+                device: Device::TrackLeft,
+                can_ignite_engine: false,
+                health: Some(DeviceHealth {
+                    maximum: 10,
+                    repaired: 5,
+                    repair_seconds,
+                    fire_chance: 0.0,
+                }),
+                damage: u16::MAX,
+                impact: ImpactSegment {
+                    part: 0,
+                    start: [0; 3],
+                    end: [0; 3],
+                },
+            })],
+            false,
+            12,
+            now,
+            &tracing::Span::none(),
+        );
+        assert!(victim.tank.condition.disabled(Device::TrackLeft));
+        battle.parameters.drowning_seconds = 1.;
+        battle.ground = Arc::new(
+            terrain::Terrain::flat().with_water(Vec3::new(1., 10., -10.), Vec3::new(10., 10., 10.)),
+        );
+        let mut delivery = ImpactDelivery::default();
+        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
+        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now + Duration::from_secs(1), &[]);
+        assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, attacker);
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    let start = Instant::now() - Duration::from_secs(8);
+    battle.started_at = start;
+    battle.ground = Arc::new(
+        terrain::Terrain::flat().with_water(Vec3::new(1., 10., -10.), Vec3::new(10., 10., 10.)),
+    );
+    let player = battle.players.get_mut(&VICTIM).unwrap();
+    player.entered = false;
+    player.entry_pending = true;
+    let bootstrap = player.entry.as_ref().unwrap().encode(
+        &wire.dispatch,
+        battle.map.geometry.clone(),
+        std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+    );
+    let mut delivery = ImpactDelivery::default();
+    battle.advance_vehicle_hazards(
+        &mut delivery,
+        &wire,
+        id,
+        start + Duration::from_secs(3),
+        &[],
+    );
+    assert!(delivery.track_updates.is_empty());
+    let mut simulation = BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(VICTIM, id)].into(),
+        wire: Some(wire.clone()),
+    };
+    simulation
+        .complete_entry(&mut delivery, VICTIM, id, bootstrap)
+        .unwrap();
+    let rows = owner_hud_updates(&delivery, &wire, VICTIM, "drownLevel");
+    let [ScriptValue::Dict(row)] = rows.as_slice() else {
+        panic!("expected one restored countdown")
+    };
+    assert_eq!(row["level"], ScriptValue::UInt8(2));
+    let ScriptValue::Seq(times) = &row["times"] else {
+        panic!("expected countdown times")
+    };
+    let [
+        ScriptValue::Float64(synchronized),
+        ScriptValue::Float64(deadline),
+    ] = times.as_slice()
+    else {
+        panic!("expected start and deadline")
+    };
+    assert!((8.0..=start.elapsed().as_secs_f64()).contains(synchronized));
+    assert_eq!(*deadline, 13.0);
 }

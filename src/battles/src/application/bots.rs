@@ -124,6 +124,7 @@ pub struct BotRosterEntry {
     pub name: String,
     pub team: u8,
     pub ready: bool,
+    pub destroyed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,11 +176,20 @@ pub struct BotOwnVehicle {
     pub on_fire: bool,
     pub stunned: bool,
     pub overturn: BotOverturnStatus,
+    pub drown_warning: Option<BotDrownWarning>,
+    pub gun_locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BotDrownWarning {
+    Caution,
+    Danger { ends_at_ms: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BotOverturnStatus {
     Safe,
+    OnSide { ends_at_ms: Option<u64> },
     Countdown { ends_at_ms: u64 },
     Blocked,
 }

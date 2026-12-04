@@ -79,6 +79,7 @@ struct Chassis {
     supported_by: [Option<ColliderHandle>; tracks::SUPPORT_POINTS],
     airborne_steps: u64,
     drove_on_vehicle: bool,
+    environmental_pusher: Option<u32>,
     support_joint: rapier3d::prelude::ImpulseJointHandle,
 }
 
@@ -152,10 +153,15 @@ fn game_direction(body: &RigidBody) -> Vec3 {
 }
 
 impl ArenaPhysics {
+    #[cfg(test)]
     pub(super) fn body_supported_by_world(&self, id: ParticipantId) -> bool {
         self.chassis
             .get(&id.0)
             .is_some_and(|chassis| chassis.body_supported_by_world(&self.world))
+    }
+
+    pub(super) fn environmental_pusher(&self, id: ParticipantId) -> Option<u32> {
+        self.chassis.get(&id.0)?.environmental_pusher
     }
 
     pub(super) fn new(
@@ -416,12 +422,7 @@ impl ArenaPhysics {
             let Some(chassis) = self.chassis.get_mut(&id.0) else {
                 continue;
             };
-            let being_righted = players.get(&id).is_some_and(|p| {
-                battle_active
-                    && p.tank.is_tipped()
-                    && chassis.receives_righting_push(&self.world, p.team, players)
-            });
-            let Some(player) = players.get_mut(&id) else {
+            let Some(player) = players.get(&id) else {
                 continue;
             };
             state.record_landing(
@@ -440,6 +441,22 @@ impl ArenaPhysics {
                 .min(f64::from(f32::MAX)) as f32,
                 battle_active,
             );
+            let pushed =
+                battle_active && player.tank.health > 0 && !state.motion.contact_peers.is_empty();
+            let direct_pusher = if pushed {
+                chassis.powered_pusher(&self.world, players, None)
+            } else {
+                None
+            };
+            let being_righted = direct_pusher.is_some()
+                && player.tank.parameters.auto_flip_enabled
+                && player.tank.is_tipped()
+                && chassis
+                    .powered_pusher(&self.world, players, Some(player.team))
+                    .is_some();
+            let Some(player) = players.get_mut(&id) else {
+                continue;
+            };
             let Some(body) = self.world.bodies.get_mut(chassis.body) else {
                 continue;
             };
@@ -458,9 +475,37 @@ impl ArenaPhysics {
                 body.angvel().dot(rotation * Vector::Y),
                 grounded,
             );
+            let stopped =
+                body.is_sleeping() || (grounded && body.activation().time_since_can_sleep > 0.0);
+            let self_propelled = (grounded || chassis.drove_on_vehicle)
+                && player.tank.powered_travel_direction() != 0.0;
+            if direct_pusher.is_some()
+                || stopped
+                || self_propelled
+                || !battle_active
+                || player.tank.health <= 0
+            {
+                chassis.environmental_pusher = direct_pusher;
+            }
+            player.tank.set_body_support(
+                player.tank.is_tipped() && chassis.body_supported_by_world(&self.world),
+            );
             player.vehicle.position = position;
             player.vehicle.direction = direction;
             let parameters = &player.tank.parameters;
+            let on_side = player.tank.is_resting_on_side();
+            if !parameters.auto_flip_enabled {
+                let active = battle_active && player.tank.health > 0;
+                let on_roof = player.tank.gun_locked_by_overturn();
+                player.tank.recovery.without_auto_flip(
+                    active && on_side,
+                    active && on_roof,
+                    step_time,
+                    parameters.overturn_destruction_time_seconds,
+                    chassis.environmental_pusher,
+                );
+                continue;
+            }
             let resting_on_one_track = grounded && state.motion.supported_tracks == 1;
             let recovery_eligible = (battle_active
                 && player.tank.health > 0
@@ -475,6 +520,7 @@ impl ArenaPhysics {
                 step_time,
                 parameters,
             );
+            player.tank.recovery.show_countdown_pose(on_side);
             state.motion.recovery_after_impacts = due && pending_impacts.contains(&id);
             if due && !state.motion.recovery_after_impacts {
                 state.motion.recovered |= self.place_upright(id, player, step_time);
@@ -600,7 +646,6 @@ impl Chassis {
             };
             let skin = body.contact_skin() + surface.contact_skin();
             surface.is_enabled()
-                && surface.parent().is_none()
                 && pair.solver_manifolds().iter().any(|manifold| {
                     let normal = if first {
                         -manifold.data.normal
@@ -717,6 +762,7 @@ impl Chassis {
             support_joint,
             airborne_steps: 0,
             drove_on_vehicle: false,
+            environmental_pusher: None,
             body,
             collider,
             turret: None,

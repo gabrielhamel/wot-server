@@ -253,6 +253,7 @@ fn auto_aim_loss_distinguishes_the_players_kill_from_another_kill() {
             victim: entity_id,
             attacker,
             reason: avatar::SHOT_ATTACK_REASON,
+            hull_health: 0,
         });
         if entity_id == 32 {
             battle.round.phase = RoundPhase::Finished;

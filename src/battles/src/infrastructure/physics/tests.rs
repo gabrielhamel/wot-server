@@ -434,7 +434,7 @@ fn supported_overturn_allows_creep_but_rejects_fast_sliding_or_rolling() {
 
 #[test]
 fn an_overturned_hull_can_settle_on_either_track_before_the_side_touches() {
-    for roll in [-65.0_f32.to_radians(), 65.0_f32.to_radians()] {
+    for roll in [-75.0_f32.to_radians(), 75.0_f32.to_radians()] {
         let mut scene = Fixture::new(Vec3::ZERO);
         let height = scene.chassis.track_half_width * roll.sin().abs();
         let body = &mut scene.physics.world.bodies[scene.chassis.body];
@@ -473,6 +473,27 @@ mod impact_support;
 mod turret_collision;
 
 impl ArenaPhysics {
+    pub(in crate::infrastructure) fn touching_vehicles(
+        &self,
+        first: ParticipantId,
+        second: ParticipantId,
+    ) -> bool {
+        self.chassis[&first.0]
+            .active_contacts(&self.world)
+            .any(|(own, pair)| {
+                let other = if pair.collider1 == own {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
+                self.world
+                    .colliders
+                    .get(other)
+                    .and_then(contacts::vehicle_id)
+                    == Some(second)
+            })
+    }
+
     pub(in crate::infrastructure) fn seed_vehicle_velocity(
         &mut self,
         players: &mut HashMap<ParticipantId, Participant>,

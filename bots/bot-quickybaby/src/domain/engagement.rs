@@ -257,9 +257,6 @@ pub(super) fn engage(
     contact: Option<&Contact>,
     attempted_track_shot: bool,
 ) -> Option<(Decision, bool)> {
-    if own.overturned(vehicle) {
-        return None;
-    }
     let loadout = scene.env.loadout;
     let settings = scene.env.settings;
     let (yaw_tolerance, pitch_tolerance) = observed_angle_tolerances(loadout, settings.alignment);
@@ -320,7 +317,7 @@ pub(super) fn engage(
             continue;
         }
         let mut decision = Decision {
-            aim: Some(world),
+            aim: (!scene.poses.aim_fixed).then_some(world),
             select_shell: (vehicle.selected_shell != shell.shell).then_some(shell.shell),
             shot: Some(candidate.shot),
             ..Decision::drive(stop(), Some(target.vehicle), "engaging")
@@ -351,7 +348,7 @@ pub(super) fn engage(
         let ready = vehicle
             .reload_ends_at_ms
             .is_none_or(|deadline| u64::from(scene.poses.tick) * 100 >= deadline);
-        decision.fire = aligned && stopped && loaded && ready;
+        decision.fire = !vehicle.gun_locked && aligned && stopped && loaded && ready;
         best = Some((candidate, decision, aligned));
     }
     best.map(|(_, decision, aligned)| (decision, aligned))

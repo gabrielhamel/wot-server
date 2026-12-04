@@ -117,6 +117,7 @@ message RosterEntry {
   string name = 3;
   uint32 team = 4;
   bool ready = 5;
+  bool destroyed = 6;
 }
 message VehicleContact {
   uint32 vehicle = 1;
@@ -150,6 +151,13 @@ message OwnVehicle {
     Empty safe = 11;
     uint64 overturn_ends_at_ms = 12;
     Empty blocked = 13;
+    Timer on_side = 14;
+  }
+  bool gun_locked = 15;
+  // OwnVehicle.drownLevel. No warning when unset. Deadlines use the arena clock.
+  oneof drown_warning {
+    Empty drown_caution = 16;
+    uint64 drown_ends_at_ms = 17;
   }
 }
 message Pose {

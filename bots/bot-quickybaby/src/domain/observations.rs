@@ -13,6 +13,7 @@ pub(crate) struct RosterEntry {
     pub vehicle: u32,
     pub team: u32,
     pub ready: bool,
+    pub destroyed: bool,
     pub observer: bool,
 }
 
@@ -31,7 +32,7 @@ pub(crate) struct MinimapContact {
 }
 
 pub(crate) struct OwnVehicle {
-    pub overturn_active: bool,
+    pub gun_locked: bool,
     pub health: i32,
     pub selected_shell: i32,
     pub available_shells: Vec<i32>,
@@ -46,6 +47,7 @@ pub(crate) struct Poses {
     pub own: Option<Pose>,
     pub visible: Vec<Pose>,
     pub motion: Option<ObservedMotion>,
+    pub aim_fixed: bool,
 }
 
 #[derive(Default)]
@@ -78,10 +80,6 @@ impl Pose {
             self.position?
                 + self.hull_rotation() * (pivot + Quat::from_rotation_y(turret_yaw) * shot),
         )
-    }
-
-    pub(crate) fn overturned(&self, vehicle: &OwnVehicle) -> bool {
-        vehicle.overturn_active || (self.hull_rotation() * Vec3::Y).y <= f32::EPSILON
     }
 }
 

@@ -30,7 +30,7 @@ fn assignment() -> Assignment {
         state: State {
             active: true,
             own: Some(OwnVehicle {
-                overturn_active: false,
+                gun_locked: false,
                 health: 1,
                 selected_shell: 1,
                 available_shells: vec![1],
@@ -48,6 +48,7 @@ fn assignment() -> Assignment {
                     vehicle,
                     team,
                     observer: false,
+                    destroyed: false,
                     ready: true,
                 })
                 .collect(),
@@ -74,6 +75,7 @@ fn rejected_held_commands_retry_only_the_latest_matching_input_and_recovery_reis
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
     let frame = |bot: &mut Bot, tipped| {
         let poses = Poses {
+            aim_fixed: tipped,
             own: Some(Pose {
                 vehicle: 10,
                 position: Some(Vec3::ZERO),
@@ -132,21 +134,4 @@ fn own_motion_needs_two_observations_and_uses_elapsed_ticks_and_wrapped_hull_ang
     assert!(frame(5, 100.0, 0.0).is_none());
     let stopped = frame(6, 2.0, -pi + 0.05).unwrap();
     assert!(stopped.speed_mps < 0.001 && stopped.turn_radians_per_second < 0.001);
-}
-
-#[test]
-fn observed_hull_orientation_and_native_overturn_recovery_gate_aiming() {
-    let pose = Pose::default();
-    let mut own = assignment().state.own.unwrap();
-    assert!(!pose.overturned(&own));
-    own.overturn_active = true;
-    assert!(pose.overturned(&own));
-    own.overturn_active = false;
-    assert!(
-        Pose {
-            roll: std::f32::consts::FRAC_PI_2,
-            ..Default::default()
-        }
-        .overturned(&own)
-    );
 }

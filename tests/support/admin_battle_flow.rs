@@ -277,6 +277,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(switch["control"], "switch");
             assert_eq!(switch["default"], 0.0);
         }
+        let flip = parameters.iter().find(|p| p["key"] == "auto_flip_enabled").unwrap();
+        assert_eq!(flip["control"], "switch");
+        assert_eq!(flip["default"], 1.0);
+        let overturn = parameters.iter().find(|p| p["key"] == "overturn_destruction_time_seconds").unwrap();
+        assert_eq!(overturn["default"], 30.0);
+        assert_eq!(overturn["min"], 0.0);
         let rng = parameters.iter().find(|p| p["key"] == "combat_rng").unwrap();
         assert_eq!(rng["control"], "switch");
         assert_eq!(rng["default"], 1.0);
@@ -437,6 +443,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"hull_rotation_speed_multiplier": -1}),
             json!({"turret_rotation_speed_multiplier": -1}),
             json!({"friendly_fire": 0.5}),
+            json!({"auto_flip_enabled": 0.5}),
+            json!({"overturn_destruction_time_seconds": -1}),
             json!({"reload_time_multiplier": 1e40}),
             json!({"shell_velocity_multiplier": -0.5}),
             json!({"disable_module_damage": 0.5}),
@@ -454,6 +462,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "hull_rotation_speed_multiplier": 1.25,
             "turret_rotation_speed_multiplier": 2.5,
             "friendly_fire": 1,
+            "auto_flip_enabled": 0,
+            "overturn_destruction_time_seconds": 19,
             "reload_time_multiplier": 0.5,
             "shell_velocity_multiplier": 2.0,
             "disable_module_damage": 1,
@@ -528,6 +538,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(peer.entered_arena, Some((battle_id, arena)));
         assert_eq!(peer.friendly_fire, Some(true));
+        assert_eq!(peer.auto_flip, Some(false));
         let (vehicle_type, schema) = script.entity_from_name("Vehicle").unwrap();
         peer.until(&script, |p| p.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type).count() == 4);
@@ -885,6 +896,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.enable_entities();
         guest.until(&script, |p| p.arena_roster.is_some());
         assert_eq!(guest.friendly_fire, Some(false));
+        assert_eq!(guest.auto_flip, Some(true));
         metrics.assert_snapshot(2, 2, true);
 
         let observe_updates = |peer: &mut Peer, frames| {
@@ -1800,6 +1812,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ("hull_rotation_speed_multiplier", "1.25"),
         ("turret_rotation_speed_multiplier", "2.5"),
         ("friendly_fire", "true"),
+        ("auto_flip_enabled", "false"),
+        ("overturn_destruction_time_seconds", "19"),
         ("reload_time_multiplier", "0.5"),
         ("shell_velocity_multiplier", "2"),
         ("disable_module_damage", "true"),

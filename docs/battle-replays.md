@@ -1754,8 +1754,97 @@ with different elevations. The old BigWorld
 establishes the section name. The current installed package establishes the layout.
 
 These recordings show single-recipient playback, including damage and roster
-inputs. Blind-hit behavior, equipment activation ordering, spectator commands
-and drowning timing still need a matching bidirectional capture.
+inputs. Blind-hit behavior, equipment activation ordering and spectator commands
+still need a matching bidirectional capture. The driver’s drowning countdown
+is decoded below.
+
+## Drowning warnings, crew loss and firing while tipped
+
+The [archived battle mechanics article](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics#Physics)
+describes the warning on entering deep water, loss of a vehicle left submerged,
+and the ability to roll onto a side. Four public EU Random Battles were
+downloaded on 2026-12-04 and inspected with `cargo wot-replay`.
+
+| Replay | XML client label | Records | SHA-256 |
+| --- | --- | ---: | --- |
+| [Mountain Pass, side recovery](https://wotlytics.com/api/v1/replays/1544/download/) · [sample](replay-samples/wotlytics-1544.wotreplay) | `v.2.4.2.0 #1007` | 225,150 | `33d279d49608ffb69bee0955b87eb7e9540a59dd541d3de7c86d1ba97e07b8d6` |
+| [Abbey, recorder's Leo](https://wotlytics.com/api/v1/replays/1787/download/) · [sample](replay-samples/wotlytics-1787.wotreplay) | `v.2.4.2.1 #1011` | 112,627 | `dbd5f4d90158796e4f1039a417bd8f0ec54007afeda8efcc9b47264322f5fe55` |
+| [Lakeville, allied E 25](https://wotlytics.com/api/v1/replays/1665/download/) · [sample](replay-samples/wotlytics-1665.wotreplay) | `v.2.4.2.0 #1007` | 145,037 | `226b6418c16f0bd2c9a6cf3a9d9221e1cb7996a21630ed9e1277e2b07fe1f48a` |
+| [Glacier, firing vehicle in a roll](https://wotlytics.com/api/v1/replays/1725/download/) · [sample](replay-samples/wotlytics-1725.wotreplay) | `v.2.4.2.0 #1007` | 182,387 | `c79d3ba9452e5ffbbfd0f90c655b10029e906e7f1d7580d428a73a9492a0db6a` |
+
+On Abbey the Leo (entity 542948000) drives into the water by the columns and
+backs out. Type `0x37` updates to node `05fa` contain a 19-byte dictionary
+value with a present flag, a one-byte warning level, a count of two and two
+little-endian FLOAT64 timestamps. The recording clock and server clock have
+different origins. The recorded values follow the installed
+[`OwnVehicle.drownLevel` definition](references/wot-src/sources/res/scripts/component_defs/OwnVehicle.def)
+and [timer handler](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py).
+
+| Replay clock | Inflated offset | Level | Start and deadline on server clock (s) |
+| ---: | ---: | --- | --- |
+| 369.375 | 4726561 | 1, caution | 48226.4, 0 |
+| 372.075 | 4753478 | 2, danger | 48229.1, 48239.1 |
+| 374.775 | 4779268 | 1, caution | 48231.8, 0 |
+| 378.275 | 4813971 | 0, safe | 48235.3, 0 |
+| 390.375 | 4930221 | 1, caution | 48247.4, 0 |
+| 406.375 | 5056879 | 0, safe | 48263.4, 0 |
+
+During the second caution interval Avatar method 37 reports three tracers
+from the Leo at 394.675, 398.675 and 402.875 s, offsets 4965350, 4995749 and
+5029081. The end-of-battle result records 223 HP and zero deaths for the Leo.
+The installed `#1011` graphical client played the 366–379 s interval and
+displayed the orange drowning icon with 00:10 at 373 s. In a second playback
+the same icon appeared without a countdown at 394 s. The selected
+`WorldOfTanks.exe` SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`
+and the running `win64/WorldOfTanks.exe` SHA-256 was
+`19719934fe1a737ce6dca8a88f5f9dac3bb15cc899fa900f1683d1310a0fdcaf`.
+[Native drowning countdown](replay-samples/wotlytics-1787-drowning.jpg) ·
+[Native caution icon](replay-samples/wotlytics-1787-caution.jpg)
+
+On Lakeville the recorder sees an allied E 25 (19834837) enter the lake.
+At 64.105 s, Vehicle method 4 reports a drop from 830 to 770 HP with
+world-collision reason 3. At 72.805 s, a roster update assigns the E 25 its own
+ID as killer and reason 5. Vehicle property 5 (`isCrewActive`) becomes false
+in the same frame. The last reported health remains 770, and the post-battle
+result records that amount and one death. The recorder receives no fatal
+`Vehicle.onHealthChanged` call for this drowning.
+
+On Mountain Pass the Manticore recorder rolls through 151.9° at 122.920 s
+and lands upright. At 122.820, 122.920 and 123.020 s, while the hull tilt
+exceeds 120° and its height is dropping, Vehicle property 13 updates the
+hull-relative `gunAnglesPacked` to `0x8914`, `0x8b23` and `0x8b28`.
+A roof-down orientation in the air does not freeze these angles. After
+displaying a build-mismatch warning, the installed
+client played the 117–126 s interval. At 123 s it shows the recorder's tracks
+above the hull beside the bridge, with no recovery countdown. Some surrounding
+terrain failed to render after seeking. [Native airborne roll](replay-samples/wotlytics-1544-roll.jpg)
+
+Later the Manticore observes allied tank 889280 settle on its side.
+At 575.045 s the hull is tilted 90.4°. At 589.845 s it is still within
+0.03 m of that position and tilted 90.0°. The next 100 ms sample shows zero
+pitch and roll, displaced 1.82 m horizontally. By 593.045 s the tank has
+driven another 8.3 m. These positions show the remote side recovery. The
+recorder does not receive the allied driver's countdown.
+
+On Glacier the recorder observes vehicle 542854695 descend through a roll.
+At 196.305 s its hull-up vector is 88.6° from vertical. At 196.405 s Avatar
+method 37 reports a tracer from that vehicle, its next position is 94.0° from
+vertical and Vehicle method 1 shows shooting. The two samples drop from
+31.188 m to 29.281 m elevation. Playback establishes that a moving vehicle
+can shoot through a side-on orientation. It does not expose a server contact
+manifold, a rejected fire command or the shooter's private HUD.
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1787.wotreplay 4726561 4753478 4779268 4813971 4930221 4965350 4995749 5029081 5056879
+cargo wot-replay records docs/replay-samples/wotlytics-1665.wotreplay 936057 1069612 1070876
+cargo wot-replay records docs/replay-samples/wotlytics-1544.wotreplay 1810694 1812674 1812757 1814419 1814476 7426520 7543176 7544264 7570126
+cargo wot-replay records docs/replay-samples/wotlytics-1725.wotreplay 2879688 2880378 2881211 2881268
+```
+
+These captures establish the driver's warning clock, a teammate's view of
+drowning and a shot during a roll. The precise water sensors, rejected shot
+commands and classic roof-down destruction still need a matching live capture.
 
 ## Postmortem target switches on Munich, Glacier and Pilsen
 

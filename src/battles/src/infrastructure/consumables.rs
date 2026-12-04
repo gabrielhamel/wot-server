@@ -283,7 +283,7 @@ impl Battle {
                     }),
                 wire::DamageInfoSource::Repair,
             )?;
-            wire.publish_own_state(delivery, peer, entity, &player.tank, now, time)?;
+            wire.publish_own_state(delivery, peer, player, player.entered, now, time)?;
         }
         Ok(())
     }
@@ -312,14 +312,9 @@ impl Battle {
                     ddd.bounded_context.name = "battles", input.participant.id = peer.0,
                     input.equipment.id = id, otel.status_code = tracing::field::Empty);
                 span.in_scope(|| {
-                    if let Err(error) = wire.publish_own_state(
-                        delivery,
-                        peer,
-                        player.vehicle.entity_id,
-                        &player.tank,
-                        now,
-                        time,
-                    ) {
+                    if let Err(error) =
+                        wire.publish_own_state(delivery, peer, player, player.entered, now, time)
+                    {
                         report_delivery_error(delivery, peer, error);
                     }
                 });

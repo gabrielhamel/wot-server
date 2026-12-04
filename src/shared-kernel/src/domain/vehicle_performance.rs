@@ -135,6 +135,8 @@ pub struct GunPerformance {
     pub dispersion_after_shot: f32,
     pub dispersion_while_damaged: f32,
     pub shot_position: Option<Vec3>,
+    pub barrel_tip_z: Option<f32>,
+    pub overturned_shot_interval_factor: f32,
     pub loading: GunLoading,
     pub shell_damage: BTreeMap<i32, u16>,
     pub shell_ranges: BTreeMap<i32, f32>,

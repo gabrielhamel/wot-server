@@ -2,8 +2,9 @@ use super::*;
 use crate::{
     application::{
         bots::{
-            BotCombatEvent, BotGunMarker, BotMinimapContact, BotOverturnStatus, BotOwnVehicle,
-            BotPose, BotPoses, BotRosterEntry, BotRoundPhase, BotShells, BotVehicleContact,
+            BotCombatEvent, BotDrownWarning, BotGunMarker, BotMinimapContact, BotOverturnStatus,
+            BotOwnVehicle, BotPose, BotPoses, BotRosterEntry, BotRoundPhase, BotShells,
+            BotVehicleContact,
         },
         feedback::{DamageFeedback, DamageSource},
     },
@@ -166,10 +167,11 @@ impl Battle {
                     name: player.name.clone(),
                     team: player.team,
                     ready: player.ready,
+                    destroyed: player.death.is_some(),
                 })
                 .collect(),
             own: BotOwnVehicle {
-                health: viewer.tank.health,
+                health: viewer.visible_health(),
                 max_health: viewer.tank.max_health,
                 shells: viewer
                     .tank
@@ -202,10 +204,20 @@ impl Battle {
                 }),
                 on_fire: contact.on_fire,
                 stunned: viewer.pending_stun.is_some(),
-                overturn: match viewer.tank.recovery.status {
+                gun_locked: viewer.last_gun_locked,
+                drown_warning: viewer.drown_warning().map(|warning| match warning {
+                    DrownWarning::Caution => BotDrownWarning::Caution,
+                    DrownWarning::Danger { deadline } => BotDrownWarning::Danger {
+                        ends_at_ms: u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
+                    },
+                }),
+                overturn: match viewer.last_overturn_status {
                     OverturnStatus::Safe => BotOverturnStatus::Safe,
                     OverturnStatus::Countdown { deadline, .. } => BotOverturnStatus::Countdown {
                         ends_at_ms: (deadline * 1000.0) as u64,
+                    },
+                    OverturnStatus::OnSide { countdown } => BotOverturnStatus::OnSide {
+                        ends_at_ms: countdown.map(|[_, deadline]| (deadline * 1000.0) as u64),
                     },
                     OverturnStatus::Blocked => BotOverturnStatus::Blocked,
                 },
@@ -231,7 +243,7 @@ impl Battle {
             own: viewer.bot_pose(),
             own_track_motion: peer.track_motion,
             own_engine_gear: peer.engine_gear,
-            own_fixed_aim: viewer.tank.fixed_aim(),
+            own_fixed_aim: viewer.last_fixed_aim,
             visible,
             gun_marker: viewer
                 .last_gun_marker

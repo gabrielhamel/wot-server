@@ -5,6 +5,7 @@ fn entry(vehicle: u32, team: u32) -> RosterEntry {
         vehicle,
         team,
         observer: false,
+        destroyed: false,
         ready: true,
     }
 }

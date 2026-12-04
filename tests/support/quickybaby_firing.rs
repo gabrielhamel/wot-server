@@ -445,6 +445,12 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
             attribute(&decision.attributes, "input.bot.artillery"),
             Some(&Value::BoolValue(seat.bot_id == 12))
         );
+        for field in ["input.bot.gun_locked", "input.bot.aim_fixed"] {
+            assert_eq!(
+                attribute(&decision.attributes, field),
+                Some(&Value::BoolValue(false))
+            );
+        }
         assert_eq!(
             unsigned_attribute(decision, "output.target.entity_id"),
             Some(11)

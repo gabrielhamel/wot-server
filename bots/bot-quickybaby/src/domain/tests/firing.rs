@@ -96,6 +96,51 @@ impl Range {
 }
 
 #[test]
+fn the_side_hud_allows_an_aligned_shot_and_the_roof_lock_blocks_it() {
+    let mut battle = Range::new();
+    for roll in [-PI / 2.0, PI / 2.0] {
+        battle.poses.own.as_mut().unwrap().roll = roll;
+        let decision = battle.decide();
+        assert_eq!(decision.aim, Some(HULL));
+        assert!(decision.fire);
+    }
+    battle.poses.own.as_mut().unwrap().roll = PI;
+    battle.poses.aim_fixed = true;
+    battle.state.own.as_mut().unwrap().gun_locked = true;
+    let roof = battle.decide();
+    assert!(roof.aim.is_none());
+    assert!(!roof.fire);
+    battle.poses.aim_fixed = false;
+    battle.state.own.as_mut().unwrap().gun_locked = false;
+    let airborne = battle.decide();
+    assert_eq!(airborne.aim, Some(HULL));
+    assert!(airborne.fire);
+}
+
+#[test]
+fn a_drowned_vehicle_with_remaining_hitpoints_is_out_of_the_fight() {
+    let mut battle = Range::new();
+    battle.state.roster[1].destroyed = true;
+    let decision = battle.decide();
+    assert_eq!(decision.outcome, "no_enemies");
+    assert!(!decision.fire);
+    battle.state.roster[1].destroyed = false;
+    battle.state.roster[0].destroyed = true;
+    let env = Environment {
+        settings: &battle.settings,
+        layout: &battle.layout,
+        loadout: &battle.loadout,
+        map: &GeometryFixture { wall: false },
+    };
+    assert!(
+        battle
+            .controller
+            .decide(&env, &battle.state, &battle.poses)
+            .is_none()
+    );
+}
+
+#[test]
 fn clear_shots_stop_at_the_stocked_shells_maximum_range() {
     let mut battle = Range::new();
     battle.state.own.as_mut().unwrap().available_shells = vec![STRONG_AP];
@@ -270,6 +315,7 @@ fn holds_fire_when_a_teammate_crosses_the_shot_and_resumes_when_clear() {
         team: 1,
         ready: true,
         observer: false,
+        destroyed: false,
     });
     let ally_center = HULL * 0.5;
     battle.poses.visible.push(Pose {
