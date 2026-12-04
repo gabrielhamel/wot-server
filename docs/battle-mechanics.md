@@ -315,11 +315,11 @@ traverse limits and intervening cover still apply to centered shots.
 ### Per-battle simulation parameters
 
 After a successful admin launch, the browser replaces its last battle setup
-in local storage with the map, duration, simulation overrides and stationary
-bots (including teams and loadouts). Players and their tank configurations
-are selected afresh for each launch. Reopening the panel restores the setup
-with **Battle parameters** collapsed. The setup status and **Reset battle setup**
-button appear below the map and duration.
+in local storage with the map, duration, simulation overrides and bots
+(including teams, loadouts and selected connector names). Players and their
+tank configurations are selected afresh for each launch. Reopening the panel
+restores the setup with **Battle parameters** collapsed. The setup status and
+**Reset battle setup** button appear below the map and duration.
 Reset clears the entire current form. Reloading still restores the last successful launch.
 
 Every adjustable mechanic and hardcoded gameplay tuning value owned by

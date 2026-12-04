@@ -1621,12 +1621,21 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
         },
       ],
     });
-    const accepted = posts[1]?.body as Record<string, unknown>;
+    const accepted = posts[1]?.body as Record<string, unknown> & {
+      bots: { loadout: unknown }[];
+    };
     expect(JSON.parse(localStorage.getItem(lastBattleKey)!)).toEqual({
       arena_type: accepted.arena_type,
       duration_seconds: accepted.duration_seconds,
       parameters: accepted.parameters,
-      bots: accepted.bots,
+      bots: [
+        {
+          loadout: accepted.bots[0]?.loadout,
+          team: 2,
+          behavior: "connector",
+          connector_name: "QuickyBaby",
+        },
+      ],
     });
     const connectorRequest = telemetry.expectRequest(
       connectorTrace,
@@ -1683,6 +1692,10 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
 });
 
 it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
+  const reconnected = { id: "abcdef0123456789abcdef0123456789", name: "QuickyBaby" };
+  let connectorOptions = [quickyBabyConnector];
+  let pendingReconnect: Promise<void> | undefined;
+  let finishReconnect: (() => void) | undefined;
   const previous = {
     arena_type: 5,
     duration_seconds: 600,
@@ -1801,12 +1814,15 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
           },
         ],
         players: [{ id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] }],
-        bot_connectors: [quickyBabyConnector],
+        bot_connectors: connectorOptions,
         custom_vehicles: [{ id: 81, name: "T-34" }],
         observer_available: false,
       }),
     ),
-    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([quickyBabyConnector])),
+    http.get(`${origin}/battles/bot-connectors`, async () => {
+      await pendingReconnect;
+      return HttpResponse.json(connectorOptions);
+    }),
     http.get(`${origin}/battles/vehicles/81`, () =>
       HttpResponse.json({
         equipment_slots: 3,
@@ -1994,7 +2010,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         {
           team: 2,
           behavior: "connector",
-          connector_id: quickyBabyConnector.id,
+          connector_name: "QuickyBaby",
           loadout: { vehicle: 81, equipment: [120, 0], hit_points: 650 },
         },
       ],
@@ -2007,10 +2023,20 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     telemetry.expectRequest(launchTraces[0], "web.admin.start_battle", "/api/admin/battles", 409);
     telemetry.expectRequest(launchTraces[1], "web.admin.start_battle", "/api/admin/battles", 200);
     second.unmount();
+    pendingReconnect = new Promise<void>((resolve) => {
+      finishReconnect = resolve;
+    });
+    connectorOptions = [{ id: "11111111111111111111111111111111", name: "Other connector" }];
     const restored = await open();
-    expect(await screen.findByRole("combobox", { name: "Behavior for Bot 1" })).toHaveDisplayValue(
-      "QuickyBaby",
-    );
+    const restoredBehavior = await screen.findByRole("combobox", { name: "Behavior for Bot 1" });
+    expect(restoredBehavior).toHaveDisplayValue("QuickyBaby (unavailable)");
+    await addPlayer(restored.user);
+    const restoredStart = screen.getByRole("button", { name: "Start battle" });
+    expect(restoredStart).toBeDisabled();
+    connectorOptions = [...connectorOptions, reconnected];
+    finishReconnect?.();
+    await waitFor(() => expect(restoredBehavior).toHaveDisplayValue("QuickyBaby"));
+    expect(restoredStart).toBeEnabled();
     const restoredToggle = screen.getByRole("button", { name: "Battle parameters" });
     expect(restoredToggle).toHaveAttribute("aria-expanded", "false");
     await restored.user.click(restoredToggle);
@@ -2036,8 +2062,6 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
     expect(screen.getByRole("spinbutton", { name: "Ramming damage (HP per kJ)" })).toHaveValue(0);
     await restored.user.click(restoredToggle);
     const restoredDuration = screen.getByLabelText("Battle duration (minutes)");
-    const restoredStart = screen.getByRole("button", { name: "Start battle" });
-    await addPlayer(restored.user);
     await restored.user.clear(restoredDuration);
     await restored.user.type(restoredDuration, "14");
     await restored.user.click(restoredStart);
@@ -2047,6 +2071,11 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
         duration_seconds: 840,
       }),
     );
+    expect(posts[2]).toMatchObject({
+      bots: [{ team: 2, behavior: "connector", connector_id: reconnected.id }],
+    });
+    expect(posts[2]).not.toHaveProperty("bots.0.connector_name");
+    telemetry.expectRequest(launchTraces[2], "web.admin.start_battle", "/api/admin/battles", 200);
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Storage unavailable");
     });
@@ -2058,6 +2087,7 @@ it("restores and resets saved battle setups", { timeout: 10_000 }, async () => {
       write.mockRestore();
     }
   } finally {
+    finishReconnect?.();
     localStorage.removeItem(lastBattleKey);
     await telemetry.stop();
   }

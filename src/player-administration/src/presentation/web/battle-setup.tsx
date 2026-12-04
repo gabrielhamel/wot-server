@@ -13,7 +13,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Title } from "react-admin";
 import type {
-  AdminBattleSetup,
   BattleChoice,
   BattleOptions,
   BotConnectorChoice,
@@ -21,7 +20,12 @@ import type {
 } from "../../application/admin-contracts";
 import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/admin-api";
 import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
-import { restoreLastBattle, saveLastBattle } from "./last-battle";
+import {
+  findBotConnector,
+  restoreLastBattle,
+  saveLastBattle,
+  type BattleBotDraft,
+} from "./last-battle";
 import { BattleParameterEditor } from "./battle-parameters";
 import { ChoiceSelect } from "./battle-select";
 import { BattleLoadoutConfiguration } from "./battle-loadout-configuration";
@@ -39,7 +43,7 @@ const TEAM_OPTIONS = [
   { id: 2, name: "Team 2" },
 ];
 
-type Bot = AdminBattleSetup["bots"][number] & { key: number };
+type Bot = BattleBotDraft & { key: number };
 type ConfigureTarget = { kind: "owned" | "custom" | "bot"; id: number };
 const vehicleNameOrder = new Intl.Collator("en", {
   numeric: true,
@@ -250,6 +254,10 @@ export function BattleSetup() {
     durationSeconds <= limits.max_duration_seconds &&
     (durationSeconds - limits.min_duration_seconds) % limits.duration_step_seconds === 0;
   const roster = options && rosterForLaunch(options, players, bots);
+  const selectedBots = bots.map((bot) => ({
+    ...bot,
+    connector: findBotConnector(bot, connectors),
+  }));
   const canLaunch =
     map !== "" &&
     validDuration &&
@@ -259,10 +267,10 @@ export function BattleSetup() {
     options !== undefined &&
     roster !== undefined &&
     options.maps.some(({ id }) => id === map) &&
-    bots.every(
-      ({ loadout, behavior, connector_id }) =>
+    selectedBots.every(
+      ({ loadout, behavior, connector }) =>
         options.custom_vehicles.some(({ id }) => id === loadout.vehicle) &&
-        (behavior === "stationary" || connectors.some(({ id }) => id === connector_id)),
+        (behavior === "stationary" || connector !== undefined),
     );
 
   async function launch() {
@@ -276,19 +284,32 @@ export function BattleSetup() {
           .filter((field) => Number(field.value) !== field.default)
           .map(({ key, value }) => [key, Number(value)]),
       );
-      const setup = {
+      const settings = {
         arena_type: map,
         duration_seconds: durationSeconds,
         parameters,
-        bots: bots.map(({ team, behavior, connector_id, loadout }) => ({
+      };
+      const started = await startBattle({
+        ...settings,
+        players: roster,
+        bots: selectedBots.map(({ team, behavior, connector, loadout }) => ({
           team,
           behavior,
-          connector_id,
+          connector_id: connector?.id,
           loadout,
         })),
-      };
-      const started = await startBattle({ ...setup, players: roster });
-      if (saveLastBattle(setup)) {
+      });
+      if (
+        saveLastBattle({
+          ...settings,
+          bots: selectedBots.map(({ team, behavior, connector, loadout }) => ({
+            team,
+            behavior,
+            connector_name: connector?.name,
+            loadout,
+          })),
+        })
+      ) {
         setSource("saved");
         setWarnings([]);
       } else {
@@ -585,10 +606,10 @@ export function BattleSetup() {
                   Add bot
                 </Button>
               </Stack>
-              {bots.map(({ key, team, behavior, connector_id, loadout }, index) => {
-                const value = behavior === "stationary" ? "stationary" : (connector_id ?? "");
-                const unavailable =
-                  behavior === "connector" && !connectors.some(({ id }) => id === value);
+              {selectedBots.map((bot, index) => {
+                const { key, team, behavior, connector_name, connector, loadout } = bot;
+                const value = behavior === "stationary" ? "stationary" : (connector?.id ?? "");
+                const unavailable = behavior === "connector" && connector === undefined;
                 return (
                   <RosterCard
                     key={key}
@@ -614,10 +635,11 @@ export function BattleSetup() {
                         value={value}
                         error={unavailable}
                         onChange={({ target }) => {
-                          const stationary = target.value === "stationary";
+                          const selected = connectors.find(({ id }) => id === target.value);
                           updateBot(key, {
-                            behavior: stationary ? "stationary" : "connector",
-                            connector_id: stationary ? undefined : target.value,
+                            behavior: selected ? "connector" : "stationary",
+                            connector_id: undefined,
+                            connector_name: selected?.name,
                           });
                         }}
                         slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
@@ -625,7 +647,9 @@ export function BattleSetup() {
                         <option value="stationary">Stationary</option>
                         {unavailable && (
                           <option value={value} disabled>
-                            Connector unavailable
+                            {connector_name
+                              ? `${connector_name} (unavailable)`
+                              : "Connector unavailable"}
                           </option>
                         )}
                         {connectors.map(({ id, name }) => (

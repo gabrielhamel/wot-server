@@ -11,8 +11,11 @@ Generate a client from [bot.proto](../src/bot-protocol/bot.proto) and call
 `wot.bot.v1.BotConnector/Open` with a bidirectional stream. Send `Register`
 first with a display name of 1 to 64 UTF-8 bytes after trimming. Keep the request
 and response streams open. The first response, `Registered`, carries the
-session ID used by the admin dashboard. Registration is available throughout the
-server's lifetime. A reconnect creates a fresh session ID.
+session ID used to launch battles. Display names are unique among connected
+clients, compared exactly after trimming. The server rejects a duplicate with
+gRPC `ALREADY_EXISTS` and the message “A bot connector with this display name is
+already connected”. After disconnect, the same name can register with a fresh
+session ID.
 
 In [Admin → Battles](admin.md#launch-a-training-battle), add bots and select
 **Stationary** or a connected client in **Behavior**. A single connector can
