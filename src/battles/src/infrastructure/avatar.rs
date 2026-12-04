@@ -120,6 +120,7 @@ entity_schema! {
             fn showTracer(shooter: EntityId, shot: i32, ricochet: u8, effects: u8, prefab: u8, shell: u8, caliber: f32, start: glam::Vec3, velocity: glam::Vec3, gravity: f32, range: f32, gun: u8, installation: u8);
             fn explodeProjectile(shot: i32, effects: u8, prefab: u8, material: u8, shell: u8, caliber: f32, endpoint: glam::Vec3, direction: glam::Vec3, speed: f32, destructibles: Vec<u32>);
             fn stopTracer(shot: i32, endpoint: glam::Vec3);
+            fn enemySPGHit(hit_point: glam::Vec3);
             fn showShotResults(results: Vec<ShotResult>);
             fn onBattleEvents(events: Vec<BattleEvent>);
             fn onVehicleHealthChanged(vehicle: EntityId, health: i16, attacker: EntityId, reason: u8, death_reason: i8);
@@ -168,6 +169,7 @@ pub(crate) enum AvatarUpdate {
         speed: f32,
         destructibles: Vec<u32>,
     },
+    EnemyArtilleryImpact(glam::Vec3),
     StopTracer {
         id: i32,
         endpoint: glam::Vec3,
@@ -179,7 +181,7 @@ pub(crate) enum AvatarUpdate {
     AutoAimLost {
         reason: u8,
     },
-    ShotResults(ShotResult),
+    ShotResults(Vec<ShotResult>),
     BattleEvents(BattleEvent),
     ContactHealth {
         vehicle: u32,
@@ -255,11 +257,12 @@ impl AvatarUpdate {
                 destructibles,
             ),
             Self::StopTracer { id, endpoint } => avatar.stopTracer(id, endpoint),
+            Self::EnemyArtilleryImpact(endpoint) => avatar.enemySPGHit(endpoint),
             Self::Viewpoint { vehicle, position } => {
                 avatar.onSwitchViewpoint(EntityId(vehicle), position)
             }
             Self::AutoAimLost { reason } => avatar.onAutoAimVehicleLost(reason),
-            Self::ShotResults(result) => avatar.showShotResults(vec![result]),
+            Self::ShotResults(results) => avatar.showShotResults(results),
             Self::BattleEvents(event) => avatar.onBattleEvents(vec![event]),
             Self::ContactHealth { vehicle, health } => {
                 avatar.onVehicleHealthChanged(EntityId(vehicle), health, EntityId(0), 0, -1)
@@ -269,7 +272,10 @@ impl AvatarUpdate {
 }
 
 impl AvatarUpdate {
-    pub(super) fn bot_combat(self) -> Option<crate::application::bots::BotCombatEvent> {
+    pub(super) fn publish_bot_combat(
+        self,
+        mut send: impl FnMut(crate::application::bots::BotCombatEvent),
+    ) {
         use crate::application::bots::BotCombatEvent;
         match self {
             Self::HitDirection {
@@ -280,7 +286,7 @@ impl AvatarUpdate {
                 blocked,
                 explosive,
                 victim,
-            } => Some(BotCombatEvent::HitDirection {
+            } => send(BotCombatEvent::HitDirection {
                 yaw,
                 attacker: (attacker != 0).then_some(attacker),
                 damage,
@@ -295,15 +301,27 @@ impl AvatarUpdate {
                 start,
                 velocity,
                 ..
-            } => Some(BotCombatEvent::Tracer {
-                shooter,
-                start: start.to_array(),
-                direction: velocity.try_normalize()?.to_array(),
-            }),
-            Self::ShotResults(result) => Some(BotCombatEvent::ShotResult {
-                vehicle: result.vehicleID,
-                hit_flags: result.hitFlags,
-            }),
+            } => {
+                if let Some(direction) = velocity.try_normalize() {
+                    send(BotCombatEvent::Tracer {
+                        shooter,
+                        start: start.to_array(),
+                        direction: direction.to_array(),
+                    });
+                }
+            }
+            Self::EnemyArtilleryImpact(endpoint) => {
+                let [x_metres, z_metres] = super::spotting::minimap_position(endpoint);
+                send(BotCombatEvent::EnemyArtilleryImpact { x_metres, z_metres });
+            }
+            Self::ShotResults(results) => {
+                for result in results {
+                    send(BotCombatEvent::ShotResult {
+                        vehicle: result.vehicleID,
+                        hit_flags: result.hitFlags,
+                    });
+                }
+            }
             Self::Arena { .. }
             | Self::Tracer { ricochet: true, .. }
             | Self::Impact { .. }
@@ -312,7 +330,7 @@ impl AvatarUpdate {
             | Self::ContactHealth { .. }
             | Self::BattleEvents(_)
             | Self::AutoAimLost { .. }
-            | Self::Viewpoint { .. } => None,
+            | Self::Viewpoint { .. } => {}
         }
     }
 }
@@ -322,6 +340,49 @@ mod tests {
     use super::*;
     use crate::application::bots::BotCombatEvent;
     use glam::Vec3;
+
+    fn observations(update: AvatarUpdate) -> Vec<BotCombatEvent> {
+        let mut events = Vec::new();
+        update.publish_bot_combat(|event| events.push(event));
+        events
+    }
+
+    #[test]
+    fn a_grouped_shooter_result_reaches_the_connector_once_per_visible_target() {
+        let results = [(7, 0x0060_0000), (12, 0x0063_e000)].map(|(vehicle, flags)| ShotResult {
+            vehicleID: vehicle,
+            hitFlags: flags,
+            gunInstallationIndex: 0,
+        });
+        let events = observations(AvatarUpdate::ShotResults(results.into()));
+        assert!(matches!(
+            events.as_slice(),
+            [
+                BotCombatEvent::ShotResult {
+                    vehicle: 7,
+                    hit_flags: 0x0060_0000
+                },
+                BotCombatEvent::ShotResult {
+                    vehicle: 12,
+                    hit_flags: 0x0063_e000
+                }
+            ]
+        ));
+    }
+
+    #[test]
+    fn bot_artillery_marker_contains_only_horizontal_minimap_coordinates() {
+        let marker = observations(AvatarUpdate::EnemyArtilleryImpact(Vec3::new(
+            211.56, 32.5, -137.33,
+        )));
+        assert!(matches!(
+            marker.as_slice(),
+            [BotCombatEvent::EnemyArtilleryImpact {
+                x_metres: 212,
+                z_metres: -137
+            }]
+        ));
+    }
 
     #[test]
     fn bot_tracer_observes_launch_direction_and_omits_remote_impacts() {
@@ -338,27 +399,26 @@ mod tests {
             range: 720.0,
         };
         for speed in [40., 800.] {
-            let Some(BotCombatEvent::Tracer {
-                shooter,
-                start: observed,
-                direction: ray,
-            }) = tracer(false, speed).bot_combat()
+            let events = observations(tracer(false, speed));
+            let [
+                BotCombatEvent::Tracer {
+                    shooter,
+                    start: observed,
+                    direction: ray,
+                },
+            ] = events.as_slice()
             else {
                 panic!("expected a tracer launch");
             };
-            assert_eq!(shooter, 7);
-            assert_eq!(observed, start.to_array());
-            assert!(Vec3::from_array(ray).abs_diff_eq(direction, 1e-6));
+            assert_eq!(*shooter, 7);
+            assert_eq!(*observed, start.to_array());
+            assert!(Vec3::from_array(*ray).abs_diff_eq(direction, 1e-6));
         }
         let endpoint = Vec3::X * 500.0;
-        assert!(tracer(true, 400.).bot_combat().is_none());
+        assert!(observations(tracer(true, 400.)).is_empty());
+        assert!(observations(AvatarUpdate::StopTracer { id: 33, endpoint }).is_empty());
         assert!(
-            AvatarUpdate::StopTracer { id: 33, endpoint }
-                .bot_combat()
-                .is_none()
-        );
-        assert!(
-            AvatarUpdate::Impact {
+            observations(AvatarUpdate::Impact {
                 id: 33,
                 effects: Default::default(),
                 material: 2,
@@ -366,9 +426,8 @@ mod tests {
                 direction,
                 speed: 500.0,
                 destructibles: vec![0x1302],
-            }
-            .bot_combat()
-            .is_none()
+            })
+            .is_empty()
         );
     }
 }

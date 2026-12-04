@@ -8,6 +8,7 @@ pub(super) use wot_resources::maps::collision::{FIRST_MODULE, ObstacleHit, TREE_
 #[cfg(test)]
 use wot_resources::maps::collision::{Instance, SHELLS_PASS, Triangle};
 
+mod blast;
 mod foliage;
 mod physics;
 mod trees;
@@ -61,6 +62,16 @@ impl std::ops::Deref for Obstacles {
 pub(super) struct Breakage {
     pub native: Option<u32>,
     pub part: u32,
+    shot_material: Option<u8>,
+}
+
+impl Breakage {
+    pub(super) fn explosion_reference(self) -> Option<u32> {
+        let native = self.native?;
+        let index = u8::try_from(native as u16).ok()?;
+        let material = self.shot_material?;
+        Some((native & 0xffff_0000) | (u32::from(index) << 8) | u32::from(material))
+    }
 }
 
 pub(super) const FRAGILE_PART: u32 = 1;
@@ -146,6 +157,19 @@ impl Scenery {
             .unwrap_or(fragment.health)
     }
 
+    pub(super) fn damage_by_shell(
+        &mut self,
+        fragment: Fragment,
+        amount: u32,
+        material: u32,
+    ) -> Vec<Breakage> {
+        let mut broken = self.damage(fragment, amount);
+        if let Some(first) = broken.first_mut() {
+            first.shot_material = u8::try_from(material).ok();
+        }
+        broken
+    }
+
     pub fn damage(&mut self, fragment: Fragment, amount: u32) -> Vec<Breakage> {
         if amount == 0 {
             return Vec::new();
@@ -167,6 +191,7 @@ impl Scenery {
         let mut broken = vec![Breakage {
             native,
             part: fragment.part,
+            shot_material: None,
         }];
         let mut cascade = fragment.cascade;
         while cascade != 0 {
@@ -174,7 +199,11 @@ impl Scenery {
             cascade &= cascade - 1;
             let part = FIRST_MODULE + offset;
             if self.damage.set((fragment.object, part), 0) {
-                broken.push(Breakage { native, part });
+                broken.push(Breakage {
+                    native,
+                    part,
+                    shot_material: u8::try_from(part).ok(),
+                });
             }
         }
         self.broken_count += broken.len();
@@ -250,6 +279,20 @@ pub(super) fn test_wall_faces(
 impl Scenery {
     pub(super) fn test_mesh(triangles: Vec<TestTriangle>) -> Self {
         Self::test_numbered_mesh(None, triangles)
+    }
+
+    pub(super) fn test_damaged_mesh(
+        mut intact: Vec<TestTriangle>,
+        damaged: Vec<TestTriangle>,
+    ) -> Self {
+        let first_damaged_face = intact.len();
+        intact.extend(damaged);
+        let mut scene = Self::test_mesh(intact);
+        let geometry = &mut Arc::get_mut(&mut scene.geometry).unwrap().geometry;
+        for face in &mut geometry.meshes_mut()[0].triangles[first_damaged_face..] {
+            face.pass_flags |= wot_resources::maps::collision::DESTROYED_PROJECTILE_COLLISION;
+        }
+        scene
     }
 
     pub(super) fn test_numbered_mesh(native: Option<u32>, triangles: Vec<TestTriangle>) -> Self {
@@ -343,7 +386,7 @@ mod tests {
                         [(-Vec3::ONE, Vec3::ONE)],
                     );
                     assert_eq!(world.colliders.len(), expected_count);
-                    let breaks = scene.blast_trees(Vec3::ZERO, 1.0, 10.0);
+                    let breaks = scene.blast_scenery(Vec3::ZERO, 1.0, 10.0);
                     assert_eq!(breaks.len(), expected_count);
                     if let Some(tree) = breaks.first() {
                         assert_eq!((tree.native, tree.part), (Some(native), TREE_PART));
@@ -474,6 +517,11 @@ mod tests {
         let hit = obstacles.intersect(origin, Vec3::Z, 30.0).unwrap();
         assert_eq!(hit.distance, 5.0);
         assert_eq!(hit.material, 111);
+        assert_eq!(
+            obstacles.intersect(origin, Vec3::Z, 5.0).unwrap().material,
+            111
+        );
+        assert!(!obstacles.blocks_sight(origin, Vec3::Z, 5.0));
         assert!(obstacles.intersect(origin, Vec3::Z, 4.0).is_none());
         assert!(
             obstacles

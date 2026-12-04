@@ -10,7 +10,7 @@ use std::{
 use wot_resources::ResourceBundle;
 
 // Increment when extraction changes the bundle for an existing client build.
-const RESOURCE_LAYOUT_REVISION: u32 = 3;
+const RESOURCE_LAYOUT_REVISION: u32 = 4;
 
 pub fn prepare(workspace: &Path, cache: &Path) -> Result<()> {
     let game = cache.join("eu-sd-en");
@@ -176,6 +176,7 @@ fn check_manifest(bundle: &Path, version: &str) -> Result<()> {
         "Resource bundle at {} has version {actual}, expected {version}",
         bundle.display(),
     );
+    resources.destructible_shot_rules()?;
     Ok(())
 }
 
@@ -205,6 +206,25 @@ mod tests {
             Some("v.1.2.3.4 #100".into()),
         )
         .unwrap();
+        assert!(check_manifest(bundle.path(), "v.1.2.3.4 #100").is_err());
+        let scripts = bundle.path().join("res/scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        use wot_resources::pxml::{self, Element, Value};
+        let write = |path, data: &Element| {
+            pxml::to_writer(File::create(path).unwrap(), data).unwrap();
+        };
+        let mut rules = Element::new();
+        rules.add_children("ground", Value::String("0 25".into()));
+        let mut scenery = Element::new();
+        scenery.add_children(
+            "projectilePiercingPowerReduction",
+            Value::Element(Box::new(rules)),
+        );
+        scenery.add_children("maxHpForShootingThrough", Value::Integer(19));
+        write(scripts.join("destructibles.xml"), &scenery);
+        let system = bundle.path().join("res/system/data");
+        fs::create_dir_all(&system).unwrap();
+        write(system.join("material_kinds.xml"), &Element::new());
         check_manifest(bundle.path(), "v.1.2.3.4 #100").unwrap();
         assert!(check_manifest(bundle.path(), "v.1.2.3.4 #101").is_err());
     }

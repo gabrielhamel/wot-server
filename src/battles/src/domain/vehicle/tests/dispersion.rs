@@ -72,6 +72,7 @@ fn injured_gunner_seats_and_critical_gun_change_targeting_until_treated() {
     let now = Instant::now();
     let hit = |device, damage| {
         Some(DeviceStrike {
+            explosion: false,
             device,
             damage,
             health: Some(DeviceHealth {

@@ -10,7 +10,7 @@ fields outright. Their field numbers are available for reuse.
 The server sends the selected arena type, own vehicle and installed item IDs,
 the roster and live observations available to that player. Drawn vehicles
 expose their rendered module IDs. Minimap contacts carry position and reported
-HP. The seat also receives the native scenery changes it can observe.
+HP. Enemy artillery impact events carry only horizontal minimap coordinates in metres. The seat also receives the native scenery changes it can observe.
 
 Connectors resolve all catalog data from local game resources. The arena ID
 selects the map geometry, bounds and spawns. The vehicle, chassis, turret, gun

@@ -122,7 +122,9 @@ flight](../../docs/battle-mechanics.md#projectile-flight).
 The shooter receives damage feedback about visible victims. The bot projection
 identifies an attacker to the victim only when that seat can already identify
 the other vehicle. A visible muzzle flash identifies the firing vehicle. A
-visible tracer launch carries its muzzle position and unit direction.
+visible tracer carries its segment’s start and unit direction. Artillery tracers
+enter the recipient’s 565 m draw sphere during flight. The shooter can be
+outside it. Opposing seats also receive the terminal minimap impact marker.
 [Bot combat observations](src/infrastructure/bots/observations.rs)
 
 Battles projects native scenery destruction to each living seat using draw range and

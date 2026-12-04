@@ -1,4 +1,8 @@
+mod artillery_impacts;
+mod artillery_tracers;
+mod blast;
 mod hit_feedback;
+mod replay_shots;
 
 use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
@@ -46,9 +50,10 @@ fn flight_battle_with_parameters(
             gravity: 0.0,
             normalization: 0.0,
             ricochet_cos: 0.0,
+            device_protection: Default::default(),
             trace_ricochet: false,
             obstacle_damage: None,
-            obstacle_penetration_loss: 0.0,
+            obstacle_penetration_loss: None,
         },
     );
     move_target(&mut battle, target_x);
@@ -463,23 +468,7 @@ fn shell_can_hit_a_tank_crossing_its_path_between_pose_updates() {
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn penetrating_a_screen_does_not_apply_hull_damage_early() {
     let (id, mut battle, wire) = flight_battle(0.0);
-    let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
-    let mounted = target.performance.as_mut().unwrap().armor[1]
-        .as_mut()
-        .unwrap();
-    let mesh = Arc::get_mut(&mut mounted.mesh).unwrap();
-    let screen = mesh.triangles.iter().map(|triangle| ArmorTriangle {
-        vertices: triangle.vertices.map(|vertex| vertex - Vec3::X * 2.0),
-        material: 2,
-        plate: ArmorPlate {
-            damage_factor: 0.0,
-            once: true,
-            ..triangle.plate
-        },
-    });
-    let screen: Vec<_> = screen.collect();
-    mesh.bounds[0].x -= 2.0;
-    mesh.triangles.extend(screen);
+    add_screen_before_hull(&mut battle);
 
     let launch = battle.started_at;
     let at = |millis| launch + Duration::from_millis(millis);
@@ -502,9 +491,145 @@ fn penetrating_a_screen_does_not_apply_hull_damage_early() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn one_round_can_cross_a_front_vehicles_screen_but_stops_in_its_main_armor() {
+    for front_is_screen in [true, false] {
+        let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 2]);
+        let ray = battle.players[&SHOOTER].tank.gun_ray();
+        for (seat, distance) in [(VICTIM, 10.0), (NEARBY_VICTIM, 22.0)] {
+            let tank = &mut battle.players.get_mut(&seat).unwrap().tank;
+            tank.performance.as_mut().unwrap().armor = Default::default();
+            let center = ray.origin + ray.direction * distance;
+            tank.position = center;
+            mount_test_plate(&mut battle, seat, 1, center, -ray.direction, false);
+        }
+        let front = battle.players.get_mut(&VICTIM).unwrap();
+        let mounted = front.tank.performance.as_mut().unwrap().armor[1]
+            .as_mut()
+            .unwrap();
+        for face in &mut Arc::get_mut(&mut mounted.mesh).unwrap().triangles {
+            face.plate.once = true;
+            face.plate.thickness_mm = 25.0;
+            if front_is_screen {
+                face.plate.damage_factor = 0.0;
+            }
+        }
+
+        let mut delivery = ImpactDelivery::default();
+        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        let end = battle.started_at + Duration::from_secs(1);
+        battle.advance_projectiles(&mut delivery, &wire, id, end);
+
+        let result_targets = delivery
+            .shot_results
+            .iter()
+            .map(|(peer, result)| {
+                assert_eq!(*peer, SHOOTER);
+                result.vehicleID
+            })
+            .collect::<Vec<_>>();
+        let (first_health, second_health) = if front_is_screen {
+            assert_eq!(result_targets, [22, 32]);
+            (100, 90)
+        } else {
+            assert_eq!(result_targets, [22]);
+            (90, 100)
+        };
+        assert_eq!(battle.players[&VICTIM].tank.health, first_health);
+        assert_eq!(battle.players[&NEARBY_VICTIM].tank.health, second_health);
+        assert_eq!(delivery.tracers.len(), 1);
+        assert_eq!(delivery.stops, [delivery.tracers[0].0]);
+    }
+}
+
+fn add_screen_before_hull(battle: &mut Battle) {
+    let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+    let mounted = target.performance.as_mut().unwrap().armor[1]
+        .as_mut()
+        .unwrap();
+    let mesh = Arc::get_mut(&mut mounted.mesh).unwrap();
+    let screen = mesh.triangles.iter().map(|triangle| ArmorTriangle {
+        vertices: triangle.vertices.map(|vertex| vertex - Vec3::X * 2.0),
+        material: 2,
+        plate: ArmorPlate {
+            damage_factor: 0.0,
+            once: true,
+            ..triangle.plate
+        },
+    });
+    let screen: Vec<_> = screen.collect();
+    mesh.bounds[0].x -= 2.0;
+    mesh.triangles.extend(screen);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn another_shell_breaking_cover_preserves_penetration_spent_on_a_vehicles_screen() {
+    let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 1]);
+    add_screen_before_hull(&mut battle);
+    battle.obstacles = obstacles::Scenery::test_mesh(obstacles::test_wall_faces(
+        [3.0, 5.0],
+        [28.5; 2],
+        3.0,
+        Some((obstacles::FRAGILE_PART, 20)),
+    ));
+    let gun = &mut battle
+        .players
+        .get_mut(&SHOOTER)
+        .unwrap()
+        .tank
+        .performance
+        .as_mut()
+        .unwrap()
+        .gun;
+    let shell = gun.shell_ballistics.get_mut(&10).unwrap();
+    shell.penetration_mm = [19.0; 2];
+    shell.obstacle_damage = Some(20.0);
+    let gun = gun.clone();
+    let other = &mut battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank;
+    other.performance.as_mut().unwrap().gun = gun;
+    other.sync_physics(Vec3::X * 4.0, Vec3::ZERO, 0.0, 0.0, true);
+    let mut delivery = ImpactDelivery::default();
+    for player in [SHOOTER, NEARBY_VICTIM] {
+        assert_eq!(
+            battle
+                .fire(&mut delivery, &wire, id, player, battle.started_at)
+                .unwrap(),
+            "launched"
+        );
+    }
+    let end = battle.started_at + Duration::from_millis(350);
+    battle.advance_projectiles(&mut delivery, &wire, id, end);
+    assert_eq!(delivery.ground_impacts.len(), 1);
+    assert_eq!(delivery.stops.len(), 1);
+    assert_eq!(battle.players[&VICTIM].tank.health, 100);
+    assert!(
+        delivery
+            .shot_results
+            .iter()
+            .any(|(peer, result)| *peer == SHOOTER && result.hitFlags & (1 << 5) != 0)
+    );
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn shell_checks_whether_cover_is_intact_when_it_arrives() {
     for cover_destroyed in [false, true] {
         let (id, mut battle, wire) = flight_battle(0.0);
+        battle
+            .players
+            .get_mut(&SHOOTER)
+            .unwrap()
+            .tank
+            .performance
+            .as_mut()
+            .unwrap()
+            .gun
+            .shell_ballistics
+            .get_mut(&10)
+            .unwrap()
+            .kind = ShellKind::HollowCharge {
+            jet_loss_per_metre: 0.5,
+        };
         battle.obstacles = obstacles::Scenery::test_mesh(obstacles::test_wall_faces(
             [-2.0, 2.0],
             [20.0, 20.0],
@@ -580,7 +705,7 @@ fn capable_round_damages_the_vehicle_behind_a_fragment_on_the_same_shot() {
             shield_penetration: true,
             obstacle_penetration: can_continue,
         };
-        shell.obstacle_penetration_loss = 1.0;
+        shell.obstacle_penetration_loss = Some(1.0);
         let mut delivery = ImpactDelivery::default();
         let launch = battle.started_at;
         assert_eq!(
@@ -626,6 +751,110 @@ fn launch_from_control(
             "launched"
         );
     });
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU destruction and entity definitions"]
+fn shot_crosses_only_eligible_cover_and_spends_penetration_once_per_fragment() {
+    let ap = ShellKind::ArmorPiercing;
+    let heat = ShellKind::HollowCharge {
+        jet_loss_per_metre: 0.5,
+    };
+    let he = |can_pass| ShellKind::HighExplosive {
+        shield_penetration: true,
+        obstacle_penetration: can_pass,
+    };
+    // Two 19 HP walls cost 25 mm each. The target presents 10 mm of armor.
+    for (kind, wall_hp, penetration, override_loss, expected_passes, hp_loss) in [
+        (ap, 19, 61.0, None, 2, 10),
+        (he(true), 19, 61.0, None, 2, 10),
+        (ap, 19, 59.0, None, 2, 0),
+        (ap, 19, 50.0, None, 1, 0),
+        (ap, 19, 25.0, None, 0, 0),
+        (ap, 20, 200.0, None, 0, 0),
+        (heat, 19, 200.0, None, 0, 0),
+        (he(false), 19, 200.0, None, 0, 0),
+        (ap, 19, 11.0, Some(0.0), 2, 10),
+    ] {
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle(0.0);
+            let walls = [(8.0, 73), (20.0, 74)]
+                .into_iter()
+                .flat_map(|(z, part)| {
+                    obstacles::test_wall_faces([-2.0, 2.0], [z, z], 3.0, Some((part, wall_hp)))
+                })
+                .collect();
+            battle.obstacles = obstacles::Scenery::test_mesh(walls);
+            let gun = &mut battle
+                .players
+                .get_mut(&SHOOTER)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .gun;
+            let shell = gun.shell_ballistics.get_mut(&10).unwrap();
+            shell.kind = kind;
+            shell.penetration_mm = [penetration; 2];
+            shell.obstacle_damage = Some(20.0);
+            shell.obstacle_penetration_loss = override_loss;
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            let end = battle.started_at + Duration::from_millis(350);
+            battle.advance_projectiles(&mut delivery, &wire, id, end);
+            assert_eq!(battle.players[&VICTIM].tank.health, 100 - hp_loss);
+            assert_eq!(
+                delivery.shot_results.len(),
+                usize::from(expected_passes == 2)
+            );
+            assert!(
+                delivery
+                    .shot_results
+                    .iter()
+                    .all(|(recipient, _)| *recipient == SHOOTER)
+            );
+            assert_eq!(
+                delivery.scene_impact_details.len(),
+                usize::from(expected_passes < 2)
+            );
+            assert_eq!(delivery.stops.len(), usize::from(expected_passes == 2));
+            assert_eq!(delivery.tracers.len(), 1);
+        });
+        let shot = spans
+            .iter()
+            .find(|span| span.name == "battles.shot")
+            .unwrap();
+        let passes = shot
+            .attributes
+            .iter()
+            .rfind(|field| field.key.as_str() == "output.obstacles_pierced.count")
+            .map_or(0, |field| field.value.to_string().parse::<usize>().unwrap());
+        assert_eq!(passes, expected_passes);
+        if passes > 0 {
+            let loss: f32 = field(shot, "output.obstacle.penetration_loss_mm")
+                .parse()
+                .unwrap();
+            assert_eq!(loss, override_loss.unwrap_or(25.0));
+        }
+        let terminal = if passes == 2 {
+            "test.shot_result_delivery"
+        } else {
+            "test.scene_impact_delivery"
+        };
+        let delivery = spans.iter().find(|span| span.name == terminal).unwrap();
+        assert_eq!(delivery.parent_span_id, shot.span_context.span_id());
+        let request = spans
+            .iter()
+            .find(|span| span.name == "test.shoot_command")
+            .unwrap();
+        let control = spans
+            .iter()
+            .find(|span| span.name == "battles.control")
+            .unwrap();
+        assert_eq!(shot.parent_span_id, control.span_context.span_id());
+        assert_eq!(control.parent_span_id, request.span_context.span_id());
+    }
 }
 
 #[test]
@@ -845,15 +1074,29 @@ fn lethal_burn_stops_a_track_repair_due_on_the_same_tick() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
-    for (team, wreck, friendly_fire, outcome) in [
-        (2, true, true, "wreck_impact"),
-        (1, true, false, "wreck_impact"),
-        (1, false, false, "friendly_fire_disabled"),
-        (1, false, true, "penetrated"),
+    for (team, wreck, friendly_fire, penetration, outcome) in [
+        (2, true, true, 100.0, "wreck_impact"),
+        (2, true, true, 0.1, "wreck_impact"),
+        (1, true, false, 100.0, "wreck_impact"),
+        (1, false, false, 100.0, "friendly_fire_disabled"),
+        (1, false, true, 100.0, "penetrated"),
     ] {
         let spans = record_flight(|| {
             let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, team, 2]);
             battle.parameters.friendly_fire = friendly_fire;
+            battle
+                .players
+                .get_mut(&SHOOTER)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .gun
+                .shell_ballistics
+                .get_mut(&10)
+                .unwrap()
+                .penetration_mm = [penetration; 2];
             battle.players.get_mut(&VICTIM).unwrap().tank.health = if wreck { 0 } else { 100 };
             let ray = battle.players[&SHOOTER].tank.gun_ray();
             mount_test_plate(
@@ -894,10 +1137,17 @@ fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
                     panic!("expected one result for the visible wreck");
                 };
                 assert_eq!(result.vehicleID, 22);
-                assert_eq!(result.hitFlags & 0x0010_0003, 0x0010_0002);
+                assert_eq!(
+                    result.hitFlags,
+                    if penetration >= 100.0 {
+                        0x0010_0012
+                    } else {
+                        0x0010_0022
+                    }
+                );
                 assert!(delivery.indicators.is_empty());
             }
-            if !wreck && !friendly_fire {
+            if wreck || !friendly_fire {
                 let (_, args) = delivery
                     .impacts
                     .iter()
@@ -915,7 +1165,12 @@ fn wrecks_and_protected_allies_stop_shells_before_the_vehicle_behind() {
                 let ScriptValue::UInt32(params) = hit["params"] else {
                     panic!("expected impact parameters")
                 };
-                assert_eq!((segment as u8, params & 0xf), (3, 4));
+                let expected = match (wreck, penetration >= 100.0) {
+                    (true, true) => (0, 0),
+                    (true, false) => (3, 3),
+                    (false, _) => (3, 4),
+                };
+                assert_eq!((segment as u8, params & 0xf), expected);
             }
             assert!(battle.players[&VICTIM].death.is_none());
         });
@@ -1140,6 +1395,49 @@ fn wrecks_without_equipped_hull_triangles_use_the_physical_hull_bounds() {
 }
 
 #[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn airborne_shell_meets_new_rubble_only_if_it_reaches_the_surface_after_destruction() {
+    for (rubble_z, expected_impacts) in [(7.0, 1), (12.0, 2)] {
+        let (id, mut battle, wire) = flight_battle(4.0);
+        let fragment = Some((obstacles::FRAGILE_PART, 20));
+        battle.obstacles = obstacles::Scenery::test_damaged_mesh(
+            obstacles::test_wall_faces([-1.0, 1.0], [10.0; 2], 3.0, fragment),
+            obstacles::test_wall_faces([3.0, 5.0], [rubble_z; 2], 3.0, fragment),
+        );
+        let gun = &mut battle
+            .players
+            .get_mut(&SHOOTER)
+            .unwrap()
+            .tank
+            .performance
+            .as_mut()
+            .unwrap()
+            .gun;
+        gun.shell_ballistics.get_mut(&10).unwrap().obstacle_damage = Some(20.0);
+        let gun = gun.clone();
+        let other = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+        other.performance.as_mut().unwrap().gun = gun;
+        other.sync_physics(Vec3::X * 4.0, Vec3::ZERO, 0.0, 0.0, true);
+        let mut delivery = ImpactDelivery::default();
+        for player in [SHOOTER, VICTIM] {
+            assert_eq!(
+                battle
+                    .fire(&mut delivery, &wire, id, player, battle.started_at)
+                    .unwrap(),
+                "launched"
+            );
+        }
+        let end = battle.started_at + Duration::from_millis(400);
+        battle.advance_projectiles(&mut delivery, &wire, id, end);
+        assert_eq!(delivery.ground_impacts.len(), expected_impacts);
+        assert!((delivery.ground_impacts[0].z - 10.0).abs() < 0.01);
+        if expected_impacts == 2 {
+            assert!((delivery.ground_impacts[1].z - rubble_z).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with regenerated Ensk collision data"]
 fn ensk_carriage_stops_shells_and_sends_metal_impacts_before_and_after_breaking() {
     let spans = record_flight(|| {
@@ -1223,7 +1521,7 @@ fn ensk_carriage_stops_shells_and_sends_metal_impacts_before_and_after_breaking(
         );
         assert_eq!((*first_id, *first_material), (1, 5));
         assert_eq!((*second_id, *second_material), (2, 5));
-        assert_eq!(broken, &[0x7f7d_1100]);
+        assert_eq!(broken, &[0x7f7d_1149]);
         assert!(remains.is_empty());
     });
     let requests: Vec<_> = spans

@@ -83,6 +83,7 @@ struct Modifiers {
     repair_speed: f32,
     chassis_repair_speed: f32,
     armor_protection: f32,
+    crew_hit_chance_factor: f32,
 }
 
 impl Default for Modifiers {
@@ -103,6 +104,7 @@ impl Default for Modifiers {
             repair_speed: 1.0,
             chassis_repair_speed: 1.0,
             armor_protection: 1.0,
+            crew_hit_chance_factor: 1.0,
         }
     }
 }
@@ -124,6 +126,7 @@ impl Modifiers {
         self.repair_speed *= other.repair_speed;
         self.chassis_repair_speed *= other.chassis_repair_speed;
         self.armor_protection *= other.armor_protection;
+        self.crew_hit_chance_factor *= other.crew_hit_chance_factor;
     }
 }
 
@@ -187,6 +190,7 @@ impl BattleMobility {
         output.ramming.damage_dealt_factor = tracing::field::Empty,
         output.ramming.damage_received_factor = tracing::field::Empty,
         output.ramming.armor_protection_factor = tracing::field::Empty,
+        output.crew.hit_chance_factor = tracing::field::Empty,
         output.mobility.collision_bounds_available = performance.mobility.collision_bounds.is_some(),
         output.mobility.turret_bounds_available = performance.turret_bounds.is_some(),
         output.mobility.equipment_mass_kg = tracing::field::Empty,
@@ -276,6 +280,7 @@ impl BattleMobility {
 
         let mut repair_speed = modifiers.repair_speed * modifiers.chassis_repair_speed;
         performance.ramming.armor_protection_factor = modifiers.armor_protection;
+        performance.crew_hit_chance_factor = modifiers.crew_hit_chance_factor;
         if let Some(roster) = crew {
             let seats = roster.seats(inventory_id, catalog.crew_roles.len());
             let members = seats.iter().map(|id| {
@@ -380,6 +385,10 @@ impl BattleMobility {
         span.record(
             "output.ramming.armor_protection_factor",
             performance.ramming.armor_protection_factor,
+        );
+        span.record(
+            "output.crew.hit_chance_factor",
+            performance.crew_hit_chance_factor,
         );
         span.record("output.mobility.equipment_mass_kg", equipment_mass);
         span.record("output.mobility.power_watts_per_kg", mobility.power_per_kg);
@@ -526,6 +535,7 @@ fn read_modifiers(item: &Element, specialized: bool) -> Modifiers {
             attribute_multiplier("miscAttrs/additiveShotDispersionFactor");
         modifiers.armor_protection =
             attribute_multiplier("miscAttrs/antifragmentationLiningFactor");
+        modifiers.crew_hit_chance_factor = attribute_multiplier("miscAttrs/crewChanceToHitFactor");
     }
     modifiers
 }
@@ -622,19 +632,22 @@ mod tests {
             .values()
             .find(|item| item.name == "antifragmentationLining_tier2")
             .unwrap();
+        let standard = catalog
+            .battle_mobility
+            .equipment_modifiers(liner, &BTreeSet::new());
+        let specialized = catalog
+            .battle_mobility
+            .equipment_modifiers(liner, &liner.categories);
         assert_eq!(
-            catalog
-                .battle_mobility
-                .equipment_modifiers(liner, &BTreeSet::new())
-                .armor_protection,
-            1.5
+            (standard.armor_protection, standard.crew_hit_chance_factor),
+            (1.5, 0.5)
         );
         assert_eq!(
-            catalog
-                .battle_mobility
-                .equipment_modifiers(liner, &liner.categories)
-                .armor_protection,
-            1.6
+            (
+                specialized.armor_protection,
+                specialized.crew_hit_chance_factor
+            ),
+            (1.6, 0.4)
         );
         let turbo = catalog
             .battle_mobility

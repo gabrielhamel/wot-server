@@ -406,7 +406,7 @@ game.command                                      [doCmdInt3, 411]
       training_rooms.set_team_ready               [round_ready]
       player_sessions.prepare_training_battle
         accounts.battle_vehicle                   [for each combat vehicle, outfit byte count]
-          accounts.battle_mobility                 [equipment and supply counts, collision bounds availability, effective profile]
+          accounts.battle_mobility                 [equipment and supply counts, collision bounds, effective profile and crew hit chance factor]
         battles.prepare                           [records arena settings, allocates battle ID and counts outfits]
           battles.load_terrain                     [when terrain is loaded]
           battles.load_obstacles                  [when obstacle collision is loaded]
@@ -516,10 +516,13 @@ setting through impact delivery.
 
 Shots retain their parent through target selection, ground and obstacle
 intersection, the wait for the tracer's flight, and the impact and health
-deliveries. The same span parents the immediate muzzle and tracer deliveries
+deliveries. The same span parents immediate muzzle delivery and each SPG tracer first sent during flight
 and records the shell kind, caliber, launch velocity, gravity, tracer recipient
-count, effective range and scheduled flight time. The explosion span records
+count, effective range and scheduled flight time. Each delayed `battles.artillery_tracer` records the recipient, flight distance, remaining range and delivery outcome under the originating shot. The explosion span records
 the direct blast target, when present, and whether the shell carries stun.
+It counts the scenery parts broken by the detonation. Its `battles.scenery`
+child records how many chunk properties it delivered and how many references
+the client can use to synchronize the scene explosion.
 Obstacle contacts record both the raw collision material and the material used
 to select the impact effect. An intact carriage and its damaged mesh report
 distinct raw kinds and use the same authored metal effect.
@@ -527,8 +530,9 @@ A nonpenetrating HE hit that causes hull HP loss records `spall` for direct
 spall or fragments and `direct_blast` for artillery blast against the struck
 plate. The shot span reports that HP loss once and records the visible target's
 final direct-result flags, including any stun that began or extended. The shot
-span parents that result's delivery. Nearby blast victims and their separate
-shooter result deliveries belong to the explosion span.
+span parents one shooter callback containing the direct result and all visible
+external blast results for that detonation. The explosion span counts those
+targets and parents each victim’s blast direction, damage and stun updates.
 An extended stun deadline keeps the explosion span as its parent through
 the stun property update and expiry. Explosion resolution and
 vehicle fire and track repair ticks retain the shot parent. The impact records
@@ -543,9 +547,11 @@ or why the pending recovery was cancelled. Explosion spans include tree, vehicle
 stun and fire cleanup counts. The child
 `battles.resolve_armor` records the selected material and part index, nominal
 and effective thickness, remaining penetration, damage before capping to
-remaining HP, and the penetration outcome. A shot retains its span through
+remaining HP, and the penetration outcome. For resolved explosive contacts it also records whether the shell detonated inside the target and whether its blast or spall reached an eligible modeled device before the module hit roll. A shot retains its span through
 flight and records cumulative simulated flight time and its terminal event,
-including range expiry. It also records the reflected tracer's range when a
+including range expiry. It counts pierced scenery fragments, records the latest
+fragment's penetration cost in millimetres and parents the eventual vehicle or scene delivery. A terminal SPG hit records how many opposing seats received the minimap marker, including recipients outside tracer range.
+It also records the reflected tracer's range when a
 ricochet continues. Armor decisions and delivery stay under the shot span. An impact that
 adds a persistent penetration or resisted mark records the retained sticker
 count and parents a `battles.damage_stickers` span per recipient.

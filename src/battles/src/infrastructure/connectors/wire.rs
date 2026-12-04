@@ -320,6 +320,12 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
             start: Some(vector(start)),
             direction: Some(vector(direction)),
         }),
+        bot::BotCombatEvent::EnemyArtilleryImpact { x_metres, z_metres } => {
+            Event::EnemyArtilleryImpact(api::EnemyArtilleryImpact {
+                x_metres: x_metres.into(),
+                z_metres: z_metres.into(),
+            })
+        }
         bot::BotCombatEvent::ShotResult { vehicle, hit_flags } => {
             Event::ShotResult(api::ShotResult { vehicle, hit_flags })
         }

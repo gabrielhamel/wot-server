@@ -370,6 +370,15 @@ fn direct_artillery_stun_follows_a_protected_teammate_through_a_swept_hit() {
             assert_eq!(enemy.pending_stun.is_some(), stuns);
             assert_eq!(ally.pending_stun.is_some(), stuns);
             assert!(!delivery.health_changes.contains(&ally_id));
+            assert!(matches!(delivery.indicators.as_slice(),
+                [(NEARBY_VICTIM, AvatarUpdate::HitDirection { damage, explosive: true, blocked: false, attacker: 12, victim: 32, yaw, .. })]
+                if *damage == (100 - enemy.tank.health) as u16 && yaw.abs() < 0.0001));
+            let mut expected = vec!["stopTracer", "showShotResults"];
+            if visible {
+                expected.push("showDamageFromShot");
+            }
+            expected.push("showDamageFromExplosion");
+            assert_eq!(delivery.shooter_impact_order, expected);
             let shot_results = |entity| {
                 delivery
                     .shot_results
@@ -433,22 +442,22 @@ fn direct_artillery_stun_follows_a_protected_teammate_through_a_swept_hit() {
             .unwrap();
         let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
         assert_eq!(explosion.parent_span_id, shot.span_context.span_id());
-        let direct_results = spans
+        assert!(spans.iter().any(|s| s.name == "test.hit_direction_delivery"
+            && s.parent_span_id == explosion.span_context.span_id()));
+        let deliveries = spans
             .iter()
-            .filter(|s| {
-                s.name == "test.shot_result_delivery"
-                    && s.parent_span_id == shot.span_context.span_id()
-            })
-            .count();
-        assert_eq!(direct_results, usize::from(visible));
-        let splash_results = spans
-            .iter()
-            .filter(|s| {
-                s.name == "test.shot_result_delivery"
-                    && s.parent_span_id == explosion.span_context.span_id()
-            })
-            .count();
-        assert_eq!(splash_results, 1);
+            .filter(|s| s.name == "test.shot_result_delivery")
+            .collect::<Vec<_>>();
+        let [result] = deliveries.as_slice() else {
+            panic!("expected one shot-results callback for this explosion")
+        };
+        assert_eq!(result.parent_span_id, shot.span_context.span_id());
+        let visible_targets = if visible { "2" } else { "1" };
+        assert_eq!(field(result, "targets"), visible_targets);
+        assert_eq!(
+            field(explosion, "output.explosion.shooter_results"),
+            visible_targets
+        );
         assert_eq!(
             field(explosion, "input.explosion.direct_target_entity_id"),
             "22"
@@ -561,5 +570,377 @@ fn he_passes_through_only_a_living_protected_teammates_gun() {
         assert_eq!(field(shot, "output.outcome"), outcome);
         assert!(spans.iter().any(|span| span.name == "test.impact_delivery"
             && span.parent_span_id == shot.span_context.span_id()));
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn a_shell_piercing_a_gun_and_turret_reports_both_contacts_to_visible_witnesses() {
+    use wot_shared_kernel::{ArmorDevice, Device};
+    let hidden_witness = ParticipantId(4);
+    for device_damaged in [false, true] {
+        let expected_flags = if device_damaged {
+            0x0010_0550
+        } else {
+            0x0010_0150
+        };
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle_with_teams(0.0, &[1, 2, 1, 2]);
+            battle
+                .players
+                .get_mut(&hidden_witness)
+                .unwrap()
+                .visible_vehicles
+                .remove(&22);
+            let ray = battle.players[&SHOOTER].tank.gun_ray();
+            battle
+                .players
+                .get_mut(&VICTIM)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .armor = Default::default();
+            for (part, distance) in [(3, 29.99), (2, 30.0)] {
+                mount_test_plate(
+                    &mut battle,
+                    VICTIM,
+                    part,
+                    ray.origin + ray.direction * distance,
+                    -ray.direction,
+                    false,
+                );
+            }
+            let gun = battle
+                .players
+                .get_mut(&VICTIM)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .armor[3]
+                .as_mut()
+                .unwrap();
+            for triangle in &mut Arc::get_mut(&mut gun.mesh).unwrap().triangles {
+                triangle.plate.damage_factor = 0.0;
+                triangle.plate.once = true;
+                triangle.plate.thickness_mm = 1.0;
+                triangle.plate.device = Some(ArmorDevice {
+                    device: Device::Gun,
+                    projectile_chance: 0.0,
+                    explosion_chance: 0.0,
+                    can_ignite_engine: false,
+                    health: None,
+                });
+            }
+            if device_damaged {
+                let turret = battle
+                    .players
+                    .get_mut(&VICTIM)
+                    .unwrap()
+                    .tank
+                    .performance
+                    .as_mut()
+                    .unwrap()
+                    .armor[2]
+                    .as_mut()
+                    .unwrap();
+                for triangle in &mut Arc::get_mut(&mut turret.mesh).unwrap().triangles {
+                    triangle.plate.device = Some(ArmorDevice {
+                        device: Device::Optics,
+                        projectile_chance: 1.0,
+                        explosion_chance: 0.0,
+                        can_ignite_engine: false,
+                        health: Some(wot_shared_kernel::DeviceHealth {
+                            maximum: 100,
+                            repaired: 50,
+                            fire_chance: 0.0,
+                            repair_seconds: 10.0,
+                        }),
+                    });
+                }
+                battle
+                    .players
+                    .get_mut(&SHOOTER)
+                    .unwrap()
+                    .tank
+                    .performance
+                    .as_mut()
+                    .unwrap()
+                    .gun
+                    .shell_ballistics
+                    .get_mut(&10)
+                    .unwrap()
+                    .device_damage = [55.0; 2];
+            }
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
+                panic!("expected one shooter result")
+            };
+            assert_eq!((result.vehicleID, result.hitFlags), (22, expected_flags));
+            assert_eq!(battle.players[&VICTIM].tank.health, 90);
+            let recipients: std::collections::HashSet<_> =
+                delivery.impacts.iter().map(|(peer, _)| *peer).collect();
+            assert_eq!(recipients, [SHOOTER, VICTIM, NEARBY_VICTIM].into());
+            for (_, args) in &delivery.impacts {
+                let ScriptValue::Seq(points) = &args[1] else {
+                    panic!("expected gun and turret points")
+                };
+                let effects = points
+                    .iter()
+                    .map(|point| {
+                        let ScriptValue::Dict(fields) = point else {
+                            panic!("missing fields")
+                        };
+                        let ScriptValue::UInt64(segment) = fields["segment"] else {
+                            panic!("missing segment")
+                        };
+                        let ScriptValue::UInt32(params) = fields["params"] else {
+                            panic!("missing params")
+                        };
+                        ((segment >> 8) as u8, segment as u8, params & 0xf)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    effects,
+                    [(3, 0, 0), (2, if device_damaged { 6 } else { 4 }, 4)]
+                );
+            }
+            assert!(matches!(
+                delivery.indicators.as_slice(),
+                [(VICTIM, AvatarUpdate::HitDirection { damage: 10, .. })]
+            ));
+            assert_eq!(delivery.damage_logs, 2);
+        });
+        let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
+        assert_eq!(
+            field(shot, "output.shot.direct_hit_flags"),
+            expected_flags.to_string()
+        );
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|s| s.name == "test.impact_delivery"
+                    && s.parent_span_id == shot.span_context.span_id())
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn the_drivers_critical_indicator_names_the_module_or_injured_crew_role() {
+    use wot_shared_kernel::{Device, DeviceHealth};
+    for (device, flag) in [
+        (Some(Device::Gun), 1 << 17),
+        (Some(Device::Radio), 1 << 3),
+        (None, 1 << 28),
+    ] {
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = engine_fire_battle();
+            let device = device.unwrap_or_else(|| {
+                let (&loader, _) = wire
+                    .crew_extras
+                    .iter()
+                    .find(|(_, extra)| extra.injury_flag == 1 << 28)
+                    .expect("loader collision material");
+                Device::Crew(loader)
+            });
+            let profile = battle
+                .players
+                .get_mut(&VICTIM)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap();
+            let mesh = Arc::get_mut(&mut profile.armor[1].as_mut().unwrap().mesh).unwrap();
+            let compartment = mesh.engine_compartment.as_mut().unwrap();
+            compartment.device.device = device;
+            compartment.device.can_ignite_engine = false;
+            profile.device_health.insert(
+                device,
+                DeviceHealth {
+                    maximum: if device == Device::Radio { 80 } else { 40 },
+                    repaired: 35,
+                    fire_chance: 0.0,
+                    repair_seconds: 10.0,
+                },
+            );
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
+                panic!("expected direct shot result")
+            };
+            let expected = 0x0010_0510 | if device == Device::Gun { 1 << 12 } else { 0 };
+            assert_eq!(result.hitFlags, expected);
+            let expected_effect = if device == Device::Radio { 6 } else { 5 };
+            for (_, args) in &delivery.impacts {
+                let ScriptValue::Seq(points) = &args[1] else {
+                    panic!("missing hit points")
+                };
+                let Some(ScriptValue::Dict(point)) = points.last() else {
+                    panic!("missing final hit point")
+                };
+                let ScriptValue::UInt64(segment) = point["segment"] else {
+                    panic!("missing segment")
+                };
+                assert_eq!(segment as u8, expected_effect);
+                assert_eq!(point["params"].as_i64().unwrap() & 0xf, 4);
+            }
+
+            assert!(
+                matches!(delivery.indicators.as_slice(), [(VICTIM, AvatarUpdate::HitDirection { criticals, .. })] if *criticals == flag)
+            );
+        });
+        let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
+        assert_eq!(
+            field(shot, "output.hit_direction.critical_flags"),
+            flag.to_string()
+        );
+        assert!(spans.iter().any(|s| s.name == "test.hit_direction_delivery"
+            && s.parent_span_id == shot.span_context.span_id()));
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn a_blocked_device_sets_its_own_shooter_flag_after_screen_or_hull_penetration() {
+    use wot_shared_kernel::{ArmorDevice, Device, DeviceHealth};
+    for internal in [false, true] {
+        let expected_flags = if internal { 0x0010_0710 } else { 0x0010_0240 };
+        let spans = record_flight(|| {
+            let (id, mut battle, wire) = flight_battle(0.0);
+            let shooter = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+            let ray = shooter.gun_ray();
+            let gun = &mut shooter.performance.as_mut().unwrap().gun;
+            gun.shell_damage.insert(10, 432);
+            let shell = gun.shell_ballistics.get_mut(&10).unwrap();
+            shell.far_damage = 432.0;
+            shell.device_damage = [100.0; 2];
+            let victim = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+            victim.health = 1400;
+            victim.max_health = 1400;
+            victim.performance.as_mut().unwrap().armor = Default::default();
+            let struck_part = if internal { 2 } else { 1 };
+            for (part, distance) in [(struck_part, 29.99), (0, 30.0)] {
+                mount_test_plate(
+                    &mut battle,
+                    VICTIM,
+                    part,
+                    ray.origin + ray.direction * distance,
+                    -ray.direction,
+                    false,
+                );
+            }
+            let armor = &mut battle
+                .players
+                .get_mut(&VICTIM)
+                .unwrap()
+                .tank
+                .performance
+                .as_mut()
+                .unwrap()
+                .armor;
+            for (part, device, thickness, damage_factor) in [
+                (
+                    struck_part,
+                    internal.then_some(Device::Optics),
+                    10.0,
+                    f32::from(internal),
+                ),
+                (
+                    0,
+                    Some(if internal {
+                        Device::Radio
+                    } else {
+                        Device::TrackLeft
+                    }),
+                    150.0,
+                    0.0,
+                ),
+            ] {
+                let mesh = Arc::get_mut(&mut armor[part].as_mut().unwrap().mesh).unwrap();
+                for face in &mut mesh.triangles {
+                    face.plate.damage_factor = damage_factor;
+                    face.plate.thickness_mm = thickness;
+                    face.plate.once = true;
+                    face.plate.device = device.map(|device| ArmorDevice {
+                        device,
+                        projectile_chance: 1.0,
+                        explosion_chance: 1.0,
+                        can_ignite_engine: false,
+                        health: Some(DeviceHealth {
+                            maximum: 100,
+                            repaired: 50,
+                            repair_seconds: 10.0,
+                            fire_chance: 0.0,
+                        }),
+                    });
+                }
+            }
+            let mut delivery = ImpactDelivery::default();
+            launch_from_control(&mut battle, &wire, id, &mut delivery);
+            battle.advance_projectiles(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(1),
+            );
+            let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
+                panic!("expected one private result")
+            };
+            assert_eq!(result.hitFlags, expected_flags);
+            let (_, args) = delivery
+                .impacts
+                .iter()
+                .find(|(peer, _)| *peer == VICTIM)
+                .unwrap();
+            let ScriptValue::Seq(points) = &args[1] else {
+                panic!("expected native hit points")
+            };
+            let contact_points: Vec<_> = points
+                .iter()
+                .map(|point| {
+                    let ScriptValue::Dict(fields) = point else {
+                        panic!("expected hit fields")
+                    };
+                    let ScriptValue::UInt64(segment) = fields["segment"] else {
+                        panic!("expected packed hit")
+                    };
+                    ((segment >> 8) as u8, segment as u8)
+                })
+                .collect();
+            let expected_points: &[(u8, u8)] = if internal {
+                &[(2, 5)]
+            } else {
+                &[(1, 0), (0, 3)]
+            };
+            assert_eq!(contact_points, expected_points);
+            assert_eq!(args[4], ScriptValue::Int32(if internal { 432 } else { 0 }));
+        });
+        let shot = spans.iter().find(|s| s.name == "battles.shot").unwrap();
+        assert_eq!(
+            field(shot, "output.shot.direct_hit_flags"),
+            expected_flags.to_string()
+        );
+        assert!(spans.iter().any(|s| s.name == "test.shot_result_delivery"
+            && s.parent_span_id == shot.span_context.span_id()));
     }
 }

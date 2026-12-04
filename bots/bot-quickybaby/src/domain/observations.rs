@@ -136,6 +136,7 @@ pub(crate) struct ShellRange {
     pub obstacle_damage_hp: u32,
     pub obstacle_penetration: bool,
     pub obstacle_penetration_loss_mm: f32,
+    pub max_obstacle_health_hp: f32,
     pub shell: i32,
     pub metres: f32,
     pub speed_mps: f32,

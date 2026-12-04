@@ -14,6 +14,7 @@ pub struct VehiclePerformance {
     pub gun: GunPerformance,
     pub armor: [Option<MountedArmor>; 4],
     pub device_health: BTreeMap<Device, DeviceHealth>,
+    pub crew_hit_chance_factor: f32,
     /// Hitbox material IDs of crew seats performing the gunner role.
     pub gunner_materials: Vec<u32>,
     pub spotting: Option<VehicleSpotting>,
@@ -205,6 +206,7 @@ pub struct ArmorTriangle {
 #[derive(Clone, Copy, Debug)]
 pub struct ArmorPlate {
     pub thickness_mm: f32,
+    pub uses_spall_liner: bool,
     pub damage_factor: f32,
     pub angled: bool,
     pub ricochets: bool,
@@ -235,9 +237,32 @@ pub enum ShellKind {
     Other,
 }
 
+/// Stock collision material kinds occupy the byte range, including wheel kind 254.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MaterialMask([u64; 4]);
+
+impl MaterialMask {
+    pub fn insert(&mut self, material: u8) {
+        self.0[usize::from(material / 64)] |= 1_u64 << (material % 64);
+    }
+
+    pub fn contains(self, material: u32) -> bool {
+        self.0
+            .get((material / 64) as usize)
+            .is_some_and(|bits| bits & (1_u64 << (material % 64)) != 0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShellDeviceProtection {
+    pub direct: MaterialMask,
+    pub indirect: MaterialMask,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ShellBallistics {
     pub kind: ShellKind,
+    pub device_protection: ShellDeviceProtection,
     pub caliber_mm: f32,
     pub penetration_mm: [f32; 2],
     pub penetration_randomization: f32,
@@ -254,7 +279,7 @@ pub struct ShellBallistics {
     pub ricochet_cos: f32,
     pub trace_ricochet: bool,
     pub obstacle_damage: Option<f32>,
-    pub obstacle_penetration_loss: f32,
+    pub obstacle_penetration_loss: Option<f32>,
 }
 
 /// Maximum number of scenery fragments a game projectile may pass through.
@@ -268,16 +293,18 @@ impl ShellBallistics {
     pub fn penetrates_obstacles(self) -> bool {
         matches!(
             self.kind,
-            ShellKind::HighExplosive {
-                obstacle_penetration: true,
-                ..
-            }
+            ShellKind::ArmorPiercing
+                | ShellKind::HighExplosive {
+                    obstacle_penetration: true,
+                    ..
+                }
         )
     }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExplosiveShell {
+    pub explosion_radius: f32,
     pub scenery_radius: f32,
     pub artillery_radius: f32,
     pub splash_factor: f32,

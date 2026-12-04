@@ -558,6 +558,7 @@ mod tests {
         worker.reserve_start().unwrap().start(PreparedBattle {
             id: 1,
             battle: Battle {
+                scenery_shot_rules: Default::default(),
                 parameters: Default::default(),
                 map: ArenaMap {
                     season: Default::default(),

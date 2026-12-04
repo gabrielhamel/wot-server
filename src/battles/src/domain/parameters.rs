@@ -324,7 +324,7 @@ battle_parameters! {
         fallback_turret_height_metres: f32 = 1.35, 0.0, MAX_PHYSICS_DISTANCE, false, "Fallback turret pivot height (metres)";
         fallback_gun_ray_speed_mps: f32 = 450.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Fallback gun ray speed (m/s)";
         projectile_contact_clearance_metres: f32 = 0.002, 0.0, f32::MAX, false, "Projectile contact clearance (metres)";
-        ricochet_range_calibers: f32 = 10.0, 0.0, f32::MAX, false, "Ricochet range (calibers)";
+        ricochet_range_calibers: f32 = -1.0, -1.0, f32::MAX, false, "Maximum ricochet range (calibers, negative for remaining shell range)";
         ap_ricochet_penetration_retention: f32 = 0.75, 0.0, 1.0, false, "AP ricochet penetration retained";
         ap_ricochet_overmatch_ratio: f32 = 3.0, 0.0, f32::MAX, false, "AP ricochet overmatch ratio";
         ap_normalization_overmatch_ratio: f32 = 2.0, 0.0, f32::MAX, false, "AP normalization overmatch ratio";
@@ -333,6 +333,8 @@ battle_parameters! {
         he_screen_penetration_loss_factor: f32 = 3.0, 0.0, f32::MAX, false, "HE screen penetration loss multiplier";
         normal_roll_standard_deviation: f32 = 0.33, 0.0, f32::MAX, false, "Normal damage and penetration roll spread";
         normal_roll_max_samples: usize = 4, 0, MAX_NORMAL_ROLL_SAMPLES, true, "Maximum normal roll samples";
+        artillery_blast_cone_degrees: f32 = 45.0, 0.0, 360.0, false, "Interior cone width for an artillery blast on armor (degrees)";
+        blast_crew_injury_fraction: f32 = 0.5, 0.0, 1.0, false, "Maximum crew fraction injured by a nonpenetrating explosion";
         max_device_hits: usize = 12, 0, DEVICE_STRIKE_CAPACITY, true, "Maximum device hits per contact";
     }
     "Fire" {
@@ -352,7 +354,9 @@ battle_parameters! {
         track_repair_time_scale: f32 = 1.0, 0.0, MAX_ARENA_SECONDS as f64 / MAX_TRACK_BASE_REPAIR_SECONDS, false, "Automatic track repair time multiplier";
     }
     "Tracer visibility" {
-        tracer_draw_distance_metres: f32 = 565.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Known shooter tracer range (metres)";
+        tracer_draw_distance_metres: f32 = 565.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Tracer draw range (metres)";
+        artillery_tracer_min_offset_metres: f32 = 10.0, 0.0, f32::MAX, false, "Minimum hidden artillery tracer offset (metres)";
+        artillery_tracer_random_offset_metres: f32 = 20.0, 0.0, f32::MAX, false, "Additional random artillery tracer offset (metres)";
         hidden_tracer_distance_metres: f32 = 445.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Hidden shooter tracer range (metres)";
         hidden_tracer_view_cosine: f32 = 0.906_307_8, -1.0, 1.0, false, "Hidden shooter view cone cosine";
     }

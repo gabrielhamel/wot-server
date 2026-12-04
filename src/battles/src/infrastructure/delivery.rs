@@ -285,10 +285,8 @@ impl ArenaDelivery for QueuedDelivery {
     }
 
     fn send_avatar(&mut self, participant: ParticipantId, update: AvatarUpdate) -> io::Result<()> {
-        if self.bots.contains_key(&participant) {
-            if let Some(event) = update.bot_combat() {
-                self.bot_combat(participant, event);
-            }
+        if let Some(bot) = self.bots.get_mut(&participant) {
+            update.publish_bot_combat(|event| bot.send_combat(event));
             return Ok(());
         }
         self.send(participant, move |adapter| {

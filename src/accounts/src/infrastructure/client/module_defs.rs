@@ -167,6 +167,7 @@ impl VehicleModules {
             gun,
             armor,
             device_health,
+            crew_hit_chance_factor: 1.0,
             gunner_materials: self.gunner_materials.clone(),
             spotting: self.spotting(modules),
         })

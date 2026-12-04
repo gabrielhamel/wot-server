@@ -51,7 +51,7 @@ pub(super) struct ArenaWire {
     impact_materials: ImpactMaterials,
     pub(super) track_extras: [u8; 2],
     pub(super) consumables: HashMap<u16, crate::domain::consumables::ConsumableDefinition>,
-    pub(super) crew_extras: HashMap<u32, u8>,
+    pub(super) crew_extras: HashMap<u32, super::consumables::CrewExtra>,
     fire: fire::FireWire,
     pub(super) observer_camera: observer_camera::CameraWire,
 }

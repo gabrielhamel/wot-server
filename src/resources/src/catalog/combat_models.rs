@@ -7,7 +7,8 @@ use glam::Vec3;
 use std::{collections::BTreeMap, sync::Arc};
 use wot_shared_kernel::{
     ArmorDevice, ArmorMesh, ArmorPlate, ArmorTriangle, Device, DeviceHealth, EngineCompartment,
-    ExplosiveShell, ShellBallistics, ShellKind, ShellStun, shell_zero_distance,
+    ExplosiveShell, MaterialMask, ShellBallistics, ShellDeviceProtection, ShellKind, ShellStun,
+    shell_zero_distance,
 };
 
 pub fn collision_model<'a>(local: Option<&'a Element>, base: &'a Element) -> Option<&'a str> {
@@ -31,6 +32,7 @@ pub fn collision_bounds(
 
 pub struct CombatModels {
     materials: BTreeMap<String, (u32, Element)>,
+    module_groups: BTreeMap<String, Vec<String>>,
     projectile_speed_factor: f32,
     explosion_factors: [f32; 4],
     stun_defaults: [f32; 5],
@@ -41,6 +43,7 @@ impl CombatModels {
         let Some(definitions) = fs.armor_definitions()? else {
             return Ok(Self {
                 materials: BTreeMap::new(),
+                module_groups: BTreeMap::new(),
                 projectile_speed_factor: 1.0,
                 explosion_factors: [0.5, 1.1, 0.05, 1.1],
                 stun_defaults: [30.0, 0.45, 0.55, 5.0, 0.6],
@@ -48,6 +51,7 @@ impl CombatModels {
         };
         Ok(Self {
             materials: definitions.materials,
+            module_groups: definitions.module_groups,
             projectile_speed_factor: definitions.projectile_speed_factor,
             explosion_factors: definitions.explosion_factors,
             stun_defaults: definitions.stun_defaults,
@@ -91,7 +95,18 @@ impl CombatModels {
             return Ok(None);
         };
         let bounds = collision_bounds(fs, local, base)?.context("Missing armor bounds")?;
-        let mut plates = BTreeMap::new();
+        let mut material_values = BTreeMap::new();
+        for (name, (id, defaults)) in &self.materials {
+            if defaults
+                .get_child_string("extra")
+                .is_some_and(|extra| !extra.trim().is_empty())
+            {
+                material_values.insert(
+                    *id,
+                    (name.as_str(), defaults, local.unwrap_or(base), None, 0.0),
+                );
+            }
+        }
         for part in [Some(base), local].into_iter().flatten() {
             let Some(armor) = part.get_child_element("armor") else {
                 continue;
@@ -101,69 +116,73 @@ impl CombatModels {
                     continue;
                 };
                 let overrides = value.as_element();
-                let Some(thickness_mm) = overrides
+                if let Some(thickness_mm) = overrides
                     .map_or(value, |entry| &entry.value)
                     .as_float()
                     .filter(|&value| (0.0..=20_000.0).contains(&value))
-                else {
-                    continue;
-                };
-                let boolean = |key| {
-                    overrides
-                        .and_then(|e| e.get_child_boolean(key))
-                        .or_else(|| defaults.get_child_boolean(key))
-                        .unwrap_or(false)
-                };
-                let damage_factor = overrides
-                    .and_then(|entry| entry.get_child_float("vehicleDamageFactor"))
-                    .or_else(|| defaults.get_child_float("vehicleDamageFactor"))
-                    .filter(|value| (0.0..=1.0).contains(value))
-                    .unwrap_or(0.0);
-                let number = |key| {
-                    overrides
-                        .and_then(|entry| entry.get_child_float(key))
-                        .or_else(|| defaults.get_child_float(key))
-                        .unwrap_or(0.0)
-                        .clamp(0.0, 1.0)
-                };
-                let device = device_kind(name, *id).map(|device| {
-                    let info = match device {
-                        Device::TrackLeft | Device::TrackRight | Device::Wheel | Device::Gun => {
-                            Some(part)
-                        }
-                        Device::AmmoRack => part.get_child_element("ammoBayHealth"),
-                        Device::Turret => part.get_child_element("turretRotatorHealth"),
-                        Device::Optics => part.get_child_element("surveyingDeviceHealth"),
-                        _ => None,
-                    };
-                    ArmorDevice {
-                        device,
-                        can_ignite_engine: name == "engine",
-                        projectile_chance: number("chanceToHitByProjectile"),
-                        explosion_chance: number("chanceToHitByExplosion"),
-                        health: info.and_then(|info| read_device_health(None, info)),
-                    }
-                });
-                plates.insert(
-                    *id,
-                    ArmorPlate {
-                        thickness_mm,
-                        damage_factor: if device.is_some_and(|device| {
-                            matches!(device.device, Device::Engine | Device::Fuel)
-                        }) {
-                            0.0
-                        } else {
-                            damage_factor
-                        },
-                        angled: boolean("useHitAngle"),
-                        ricochets: boolean("mayRicochet"),
-                        caliber_ricochet: boolean("checkCaliberForRicochet"),
-                        caliber_normalization: boolean("checkCaliberForHitAngleNorm"),
-                        once: boolean("collideOnceOnly"),
-                        device,
-                    },
-                );
+                {
+                    material_values.insert(*id, (name, defaults, part, overrides, thickness_mm));
+                }
             }
+        }
+        let mut plates = BTreeMap::new();
+        for (id, (name, defaults, part, overrides, thickness_mm)) in material_values {
+            let boolean = |key| {
+                overrides
+                    .and_then(|e| e.get_child_boolean(key))
+                    .or_else(|| defaults.get_child_boolean(key))
+                    .unwrap_or(false)
+            };
+            let damage_factor = overrides
+                .and_then(|entry| entry.get_child_float("vehicleDamageFactor"))
+                .or_else(|| defaults.get_child_float("vehicleDamageFactor"))
+                .filter(|value| (0.0..=1.0).contains(value))
+                .unwrap_or(0.0);
+            let number = |key| {
+                overrides
+                    .and_then(|entry| entry.get_child_float(key))
+                    .or_else(|| defaults.get_child_float(key))
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0)
+            };
+            let device = device_kind(name, id).map(|device| {
+                let info = match device {
+                    Device::TrackLeft | Device::TrackRight | Device::Wheel | Device::Gun => {
+                        Some(part)
+                    }
+                    Device::AmmoRack => part.get_child_element("ammoBayHealth"),
+                    Device::Turret => part.get_child_element("turretRotatorHealth"),
+                    Device::Optics => part.get_child_element("surveyingDeviceHealth"),
+                    _ => None,
+                };
+                ArmorDevice {
+                    device,
+                    can_ignite_engine: name == "engine",
+                    projectile_chance: number("chanceToHitByProjectile"),
+                    explosion_chance: number("chanceToHitByExplosion"),
+                    health: info.and_then(|info| read_device_health(None, info)),
+                }
+            });
+            plates.insert(
+                id,
+                ArmorPlate {
+                    thickness_mm,
+                    uses_spall_liner: boolean("useAntifragmentationLining"),
+                    damage_factor: if device.is_some_and(|device| {
+                        matches!(device.device, Device::Engine | Device::Fuel)
+                    }) {
+                        0.0
+                    } else {
+                        damage_factor
+                    },
+                    angled: boolean("useHitAngle"),
+                    ricochets: boolean("mayRicochet"),
+                    caliber_ricochet: boolean("checkCaliberForRicochet"),
+                    caliber_normalization: boolean("checkCaliberForHitAngleNorm"),
+                    once: boolean("collideOnceOnly"),
+                    device,
+                },
+            );
         }
         let triangles: Vec<_> = faces
             .into_iter()
@@ -230,6 +249,27 @@ impl CombatModels {
         })
     }
 
+    fn protected_materials(&self, names: Option<&Value>) -> Option<MaterialMask> {
+        let mut mask = MaterialMask::default();
+        if let Some(names) = names {
+            let mut include = |name: &str| {
+                let id = self.materials.get(name)?.0;
+                mask.insert(u8::try_from(id).ok()?);
+                Some(())
+            };
+            for name in names.as_string()?.split_whitespace() {
+                if let Some(group) = self.module_groups.get(name) {
+                    for member in group {
+                        include(member)?;
+                    }
+                } else {
+                    include(name)?;
+                }
+            }
+        }
+        Some(mask)
+    }
+
     pub fn shell_ballistics(
         &self,
         local: Option<&Element>,
@@ -260,9 +300,25 @@ impl CombatModels {
                 .all(|value| (0.0..=65_535.0).contains(value))
                 .then_some(values)
         };
+        let impact_active = |effect: &str| {
+            property(&[effect, "isActive"])
+                .and_then(Value::as_boolean)
+                .unwrap_or(true)
+                && ["armor", "devices"].into_iter().any(|channel| {
+                    pair(&[effect, "damage", channel])
+                        .is_some_and(|values| values.into_iter().any(|v| v > 0.0))
+                })
+        };
+        let effect_damage = |effect, channel| {
+            if impact_active(effect) {
+                pair(&[effect, "damage", channel])
+            } else {
+                None
+            }
+        };
         let modern = text("mechanics") == Some("MODERN");
         let armor_damage = pair(&["damage", "armor"])?;
-        let spalls = pair(&["armorSpalls", "damage", "armor"]).unwrap_or_default();
+        let spalls = effect_damage("armorSpalls", "armor").unwrap_or_default();
         let kind = match text("kind")? {
             "ARMOR_PIERCING" | "ARMOR_PIERCING_CR" | "ARMOR_PIERCING_HE" => {
                 ShellKind::ArmorPiercing
@@ -308,7 +364,7 @@ impl CombatModels {
         if modern {
             for impact in ["blastWave", "shellFragments", "armorSpalls"] {
                 for damage in ["armor", "devices"] {
-                    if let Some(values) = pair(&[impact, "damage", damage]) {
+                    if let Some(values) = effect_damage(impact, damage) {
                         range = range.min(shell_zero_distance(values));
                     }
                 }
@@ -343,8 +399,10 @@ impl CombatModels {
                 turret_traverse: turret_traverse.clamp(0.0, 1.0),
             });
             ExplosiveShell {
+                explosion_radius: radius,
                 scenery_radius: radius.max(
                     float(&["blastWave", "impactRadius"])
+                        .filter(|_| impact_active("blastWave"))
                         .unwrap_or_default()
                         .clamp(0.0, 100.0),
                 ),
@@ -353,11 +411,12 @@ impl CombatModels {
                 edge_factor: factor("explosionEdgeDamageFactor", edge).clamp(0.0, 1.0),
                 armor_absorption: factor("explosionDamageAbsorptionFactor", absorption)
                     .clamp(0.0, 100.0),
-                fragment_damage: pair(&["shellFragments", "damage", "armor"]).unwrap_or_default(),
+                fragment_damage: effect_damage("shellFragments", "armor").unwrap_or_default(),
                 fragment_absorption: factor("shellFragmentsDamageAbsorptionFactor", fragments)
                     .clamp(0.0, 100.0),
                 spall_damage: spalls,
                 spall_radius: float(&["armorSpalls", "impactRadius"])
+                    .filter(|_| impact_active("armorSpalls"))
                     .unwrap_or(0.0)
                     .clamp(0.0, 30.0),
                 spall_cone_cos: float(&["armorSpalls", "coneAngle"])
@@ -368,13 +427,22 @@ impl CombatModels {
                 piercing_spalls: property(&["armorSpalls", "piercingSpalls"])
                     .and_then(Value::as_boolean)
                     .unwrap_or(true),
-                spall_device_damage: pair(&["armorSpalls", "damage", "devices"])
-                    .unwrap_or_default(),
+                spall_device_damage: effect_damage("armorSpalls", "devices").unwrap_or_default(),
                 stun,
             }
         });
         Some(ShellBallistics {
             kind,
+            device_protection: ShellDeviceProtection {
+                direct: self.protected_materials(property(&[
+                    "deviceDamagePossibility",
+                    "protectFromDirectHits",
+                ]))?,
+                indirect: self.protected_materials(property(&[
+                    "deviceDamagePossibility",
+                    "protectFromIndirectHits",
+                ]))?,
+            },
             caliber_mm,
             penetration_mm,
             speed,
@@ -400,8 +468,7 @@ impl CombatModels {
                 .unwrap_or(true),
             obstacle_damage: float(&["obstacles", "damage"]).filter(|&v| v >= 0.0),
             obstacle_penetration_loss: float(&["obstacles", "powerReduction"])
-                .unwrap_or_default()
-                .max(0.0),
+                .filter(|&v| v >= 0.0),
             ricochet_cos: float(&["ricochetAngle"])
                 .unwrap_or(90.0)
                 .clamp(0.0, 90.0)
@@ -419,7 +486,7 @@ fn device_kind(name: &str, id: u32) -> Option<Device> {
         "engine" | "transmission" => Device::Engine,
         "fuelTank" => Device::Fuel,
         "ammoBay" => Device::AmmoRack,
-        "gun" | "gun2" => Device::Gun,
+        "gun" | "gun2" | "gunBreech" => Device::Gun,
         "turretRotator" => Device::Turret,
         "surveyingDevice" => Device::Optics,
         "radio" => Device::Radio,
@@ -481,9 +548,152 @@ mod tests {
     }
 
     #[test]
+    fn shell_protection_expands_resource_groups_and_individual_materials() {
+        let models = CombatModels {
+            materials: [("driver", 42), ("loader_1", 47), ("wheel", 254)]
+                .map(|(name, id)| (name.to_owned(), (id, Element::new())))
+                .into(),
+            module_groups: [(
+                "tankmen".to_owned(),
+                vec!["driver".to_owned(), "loader_1".to_owned()],
+            )]
+            .into(),
+            projectile_speed_factor: 1.0,
+            explosion_factors: [0.0; 4],
+            stun_defaults: [0.0; 5],
+        };
+        let protection = models
+            .protected_materials(Some(&Value::String("tankmen wheel".to_owned())))
+            .unwrap();
+        assert!(protection.contains(42) && protection.contains(47) && protection.contains(254));
+        assert!(!protection.contains(21));
+        assert!(
+            models
+                .protected_materials(Some(&Value::String("unknown".to_owned())))
+                .is_none()
+        );
+        assert!(!models.protected_materials(None).unwrap().contains(42));
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with the M3 Light hull"]
+    fn m3_light_hull_keeps_authored_crew_surfaces_from_common_materials() -> Result<()> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
+        let fs = ResourceBundle::open(std::path::Path::new(&root))?;
+        let models = CombatModels::load(&fs)?;
+        let vehicle = fs.read_xml("scripts/item_defs/vehicles/ussr/R67_M3_LL.xml")?;
+        let hull = vehicle.get_child_element("hull").context("M3 Light hull")?;
+        let mesh = models
+            .mesh(&fs, None, hull)?
+            .context("M3 Light collision mesh")?;
+        let mut actual = BTreeMap::new();
+        for triangle in &mesh.triangles {
+            if let Some(device) = triangle.plate.device
+                && let Device::Crew(id) = device.device
+            {
+                assert_eq!(triangle.plate.thickness_mm, 0.0);
+                assert_eq!(triangle.plate.damage_factor, 0.0);
+                assert!(device.projectile_chance > 0.0 && device.explosion_chance > 0.0);
+                *actual.entry(id).or_insert(0_u32) += 1;
+            }
+        }
+        let driver = models.materials["driver"].0;
+        let radioman = models.materials["radioman_1"].0;
+        assert!(actual.get(&driver).is_some_and(|&faces| faces > 0));
+        assert!(actual.get(&radioman).is_some_and(|&faces| faces > 0));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with current EU shell and gun definitions"]
+    fn he_uses_separate_shell_detonation_and_armor_spall_profiles() -> Result<()> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
+        let fs = ResourceBundle::open(std::path::Path::new(&root))?;
+        let models = CombatModels::load(&fs)?;
+        for (nation, name, explosion_radius, spall_radius) in [
+            ("france", "_100mm_HE_OE_F1", 1.91, 1.76),
+            ("uk", "_183mm_HESH", 5.05, 5.05),
+            ("uk", "_183mm_HESH_Mk_1_4005", 5.05, 5.05),
+        ] {
+            let shells = fs.read_xml(&format!(
+                "scripts/item_defs/vehicles/{nation}/components/shells.xml"
+            ))?;
+            let guns = fs.read_xml(&format!(
+                "scripts/item_defs/vehicles/{nation}/components/guns.xml"
+            ))?;
+            let shell = shells.get_child_element(name).context("national shell")?;
+            let mounted = guns
+                .get_child_element("shared")
+                .context("shared guns")?
+                .iter_child_elements()
+                .find_map(|(_, gun)| gun.get_child_element("shots")?.get_child_element(name))
+                .with_context(|| format!("mounted shell {name}"))?;
+            let ballistics = models
+                .shell_ballistics(None, Some(mounted), shell, false)
+                .context("ballistics")?;
+            let he = ballistics.explosive.context("HE shell")?;
+            assert_eq!(he.explosion_radius, explosion_radius, "{name}");
+            assert_eq!(he.spall_radius, spall_radius, "{name}");
+            assert_eq!(he.artillery_radius, 0.0, "{name}");
+            assert!(he.spall_cone_cos.abs() < 0.00001);
+            if nation == "uk" {
+                assert_eq!(ballistics.far_damage, 1750.0);
+                assert_eq!(he.spall_damage, [875.0; 2]);
+                assert!(ballistics.device_damage[0] > he.spall_device_damage[0]);
+                let mut disabled = Element::new();
+                disabled.add_children("isActive", Value::Boolean(false));
+                let mut local = Element::new();
+                local.add_children("armorSpalls", Value::Element(Box::new(disabled)));
+                let overridden = models
+                    .shell_ballistics(Some(&local), Some(mounted), shell, false)
+                    .unwrap()
+                    .explosive
+                    .unwrap();
+                assert_eq!(overridden.spall_damage, [0.0; 2]);
+                assert_eq!(overridden.spall_radius, 0.0);
+                assert_eq!(overridden.explosion_radius, explosion_radius);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with current EU SPG ammunition"]
+    fn standard_and_alternative_spg_he_keep_their_distinct_indirect_protections() -> Result<()> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
+        let fs = ResourceBundle::open(std::path::Path::new(&root))?;
+        let models = CombatModels::load(&fs)?;
+        let shells = fs.read_xml("scripts/item_defs/vehicles/usa/components/shells.xml")?;
+        let guns = fs.read_xml("scripts/item_defs/vehicles/usa/components/guns.xml")?;
+        let shots = guns
+            .get_child_element("shared")
+            .and_then(|guns| guns.get_child_element("_155mm_Howitzer_M45"))
+            .and_then(|gun| gun.get_child_element("shots"))
+            .context("M45 shots")?;
+        let driver = models.materials["driver"].0;
+        for (name, radius, stuns) in [
+            ("_155mm_HE_M102", 6.7, true),
+            ("_155mm_HE_M107", 4.0, false),
+        ] {
+            let national = shells.get_child_element(name).context("national shell")?;
+            let shell = models
+                .shell_ballistics(None, shots.get_child_element(name), national, true)
+                .context("mounted shell")?;
+            let he = shell.explosive.context("HE shell")?;
+            assert_eq!(he.artillery_radius, radius);
+            assert_eq!(he.explosion_radius, radius);
+            assert_eq!(he.stun.is_some(), stuns);
+            assert_eq!(shell.device_protection.indirect.contains(driver), stuns);
+            assert!(!shell.device_protection.direct.contains(driver));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
         let materials = CombatModels {
             materials: BTreeMap::new(),
+            module_groups: BTreeMap::new(),
             projectile_speed_factor: 0.5,
             explosion_factors: [0.0; 4],
             stun_defaults: [0.0; 5],

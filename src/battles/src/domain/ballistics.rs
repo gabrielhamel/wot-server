@@ -14,7 +14,6 @@ pub(crate) struct FlightStep {
     pub distance: f32,
     pub seconds: f32,
     velocity: Vec3,
-    range_expired: bool,
 }
 
 impl Flight {
@@ -69,20 +68,17 @@ impl Flight {
             distance,
             seconds,
             velocity: self.velocity,
-            range_expired,
         })
     }
 
-    pub fn advance(&mut self, step: &FlightStep) {
-        self.velocity = step.velocity_at(step.seconds);
-        self.elapsed += f64::from(step.seconds);
-        self.shot.origin += step.shot.direction * step.distance;
-        self.shot.travelled += step.distance;
-        self.shot.max_distance = if step.range_expired {
-            0.0
-        } else {
-            self.shot.max_distance - step.distance
-        };
+    pub fn advance(&mut self, step: &FlightStep, seconds: f32) {
+        let seconds = seconds.clamp(0.0, step.seconds);
+        let (displacement, distance) = step.displacement_at(seconds);
+        self.velocity = step.velocity_at(seconds);
+        self.elapsed += f64::from(seconds);
+        self.shot.origin = step.shot.origin + displacement;
+        self.shot.travelled = step.shot.travelled + distance;
+        self.shot.max_distance = step.shot.max_distance - distance;
     }
 
     pub fn end_reason(&self) -> &'static str {
@@ -111,6 +107,33 @@ impl FlightStep {
 
     pub fn velocity_at(&self, seconds: f32) -> Vec3 {
         self.velocity + Vec3::NEG_Y * (self.shot.ballistics.gravity * seconds)
+    }
+
+    fn displacement_at(&self, seconds: f32) -> (Vec3, f32) {
+        if seconds == self.seconds {
+            return (self.shot.direction * self.distance, self.distance);
+        }
+        let displacement = (self.velocity
+            + Vec3::NEG_Y * (0.5 * self.shot.ballistics.gravity * seconds))
+            * seconds;
+        (displacement, displacement.length().min(self.distance))
+    }
+
+    pub fn tracer_sample(&self, seconds: f32) -> Shot {
+        let seconds = seconds.clamp(0.0, self.seconds);
+        let velocity = self.velocity_at(seconds);
+        let (displacement, distance) = self.displacement_at(seconds);
+        Shot {
+            origin: self.shot.origin + displacement,
+            direction: velocity.try_normalize().unwrap_or(self.shot.direction),
+            ballistics: wot_shared_kernel::ShellBallistics {
+                speed: velocity.length(),
+                ..self.shot.ballistics
+            },
+            max_distance: self.shot.max_distance - distance,
+            travelled: self.shot.travelled + distance,
+            ..self.shot
+        }
     }
 
     pub fn impact_shot(&self, distance: f32) -> Shot {

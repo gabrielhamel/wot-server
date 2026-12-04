@@ -99,6 +99,7 @@ pub(in super::super) struct ShotImpact {
     params: u32,
     track_impact: Option<ImpactSegment>,
     pierced_screen: Option<ImpactSegment>,
+    critical_effect: Option<u8>,
     effects: ShellEffects,
     outcome: ArmorOutcome,
     speed: f32,
@@ -140,10 +141,20 @@ impl ShotImpact {
                 | u32::from(effect),
             track_impact: None,
             pierced_screen: None,
+            critical_effect: None,
             effects,
             outcome,
             speed,
         }
+    }
+
+    pub(in super::super) fn on_wreck(mut self) -> Self {
+        if self.outcome == ArmorOutcome::Penetrated {
+            // The wreck's penetrated plate uses ARMOR_PIERCED_NO_DAMAGE in both packed fields.
+            self.segment &= !0xff;
+            self.params &= !0x0f;
+        }
+        self
     }
 
     fn sticker(self) -> Option<DamageSticker> {
@@ -161,30 +172,44 @@ impl ShotImpact {
         })
     }
 
-    pub(in super::super) fn with_track_impact(
+    pub(in super::super) fn with_contact_feedback(
         mut self,
         track_impact: Option<ImpactSegment>,
+        pierced_screen: Option<ImpactSegment>,
+        reflected: bool,
     ) -> Self {
         self.track_impact = track_impact.filter(|_| self.damage == 0);
+        self.pierced_screen = pierced_screen.filter(|screen| Some(*screen) != self.track_impact);
+        if self.outcome == ArmorOutcome::Ricochet && (reflected || pierced_screen.is_some()) {
+            const INTERMEDIATE_RICOCHET: u8 = 1;
+            self.segment = (self.segment & !0xff) | u64::from(INTERMEDIATE_RICOCHET);
+        }
         self
     }
 
-    pub(in super::super) fn with_pierced_screen(mut self, screen: Option<ImpactSegment>) -> Self {
-        self.pierced_screen = screen;
+    pub(in super::super) fn with_device_effect(mut self, critical_flags: u32) -> Self {
+        const CRITICAL_HIT: u8 = 5;
+        const ARMOR_PIERCED_DEVICE_DAMAGED: u8 = 6;
+        self.critical_effect = if critical_flags & 0x0fff != 0 {
+            Some(ARMOR_PIERCED_DEVICE_DAMAGED)
+        } else if critical_flags != 0 {
+            Some(CRITICAL_HIT)
+        } else {
+            None
+        };
         self
     }
 
     fn args(self) -> Vec<WireValue> {
-        const CRITICAL_HIT: u8 = 5;
-        let point = if let Some(contact) = self.track_impact {
-            let segment = encode_impact_segment(contact, CRITICAL_HIT);
-            hit_point(segment, (self.params & !0xf) | u32::from(CRITICAL_HIT))
-        } else if self.pierced_screen.is_some() && self.outcome == ArmorOutcome::Ricochet {
-            const INTERMEDIATE_RICOCHET: u8 = 1;
-            hit_point(
-                (self.segment & !0xff) | u64::from(INTERMEDIATE_RICOCHET),
-                self.params,
-            )
+        let blast_damage = matches!(
+            self.outcome,
+            ArmorOutcome::Spall | ArmorOutcome::DirectBlast
+        ) && self.damage > 0;
+        let point = if let (Some(contact), Some(effect)) = (self.track_impact, self.critical_effect)
+        {
+            hit_point(encode_impact_segment(contact, effect), self.params & !0xf)
+        } else if let Some(effect) = self.critical_effect.filter(|_| !blast_damage) {
+            hit_point((self.segment & !0xff) | u64::from(effect), self.params)
         } else {
             hit_point(self.segment, self.params)
         };
@@ -196,14 +221,10 @@ impl ShotImpact {
             ));
         }
         points.push(point);
-        if matches!(
-            self.outcome,
-            ArmorOutcome::Spall | ArmorOutcome::DirectBlast
-        ) && self.damage > 0
-        {
+        if blast_damage {
             const ARMOR_PIERCED: u8 = 4;
             points.push(hit_point(
-                (self.segment & !0xff) | u64::from(ARMOR_PIERCED),
+                (self.segment & !0xff) | u64::from(self.critical_effect.unwrap_or(ARMOR_PIERCED)),
                 self.params,
             ));
         }
@@ -215,8 +236,8 @@ impl ShotImpact {
             WireValue::Int32(i32::from(self.damage)),
             WireValue::UInt8(self.damage_factor),
             WireValue::UInt8(u8::from(
-                self.track_impact.is_none()
-                    && matches!(
+                self.track_impact.is_some()
+                    || matches!(
                         self.outcome,
                         ArmorOutcome::ScreenPenetrated | ArmorOutcome::ScreenBlocked
                     ),
@@ -1037,8 +1058,8 @@ impl ArenaWire {
     ) -> Result<Vec<WireValue>> {
         let damage = rows(property_type(component, "vehicleDamageInfoList")?)?;
         crew.into_iter()
-            .filter_map(|id| self.crew_extras.get(&id))
-            .map(|&extra| {
+            .filter_map(|id| self.crew_extras.get(&id).map(|extra| extra.index))
+            .map(|extra| {
                 dict(
                     damage,
                     [
@@ -1266,6 +1287,25 @@ impl ArenaWire {
             &WireValue::Seq(vec![hit_point(0, 0)]),
             ElementLength::Variable8,
         )
+    }
+
+    pub(in super::super) fn show_ammo_bay_detonation(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        peer: ParticipantId,
+        id: u32,
+    ) -> Result<()> {
+        delivery.arena_vehicle_method(
+            peer,
+            id,
+            "showAmmoBayEffect",
+            vec![
+                WireValue::UInt8(1),
+                WireValue::Float32(1.0),
+                WireValue::Float32(0.0),
+            ],
+        )?;
+        Ok(())
     }
 
     pub(in super::super) fn show_shot_impact(

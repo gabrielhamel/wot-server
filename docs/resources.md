@@ -63,6 +63,9 @@ server. Older manifests without the field remain supported.
   native chunk and object index from the compiled space's `WGDE` section.
   `WCM3` meshes store triangle materials, native fragment kinds, initial
   health and the transitive dependency mask from `scripts/destructibles.xml`.
+  The bundle includes this packed XML file for the shoot-through HP limit and
+  penetration loss by effect material. Regenerate older extracted bundles
+  with the current `wot-extract` to supply the file.
   Re-extract the installed EU client to enable native destruction updates
   and cascades. `WCM4` also stores independent vehicle and shell pass flags.
   This preserves vehicle contact for props such as lamps and for trackside
