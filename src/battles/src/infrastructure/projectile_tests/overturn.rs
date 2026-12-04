@@ -60,6 +60,7 @@ fn decoded_overturn(delivery: &ImpactDelivery, wire: &ArenaWire) -> Vec<(u8, f64
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
+    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     for roll in [-FRAC_PI_2, FRAC_PI_2, PI] {
         let (id, mut battle, wire) = projectile_battle(&[1, 2]);
         battle.parameters.spotting_system =
