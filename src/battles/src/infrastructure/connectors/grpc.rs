@@ -147,7 +147,8 @@ impl BotConnector for ConnectorService {
                 return Err(Status::invalid_argument("Display name must contain 1 to 64 UTF-8 bytes and no control characters"));
             }
 
-            let (registration, assignments) = self.registry.register(name.into());
+            let (registration, assignments) = self.registry.register(name)
+                .ok_or_else(|| Status::already_exists("A bot connector with this display name is already connected"))?;
             Span::current().record("output.bot.connector_id", registration.id.as_str());
             let (outbound, output) = mpsc::channel(RESPONSE_CAPACITY);
             let message = Message::Registered(Registered { session_id: registration.id.as_str().to_owned() });
@@ -180,6 +181,9 @@ impl BotConnector for ConnectorService {
         match &result {
             Ok(_) => {
                 span.record("output.outcome", "registered");
+            }
+            Err(error) if error.code() == tonic::Code::AlreadyExists => {
+                record_error(&span, "duplicate_name", error);
             }
             Err(error) => record_error(&span, "rejected", error),
         }
@@ -433,4 +437,137 @@ fn record_error(span: &Span, outcome: &'static str, error: &Status) {
     span.record("output.outcome", outcome);
     span.record("otel.status_code", "ERROR");
     span.in_scope(|| tracing::error!(code = ?error.code(), "Bot connector operation failed"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentelemetry::trace::{SpanId, Status as TraceStatus, TracerProvider};
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+    use tracing_subscriber::prelude::*;
+    use wot_bot_protocol::{Register, bot_connector_client::BotConnectorClient};
+
+    #[tokio::test]
+    async fn duplicate_connector_name_is_rejected_until_disconnect() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("bot-register")));
+        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+
+        timeout(Duration::from_secs(10), async {
+            let registry = BotConnectors::default();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let (stop, shutdown) = watch::channel(false);
+            let server = tokio::spawn(registry.clone().serve(listener, shutdown));
+            let mut first = BotConnectorClient::connect(endpoint.clone()).await.unwrap();
+            let (first_input, request) = registration("Controller").await;
+            let mut first_events = first.open(request).await.unwrap().into_inner();
+            let first_id = session_id(&mut first_events).await;
+
+            let mut second = BotConnectorClient::connect(endpoint).await.unwrap();
+            let (second_input, request) = registration("  Controller  ").await;
+            let error = second.open(request).await.unwrap_err();
+            assert_eq!(error.code(), tonic::Code::AlreadyExists);
+            assert_eq!(
+                error.message(),
+                "A bot connector with this display name is already connected"
+            );
+            drop(second_input);
+            let choices = registry.choices();
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].id.as_str(), first_id);
+
+            drop(first_input);
+            drop(first_events);
+            while !registry.choices().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            let (reconnected_input, request) = registration("Controller").await;
+            let mut reconnected_events = second.open(request).await.unwrap().into_inner();
+            assert_ne!(session_id(&mut reconnected_events).await, first_id);
+            drop(reconnected_input);
+            drop(reconnected_events);
+            stop.send(true).unwrap();
+            server.await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
+
+        let spans = exporter.get_finished_spans().unwrap();
+        let attempts: Vec<_> = spans
+            .iter()
+            .filter(|span| span.name == "battles.bot.register")
+            .collect();
+        assert_eq!(attempts.len(), 3);
+        for span in attempts {
+            let attribute = |key| {
+                span.attributes
+                    .iter()
+                    .find(|attribute| attribute.key.as_str() == key)
+                    .map(|attribute| attribute.value.to_string())
+            };
+            assert_eq!(
+                span.parent_span_id,
+                SpanId::from_hex("1234567890abcdef").unwrap()
+            );
+            assert_eq!(
+                attribute("ddd.bounded_context.name").as_deref(),
+                Some("battles")
+            );
+            assert_eq!(
+                attribute("input.bot.display_name_bytes").as_deref(),
+                Some("10")
+            );
+            if matches!(span.status, TraceStatus::Error { .. }) {
+                assert_eq!(
+                    attribute("output.outcome").as_deref(),
+                    Some("duplicate_name")
+                );
+                assert!(attribute("output.bot.connector_id").is_none());
+                assert!(!span.events.events.is_empty());
+            } else {
+                assert_eq!(attribute("output.outcome").as_deref(), Some("registered"));
+                assert!(attribute("output.bot.connector_id").is_some());
+            }
+        }
+    }
+
+    async fn registration(
+        name: &str,
+    ) -> (
+        mpsc::Sender<ClientMessage>,
+        Request<ReceiverStream<ClientMessage>>,
+    ) {
+        let (sender, receiver) = mpsc::channel(1);
+        sender
+            .send(ClientMessage {
+                message: Some(client_message::Message::Register(Register {
+                    display_name: name.into(),
+                })),
+            })
+            .await
+            .unwrap();
+        let mut request = Request::new(ReceiverStream::new(receiver));
+        request.metadata_mut().insert(
+            "traceparent",
+            "00-abcdef0123456789abcdef0123456789-1234567890abcdef-01"
+                .parse()
+                .unwrap(),
+        );
+        (sender, request)
+    }
+
+    async fn session_id(events: &mut Streaming<ServerMessage>) -> String {
+        let Some(Message::Registered(registered)) =
+            events.message().await.unwrap().unwrap().message
+        else {
+            panic!("expected registration");
+        };
+        registered.session_id
+    }
 }

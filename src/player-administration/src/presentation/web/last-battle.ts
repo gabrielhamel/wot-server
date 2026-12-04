@@ -1,12 +1,16 @@
 import type {
   AdminBattleSetup,
   BattleOptions,
+  BotConnectorChoice,
   CustomBattleLoadout,
 } from "../../application/admin-contracts";
 import { getBattleLoadout } from "../../infrastructure/admin-api";
 
 export const lastBattleKey = "wot.admin.last-battle.v1";
-export type LastBattle = Omit<AdminBattleSetup, "players" | "parameters"> & {
+export type BattleBotDraft = AdminBattleSetup["bots"][number] & { connector_name?: string };
+
+type LastBattle = Omit<AdminBattleSetup, "players" | "parameters" | "bots"> & {
+  bots: Omit<BattleBotDraft, "connector_id">[];
   parameters: Record<string, number>;
 };
 
@@ -53,8 +57,8 @@ function loadout(value: unknown): value is CustomBattleLoadout {
   );
 }
 
-type StoredBot = Omit<LastBattle["bots"][number], "behavior"> & {
-  behavior?: LastBattle["bots"][number]["behavior"] | "quickybaby";
+type StoredBot = Omit<BattleBotDraft, "behavior"> & {
+  behavior?: BattleBotDraft["behavior"] | "quickybaby";
 };
 
 type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
@@ -78,10 +82,13 @@ function read(maxEntrants: number): StoredBattle | undefined {
         (bot) =>
           record(bot) &&
           (bot.team === 1 || bot.team === 2) &&
+          (bot.connector_id === undefined || typeof bot.connector_id === "string") &&
+          (bot.connector_name === undefined || typeof bot.connector_name === "string") &&
           (bot.behavior === undefined ||
             bot.behavior === "stationary" ||
             bot.behavior === "quickybaby" ||
-            (bot.behavior === "connector" && typeof bot.connector_id === "string")) &&
+            (bot.behavior === "connector" &&
+              (Boolean(bot.connector_name) || typeof bot.connector_id === "string"))) &&
           loadout(bot.loadout),
       )
     )
@@ -98,6 +105,17 @@ export function saveLastBattle(setup: LastBattle) {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function findBotConnector(
+  { behavior, connector_id, connector_name }: BattleBotDraft,
+  choices: BotConnectorChoice[],
+) {
+  if (behavior === "connector") {
+    return choices.find(({ id, name }) =>
+      connector_name ? name === connector_name : id === connector_id,
+    );
   }
 }
 
@@ -130,48 +148,43 @@ export async function restoreLastBattle(options: BattleOptions, signal: AbortSig
   }
   const catalogs = new Map<number, ReturnType<typeof getBattleLoadout>>();
   const bots = await Promise.all(
-    saved.bots.map(
-      async ({ team, behavior: savedBehavior = "stationary", connector_id, loadout }, index) => {
-        const behavior = savedBehavior === "quickybaby" ? "connector" : savedBehavior;
-        const name = `Bot ${index + 1}`;
-        if (
-          behavior === "connector" &&
-          !options.bot_connectors.some(({ id }) => id === connector_id)
-        ) {
-          warnings.push(`${name}: select a behavior. The saved connector is unavailable.`);
+    saved.bots.map(async ({ behavior: savedBehavior = "stationary", ...savedBot }, index) => {
+      const behavior = savedBehavior === "quickybaby" ? "connector" : savedBehavior;
+      const bot = { ...savedBot, behavior };
+      const connector = findBotConnector(bot, options.bot_connectors);
+      const { loadout } = bot;
+      const draft = { ...bot, connector_name: connector?.name ?? bot.connector_name };
+      const name = `Bot ${index + 1}`;
+      if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
+        warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
+        return { ...draft, loadout: { vehicle: 0 } };
+      }
+      if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
+        let request = catalogs.get(loadout.vehicle);
+        if (!request) {
+          request = getBattleLoadout(loadout.vehicle, signal);
+          catalogs.set(loadout.vehicle, request);
         }
-        if (!options.custom_vehicles.some((choice) => choice.id === loadout.vehicle)) {
-          warnings.push(`${name}: select a vehicle. The saved vehicle is unavailable.`);
-          return { team, behavior, connector_id, loadout: { vehicle: 0 } };
-        }
-        if (loadout.equipment?.some(Boolean) || loadout.consumables?.some(Boolean)) {
-          let request = catalogs.get(loadout.vehicle);
-          if (!request) {
-            request = getBattleLoadout(loadout.vehicle, signal);
-            catalogs.set(loadout.vehicle, request);
-          }
-          try {
-            const catalog = await request;
-            for (const kind of ["equipment", "consumables"] as const) {
-              const items = loadout[kind];
-              if (!items) continue;
-              const slots =
-                kind === "equipment" ? catalog.equipment_slots : catalog.consumable_slots;
-              const current = items
-                .slice(0, slots)
-                .map((id) => (catalog[kind].some((choice) => choice.id === id) ? id : 0));
-              if (items.some((id, i) => id !== 0 && id !== current[i])) {
-                warnings.push(`${name}: review ${kind}. A saved selection is unavailable.`);
-              }
-              loadout[kind] = current;
+        try {
+          const catalog = await request;
+          for (const kind of ["equipment", "consumables"] as const) {
+            const items = loadout[kind];
+            if (!items) continue;
+            const slots = kind === "equipment" ? catalog.equipment_slots : catalog.consumable_slots;
+            const current = items
+              .slice(0, slots)
+              .map((id) => (catalog[kind].some((choice) => choice.id === id) ? id : 0));
+            if (items.some((id, i) => id !== 0 && id !== current[i])) {
+              warnings.push(`${name}: review ${kind}. A saved selection is unavailable.`);
             }
-          } catch {
-            warnings.push(`${name}: could not verify saved equipment and consumables.`);
+            loadout[kind] = current;
           }
+        } catch {
+          warnings.push(`${name}: could not verify saved equipment and consumables.`);
         }
-        return { team, behavior, connector_id, loadout };
-      },
-    ),
+      }
+      return draft;
+    }),
   );
   return { map, duration: String(saved.duration_seconds / 60), parameters, bots, warnings };
 }

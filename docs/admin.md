@@ -173,9 +173,11 @@ Use **Add bot** to fill either team with combat tanks. Select a **Behavior**
 for each bot. **Stationary** is the default and leaves the controls idle.
 The dropdown lists active bot connectors after **Stationary**. Run the
 standalone [QuickyBaby client](bot-control.md#register-and-launch) to make that
-behavior available. Saved battle setups retain connector selections while the
-original session stays connected. If a session ends, choose a currently
-available behavior before launching again.
+behavior available. Saved battle setups remember connector names. The panel
+restores the selection automatically when a connector with that name becomes
+available, including after a reconnect. Until then, choose an available
+behavior or wait for the saved connector to return. Older setups saved only a
+session ID and can recover the connector name while that session is still active.
 Each bot starts with stock modules, default ammunition and 100% perk
 efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to

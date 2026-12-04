@@ -100,29 +100,35 @@ impl BotConnectors {
         })
     }
 
-    fn register(&self, name: String) -> (Registration, mpsc::Receiver<Assignment>) {
-        let (sender, receiver) = mpsc::channel(MAX_SEATS_PER_CONNECTOR);
+    fn register(&self, name: &str) -> Option<(Registration, mpsc::Receiver<Assignment>)> {
         let mut entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        if entries
+            .values()
+            .any(|connector| connector.name == name && !connector.assignments.is_closed())
+        {
+            return None;
+        }
+        let (sender, receiver) = mpsc::channel(MAX_SEATS_PER_CONNECTOR);
         let id = loop {
             let candidate = BotConnectorId::from_generated(fastrand::u128(..));
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 entries.entry(candidate.clone())
             {
                 entry.insert(Connector {
-                    name,
+                    name: name.into(),
                     assignments: sender,
                     seats: Arc::new(Semaphore::new(MAX_SEATS_PER_CONNECTOR)),
                 });
                 break candidate;
             }
         };
-        (
+        Some((
             Registration {
                 registry: self.clone(),
                 id,
             },
             receiver,
-        )
+        ))
     }
 
     /// Serve the unauthenticated connector API on an already bound listener.
