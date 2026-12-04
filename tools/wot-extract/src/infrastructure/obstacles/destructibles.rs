@@ -303,7 +303,7 @@ mod tests {
             module.add_children("health", pxml::Value::Integer(10));
             modules.add_children("module", pxml::Value::Element(Box::new(module)));
         }
-        let model = Model::Structure(structure(&modules));
+        let model = Model::Structure(structure(&modules, &HashMap::new()));
 
         assert_eq!(model.fragment("s_wall_1", 73).unwrap().part, 73);
         assert_eq!(model.fragment("s_wall_2", 74).unwrap().part, 74);
