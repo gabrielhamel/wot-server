@@ -1878,7 +1878,12 @@ WZ-113G FT. The shooter's method 54 returns `0x0010a010`, including
 main armor pierced by the projectile, main armor pierced by the explosion
 and a device pierced by the explosion. Method 10 carries one hull point
 with segment effect 4, params `0x00072514` and 1,771 damage. Method 4
-reports 1,860 → 89 HP. On Paris, the FV4005's ammunition update identifies
+reports 1,860 → 89 HP. Native playback shows the FV215b’s damage counter
+move from 2,901 to 4,672 and its selected HESH count from eight to seven.
+At 11:32 the HUD identifies the WZ-113G FT and shows 1,771 damage.
+[Native shooter HUD](replay-samples/wotlytics-1780-hesh-hit.jpg)
+
+On Paris, the FV4005's ammunition update identifies
 its HESH Mk. 1 as `0x7f05a`. At 156.460 s its shot 4891127 kills an
 Emil II for 1,430 HP. Method 54 returns `0x0010ad11` and method 10 carries
 one chassis point with effect 5. These captures distinguish the two

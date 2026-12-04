@@ -1025,7 +1025,7 @@ Both British 183 mm HESH rounds checked in EU v.2.4.2.1 #1011 define a
 1.91 m explosion and a 1.76 m spall radius. This bundle has 1,218 national
 `armorSpalls` definitions and no active national `shellFragments` or
 `blastWave` profile. The precise production detonation origin, angular
-distribution and damage transfer remain unverified. [Wargaming HE mechanics][eu-he-support]
+distribution and damage transfer remain unverified. The impact-normal cone was described in Wargaming’s HE sandbox, and the compiled EU client reads the cosine of the configured spall angle. [Wargaming HE mechanics][eu-he-support] · [Sandbox geometry](https://worldoftanks.com/en/news/updates/sandbox-october/) · [Client shell reader](references/wot-src/sources/res/scripts/common/items/vehicles.py#L7667)
 
 For artillery ground impacts, the server samples rays toward the hull and the
 centers of modeled devices. Terrain and scenery block each ray. Screens and
