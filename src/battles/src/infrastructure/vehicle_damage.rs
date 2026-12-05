@@ -197,6 +197,7 @@ impl Battle {
             },
         };
         player.death = Some(death);
+        self.pings.vehicle_destroyed(victim, death.victim);
         let health = player.visible_health();
         let row = player.roster_row;
         let span = tracing::Span::current();

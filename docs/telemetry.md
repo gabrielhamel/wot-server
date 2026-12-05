@@ -112,6 +112,14 @@ Pool gauges sample the shared pool at collection time. The server registers
 these metrics after connecting and applying migrations. See the
 [PostgreSQL instruments](../src/shared-infrastructure/src/infrastructure/observability/database_metrics.rs).
 
+## Arena messenger
+
+`battles.messenger` follows a native Avatar request through its recipient
+decision. Predefined commands add a `battles.tactical_ping` span for target
+validation and fan-out. Native deliveries and correlated acknowledgements
+retain the originating trace. Text is represented by UTF-8 byte length.
+[Messenger trace fields](telemetry-attributes.md#arena-messenger)
+
 ## Trace structure
 
 Each game command, XMPP stanza, admin request and Store request starts an operation trace.
@@ -166,8 +174,8 @@ the catalog vehicle for each custom player or bot seat, its loadout
 counts, lowest configured perk efficiency and requested HP. The projection
 records the final HP and loaded rounds. The shared options lookup records
 stock HP, shell type count and ammunition capacity. Custom player projections
-carry the selected account ID. The dashboard launch spans record the number
-of player seats with custom loadouts and owned tanks with overrides. A
+carry the selected account ID. The dashboard launch spans count player seats
+with custom loadouts, owned tank overrides or a tactical unit assignment separately. A
 separate authenticated lookup traces the selected account and inventory ID
 when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.

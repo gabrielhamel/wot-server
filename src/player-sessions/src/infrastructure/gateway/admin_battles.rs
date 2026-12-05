@@ -75,6 +75,11 @@ impl Gateway {
                         .iter()
                         .filter(|p| matches!(p.seat, TrainingBattleSeat::Custom(_)))
                         .count(),
+                    "input.players.tactical_unit_member_count" = setup
+                        .players
+                        .iter()
+                        .filter(|player| player.tactical_unit.is_some())
+                        .count(),
                     "input.players.owned_override_count" = setup
                         .players
                         .iter()
@@ -241,6 +246,7 @@ impl Gateway {
                 account_id: 0,
                 name: format!("Bot {}", index + 1),
                 team: bot.team,
+                tactical_unit: None,
                 is_host: false,
                 observer: false,
                 bot_behavior: Some(bot.behavior),
@@ -332,6 +338,7 @@ impl Gateway {
                 account_id: account.id(),
                 name: account.display_name().to_owned(),
                 team: player.team,
+                tactical_unit: player.tactical_unit,
                 is_host: false,
                 observer,
                 bot_behavior: None,

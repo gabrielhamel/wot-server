@@ -169,6 +169,14 @@ the overridden countdown in a decoded native period update, the garage
 return, and the exported HTTP-to-arena trace for rejected loadouts, rejected
 Gameplay settings, and the effective settings after launch.
 
+Three Mercury peers enter a custom battle with global chat disabled. A pair
+of allies exchange team text, tactical-unit text, a ground marker, and a help
+command. The opposing seat shares their numeric unit designation and receives
+none of those messages. Its global send returns the native refusal. A native
+Training Room launch verifies that opponents receive global text by default.
+Both flows check sender identity, request acknowledgments and the exported
+trace through recipient delivery.
+
 Pose cadence assertions count one frame per visible vehicle per received tick,
 including each parked bot. If an unreliable snapshot is skipped, the peer
 restarts its consecutive-tick window within the receive deadline.

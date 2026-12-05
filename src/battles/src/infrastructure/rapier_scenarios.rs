@@ -43,6 +43,7 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
                             account_id: i64::from(i),
                             name: format!("Driver {i}"),
                             team: if i % 2 == 1 { 1 } else { 2 },
+                            tactical_unit: None,
                             is_host: i == 1,
                             observer: false,
                             bot_behavior: None,

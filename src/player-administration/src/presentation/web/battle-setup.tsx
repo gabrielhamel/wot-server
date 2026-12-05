@@ -58,6 +58,18 @@ const vehicleNameOrder = new Intl.Collator("en", {
   ignorePunctuation: true,
 });
 
+function tacticalUnitChoices(players: PlayerDraft[], team: number): BattleChoice[] {
+  const units = new Set(
+    players.flatMap((player) =>
+      player.team === team && player.tactical_unit !== undefined ? [player.tactical_unit] : [],
+    ),
+  );
+  let next = 1;
+  while (units.has(next)) next++;
+  units.add(next);
+  return [...units].sort((a, b) => a - b).map((id) => ({ id, name: `Tactical unit ${id}` }));
+}
+
 function RosterCard({
   title,
   children,
@@ -627,8 +639,20 @@ export function BattleSetup() {
                         value={player.team}
                         choices={TEAM_OPTIONS}
                         onChange={(team) => {
-                          if (team !== "") updatePlayer(player.account_id, { team });
+                          if (team !== "")
+                            updatePlayer(player.account_id, { team, tactical_unit: undefined });
                         }}
+                      />
+                      <ChoiceSelect
+                        label={`Tactical unit for ${name}`}
+                        value={player.tactical_unit ?? ""}
+                        choices={tacticalUnitChoices(players, player.team)}
+                        placeholder="No tactical unit"
+                        onChange={(unit) =>
+                          updatePlayer(player.account_id, {
+                            tactical_unit: unit === "" ? undefined : unit,
+                          })
+                        }
                       />
                       {selectingCustom ? (
                         <BattleVehiclePicker

@@ -1,5 +1,5 @@
-use crate::{ResourceBundle, pxml};
-use anyhow::{Context, Result};
+use crate::ResourceBundle;
+use anyhow::Result;
 use byteorder::{LE, ReadBytesExt};
 use glam::{Affine3A, Vec3};
 use std::collections::HashMap;
@@ -117,7 +117,7 @@ impl ObstacleGeometry {
             tracing::Span::current().record("output.obstacles.instances", 0);
             return Ok(Self::default());
         }
-        let mask = visibility_mask(resources, geometry, arena_type)?;
+        let mask = super::definitions::visibility_mask(resources, geometry, arena_type)?;
         let (header, input) = record_input(resources, &path)?;
         let stride = match &header {
             b"WCP1" => 56,
@@ -560,33 +560,6 @@ fn read_records(path: &str, input: impl Read, stride: usize, limit: usize) -> Re
         "Invalid collision records in {path}"
     );
     Ok(data)
-}
-
-fn visibility_mask(resources: &ResourceBundle, geometry: &str, arena_type: i32) -> Result<u32> {
-    let gameplay = (arena_type >> 16) as u32;
-    let tag = match gameplay {
-        0 => "ctf",
-        1 => "domination",
-        2 => "assault",
-        6 => "assault2",
-        _ => anyhow::bail!("Unknown Training Room gameplay {gameplay}"),
-    };
-    let settings = pxml::from_reader(BufReader::new(
-        resources.read(format!("{geometry}/space.settings"))?,
-    ))?;
-    let bit = if let Some(flags) = settings.get_child_element("spaceVisibilityFlags") {
-        flags
-            .iter_children("type")
-            .filter_map(pxml::Value::as_element)
-            .find(|flag| flag.get_child_string("tag") == Some(tag))
-            .and_then(|flag| flag.get_child_integer("bitIndex"))
-            .and_then(|bit| u32::try_from(bit).ok())
-            .context("Missing gameplay collision visibility bit")?
-    } else {
-        gameplay
-    };
-    anyhow::ensure!(bit < 20, "Invalid gameplay collision visibility bit");
-    Ok(1 << bit)
 }
 
 impl ObstacleGeometry {

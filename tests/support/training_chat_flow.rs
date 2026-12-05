@@ -1,11 +1,8 @@
 use super::{Peer, ScriptDispatch, Value};
-use std::collections::BTreeMap;
+use crate::messenger_flow::{Args, action, send_action, wait_action};
 use wot_platform::client_formats::pickle;
 use wot_platform::mercury::script::StringValue;
 
-type Args = BTreeMap<std::sync::Arc<str>, Value>;
-
-const CHAT_METHOD: &str = "messenger_onActionByServer_chat2";
 const RECEIVED: i16 = 130;
 pub const HOST_TEXT: &str = "Réunion sur la carte";
 
@@ -95,50 +92,18 @@ fn assert_message(args: &Args, sender_id: i64, text: &str) {
 }
 
 fn send(peer: &mut Peer, script: &ScriptDispatch, request: u16, text: &str) {
-    let args = Value::Dict(
+    send_action(
+        peer,
+        script,
+        129,
+        request,
         [
-            ("int32Arg1".into(), Value::Int32(0)),
-            ("int64Arg1".into(), Value::Int64(-1)),
-            ("floatArg1".into(), Value::Float64(0.0)),
+            ("int64Arg1", Value::Int64(-1)),
+            ("strArg1", Value::String(StringValue::String(text.into()))),
             (
-                "strArg1".into(),
-                Value::String(StringValue::String(text.into())),
-            ),
-            (
-                "strArg2".into(),
+                "strArg2",
                 Value::String(StringValue::String("Forged name".into())),
             ),
-            ("int8Arg1".into(), Value::Int8(0)),
-        ]
-        .into(),
+        ],
     );
-    peer.command(
-        script,
-        "messenger_onActionByClient_chat2",
-        vec![Value::Int16(129), Value::UInt16(request), args],
-    );
-}
-
-fn wait_action<'a>(
-    peer: &'a mut Peer,
-    script: &ScriptDispatch,
-    since: usize,
-    id: i16,
-    request: u16,
-) -> &'a Args {
-    peer.until(script, |peer| action(peer, since, id, request).is_some());
-    action(peer, since, id, request).unwrap()
-}
-
-fn action(peer: &Peer, since: usize, id: i16, request: u16) -> Option<&Args> {
-    peer.methods[since..]
-        .iter()
-        .find_map(|(method, args)| match args.as_slice() {
-            [
-                Value::Int16(action),
-                Value::UInt16(correlation),
-                Value::Dict(data),
-            ] if method == CHAT_METHOD && *action == id && *correlation == request => Some(data),
-            _ => None,
-        })
 }

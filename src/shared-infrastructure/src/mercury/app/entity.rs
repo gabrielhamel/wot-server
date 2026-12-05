@@ -707,19 +707,24 @@ impl RawEntity<'_> {
         let span = if parent.is_disabled() {
             tracing::Span::none()
         } else {
-            let (request_id, result) = match (method.name.as_ref(), args.as_slice()) {
+            let (request_id, result, chat_action) = match (method.name.as_ref(), args.as_slice()) {
                 (
                     "onCmdResponse" | "onCmdResponseExt",
                     [Value::Int16(id), Value::Int16(code), ..],
-                ) => (Some(i64::from(*id)), Some(*code)),
-                ("onTokenReceived", [Value::UInt16(id), ..]) => (Some(i64::from(*id)), None),
-                _ => (None, None),
+                ) => (Some(i64::from(*id)), Some(*code), None),
+                ("onTokenReceived", [Value::UInt16(id), ..]) => (Some(i64::from(*id)), None, None),
+                (
+                    "messenger_onActionByServer_chat2",
+                    [Value::Int16(action), Value::UInt16(id), ..],
+                ) => (Some(i64::from(*id)), None, Some(*action)),
+                _ => (None, None, None),
             };
             tracing::info_span!(
                 parent: &parent, "mercury.response",
                 "ddd.bounded_context.name" = "player_sessions",
                 "rpc.method" = method.name.as_ref(),
                 "input.request_id" = request_id,
+                "input.action" = chat_action,
                 "output.response_code" = result,
                 "output.delivery" = tracing::field::Empty,
             )

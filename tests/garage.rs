@@ -2,6 +2,8 @@
 mod admin_battle_flow;
 #[path = "support/ammunition_flow.rs"]
 mod ammunition_flow;
+#[path = "support/battle_chat_flow.rs"]
+mod battle_chat_flow;
 #[path = "support/camouflage_flow.rs"]
 mod camouflage_flow;
 #[path = "support/consumables_flow.rs"]
@@ -18,6 +20,8 @@ mod equipment_flow;
 mod garage_peer;
 #[path = "support/grants_flow.rs"]
 mod grants_flow;
+#[path = "support/messenger_flow.rs"]
+mod messenger_flow;
 #[path = "support/modules_flow.rs"]
 mod modules_flow;
 #[path = "support/vehicle_sales_flow.rs"]

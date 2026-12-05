@@ -51,6 +51,7 @@ export async function snapshotPlayer(
     name: available?.name ?? player.name,
     account_id: player.account_id,
     team: player.team,
+    tactical_unit: player.tactical_unit,
     inventory_id: null,
   };
   switch (seat.kind) {

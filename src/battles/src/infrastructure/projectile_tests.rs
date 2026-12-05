@@ -2,6 +2,7 @@ use super::*;
 
 mod accuracy_hud;
 mod auto_aim;
+mod chat;
 mod engine_audio;
 mod falling;
 mod flight;
@@ -14,6 +15,7 @@ mod ramming;
 mod ramming_feedback;
 mod simultaneous_ramming;
 mod spectator_hud;
+mod tactical_pings;
 use crate::{
     application::{
         BattleParticipant,
@@ -86,6 +88,7 @@ fn battle_launch(
                         account_id: player as i64,
                         name: format!("Player {player}"),
                         team,
+                        tactical_unit: None,
                         is_host: index == 0,
                         observer: false,
                         bot_behavior,
@@ -265,6 +268,7 @@ struct ImpactDelivery {
     reject_ramming_effect: Option<ParticipantId>,
     reject_hud: Option<ParticipantId>,
     disconnected: Vec<ParticipantId>,
+    messenger: Vec<(ParticipantId, i16, u16, avatar::MessengerArgs)>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
     damage_event_recipients: Vec<(ParticipantId, u8)>,
@@ -332,6 +336,13 @@ impl ArenaDelivery for ImpactDelivery {
         update: AvatarUpdate,
     ) -> std::io::Result<()> {
         match update {
+            AvatarUpdate::Messenger {
+                action,
+                request,
+                args,
+            } => {
+                self.messenger.push((recipient, action, request, args));
+            }
             AvatarUpdate::HitDirection { .. } => {
                 let _delivery = tracing::info_span!("test.hit_direction_delivery").entered();
                 self.indicators.push((recipient, update));

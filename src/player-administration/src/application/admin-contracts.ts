@@ -185,6 +185,7 @@ export type AdminBattleSetup = {
   players: {
     account_id: number;
     team: number;
+    tactical_unit?: number;
     inventory_id: number | null;
     loadout?: CustomBattleLoadout;
     owned_overrides?: CustomBattleLoadout;

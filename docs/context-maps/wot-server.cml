@@ -30,7 +30,7 @@ ContextMap Server {
     implementationTechnology = "Common Mercury transport and client-format codecs, with blocking-work span propagation"
   }
   Platform [U] -> [D] Battles {
-    implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including postmortem target selection, observer camera samples and auto-aim. Mercury delivers Avatar vehicle attachments and relative poses."
+    implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including postmortem target selection, observer camera samples and auto-aim. Avatar base methods receive native messenger actions. Mercury delivers Avatar vehicle attachments and relative poses."
   }
   Platform [U] -> [D] PlayerAdministration {
     implementationTechnology = "Bounded HTTP serving for the admin API, with shared TypeScript HTTP tracing and theme for the dashboard"
@@ -63,7 +63,7 @@ ContextMap Server {
     implementationTechnology = "Mercury UDP login, handoff, session replacement notices, garage, shared Training Room RPCs, invitations, BW_CHAT2 room messages and garage-to-arena handoff; native Store token and configured host in the browser allowlist"
   }
   GameResources [U] -> [D,ACL] Battles {
-    implementationTechnology = "Resource bundle with arena definitions, terrain and scenery collision geometry, native destructible IDs, fragment dependencies, SpeedTree contacts and battle entity schemas"
+    implementationTechnology = "Resource bundle with arena definitions, team-specific countdown waypoints, terrain and scenery collision geometry, native destructible IDs, fragment dependencies, SpeedTree contacts and battle entity schemas"
   }
   GameClient [U] -> [D,ACL] Battles {
     implementationTechnology = "Native Avatar and Vehicle control methods, owner-only auto-aim loss feedback, arena lifecycle events and replication of vehicle state, projectile tracers, impacts and scenery destruction over Mercury"
@@ -72,13 +72,13 @@ ContextMap Server {
     implementationTechnology = "Bidirectional gRPC and Protobuf registration, selected arena and equipped item identifiers, player-scoped live observations including own drowning warnings and gun lock, rendered vehicle appearance and witnessed native scenery destruction, immediate ramming criticals and grouped ramming damage with native totals and hit counts, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved through typed connector IDs, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
+    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, opaque preparation IDs used by Player Sessions to correlate results with room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster, optional team-scoped tactical units and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved through typed connector IDs, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
     implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors and accepts an observer, owned vehicle with optional edits, or custom vehicle per player. Player Sessions reports the shared roster handoff result to the launch workflow."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors and accepts a team, optional tactical unit and observer, owned or custom vehicle seat per player. Player Sessions reports the shared roster handoff result to the launch workflow."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
@@ -125,7 +125,7 @@ BoundedContext PlayerSessions {
 }
 
 BoundedContext Battles {
-  domainVisionStatement = "Own live arenas, participants, vehicle simulation, projectile flight, combat resolution, native replication and bot sessions. Auto-aim follows the tracked vehicle's visible pose. Battles updates the gun dispersion circle as the vehicle moves, traverses and fires, and applies the arena Combat RNG setting when selecting a launch direction. Shells advance alongside vehicles and resolve the first reached contact. The round decides its result from the clock, surviving teams and the event that triggered the check. The drowning rule uses the arena clock to determine when continuous immersion is lethal. The worker preserves simulation order and publishes the result."
+  domainVisionStatement = "Own live arenas, participants, vehicle simulation, projectile flight, combat resolution, native replication and bot sessions. Battles routes team, global and tactical-unit messages and validates player pings against the sending seat. Auto-aim follows the tracked vehicle's visible pose. Battles updates the gun dispersion circle as the vehicle moves, traverses and fires, and applies the arena Combat RNG setting when selecting a launch direction. Shells advance alongside vehicles and resolve the first reached contact. The round decides its result from the clock, surviving teams and the event that triggered the check. The drowning rule uses the arena clock to determine when continuous immersion is lethal. The worker preserves simulation order and publishes the result."
 }
 
 BoundedContext Social {

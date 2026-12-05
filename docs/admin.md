@@ -123,6 +123,10 @@ Add one or more players connected to the game in their garage. Assign each
 player to a team and choose an owned vehicle or the Observer seat when
 available. The picker disables tanks with incomplete crews and shows why a
 tank or player is unavailable.
+Use **Tactical unit for …** to group players on the same team. Players in
+the same unit share a private squad channel. Choose **No tactical unit** for
+solo players. Changing a player's team clears their unit selection.
+
 Players already in battle or in a Training Room appear disabled. **Refresh
 players** updates availability after a crew change, login, disconnect or
 garage return. The server checks readiness again when starting the battle.
@@ -133,7 +137,9 @@ ammunition and HP rules, and combat RNG for the next arena. **Turret rotation
 speed multiplier** adjusts horizontal turret traverse independently of hull
 traverse. Turn on **Friendly fire** to allow teammate damage from shots,
 artillery splash, and ramming. Your own shells can damage your tank with
-either setting. Turn off **Combat RNG** for shots along the center of the gun
+either setting. **Allow chat with the enemy team** enables the global text channel
+for both teams by default. Turn it off to limit text chat to allies and tactical units.
+Turn off **Combat RNG** for shots along the center of the gun
 marker, including while moving or traversing. The **Aiming** section controls
 how shots are distributed inside the circle when Combat RNG is on.
 Fog of war appears in the spotting menu as an unavailable option. See the

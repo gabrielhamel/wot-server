@@ -41,6 +41,12 @@ server. Older manifests without the field remain supported.
   keeps `space.settings` and `terrain2/heights` under the bundled `spaces/`
   tree. Re-extract a bundle without terrain before launching training battles.
   Bundles without arena definitions still serve the garage.
+- **Battles** reads countdown waypoint names, positions, team assignments and
+  gameplay visibility from `spaces/<map>/prebattle_markers.xml`. The extractor
+  selects `PrebattleMarker` objects from the compiled space's Packed XML
+  `UDOS` section. The server matches their visibility mask to the active
+  gameplay bit in `space.settings`. Maps without authored locations have no
+  waypoint file. See [the decoded Ruinberg replay](battle-replays.md#native-battle-chat-commands-and-minimap-markers).
 - **Battles** uses `spaces/<map>/water.bin` (`WWB1`) for drowning. The
   extractor reads the horizontal water bounds from the compiled space's
   `BWWa` section. Re-extract the bundle to enable drowning on maps with these

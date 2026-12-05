@@ -89,6 +89,7 @@ pub struct TrainingBattleSetup {
 pub struct TrainingBattlePlayer {
     pub account_id: i64,
     pub team: u8,
+    pub tactical_unit: Option<std::num::NonZeroU8>,
     pub seat: TrainingBattleSeat,
 }
 

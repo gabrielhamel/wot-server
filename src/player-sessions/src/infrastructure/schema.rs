@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
+pub use wot_platform::mercury::app::messenger::MessengerArgs;
 use wot_platform::mercury::{
     app::{
         dispatch::ScriptDispatch,
@@ -166,16 +167,5 @@ script_dict! {
         pub group: u8,
         pub data: Pickle,
         pub flags: u8,
-    }
-}
-script_dict! {
-    #[derive(Debug, Clone, Default)]
-    pub struct MessengerArgs {
-        pub int32Arg1: i32,
-        pub int64Arg1: i64,
-        pub floatArg1: f64,
-        pub strArg1: Bytes,
-        pub strArg2: Bytes,
-        pub int8Arg1: i8,
     }
 }
