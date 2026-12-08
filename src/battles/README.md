@@ -50,8 +50,9 @@ can send an error with the original request ID.
 The [chat policy](src/domain/chat.rs) resolves the audience from the active
 roster and the global chat setting. It validates message text and enforces
 separate cooldowns for arena broadcasts, tactical-unit broadcasts and history
-requests. Each eligible seat retains its latest 10 team or global messages and
-20 tactical-unit messages, including messages received while it loads.
+requests. Loading seats retain eligible messages for replay on entry. Entered
+seats also receive them live. Each history holds the latest 10 team or global
+messages and 20 tactical-unit messages per eligible seat.
 The [delivery adapter](src/infrastructure/battle_chat.rs) encodes those histories
 and live messages for the native client.
 
