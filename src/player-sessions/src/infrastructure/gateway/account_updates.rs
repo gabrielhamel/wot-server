@@ -3,6 +3,12 @@ use crate::GrantDelivery;
 use wot_accounts::contract::garage::CommittedGarageChange;
 
 impl Gateway {
+    pub(super) fn finish_account_write(&mut self, account_id: i64) {
+        if self.account_writes.release(account_id) {
+            self.admissions.account_write_completed(account_id);
+        }
+    }
+
     pub(super) fn reserve_worker_write(
         &mut self,
         account_id: i64,

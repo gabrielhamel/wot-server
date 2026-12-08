@@ -71,7 +71,7 @@ impl Gateway {
             reply,
             result,
         } = completion;
-        self.account_writes.release(account_id);
+        self.finish_account_write(account_id);
         let result = result.map(|committed| {
             let snapshot = committed.prepared.snapshot.clone();
             let delivery = self.publish_account_change(*committed);

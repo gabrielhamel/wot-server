@@ -28,8 +28,9 @@ seats serve as gunner, Snap Shot uses their average training level.
 [Stock combat catalog](../resources/src/catalog/combat_models.rs)
 
 Runtime consumers import the context's [published contract](src/contract.rs).
-Game authentication returns an opaque `AccountView` with identity and revision
-accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and
+Player Sessions can verify credentials to obtain the account ID before requesting
+the opaque `AccountView` with its identity and revision accessors. The
+[Garage contract](src/contract.rs) groups `GarageQueries` and
 `GarageCommands`. Queries publish session projections, resource-backed Store
 offers and dashboard inspections. Commands validate and commit garage changes
 against the current revision. Store purchases and player grants return a
@@ -62,7 +63,9 @@ every targeted seat against the book audience, vehicle restrictions,
 specialization and training capacity before applying XP and consuming stock.
 The crew roster checks elite status when enabling accelerated training and
 decides retraining eligibility, cost and skill efficiency from the seated and
-target vehicle facts. General progression proposals identify the acquired or
+target vehicle facts. It also decides which members of a remembered crew can
+return, using the target vehicle's seat roles and the crew locks on their
+current vehicles. General progression proposals identify the acquired or
 sold vehicle or the vehicle whose saved ammunition changed. PostgreSQL checks
 retained ownership and applies the specified change under the account revision.
 The module research rules also supply the elite status shown in the garage.

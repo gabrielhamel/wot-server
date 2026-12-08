@@ -50,10 +50,10 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Bounded admission generations, expiry and stale completion rejection. |
+| `domain/` | Bounded admission generations, expiry, and freshness tracking for each authenticated account's in-flight snapshot. |
 | `application/` | Credential input policy, preferences, and garage command translation and dispatch to Accounts' published application contract. |
 | `domain/location.rs` | Garage bootstrap, synchronization and arena location for one admission. |
-| `domain/account_writes.rs` | Account-keyed garage write reservations and the admission epoch used to refresh snapshots when a write completes. |
+| `domain/account_writes.rs` | Garage write reservations keyed by account. |
 | `infrastructure/gateway/` | UDP event loop, bounded async workers, ticket/session lifecycle and garage command translation. |
 | `infrastructure/gateway/battles.rs` | Submit typed battle work, deliver queued outputs through the live BaseApp, and reset sessions for garage entry. |
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
@@ -124,7 +124,9 @@ crew actions can queue while another crew action is writing, with
 worker permits and hold account admission until pending completion is processed.
 The Admin grant queue is bounded. A grant reserves the account's write slot until
 its commit and session update complete. The gateway updates outstanding handoff
-tickets and refreshes any login lookup that could have read a pre-grant snapshot.
+tickets. If a write to the authenticating account overlaps its garage snapshot
+read, admission refreshes that snapshot before issuing a ticket. Other accounts
+can finish garage writes while the login proceeds with its original snapshot.
 
 [Store](../store/README.md) uses the [published garage access contract](src/contract.rs)
 to verify the in-game token and to coordinate checkout for both channels.

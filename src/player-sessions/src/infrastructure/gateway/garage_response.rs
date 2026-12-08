@@ -52,7 +52,7 @@ impl Gateway {
                 }
             },
         );
-        self.account_writes.release(account_id);
+        self.finish_account_write(account_id);
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.delivery", "unavailable");
             return None;

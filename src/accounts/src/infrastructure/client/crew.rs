@@ -241,30 +241,7 @@ impl GarageCatalog {
                 crew.assign(&vehicle, slot, member)?;
             }
             CrewCommand::Return(id) => {
-                let vehicle = self.owned_crew_vehicle(snapshot, id)?;
-                let previous = crew
-                    .previous_crews
-                    .get(&id)
-                    .cloned()
-                    .ok_or(ProgressionError::CrewReturnUnavailable)?;
-                let mut available = false;
-                for (slot, member) in previous.into_iter().enumerate() {
-                    let Some(member) = member else { continue };
-                    let Ok(candidate) = crew.active(member) else {
-                        continue;
-                    };
-                    if vehicle.roles.get(slot).and_then(|roles| roles.first())
-                        != Some(&candidate.role)
-                        || self.check_crew_seat(snapshot, candidate, false).is_err()
-                    {
-                        continue;
-                    }
-                    crew.assign(&vehicle, Some(slot), Some(member))?;
-                    available = true;
-                }
-                if !available {
-                    return Err(ProgressionError::CrewReturnUnavailable);
-                }
+                crew.return_previous(id, |vehicle| self.owned_crew_vehicle(snapshot, vehicle))?;
             }
             CrewCommand::AutoReturn { vehicle, enabled } => {
                 let vehicle_spec = self.owned_crew_vehicle(snapshot, vehicle)?;

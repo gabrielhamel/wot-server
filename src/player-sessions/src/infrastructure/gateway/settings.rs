@@ -126,7 +126,7 @@ impl Gateway {
             ..
         } = completion;
         let span = tracing::Span::current();
-        self.account_writes.release(account_id);
+        self.finish_account_write(account_id);
         let session = self.sessions.get_mut(&client);
         let entity = session
             .as_ref()

@@ -13,8 +13,10 @@ member without a seat occupies one barracks berth. An empty seat is represented 
   purchases can also create and seat their crew in the purchase transaction.
 - Transfer, replace or unload crew. A seat accepts the corresponding primary
   qualification and nation. A member can occupy one seat at a time. Returning a
-  crew uses the remembered assignments, and the vehicle's auto-return preference
-  is persisted for the client's automatic return workflow.
+  crew restores eligible members to their remembered slots. Dismissed members,
+  members with the wrong role and members in locked crews are skipped. The
+  command reports that the crew is unavailable if nobody qualifies. The vehicle's
+  auto-return preference is persisted for the client's automatic return workflow.
 - Buy barracks berths in packs of 16. The shop advertises 300 gold per paid pack.
   An account can hold up to 2,048 berths and 8,192 crew records including dismissed
   crew. The remaining record capacity is advertised for free recruitment.

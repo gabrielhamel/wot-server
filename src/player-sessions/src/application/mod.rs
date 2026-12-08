@@ -20,7 +20,7 @@ impl ClientAccounts {
         &self,
         username: &str,
         password: String,
-    ) -> anyhow::Result<Option<AccountView>> {
+    ) -> anyhow::Result<Option<i64>> {
         if username.is_empty()
             || username.len() > 128
             || password.is_empty()
@@ -28,7 +28,7 @@ impl ClientAccounts {
         {
             return Ok(None);
         }
-        self.accounts.authenticate(username, password).await
+        self.accounts.verify_credentials(username, password).await
     }
 
     #[tracing::instrument(name = "player_sessions.snapshot", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.id = id), err)]

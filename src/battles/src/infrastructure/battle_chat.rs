@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     application::{BattleChatCommand, BattleChatRequest},
-    domain::chat::{ChannelUnavailable, ChatAudience, ChatMessage, MessageRejection},
+    domain::chat::{ChannelUnavailable, ChatAudience, ChatMessage, ChatPresence, MessageRejection},
 };
 use anyhow::Result;
 use flate2::{Compression, write::ZlibEncoder};
@@ -292,13 +292,20 @@ impl Battle {
         let mut queued = 0;
         let mut failed = false;
         for (&peer, player) in &mut self.players {
-            if player.departed || player.entry.is_none() {
-                continue;
-            }
-            let eligible = player
-                .chat
-                .receive(&message, player.team, player.tactical_unit);
-            if !eligible || !player.entered {
+            let presence = if player.departed || player.entry.is_none() {
+                ChatPresence::Absent
+            } else if player.entered {
+                ChatPresence::Entered
+            } else {
+                ChatPresence::Loading
+            };
+            let deliver_now = player.chat.receive_broadcast(
+                &message,
+                player.team,
+                player.tactical_unit,
+                presence,
+            );
+            if !deliver_now {
                 continue;
             }
             let message = AvatarUpdate::Messenger {

@@ -185,7 +185,7 @@ impl Gateway {
 
     #[tracing::instrument(name = "player_sessions.store.complete_purchase", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, output.success = completion.result.is_ok()))]
     pub(super) fn complete_store(&mut self, completion: Completion) {
-        self.account_writes.release(completion.account_id);
+        self.finish_account_write(completion.account_id);
         let result = completion.result.map(|change| {
             let snapshot = change.prepared.snapshot.clone();
             self.publish_account_change(*change);

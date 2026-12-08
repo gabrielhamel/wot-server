@@ -19,6 +19,7 @@ import type {
   CustomBattleLoadout,
   CustomBattleLoadoutOptions,
 } from "../../application/admin-contracts";
+import { resolveBattleWeapon } from "../../application/battle-weapon-loadout";
 import { getBattleLoadout, getOwnedBattleLoadout } from "../../infrastructure/admin-api";
 import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
 import { ChoiceSelect } from "./battle-select";
@@ -99,12 +100,15 @@ export function BattleLoadoutConfiguration({
 
   const current = options?.current;
   const vehicle = catalogVehicle ?? current?.vehicle;
-  const baseModules = { ...options?.stock_modules, ...current?.modules };
-  const modules = { ...baseModules, ...loadout?.modules };
+  const {
+    baseModules,
+    modules,
+    weapon,
+    shells,
+    capacity,
+    ammunition: resolvedAmmunition,
+  } = resolveBattleWeapon(options, loadout);
   const weapons = options?.weapons ?? [];
-  const weapon = weapons.find(
-    ({ turret, gun }) => turret === modules.Turret && gun === modules.Gun,
-  );
   const gunIds = new Set(
     weapons.filter(({ turret }) => turret === modules.Turret).map(({ gun }) => gun),
   );
@@ -123,17 +127,11 @@ export function BattleLoadoutConfiguration({
     (ownedVehicle && !Object.keys(loadout?.modules ?? {}).length) ||
     weightLimit == null ||
     weight <= Math.fround(weightLimit);
-  const capacity = weapon?.ammunition_capacity ?? options?.ammunition_capacity ?? 0;
-  const shells = weapon?.ammunition ?? options?.ammunition ?? [];
-  const currentAmmo = loadout?.ammunition ?? current?.ammunition;
-  const compatibleAmmo =
-    currentAmmo?.every(([id]) => shells.some((shell) => shell.id === id)) &&
-    currentAmmo.reduce((sum, [, count]) => sum + count, 0) <= capacity;
-  const startingAmmo = new Map(compatibleAmmo ? currentAmmo : undefined);
+  const startingAmmo = resolvedAmmunition && new Map(resolvedAmmunition);
   const ammunition = shells.map(({ id, name, default_count }) => ({
     id,
     name,
-    value: ammoEdits[id] ?? String(compatibleAmmo ? (startingAmmo.get(id) ?? 0) : default_count),
+    value: ammoEdits[id] ?? String(startingAmmo ? (startingAmmo.get(id) ?? 0) : default_count),
   }));
   const crew = (options?.crew ?? []).map((seat, slot) => ({
     ...seat,
@@ -209,7 +207,7 @@ export function BattleLoadoutConfiguration({
       hit_points: hitPoints ? Number(hitPoints) : undefined,
       ammunition: editedAmmo
         ? ammunition.map(({ id, value }) => [id, Number(value)])
-        : loadout?.ammunition,
+        : loadout?.ammunition && resolvedAmmunition,
       crew_perk_efficiency: Object.keys(crewEdits).length
         ? crew.map(({ efficiency }, slot) =>
             crewEdits[slot] === undefined

@@ -142,7 +142,9 @@ A successful login that replaces an active session keeps the old client's kick
 notice and the replacement client's login reply under the same authentication
 trace. A login that waits for a pending account write records
 `waiting_for_write` on its initial admission span and resumes within the
-same authentication trace.
+same authentication trace. An overlapping write for that account can trigger
+another garage snapshot read in the trace. Unrelated accounts complete their
+own writes independently.
 
     game.authenticate
       player_sessions.admit                     [replaced]
@@ -714,7 +716,7 @@ role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,
 email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
-Ammunition and progression completions retain the command parent across worker and delivery queues. Both record the write outcome and the delivery outcome, including an error status when storage fails and the client receives a failure reply. Crew retraining records its course, target specialization and decision below the progression planner. Vehicle row writes in a general progression transaction identify an acquisition, sale or change of ammunition. A garage-slot purchase requires only the conditional account update.
+Ammunition and progression completions retain the command parent across worker and delivery queues. Both record the write outcome and the delivery outcome, including an error status when storage fails and the client receives a failure reply. Remembered crew returns record the target vehicle, eligible seat count on success, and the roster decision before persistence. Crew retraining records its course, target specialization and decision below the progression planner. Vehicle row writes in a general progression transaction identify an acquisition, sale or change of ammunition. A garage-slot purchase requires only the conditional account update.
 
 A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
 

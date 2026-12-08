@@ -84,6 +84,13 @@ pub(crate) enum MessageRejection {
     RateLimited,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChatPresence {
+    Absent,
+    Loading,
+    Entered,
+}
+
 #[derive(Default)]
 pub(crate) struct ParticipantChat {
     arena: VecDeque<Arc<ChatMessage>>,
@@ -126,13 +133,15 @@ impl ParticipantChat {
         claim_cooldown(&mut self.last_reinit, now)
     }
 
-    pub(crate) fn receive(
+    /// Retains visible history and returns whether to deliver the live broadcast.
+    pub(crate) fn receive_broadcast(
         &mut self,
         message: &Arc<ChatMessage>,
         team: u8,
         unit: Option<NonZeroU8>,
+        presence: ChatPresence,
     ) -> bool {
-        if !message.audience.includes(team, unit) {
+        if presence == ChatPresence::Absent || !message.audience.includes(team, unit) {
             return false;
         }
         let (history, limit) = match message.audience {
@@ -143,7 +152,7 @@ impl ParticipantChat {
             history.pop_front();
         }
         history.push_back(Arc::clone(message));
-        true
+        presence == ChatPresence::Entered
     }
 
     pub(crate) fn arena_history(&self) -> impl Iterator<Item = &ChatMessage> {
@@ -276,8 +285,9 @@ mod tests {
     }
 
     #[test]
-    fn recipients_retain_only_their_visible_arena_and_tactical_history_in_order() {
-        let mut ally = ParticipantChat::default();
+    fn late_entrants_retain_only_their_visible_history_and_receive_live_chat_after_entry() {
+        use ChatPresence::{Absent, Entered, Loading};
+        let mut late_ally = ParticipantChat::default();
         let mut other_unit = ParticipantChat::default();
         let mut opponent = ParticipantChat::default();
         let unit = NonZeroU8::MIN;
@@ -295,12 +305,12 @@ mod tests {
         for index in 0..30 {
             for audience in [ChatAudience::Team(1), ChatAudience::TacticalUnit(1, unit)] {
                 let message = message(audience, index);
-                assert!(ally.receive(&message, 1, Some(unit)));
+                assert!(!late_ally.receive_broadcast(&message, 1, Some(unit), Loading));
                 assert_eq!(
-                    other_unit.receive(&message, 1, None),
+                    other_unit.receive_broadcast(&message, 1, None, Entered),
                     audience == ChatAudience::Team(1)
                 );
-                assert!(!opponent.receive(&message, 2, Some(unit)));
+                assert!(!opponent.receive_broadcast(&message, 2, Some(unit), Loading));
             }
         }
         assert!(opponent.arena_history().next().is_none());
@@ -310,10 +320,16 @@ mod tests {
             messages.map(|message| message.text.as_str()).collect()
         }
         let range = |start| (start..30).map(|i| i.to_string()).collect::<Vec<_>>();
-        assert_eq!(texts(ally.arena_history()), range(20));
+        assert_eq!(texts(late_ally.arena_history()), range(20));
         assert_eq!(texts(other_unit.arena_history()), range(20));
-        assert_eq!(texts(ally.unit_history()), range(10));
-        assert!(opponent.receive(&message(ChatAudience::Global, 30), 2, Some(unit)));
+        assert_eq!(texts(late_ally.unit_history()), range(10));
+        let global = message(ChatAudience::Global, 30);
+        assert!(late_ally.receive_broadcast(&global, 1, Some(unit), Entered));
+        assert_eq!(late_ally.arena_history().last().unwrap().text, "30");
+        assert!(opponent.receive_broadcast(&global, 2, Some(unit), Entered));
         assert_eq!(opponent.arena_history().next().unwrap().text, "30");
+        let after_departure = message(ChatAudience::Global, 31);
+        assert!(!late_ally.receive_broadcast(&after_departure, 1, Some(unit), Absent));
+        assert_eq!(late_ally.arena_history().last().unwrap().text, "30");
     }
 }
