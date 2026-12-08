@@ -1732,6 +1732,106 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   }
 });
 
+it("uses the current gun’s default rounds throughout a restored owned loadout", async () => {
+  const telemetry = captureTraces();
+  const ammunition = [{ id: 403, name: "UBR-350A", default_count: 45 }];
+  const expectedRounds = [[403, 45]];
+  let launch: unknown;
+  let launchTrace: string | null = null;
+  httpServer.use(
+    players(),
+    http.get(`${origin}/battles`, () =>
+      HttpResponse.json({
+        maps: [{ id: 5, name: "Prokhorovka" }],
+        limits: {
+          max_entrants: 30,
+          min_duration_seconds: 300,
+          max_duration_seconds: 1800,
+          duration_step_seconds: 60,
+          default_duration_seconds: 900,
+        },
+        players: [
+          { id: 123, name: "Commander", vehicles: [{ id: 209, name: "T-34" }] },
+          { id: 124, name: "Wingmate", vehicles: [] },
+        ],
+        custom_vehicles: [{ id: 81, name: "T-34" }],
+        bot_connectors: [],
+        parameters: [],
+        observer_available: false,
+      }),
+    ),
+    http.get(`${origin}/battles/players/123/vehicles/209`, () =>
+      HttpResponse.json({
+        stock_modules: { Turret: 701, Gun: 801 },
+        modules: {},
+        weapons: [{ turret: 702, gun: 802, ammunition_capacity: 45, ammunition, hit_points: 500 }],
+        crew: [],
+        current: { vehicle: 81, ammunition: [[403, 3]] },
+      }),
+    ),
+    http.post(`${origin}/battles`, async ({ request }) => {
+      launch = await request.json();
+      launchTrace = request.headers.get("traceparent");
+      return HttpResponse.json({ battle_id: 7, players_handed_off: 2 });
+    }),
+  );
+  try {
+    await storeEntry("history", {
+      name: "Previous launch",
+      mapName: "Prokhorovka",
+      setup: {
+        arena_type: 5,
+        duration_seconds: 600,
+        parameters: {},
+        bots: [],
+        players: [
+          {
+            account_id: 123,
+            name: "Commander",
+            team: 1,
+            inventory_id: 209,
+            owned_overrides: {
+              vehicle: 81,
+              modules: { Turret: 702, Gun: 802 },
+              ammunition: [[401, 12]],
+            },
+          },
+          {
+            account_id: 124,
+            name: "Wingmate",
+            team: 2,
+            inventory_id: null,
+            loadout: { vehicle: 81 },
+          },
+        ],
+      },
+    });
+    const { user } = openAdmin(true);
+    await user.click(await screen.findByRole("tab", { name: "Admin" }));
+    await user.click(await screen.findByRole("link", { name: "Battles" }));
+    await user.type(await screen.findByLabelText("Setup name"), "Updated loadout");
+    await user.click(screen.getByRole("button", { name: "Save setup" }));
+    expect(await screen.findByText("Saved Updated loadout.")).toBeVisible();
+    expect(battleEntries("saved")[0]?.setup.players?.[0].owned_overrides?.ammunition).toEqual(
+      expectedRounds,
+    );
+    await user.click(screen.getByRole("button", { name: "Customize tank for Commander" }));
+    const editor = within(await screen.findByRole("dialog", { name: "Customize Commander" }));
+    expect(await editor.findByRole("spinbutton", { name: "UBR-350A rounds" })).toHaveValue(45);
+    await user.click(editor.getByRole("button", { name: "Apply loadout" }));
+    await user.click(screen.getByRole("button", { name: "Start battle" }));
+    expect(await screen.findByText("Battle started.")).toBeVisible();
+    expect(launch).toHaveProperty("players.0.owned_overrides.ammunition", expectedRounds);
+    expect(battleEntries("history")[0]?.setup.players?.[0].owned_overrides?.ammunition).toEqual(
+      expectedRounds,
+    );
+    telemetry.expectRequest(launchTrace, "web.admin.start_battle", "/api/admin/battles", 200);
+  } finally {
+    localStorage.clear();
+    await telemetry.stop();
+  }
+});
+
 it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
   let commanderOnline = true;
   const reconnected = { id: "abcdef0123456789abcdef0123456789", name: "QuickyBaby" };

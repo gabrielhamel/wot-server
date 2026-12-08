@@ -165,8 +165,10 @@ penalty. See [ramming damage](ramming.md).
 A player's seat starts with their owned vehicles. Select **Customize tank**
 to open the selected vehicle's equipped modules, equipment, consumables,
 crew perks, perk efficiency, hit points and ammunition. Edits apply to one
-battle. The arena uses the player's saved style and cosmetics for the map
-season and their other garage settings.
+battle. When a saved ammunition selection contains a shell the current gun
+cannot use or exceeds its capacity, the editor, saved setup and launch request
+use that gun's default rounds. The arena uses the player's saved style and
+cosmetics for the map season and their other garage settings.
 
 Select **Choose custom tank** to pick a vehicle from the shared battle catalog,
 including tanks the player does not own. Use **Customize tank** to open the same loadout form used

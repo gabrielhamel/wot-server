@@ -1,5 +1,6 @@
 import type { Context } from "@opentelemetry/api";
 import type { BattleOptions, CustomBattleLoadoutOptions } from "../../application/admin-contracts";
+import { resolveBattleWeapon } from "../../application/battle-weapon-loadout";
 import { getOwnedBattleLoadout } from "../../infrastructure/admin-api";
 import type { PlayerDraft } from "./battle-player-seat";
 import type { SavedPlayer } from "./last-battle";
@@ -10,19 +11,7 @@ function ownedConfiguration(
 ) {
   const base = catalog.current;
   if (!base) throw new Error("The current garage configuration could not be read.");
-  const modules = { ...catalog.stock_modules, ...base.modules, ...edits?.modules };
-  const weapon = catalog.weapons.find(
-    (choice) => choice.turret === modules.Turret && choice.gun === modules.Gun,
-  );
-  let ammunition = base.ammunition;
-  if (
-    weapon &&
-    ammunition &&
-    (ammunition.some(([id]) => !weapon.ammunition.some((shell) => shell.id === id)) ||
-      ammunition.reduce((sum, [, count]) => sum + count, 0) > weapon.ammunition_capacity)
-  ) {
-    ammunition = weapon.ammunition.map((shell) => [shell.id, shell.default_count]);
-  }
+  const { modules, ammunition } = resolveBattleWeapon(catalog, edits);
   return {
     vehicle: base.vehicle,
     modules,
@@ -32,7 +21,7 @@ function ownedConfiguration(
     crew_perk_efficiency: base.crew_perk_efficiency?.map(
       (value, slot) => edits?.crew_perk_efficiency?.[slot] ?? value,
     ),
-    ammunition: edits?.ammunition ?? ammunition,
+    ammunition,
     hit_points: edits?.hit_points,
     ramming_dealt_multiplier: edits?.ramming_dealt_multiplier,
     ramming_received_multiplier: edits?.ramming_received_multiplier,
