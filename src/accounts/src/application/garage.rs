@@ -50,7 +50,7 @@ impl GarageCommands {
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
             let change = match super::store::plan_store_purchase(
-                &catalog,
+                catalog.as_ref(),
                 previous.clone(),
                 expected_revision,
                 offer.offer(),

@@ -138,7 +138,7 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn invalid_chat_and_unknown_actions_reply_with_the_original_request_and_trace() {
+fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
     let (id, mut battle, _) = projectile_battle(&[1, 2]);
     let mut delivery = ImpactDelivery::default();
     let exporter = InMemorySpanExporter::default();
@@ -150,9 +150,15 @@ fn invalid_chat_and_unknown_actions_reply_with_the_original_request_and_trace() 
     tracing::subscriber::with_default(subscriber, || {
         let request = tracing::info_span!("test.avatar_messenger");
         request.in_scope(|| {
-            for (action, request, selector) in [(22, 16, 2), (-10, 17, 0)] {
+            for (action, request, selector, text) in [
+                (22, 16, 2, ""),
+                (-10, 17, 0, ""),
+                (22, 18, 0, ""),
+                (22, 19, 0, "allies"),
+            ] {
                 let args = avatar::MessengerArgs {
                     int32Arg1: selector,
+                    strArg1: Bytes(text.as_bytes().to_vec()),
                     ..Default::default()
                 };
                 battle
@@ -171,7 +177,16 @@ fn invalid_chat_and_unknown_actions_reply_with_the_original_request_and_trace() 
         .iter()
         .map(|(peer, action, request, args)| (*peer, *action, *request, args.int32Arg1))
         .collect();
-    assert_eq!(responses, [(SHOOTER, 1, 16, 8), (SHOOTER, 1, 17, 7)]);
+    assert_eq!(
+        responses,
+        [
+            (SHOOTER, 1, 16, 8),
+            (SHOOTER, 1, 17, 7),
+            (SHOOTER, 1, 18, 8),
+            (SHOOTER, 23, 0, 0),
+            (SHOOTER, 0, 19, 0),
+        ]
+    );
     let spans = exporter.get_finished_spans().unwrap();
     let request = spans
         .iter()
@@ -196,9 +211,26 @@ fn invalid_chat_and_unknown_actions_reply_with_the_original_request_and_trace() 
             .iter()
             .any(|a| a.key.as_str() == "output.outcome" && a.value.to_string() == "unimplemented")
     );
-    assert!(spans.iter().any(|s| s.name == "battles.messenger"
-        && s.parent_span_id == request.span_context.span_id()
-        && s.attributes.iter().any(
-            |a| a.key.as_str() == "output.outcome" && a.value.to_string() == "invalid_channel"
-        )));
+    for (id, outcome) in [
+        (16, "invalid_channel"),
+        (18, "invalid_message"),
+        (19, "broadcast"),
+    ] {
+        let span = spans
+            .iter()
+            .find(|s| {
+                s.name == "battles.messenger"
+                    && s.attributes.iter().any(|a| {
+                        a.key.as_str() == "input.request_id"
+                            && a.value.to_string() == id.to_string()
+                    })
+            })
+            .unwrap();
+        assert_eq!(span.parent_span_id, request.span_context.span_id());
+        assert!(
+            span.attributes
+                .iter()
+                .any(|a| a.key.as_str() == "output.outcome" && a.value.to_string() == outcome)
+        );
+    }
 }

@@ -246,8 +246,10 @@ impl GarageCatalog {
         }
         counts
     }
+}
 
-    pub(crate) fn crew_skin_purchase_limit(
+impl crate::application::crew::CrewSkinOwnership for GarageCatalog {
+    fn crew_skin_purchase_limit(
         &self,
         snapshot: &AccountSnapshot,
         item: i32,

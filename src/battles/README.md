@@ -29,7 +29,7 @@ game's rules to the current Training implementation and identifies open work.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection, radio sharing and chat channel eligibility. |
+| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection, radio sharing, chat eligibility, cooldowns and participant histories. |
 | `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, chat, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 
@@ -47,12 +47,13 @@ The [Mercury decoder](src/infrastructure/mercury/chat.rs) translates native
 Avatar messenger requests into chat or tactical commands before queueing them.
 It also identifies invalid channel selectors and oversized arguments so Battles
 can send an error with the original request ID.
-The [chat audience policy](src/domain/chat.rs) resolves team and tactical-unit
-membership and checks whether global chat is enabled. Battles derives sender
-identity from the active roster. Team chat
-reaches allies, tactical-unit chat reaches the assigned group on that team,
-and global chat reaches both teams when enabled. Each seat receives only its
-own channel histories during initialization. [Battle chat](src/infrastructure/battle_chat.rs)
+The [chat policy](src/domain/chat.rs) resolves the audience from the active
+roster and the global chat setting. It validates message text and enforces
+separate cooldowns for arena broadcasts, tactical-unit broadcasts and history
+requests. Each eligible seat retains its latest 10 team or global messages and
+20 tactical-unit messages, including messages received while it loads.
+The [delivery adapter](src/infrastructure/battle_chat.rs) encodes those histories
+and live messages for the native client.
 
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.

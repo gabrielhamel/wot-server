@@ -1,6 +1,8 @@
 use super::{GarageCatalog, items::IntCompactDescr};
 use crate::{
-    AccountSnapshot, StoreCategory, StoreOffer, StoreRestriction, domain::store::StoreItemFacts,
+    AccountSnapshot, ProgressionError, StoreCategory, StoreOffer, StoreRestriction,
+    application::store::{StoreFulfillment, StorePurchaseCatalog},
+    domain::store::StoreItemFacts,
 };
 
 mod catalog;
@@ -101,6 +103,56 @@ impl GarageCatalog {
     ) -> Option<i64> {
         let nation = IntCompactDescr::from_int(i64::from(item)).nation;
         self.max_researched_tiers(account).get(&nation).copied()
+    }
+}
+
+impl StorePurchaseCatalog for GarageCatalog {
+    fn eligibility_facts(
+        &self,
+        account: &AccountSnapshot,
+        offer: &StoreOffer,
+    ) -> StoreItemFacts<'_> {
+        let tiers = if offer.category == StoreCategory::CollectorsVehicles {
+            self.max_researched_tiers(account)
+        } else {
+            Default::default()
+        };
+        self.store_item_facts(account, &tiers, offer)
+    }
+
+    fn fulfillment(
+        &self,
+        account: &AccountSnapshot,
+        offer: &StoreOffer,
+    ) -> Result<StoreFulfillment<'_>, ProgressionError> {
+        Ok(match offer.category {
+            StoreCategory::PremiumAccount => StoreFulfillment::Premium {
+                days: offer
+                    .item
+                    .checked_neg()
+                    .ok_or(ProgressionError::InvalidRequest)?,
+            },
+            StoreCategory::PremiumVehicles
+            | StoreCategory::CollectorsVehicles
+            | StoreCategory::BondVehicles => StoreFulfillment::Vehicle {
+                rules: self
+                    .purchase_rules(offer.item)
+                    .map_err(Self::catalog_failure)?,
+                roster: self.crew_roster(account).map_err(Self::catalog_failure)?,
+            },
+            StoreCategory::Styles2d | StoreCategory::Styles3d => {
+                let (id, limit) = self.store_style_rules(offer.item);
+                StoreFulfillment::Style { id, limit }
+            }
+            StoreCategory::CrewSkins => StoreFulfillment::CrewSkin(self),
+            StoreCategory::Equipment | StoreCategory::ImprovedEquipment => {
+                StoreFulfillment::Equipment(&self.equipment)
+            }
+            StoreCategory::Consumables => StoreFulfillment::Consumable(&self.consumables),
+            StoreCategory::CrewDirectives | StoreCategory::EquipmentDirectives => {
+                StoreFulfillment::Directive(&self.directives)
+            }
+        })
     }
 }
 
