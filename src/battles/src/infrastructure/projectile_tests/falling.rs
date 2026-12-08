@@ -113,6 +113,9 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
         .build();
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("fall")));
+    // Sibling tests use the same callsites without a subscriber. Keep both dispatchers
+    // registered so first use on another thread cannot cache them as disabled.
+    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     tracing::subscriber::with_default(subscriber, || {
         let (mut battle, delivery, wire) = drop_vehicle(24.0, true, false, Some(VICTIM));
         let player = battle.players.get_mut(&SHOOTER).unwrap();
