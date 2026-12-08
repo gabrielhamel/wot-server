@@ -421,6 +421,58 @@ impl CrewRoster {
             .ok_or(ProgressionError::CrewMemberNotFound)
     }
 
+    #[tracing::instrument(name = "accounts.crew.return_previous", skip_all, fields(
+        ddd.bounded_context.name = "accounts", input.inventory_id = vehicle_id,
+        output.recipients.count = tracing::field::Empty, output.outcome = tracing::field::Empty
+    ), err)]
+    pub(crate) fn return_previous(
+        &mut self,
+        vehicle_id: i64,
+        owned_vehicle: impl Fn(i64) -> Result<CrewVehicle, ProgressionError>,
+    ) -> Result<bool, ProgressionError> {
+        let span = tracing::Span::current();
+        span.record("output.outcome", "rejected");
+        let target = owned_vehicle(vehicle_id)?;
+        let previous = self
+            .previous_crews
+            .get(&vehicle_id)
+            .ok_or(ProgressionError::CrewReturnUnavailable)?;
+        let mut returning = Vec::new();
+        for (slot, (member, roles)) in previous.iter().zip(&target.roles).enumerate() {
+            let Some(member) = *member else { continue };
+            let Ok(candidate) = self.active(member) else {
+                continue;
+            };
+            if roles.first() != Some(&candidate.role) {
+                continue;
+            }
+            if let Some(seat) = candidate.seat
+                && !owned_vehicle(seat.vehicle).is_ok_and(|vehicle| !vehicle.crew_locked)
+            {
+                continue;
+            }
+            if candidate.nation != target.nation {
+                return Err(ProgressionError::InvalidRequest);
+            }
+            returning.push((slot, member));
+        }
+        if returning.is_empty() {
+            return Err(ProgressionError::CrewReturnUnavailable);
+        }
+        let count = returning.len();
+        let before = self.seats(vehicle_id, target.roles.len());
+        for (slot, member) in returning {
+            self.assign(&target, Some(slot), Some(member))?;
+        }
+        let changed = self.seats(vehicle_id, target.roles.len()) != before;
+        span.record("output.recipients.count", count);
+        span.record(
+            "output.outcome",
+            if changed { "returned" } else { "unchanged" },
+        );
+        Ok(changed)
+    }
+
     #[tracing::instrument(name = "accounts.crew.assign", skip_all, fields(ddd.bounded_context.name = "accounts", input.slot = slot, input.member = member), err)]
     pub fn assign(
         &mut self,
@@ -812,6 +864,105 @@ mod tests {
             depot_shells: Default::default(),
             progression: Default::default(),
             settings: Default::default(),
+        }
+    }
+
+    fn return_vehicle(inventory_id: i64, roles: Vec<Vec<u8>>) -> CrewVehicle {
+        CrewVehicle {
+            inventory_id: Some(inventory_id),
+            nation: 0,
+            specialization: 111,
+            roles,
+            crew_locked: false,
+            perks_locked: false,
+            premium: false,
+            no_transfer_penalty: false,
+            class_tag: None,
+        }
+    }
+
+    #[test]
+    fn previous_crew_returns_available_members_and_leaves_locked_members_seated() {
+        let mut crew = battle_account().crew.unwrap();
+        let target = return_vehicle(7, vec![vec![5]; 3]);
+        crew.previous_crews
+            .insert(7, vec![Some(1), Some(2), Some(3)]);
+        crew.active_mut(1).unwrap().seat = Some(CrewSeat {
+            vehicle: 8,
+            slot: 0,
+        });
+        crew.active_mut(2).unwrap().seat = Some(CrewSeat {
+            vehicle: 9,
+            slot: 0,
+        });
+        let vehicles = |id| {
+            let mut vehicle = target.clone();
+            vehicle.inventory_id = Some(id);
+            vehicle.crew_locked = id == 9;
+            Ok(vehicle)
+        };
+        assert!(crew.return_previous(7, vehicles).unwrap());
+        assert_eq!(crew.seats(7, 3), vec![Some(1), None, Some(3)]);
+        assert_eq!(crew.seats(8, 1), vec![None]);
+        assert_eq!(crew.seats(9, 1), vec![Some(2)]);
+        let before = crew.clone();
+        crew.return_previous(7, vehicles).unwrap();
+        assert_eq!(crew, before);
+    }
+
+    #[test]
+    fn previous_crew_with_one_member_remembered_in_two_seats_reports_the_net_change() {
+        let mut crew = battle_account().crew.unwrap();
+        let target = return_vehicle(7, vec![vec![5]; 2]);
+        crew.assign(&target, Some(0), Some(1)).unwrap();
+        crew.assign(&target, Some(1), Some(1)).unwrap();
+        assert_eq!(crew.previous_crews[&7], vec![Some(1), Some(1)]);
+        let before = crew.clone();
+        assert!(!crew.return_previous(7, |_| Ok(target.clone())).unwrap());
+        assert_eq!(crew, before);
+    }
+
+    #[test]
+    fn previous_crew_rejects_missing_history_or_no_eligible_member() {
+        let mut crew = battle_account().crew.unwrap();
+        let target = return_vehicle(7, vec![vec![5], vec![6, 5], vec![5], vec![5]]);
+        let vehicles = |id| match id {
+            7 => Ok(target.clone()),
+            _ => Err(ProgressionError::VehicleNotFound),
+        };
+        assert_eq!(
+            crew.return_previous(7, vehicles),
+            Err(ProgressionError::CrewReturnUnavailable)
+        );
+        crew.active_mut(1).unwrap().dismissed_at = Some(1);
+        crew.active_mut(3).unwrap().seat = Some(CrewSeat {
+            vehicle: 8,
+            slot: 0,
+        });
+        crew.previous_crews
+            .insert(7, vec![Some(1), Some(2), Some(3), Some(99)]);
+        let before = crew.clone();
+        assert_eq!(
+            crew.return_previous(7, vehicles),
+            Err(ProgressionError::CrewReturnUnavailable)
+        );
+        assert_eq!(crew, before);
+    }
+
+    #[test]
+    fn previous_crew_rejects_a_locked_destination_or_incompatible_nation_before_moving_anyone() {
+        let mut crew = battle_account().crew.unwrap();
+        crew.previous_crews.insert(7, vec![Some(1), Some(2)]);
+        for (locked, second_nation) in [(true, 0), (false, 1)] {
+            let mut target = return_vehicle(7, vec![vec![5]; 2]);
+            target.crew_locked = locked;
+            crew.active_mut(2).unwrap().nation = second_nation;
+            let before = crew.clone();
+            assert_eq!(
+                crew.return_previous(7, |_| Ok(target.clone())),
+                Err(ProgressionError::InvalidRequest)
+            );
+            assert_eq!(crew, before);
         }
     }
 

@@ -137,18 +137,14 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
             completion == "committed"
         );
     }
-    for (request, course, outcome, completion, result) in [
-        ("714", "Free", "rejected", "rejected", "-1"),
-        ("706", "Credits", "retrained", "committed", "0"),
-        ("715", "Free", "unchanged", "unchanged", "0"),
-    ] {
+    let assert_decision = |request, command_id, decision_name, outcome, completion, result| {
         let command = spans
             .iter()
             .find(|span| {
                 span.name == "game.command"
                     && has(span, "user.id", &retraining_account.to_string())
                     && has(span, "input.request_id", request)
-                    && has(span, "input.command_id", "153")
+                    && has(span, "input.command_id", command_id)
             })
             .unwrap();
         let method = child(command, "player_sessions.commands.command");
@@ -159,10 +155,8 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
             dispatched
         };
         let plan = child(gateway, "accounts.progression.plan_progression");
-        let decision = child(plan, "accounts.crew.retrain");
+        let decision = child(plan, decision_name);
         assert!(has(decision, "ddd.bounded_context.name", "accounts"));
-        assert!(has(decision, "input.course", course));
-        assert!(has(decision, "input.specialization", "12"));
         assert!(has(decision, "output.outcome", outcome));
         assert_eq!(
             matches!(decision.status, opentelemetry::trace::Status::Error { .. }),
@@ -182,6 +176,46 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
                 && has(reply, "output.delivery", "sent")),
             "missing reply for request {request}"
         );
+        decision
+    };
+    for (request, course, outcome, completion, result) in [
+        ("714", "Free", "rejected", "rejected", "-1"),
+        ("706", "Credits", "retrained", "committed", "0"),
+        ("715", "Free", "unchanged", "unchanged", "0"),
+    ] {
+        let span = assert_decision(
+            request,
+            "153",
+            "accounts.crew.retrain",
+            outcome,
+            completion,
+            result,
+        );
+        assert!(has(span, "input.course", course));
+        assert!(has(span, "input.specialization", "12"));
+    }
+    for (request, vehicle, outcome, completion, result) in [
+        ("684", "1", "returned", "committed", "0"),
+        ("716", "1", "unchanged", "unchanged", "0"),
+        ("717", "99", "rejected", "rejected", "-1"),
+    ] {
+        let span = assert_decision(
+            request,
+            "157",
+            "accounts.crew.return_previous",
+            outcome,
+            completion,
+            result,
+        );
+        assert!(has(span, "input.inventory_id", vehicle));
+        let wrote = spans.iter().any(|operation| {
+            operation.name == "accounts.postgres.save_progression"
+                && operation.span_context.trace_id() == span.span_context.trace_id()
+        });
+        assert_eq!(wrote, completion == "committed");
+        if outcome != "rejected" {
+            assert!(has(span, "output.recipients.count", "3"));
+        }
     }
 }
 
@@ -241,6 +275,11 @@ pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pic
         row(&dict(&row(&dict(&update, "inventory"), 1), "crew"), 1),
         original
     );
+
+    int(peer, 716, 157, &[1, 0, 0]);
+    wait(peer, 716, 0);
+    int(peer, 717, 157, &[99, 0, 0]);
+    wait(peer, 717, -1);
 
     int(peer, 685, 303, &[1, 3089, 1, 0]);
     wait(peer, 685, 0);
