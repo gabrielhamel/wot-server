@@ -139,9 +139,14 @@ enum Completion {
         request: social::Request,
         result: Result<social::Reply>,
     },
+    Credentials {
+        attempt: LoginAttempt,
+        result: Result<Option<i64>>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+    },
     Login {
         attempt: LoginAttempt,
-        result: Result<Option<Box<PreparedAccount>>>,
+        result: Result<Box<PreparedAccount>>,
     },
     Ammunition(ammunition::Completion),
     Progression(progression::Completion),
@@ -377,6 +382,7 @@ impl Gateway {
                 _ => {}
             }
             if Instant::now() >= tick {
+                self.admissions.expire(Instant::now());
                 self.expire_premium();
                 self.base.disconnect_idle_clients(Duration::from_secs(120));
                 let now = Instant::now();
@@ -465,23 +471,15 @@ impl Gateway {
             return;
         };
         let accounts = self.accounts.clone();
-        let catalog = self.catalog.clone();
         let sender = self.sender.clone();
-        let account_change_epoch = self.account_writes.epoch();
         self.runtime.spawn(
             async move {
-                let result = async {
-                    let Some(snapshot) = accounts
-                        .authenticate(&username, event.request.password)
-                        .await?
-                    else {
-                        return Ok(None);
-                    };
+                let result = accounts
+                    .authenticate(&username, event.request.password)
+                    .await;
+                if let Ok(Some(account_id)) = &result {
                     let span = tracing::Span::current();
-                    span.record("user.id", snapshot.id().to_string());
-                    if !snapshot.display_name().is_empty() {
-                        span.record("user.name", snapshot.display_name());
-                    }
+                    span.record("user.id", account_id.to_string());
                     if let Some((local, domain)) = username.split_once('@')
                         && !local.is_empty()
                         && domain.contains('.')
@@ -489,37 +487,22 @@ impl Gateway {
                     {
                         span.record("user.email", username.as_str());
                     }
-                    tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
-                        move || catalog.prepare(snapshot),
-                    ))
-                    .await?
-                    .map(|account| Some(Box::new(account)))
                 }
-                .await;
-                tracing::Span::current().record(
-                    "outcome",
-                    match &result {
-                        Ok(Some(_)) => "authenticated",
-                        Ok(None) => "rejected",
-                        Err(_) => "error",
-                    },
-                );
                 if sender
-                    .try_send(TracedCompletion::new(Completion::Login {
+                    .try_send(TracedCompletion::new(Completion::Credentials {
                         attempt: LoginAttempt {
                             addr,
                             generation,
-                            account_change_epoch,
                             blowfish: Arc::new(blowfish),
                         },
                         result,
+                        permit,
                     }))
                     .is_err()
                 {
                     tracing::Span::current().record("outcome", "completion_unavailable");
-                    error!("Login completion queue unavailable");
+                    error!("Credential verification completion queue unavailable");
                 }
-                drop(permit);
             }
             .instrument(span),
         );
@@ -536,6 +519,13 @@ impl Gateway {
                 if let Err(error) = self.social_complete(client, entity, request, result) {
                     error!(%error, "Social response failed");
                 }
+            }
+            Completion::Credentials {
+                attempt,
+                result,
+                permit,
+            } => {
+                self.complete_credentials(attempt, result, permit);
             }
             Completion::Login { attempt, result } => self.complete_login(attempt, result),
             Completion::Progression(completion) => self.complete_progression(completion),

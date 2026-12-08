@@ -171,7 +171,9 @@ where
     ) {
         if matches!(
             attributes.metadata().name(),
-            "player_sessions.encode_garage" | "accounts.garage.commit_progression"
+            "player_sessions.encode_garage"
+                | "accounts.garage.commit_progression"
+                | "accounts.prepare"
         ) {
             let mut account = TransitionAccount::default();
             attributes.record(&mut account);
@@ -187,7 +189,9 @@ where
         };
         let account = match span.name() {
             "battles.prepare" | "battles.encode_entry" => None,
-            "player_sessions.encode_garage" | "accounts.garage.commit_progression" => span
+            "player_sessions.encode_garage"
+            | "accounts.garage.commit_progression"
+            | "accounts.prepare" => span
                 .extensions()
                 .get::<TransitionAccount>()
                 .and_then(|account| account.0),

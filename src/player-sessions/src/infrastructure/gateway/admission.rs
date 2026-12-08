@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::{Instrument, Span, field::Empty};
 
 const LOGIN_TO_OTHER_GAME: u8 = 1;
@@ -17,7 +18,6 @@ const REPLACED_REASON: &str = "#system_messages:login_to_other_game_wot";
 pub(super) struct LoginAttempt {
     pub addr: SocketAddr,
     pub generation: u64,
-    pub account_change_epoch: u64,
     pub blowfish: Arc<Blowfish>,
 }
 
@@ -28,32 +28,60 @@ pub(super) struct DeferredLogin {
 }
 
 impl Gateway {
-    pub(super) fn complete_login(
+    pub(super) fn complete_credentials(
         &mut self,
         attempt: LoginAttempt,
-        result: anyhow::Result<Option<Box<PreparedAccount>>>,
+        result: anyhow::Result<Option<i64>>,
+        permit: OwnedSemaphorePermit,
     ) {
-        let LoginAttempt {
-            addr, generation, ..
-        } = attempt;
-        if !self.admissions.is_pending(addr, generation, Instant::now()) {
+        if !self
+            .admissions
+            .is_pending(attempt.addr, attempt.generation, Instant::now())
+        {
             Span::current().record("outcome", "admission_expired");
             return;
         }
-        let account = match result {
-            Ok(Some(account)) => account,
+        match result {
+            Ok(Some(account_id)) => self.read_admission_snapshot(attempt, account_id, permit),
             Ok(None) => {
+                Span::current().record("outcome", "rejected");
                 self.reject_login(&attempt, LoginError::InvalidPassword);
-                return;
             }
-            Err(error) => {
-                Span::current().record("otel.status_code", "ERROR");
-                tracing::error!(%error, "Account lookup failed");
-                self.reject_login(&attempt, LoginError::DatabaseGeneralFailure);
-                return;
+            Err(error) => self.reject_account_lookup(&attempt, error),
+        }
+    }
+
+    pub(super) fn complete_login(
+        &mut self,
+        attempt: LoginAttempt,
+        result: anyhow::Result<Box<PreparedAccount>>,
+    ) {
+        if !self
+            .admissions
+            .is_pending(attempt.addr, attempt.generation, Instant::now())
+        {
+            Span::current().record("outcome", "admission_expired");
+            return;
+        }
+        match result {
+            Ok(account) => {
+                let span = Span::current();
+                span.record("outcome", "authenticated");
+                if !account.snapshot.display_name().is_empty() {
+                    span.record("user.name", account.snapshot.display_name());
+                }
+                self.admit(attempt, *account, span);
             }
-        };
-        self.admit(attempt, *account, Span::current());
+            Err(error) => self.reject_account_lookup(&attempt, error),
+        }
+    }
+
+    fn reject_account_lookup(&mut self, attempt: &LoginAttempt, error: anyhow::Error) {
+        let span = Span::current();
+        span.record("otel.status_code", "ERROR");
+        span.record("outcome", "error");
+        tracing::error!(%error, "Account lookup failed");
+        self.reject_login(attempt, LoginError::DatabaseGeneralFailure);
     }
 
     #[tracing::instrument(name = "player_sessions.admit", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = account.snapshot.id(), input.revision = account.snapshot.revision(), output.outcome = Empty, otel.status_code = Empty))]
@@ -89,9 +117,12 @@ impl Gateway {
             );
             return;
         }
-        if attempt.account_change_epoch != self.account_writes.epoch() {
+        if self
+            .admissions
+            .snapshot_changed(attempt.addr, attempt.generation)
+        {
             span.record("output.outcome", "refreshing_snapshot");
-            self.refresh_admission(attempt, account_id);
+            parent.in_scope(|| self.refresh_admission(attempt, account_id));
             return;
         }
         let LoginAttempt {
@@ -197,13 +228,30 @@ impl Gateway {
             .answer_login_error(attempt.addr, error, String::new());
     }
 
-    fn refresh_admission(&mut self, mut attempt: LoginAttempt, account_id: i64) {
+    fn refresh_admission(&mut self, attempt: LoginAttempt, account_id: i64) {
         let Ok(permit) = self.workers.clone().try_acquire_owned() else {
             Span::current().record("output.outcome", "refresh_busy");
             self.reject_login(&attempt, LoginError::RateLimited);
             return;
         };
-        attempt.account_change_epoch = self.account_writes.epoch();
+        self.read_admission_snapshot(attempt, account_id, permit);
+    }
+
+    fn read_admission_snapshot(
+        &mut self,
+        attempt: LoginAttempt,
+        account_id: i64,
+        permit: OwnedSemaphorePermit,
+    ) {
+        if !self.admissions.start_snapshot(
+            attempt.addr,
+            attempt.generation,
+            account_id,
+            Instant::now(),
+        ) {
+            Span::current().record("outcome", "admission_expired");
+            return;
+        }
         let accounts = self.accounts.clone();
         let catalog = self.catalog.clone();
         let sender = self.sender.clone();
@@ -216,14 +264,15 @@ impl Gateway {
                         move || catalog.prepare(snapshot),
                     ))
                     .await?
-                    .map(|account| Some(Box::new(account)))
+                    .map(Box::new)
                 }
                 .await;
                 if sender
                     .try_send(TracedCompletion::new(Completion::Login { attempt, result }))
                     .is_err()
                 {
-                    tracing::error!("Login snapshot refresh completion queue unavailable");
+                    Span::current().record("outcome", "completion_unavailable");
+                    tracing::error!("Login snapshot completion queue unavailable");
                 }
             }
             .in_current_span(),

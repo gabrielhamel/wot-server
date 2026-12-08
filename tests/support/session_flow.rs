@@ -44,7 +44,7 @@ struct SessionFixture {
     account_id: i64,
 }
 
-async fn session_fixture() -> SessionFixture {
+async fn session_fixture(max_clients: usize) -> SessionFixture {
     let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
     let directory = std::env::var("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(Path::new(&directory)).unwrap();
@@ -78,7 +78,7 @@ async fn session_fixture() -> SessionFixture {
             base_bind: "127.0.0.1:0".parse().unwrap(),
             advertised_base: None,
             private_key: None,
-            max_clients: 1,
+            max_clients,
             max_pending: 4,
         },
         &resources,
@@ -101,6 +101,119 @@ async fn session_fixture() -> SessionFixture {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn overlapping_logins_refresh_only_the_account_whose_garage_changed() {
+    let exporter = telemetry_capture::exporter();
+    let SessionFixture {
+        gateway,
+        repository,
+        script,
+        username,
+        account_id,
+    } = session_fixture(2).await;
+    let other_name = format!("{username}_other");
+    let other_id = player_fixture::insert_player(
+        &repository,
+        &other_name,
+        "Unrelated player",
+        "takeover",
+        &["usa:A01_T1_Cunningham".to_owned()],
+    )
+    .await
+    .unwrap();
+    let (login, _) = gateway.addresses().unwrap();
+    let grants = gateway.player_grants();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
+    let exercise = tokio::task::spawn_blocking(move || {
+        std::thread::scope(|scope| {
+            let peers = [(account_id, &username), (other_id, &other_name)].map(|(id, name)| {
+                let gate = telemetry_capture::pause_next_transition("accounts.prepare", Some(id));
+                let script = &script;
+                let client = scope.spawn(move || {
+                    let mut peer = Peer::new(None);
+                    peer.connect(login, name, "takeover");
+                    peer.until(script, |p| p.created && p.shown);
+                    let cache = equipment_flow::full_cache(&mut peer, script);
+                    peer.disconnect();
+                    dict(&cache, "rev")
+                });
+                (gate, client)
+            });
+            for ((paused, _), _) in &peers {
+                paused.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            // Both snapshots have been read. Complete the grant before either login uses its snapshot.
+            let (committed, _) = tokio::runtime::Handle::current()
+                .block_on(grants.grant(
+                    account_id,
+                    PlayerGrant::Currency {
+                        currency: GrantCurrency::Credits,
+                        amount: 1,
+                    },
+                ))
+                .unwrap();
+            assert_eq!(committed.revision(), 2);
+            for ((_, resume), _) in &peers {
+                resume.send(()).unwrap();
+            }
+            for ((_, client), revision) in peers.into_iter().zip([2, 1]) {
+                assert_eq!(client.join().unwrap(), Pickle::I64(revision));
+            }
+        });
+    })
+    .await;
+    stop.store(true, Ordering::Relaxed);
+    worker.await.unwrap().unwrap();
+    sqlx::query("DELETE FROM accounts.accounts WHERE id IN ($1, $2)")
+        .bind(account_id)
+        .bind(other_id)
+        .execute(&repository.connection_pool())
+        .await
+        .unwrap();
+    exercise.unwrap();
+
+    let spans = exporter.get_finished_spans().unwrap();
+    for (id, expected_reads) in [(other_id, 1), (account_id, 2)] {
+        let admit = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.admit"
+                    && has(span, "user.id", &id.to_string())
+                    && has(span, "output.outcome", "admitted")
+            })
+            .unwrap();
+        let trace: Vec<_> = spans
+            .iter()
+            .filter(|span| span.span_context.trace_id() == admit.span_context.trace_id())
+            .collect();
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|span| span.name == "accounts.postgres.snapshot")
+                .count(),
+            expected_reads,
+            "Unexpected snapshot reads for account {id}"
+        );
+        assert_eq!(
+            trace.iter().any(|span| span.name == "player_sessions.admit"
+                && has(span, "output.outcome", "refreshing_snapshot")),
+            id == account_id
+        );
+        assert!(trace.iter().any(|span| span.name == "game.authenticate"
+            && span.span_context.span_id() == admit.parent_span_id));
+        assert!(
+            trace
+                .iter()
+                .any(|span| span.name == "mercury.login.response"
+                    && span.parent_span_id == admit.span_context.span_id()
+                    && has(span, "output.delivery", "sent"))
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn replacement_waits_for_account_write_and_loads_its_revision() {
     let spans = telemetry_capture::exporter();
     let SessionFixture {
@@ -109,7 +222,7 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
         script,
         username,
         account_id,
-    } = session_fixture().await;
+    } = session_fixture(1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
     let grants = gateway.player_grants();
@@ -314,7 +427,7 @@ async fn check_settings_recovery(fault: SettingsFault) {
         script,
         username,
         account_id,
-    } = session_fixture().await;
+    } = session_fixture(1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
     let stop = Arc::new(AtomicBool::new(false));

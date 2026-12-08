@@ -56,6 +56,16 @@ impl GameAccounts {
             .map(AccountView))
     }
 
+    /// Verify a game login before starting an account-scoped garage read.
+    #[tracing::instrument(name = "accounts.authenticate", skip_all, fields(ddd.bounded_context.name = "accounts", input.username.bytes = login.len()), err)]
+    pub async fn verify_credentials(
+        &self,
+        login: &str,
+        password: String,
+    ) -> anyhow::Result<Option<i64>> {
+        self.accounts.verify_credentials(login, password).await
+    }
+
     pub async fn snapshot(&self, id: i64) -> anyhow::Result<AccountView> {
         self.accounts.snapshot(id).await.map(AccountView)
     }
@@ -90,14 +100,21 @@ impl Accounts {
         username: &str,
         password: String,
     ) -> anyhow::Result<Option<AccountSnapshot>> {
+        let Some(id) = self.verify_credentials(username, password).await? else {
+            return Ok(None);
+        };
+        self.repository.snapshot(id).await.map(Some)
+    }
+
+    async fn verify_credentials(
+        &self,
+        username: &str,
+        password: String,
+    ) -> anyhow::Result<Option<i64>> {
         let Some((id, hash)) = self.repository.credentials(username).await? else {
             return Ok(None);
         };
-        let valid = verify_password(password, hash).await?;
-        if !valid {
-            return Ok(None);
-        }
-        self.repository.snapshot(id).await.map(Some)
+        Ok(verify_password(password, hash).await?.then_some(id))
     }
 
     #[tracing::instrument(name = "accounts.snapshot", skip_all, fields(ddd.bounded_context.name = "accounts", input.id = id), err)]

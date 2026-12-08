@@ -77,6 +77,8 @@ Run the following checks from the repository root without a resource bundle or d
 cargo test --locked -p wot-training-rooms --lib application::tests
 cargo test --locked -p wot-battles --lib chat::
 cargo test --locked -p wot-accounts --lib application::store::tests
+cargo test --locked -p wot-accounts --lib previous_crew
+cargo test --locked -p wot-player-sessions --lib domain::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
 ```
 
@@ -106,6 +108,7 @@ cargo test --locked --features integration-test-support --test garage \
 | `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
 | `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
 | `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |
+| `session_flow::overlapping_logins_refresh_only_the_account_whose_garage_changed` | Two players log in while a grant commits to one account. The granted player receives the new revision after two snapshot reads and the other player needs one read. Both login replies retain their authentication trace. |
 | `session_flow::settings_diff_with_a_stale_base_recovers_the_committed_garage` | The settings write commits. The stale session receives no incremental update or success reply, the trace records failed delivery, and reconnect loads both saved preferences at the committed revision. |
 | `session_flow::settings_projection_failure_recovers_the_committed_garage` | A missing vehicle catalog entry prevents garage projection after a settings commit. The trace reports the committed revision and failed delivery. Restoring the vehicle entry lets a fresh session load that revision. |
 
