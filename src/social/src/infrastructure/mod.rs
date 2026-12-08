@@ -3,7 +3,7 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactTransition,
+    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactEdit,
     FriendshipAction, FriendshipChange, MAX_ROSTER_CONTACTS, Player, PrivateChatEligibility,
     PrivateConversation, PrivateMessageRejection,
 };
@@ -98,7 +98,7 @@ impl SocialRepository for PostgresSocial {
         owner: i64,
         peer: i64,
         change: ContactChange,
-    ) -> anyhow::Result<ContactTransition> {
+    ) -> anyhow::Result<ContactEdit> {
         self.change_contact(owner, peer, change).await
     }
 

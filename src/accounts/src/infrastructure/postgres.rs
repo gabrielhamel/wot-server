@@ -340,19 +340,41 @@ impl AccountRepository for PostgresAccounts {
     }
 
     #[tracing::instrument(name = "accounts.postgres.save_settings", skip_all, fields(ddd.bounded_context.name = "accounts", input.id = id, input.settings.count = settings.len()), err)]
-    async fn save_settings(&self, id: i64, settings: BTreeMap<i32, i32>) -> Result<i64> {
-        Ok({
-            let statement = "UPDATE accounts.accounts SET settings=settings || $2::jsonb, revision=revision+1 WHERE id=$1 RETURNING revision";
-            wot_platform::observability::database(
+    async fn save_settings(
+        &self,
+        id: i64,
+        settings: BTreeMap<i32, i32>,
+    ) -> Result<AccountSnapshot> {
+        let mut tx =
+            wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
+        let statement = "UPDATE accounts.accounts SET settings=settings || $2::jsonb, revision=revision+1 WHERE id=$1";
+        let snapshot = async {
+            let update = wot_platform::observability::database(
                 "accounts",
                 statement,
-                sqlx::query_scalar(statement)
+                sqlx::query(statement)
                     .bind(id)
                     .bind(sqlx::types::Json(settings))
-                    .fetch_one(&self.pool),
+                    .execute(&mut *tx),
             )
-            .await
-        }?)
+            .await?;
+            if update.rows_affected() == 0 {
+                return Err(AccountNotFound(id).into());
+            }
+            read_snapshot(&mut tx, id).await
+        }
+        .await;
+        match snapshot {
+            Ok(snapshot) => {
+                wot_platform::observability::database("accounts", "COMMIT", tx.commit()).await?;
+                Ok(snapshot)
+            }
+            Err(error) => {
+                wot_platform::observability::database("accounts", "ROLLBACK", tx.rollback())
+                    .await?;
+                Err(error)
+            }
+        }
     }
 }
 

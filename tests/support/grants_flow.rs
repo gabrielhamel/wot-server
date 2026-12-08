@@ -302,6 +302,12 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let test = tokio::task::spawn_blocking(move || {
         let currency = |currency, amount| PlayerGrant::Currency { currency, amount };
         let grant = |request| runtime.block_on(grants.grant(id, request));
+        let before = runtime.block_on(accounts.snapshot(id)).unwrap();
+        let lost_commit = player_fixture::race_garage_commit(&accounts, id, || grant(currency(GrantCurrency::Gold, 1)));
+        assert!(matches!(lost_commit, Err(GrantRequestError::Busy)));
+        let after = runtime.block_on(accounts.snapshot(id)).unwrap();
+        assert_eq!(after.revision, before.revision + 1);
+        assert_eq!(after.balances.gold, before.balances.gold);
         assert!(matches!(grant(currency(GrantCurrency::Gold, 0)), Err(GrantRequestError::Rejected(_))));
         assert!(matches!(grant(currency(GrantCurrency::Credits, i64::MAX)), Err(GrantRequestError::Rejected(_))));
         assert!(matches!(runtime.block_on(grants.grant(i64::MAX, currency(GrantCurrency::Gold, 1))), Err(GrantRequestError::NotFound)));

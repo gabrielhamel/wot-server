@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vite-plus/test";
+import registrationEmails from "../../../../../tests/fixtures/registration-emails.json";
 import { httpServer } from "../../../../server-runtime/src/infrastructure/web/test/setup";
 import { adminHandlers } from "../../../../server-runtime/src/infrastructure/web/mocks/admin";
 import { captureTraces } from "../../../../server-runtime/src/infrastructure/web/test/traces";
@@ -360,7 +361,11 @@ describe("Server Administration", () => {
     const passphrase = "Tank123!";
     const takenEmail = "taken@example.test";
     const emailConflict = "That email is already in use.";
-    const registered = { ...player, display_name: "New_Commander9" };
+    const registered = {
+      ...player,
+      username: "first_last@example.test",
+      display_name: "New_Commander9",
+    };
     httpServer.use(
       http.get(`${origin}/session`, () => HttpResponse.json(session)),
       http.post(`${origin}/registration/username`, async ({ request }) => {
@@ -440,13 +445,20 @@ describe("Server Administration", () => {
       expect(email).toHaveAccessibleDescription(
         "Enter a valid email address of up to 128 characters.",
       );
-      await user.clear(email);
-      await user.type(email, "new@example");
-      await user.tab();
-      expect(email).toBeInvalid();
-      expect(email).toHaveAccessibleDescription(
-        "Enter a valid email address of up to 128 characters.",
-      );
+      for (const example of registrationEmails) {
+        await user.clear(email);
+        await user.click(email);
+        await user.paste(example.email);
+        await user.tab();
+        if (example.accepted) {
+          expect(email).toBeValid();
+        } else {
+          expect(email).toBeInvalid();
+          expect(email).toHaveAccessibleDescription(
+            "Enter a valid email address of up to 128 characters.",
+          );
+        }
+      }
       await user.clear(email);
       await user.type(email, takenEmail);
       expect(email).toBeValid();

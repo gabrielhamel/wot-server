@@ -1,4 +1,45 @@
 use super::*;
+use wot_accounts::contract::garage::CommittedGarageChange;
+
+pub(super) struct Completion {
+    client: ClientKey,
+    account_id: i64,
+    request_id: i16,
+    changes_count: usize,
+    write: SettingsWrite,
+}
+
+enum SettingsWrite {
+    Failed(anyhow::Error),
+    Committed(Box<CommittedGarageChange>),
+    CommittedWithoutDiff(anyhow::Error),
+}
+
+fn project_settings(
+    catalog: &GarageQueries,
+    snapshot: wot_accounts::contract::AccountView,
+    changes: BTreeMap<i32, i32>,
+) -> Result<CommittedGarageChange> {
+    let revision = snapshot.revision();
+    let previous_revision = revision
+        .checked_sub(1)
+        .context("Settings revision has no predecessor")?;
+    let settings = Value::Dict(
+        changes
+            .into_iter()
+            .map(|(key, value)| (Value::from(key), Value::from(value)))
+            .collect(),
+    );
+    Ok(CommittedGarageChange {
+        previous_revision,
+        prepared: catalog.prepare(snapshot)?,
+        diff: wot_platform::pickle!({
+            "prevRev": previous_revision,
+            "rev": revision,
+            "intUserSettings": settings
+        }),
+    })
+}
 
 impl Gateway {
     #[tracing::instrument(name = "player_sessions.settings.update", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.args.count = args.len(), output.outcome = tracing::field::Empty), err)]
@@ -35,23 +76,36 @@ impl Gateway {
         let catalog = self.catalog.clone();
         self.runtime
             .spawn(tracing::Instrument::in_current_span(async move {
-                let result = async {
-                    let snapshot = accounts.change_settings(id, changes.clone()).await?;
-                    tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
-                        move || catalog.prepare(snapshot),
-                    ))
-                    .await?
-                }
-                .await;
+                let changes_count = changes.len();
+                let write = match accounts.change_settings(id, changes.clone()).await {
+                    Err(error) => SettingsWrite::Failed(error),
+                    Ok(snapshot) => {
+                        let projection = tokio::task::spawn_blocking(
+                            wot_platform::observability::in_current_span(move || {
+                                project_settings(&catalog, snapshot, changes)
+                            }),
+                        )
+                        .await;
+                        match projection
+                            .map_err(anyhow::Error::from)
+                            .and_then(|change| change)
+                        {
+                            Ok(change) => SettingsWrite::Committed(Box::new(change)),
+                            Err(error) => SettingsWrite::CommittedWithoutDiff(error),
+                        }
+                    }
+                };
                 tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
                     move || {
-                        let _ = sender.send(super::TracedCompletion::new(Completion::Settings {
-                            client,
-                            account_id: id,
-                            request_id,
-                            changes,
-                            result,
-                        }));
+                        let _ = sender.send(super::TracedCompletion::new(
+                            super::Completion::Settings(Completion {
+                                client,
+                                account_id: id,
+                                request_id,
+                                changes_count,
+                                write,
+                            }),
+                        ));
                     },
                 ))
                 .await
@@ -61,53 +115,65 @@ impl Gateway {
         Ok(())
     }
 
-    #[tracing::instrument(name = "player_sessions.settings.response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = account_id, input.request_id = request_id, input.changes.count = changes.len(), output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty))]
-    pub(super) fn complete_settings(
-        &mut self,
-        client: ClientKey,
-        account_id: i64,
-        request_id: i16,
-        changes: BTreeMap<i32, i32>,
-        result: Result<PreparedAccount>,
-    ) {
+    #[tracing::instrument(name = "player_sessions.settings.response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, input.changes.count = completion.changes_count, output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
+    pub(super) fn complete_settings(&mut self, completion: Completion) {
+        let Completion {
+            client,
+            account_id,
+            request_id,
+            write,
+            ..
+        } = completion;
         let span = tracing::Span::current();
+        self.account_writes.release(account_id);
         span.record(
             "output.outcome",
-            if result.is_ok() { "committed" } else { "error" },
+            if matches!(write, SettingsWrite::Failed(_)) {
+                "error"
+            } else {
+                "committed"
+            },
         );
-        if let Err(error) = &result {
-            error!(%error, "Persist settings failed");
-        }
-        self.account_writes.release(account_id);
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.delivery", "unavailable");
             return;
         };
-        let Some(entity) = session.location.garage_entity() else {
+        let entity = session.location.garage_entity();
+        let (code, message) = match write {
+            SettingsWrite::Committed(change) => {
+                if !session.apply_garage_change(&mut self.base, client, entity, *change) {
+                    return;
+                }
+                (SUCCESS, String::new())
+            }
+            SettingsWrite::CommittedWithoutDiff(error) => {
+                span.record("output.delivery", "failed");
+                span.record("otel.status_code", "ERROR");
+                error!(%error, "Could not project committed settings for the garage");
+                self.base.disconnect_client(client);
+                return;
+            }
+            SettingsWrite::Failed(error) => {
+                span.record("otel.status_code", "ERROR");
+                error!(%error, "Persist settings failed");
+                (FAILURE, "Database unavailable".into())
+            }
+        };
+        let Some(entity) = entity else {
             span.record("output.delivery", "unavailable");
             return;
         };
-        let response = match result {
-            Ok(prepared) => {
-                let revision = prepared.snapshot.revision();
-                let previous = session.account.snapshot.revision();
-                session.account = prepared;
-                let diff = wot_platform::pickle!({"prevRev": previous, "rev": revision, "intUserSettings": (Value::Dict(changes.into_iter().map(|(k,v)| (Value::from(k),Value::from(v))).collect()))});
-                self.base.entity(entity).and_then(|mut account| {
-                    account.update(Pickle(diff))?;
-                    account.onCmdResponse(request_id, SUCCESS, String::new())
-                })
-            }
-            Err(_) => self.base.entity(entity).and_then(|mut account| {
-                account.onCmdResponse(request_id, FAILURE, "Database unavailable".into())
-            }),
-        };
+        let response = self
+            .base
+            .entity(entity)
+            .and_then(|mut account| account.onCmdResponse(request_id, code, message));
         match response {
             Ok(()) => {
                 span.record("output.delivery", "queued");
             }
             Err(error) => {
                 span.record("output.delivery", "failed");
+                span.record("otel.status_code", "ERROR");
                 error!(%error, "Send settings result failed");
             }
         }

@@ -18,6 +18,13 @@ pub struct CommittedGarageChange {
     pub diff: Value,
 }
 
+/// Outcome of a Store purchase or player grant. Both require a new garage revision.
+pub enum GarageCommit<E> {
+    Committed(Box<CommittedGarageChange>),
+    Stale,
+    Rejected(E),
+}
+
 pub enum GarageWrite<E> {
     Committed {
         change: Box<CommittedGarageChange>,
@@ -38,7 +45,7 @@ impl GarageCommands {
         id: i64,
         expected_revision: i64,
         offer: super::queries::PurchasableOffer,
-    ) -> anyhow::Result<Result<Option<CommittedGarageChange>, StoreOrderError>> {
+    ) -> anyhow::Result<GarageCommit<StoreOrderError>> {
         let previous = self.accounts.snapshot(id).await?;
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
@@ -58,21 +65,17 @@ impl GarageCommands {
         .await??;
         let (change, prepared, diff) = match projection {
             Ok(projection) => projection,
-            Err(error) => return Ok(Err(error)),
+            Err(StoreOrderError::Stale) => return Ok(GarageCommit::Stale),
+            Err(error) => return Ok(GarageCommit::Rejected(error)),
         };
-        let committed = self.commit_progression(&change).await?;
-        Ok(Ok(committed.then_some(CommittedGarageChange {
-            previous_revision: change.previous_revision,
-            prepared,
-            diff,
-        })))
+        self.commit_garage_change(change, prepared, diff).await
     }
 
     pub async fn grant(
         &self,
         id: i64,
         grant: PlayerGrant,
-    ) -> anyhow::Result<Result<Option<CommittedGarageChange>, GrantError>> {
+    ) -> anyhow::Result<GarageCommit<GrantError>> {
         let previous = self.accounts.snapshot(id).await?;
         let catalog = self.catalog.clone();
         let projection = tokio::task::spawn_blocking(in_current_span(move || {
@@ -87,10 +90,21 @@ impl GarageCommands {
         .await??;
         let (change, prepared, diff) = match projection {
             Ok(projection) => projection,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => return Ok(GarageCommit::Rejected(error)),
         };
-        let committed = self.commit_progression(&change).await?;
-        Ok(Ok(committed.then_some(CommittedGarageChange {
+        self.commit_garage_change(change, prepared, diff).await
+    }
+
+    async fn commit_garage_change<E>(
+        &self,
+        change: ProgressionChange,
+        prepared: PreparedAccount,
+        diff: Value,
+    ) -> anyhow::Result<GarageCommit<E>> {
+        if !self.commit_progression(&change).await? {
+            return Ok(GarageCommit::Stale);
+        }
+        Ok(GarageCommit::Committed(Box::new(CommittedGarageChange {
             previous_revision: change.previous_revision,
             prepared,
             diff,

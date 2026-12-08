@@ -1,0 +1,8 @@
+[
+  { "email": "first_last@example.test", "accepted": true },
+  { "email": "first.last+garage@eu-west.example.test", "accepted": true },
+  { "email": "first..last@example.test", "accepted": false },
+  { "email": "first@game_server.test", "accepted": false },
+  { "email": "first@-server.test", "accepted": false },
+  { "email": "first@localhost", "accepted": false }
+]

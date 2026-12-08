@@ -40,11 +40,11 @@ catalog. Accounts resolves vehicle definitions, publishes opaque offers and
 applies the same purchasing restrictions to the catalog listing and checkout.
 It commits the purchase against the submitted account revision. Player Sessions
 authenticates native Store entry and reserves one pending write per account
-across purchases, grants, preferences and inventory commands.
+across purchases, grants, preferences and inventory commands. Accounts reports a revision conflict explicitly. Player Sessions maps it to a stale checkout or a busy grant and synchronizes the live garage after a successful write.
 Dashboard catalog reads use Accounts directly.
 
 [Training Rooms](src/training-rooms/README.md) owns hosted room state,
-invitations, roster assignment and team confirmations. Host authorization covers assignment, swaps, settings, invitations and kicks. The room
+invitations, roster assignment and team confirmations. Host authorization covers assignment, swaps, settings, invitations and kicks. The registry enforces one room per member and preserves the selected seat on a repeat join. The room
 confirms a roster of combat and observer seats, invalidates the prepared roster
 when a confirmation no longer holds, and marks entrants in battle at handoff.
 Player Sessions resolves those seats to live sessions and garage loadouts.
@@ -89,7 +89,7 @@ membership, durable history and legacy per-player subscriptions. Accounts publis
 PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
+messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns the committed contact edit for the native acknowledgement and each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
 legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
 the Social decision to each protocol. See [social protocol](docs/social.md).
 

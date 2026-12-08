@@ -1,7 +1,7 @@
 use super::PostgresSocial;
 use crate::domain::{
-    BlockListAction, BlockListUpdate, ContactChange, ContactEntry, ContactPair, ContactTransition,
-    Friendship, FriendshipRejection, Player,
+    BlockListAction, BlockListUpdate, ContactChange, ContactEdit, ContactEntry, ContactPair,
+    ContactTransition, EditedContact, Friendship, FriendshipRejection, Player,
 };
 use sqlx::{Postgres, Transaction};
 use wot_platform::observability::database;
@@ -140,7 +140,7 @@ async fn apply_block_list(
     for player in &players {
         match apply_contact_change(tx, owner, player.id, action.into()).await? {
             ContactTransition::Changed(_) => changed += 1,
-            ContactTransition::Unchanged => {}
+            ContactTransition::Unchanged(_) => {}
             ContactTransition::Rejected(reason) => return Ok(BlockListUpdate::Rejected(reason)),
         }
     }
@@ -199,12 +199,16 @@ impl PostgresSocial {
         owner: i64,
         peer: i64,
         change: ContactChange,
-    ) -> anyhow::Result<ContactTransition> {
-        if change.adds_entry() && self.player_names(&[owner, peer]).await?.len() != 2 {
-            return Ok(ContactTransition::Rejected(
-                FriendshipRejection::UnknownPlayer,
-            ));
-        }
+    ) -> anyhow::Result<ContactEdit> {
+        let player = if change.adds_entry() {
+            let mut names = self.player_names(&[owner, peer]).await?;
+            let Some(name) = names.remove(&peer).filter(|_| names.contains_key(&owner)) else {
+                return Ok(ContactEdit::Rejected(FriendshipRejection::UnknownPlayer));
+            };
+            Some(Player { id: peer, name })
+        } else {
+            None
+        };
         let mut tx = database("social", "BEGIN", self.pool.begin()).await?;
         let decision = async {
             if matches!(change, ContactChange::Ignore) {
@@ -218,7 +222,27 @@ impl PostgresSocial {
         match decision {
             Ok(decision) => {
                 database("social", "COMMIT", tx.commit()).await?;
-                Ok(decision)
+                let pair = match decision {
+                    ContactTransition::Rejected(reason) => {
+                        return Ok(ContactEdit::Rejected(reason));
+                    }
+                    ContactTransition::Changed(pair) | ContactTransition::Unchanged(pair) => pair,
+                };
+                let edited = match player {
+                    Some(player) => EditedContact::Listed {
+                        player,
+                        ignored: pair.owner.is_some_and(|entry| entry.ignored),
+                    },
+                    None => EditedContact::Removal {
+                        peer,
+                        still_listed_as_friend: pair.owner.is_some_and(|entry| !entry.ignored),
+                    },
+                };
+                Ok(if matches!(decision, ContactTransition::Changed(_)) {
+                    ContactEdit::Changed(edited)
+                } else {
+                    ContactEdit::Unchanged(edited)
+                })
             }
             Err(error) => {
                 database("social", "ROLLBACK", tx.rollback()).await?;

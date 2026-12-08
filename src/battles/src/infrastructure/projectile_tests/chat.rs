@@ -36,7 +36,12 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
             ..Default::default()
         };
         battle
-            .messenger(&mut delivery, battle_id, sender, action, 5, Some(args))
+            .messenger(
+                &mut delivery,
+                battle_id,
+                sender,
+                mercury::chat::decode(action, 5, args),
+            )
             .unwrap();
     };
     send(SHOOTER, 129, false, "platoon");
@@ -129,4 +134,71 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
             assert_eq!(channels.len(), 1);
         }
     }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn invalid_chat_and_unknown_actions_reply_with_the_original_request_and_trace() {
+    let (id, mut battle, _) = projectile_battle(&[1, 2]);
+    let mut delivery = ImpactDelivery::default();
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("battle-chat")));
+    tracing::subscriber::with_default(subscriber, || {
+        let request = tracing::info_span!("test.avatar_messenger");
+        request.in_scope(|| {
+            for (action, request, selector) in [(22, 16, 2), (-10, 17, 0)] {
+                let args = avatar::MessengerArgs {
+                    int32Arg1: selector,
+                    ..Default::default()
+                };
+                battle
+                    .messenger(
+                        &mut delivery,
+                        id,
+                        SHOOTER,
+                        mercury::chat::decode(action, request, args),
+                    )
+                    .unwrap();
+            }
+        });
+    });
+    let responses: Vec<_> = delivery
+        .messenger
+        .iter()
+        .map(|(peer, action, request, args)| (*peer, *action, *request, args.int32Arg1))
+        .collect();
+    assert_eq!(responses, [(SHOOTER, 1, 16, 8), (SHOOTER, 1, 17, 7)]);
+    let spans = exporter.get_finished_spans().unwrap();
+    let request = spans
+        .iter()
+        .find(|s| s.name == "test.avatar_messenger")
+        .unwrap();
+    let ping = spans
+        .iter()
+        .find(|s| s.name == "battles.tactical_ping")
+        .unwrap();
+    let messenger = spans
+        .iter()
+        .find(|s| s.span_context.span_id() == ping.parent_span_id)
+        .unwrap();
+    assert_eq!(messenger.name, "battles.messenger");
+    assert_eq!(messenger.parent_span_id, request.span_context.span_id());
+    assert!(matches!(
+        ping.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(
+        ping.attributes
+            .iter()
+            .any(|a| a.key.as_str() == "output.outcome" && a.value.to_string() == "unimplemented")
+    );
+    assert!(spans.iter().any(|s| s.name == "battles.messenger"
+        && s.parent_span_id == request.span_context.span_id()
+        && s.attributes.iter().any(
+            |a| a.key.as_str() == "output.outcome" && a.value.to_string() == "invalid_channel"
+        )));
 }

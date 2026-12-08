@@ -1166,14 +1166,8 @@ impl BattleSimulation {
                 }
                 AvatarAction::Stay
             }
-            AvatarCommand::Messenger {
-                action,
-                request,
-                args,
-            } => {
-                if let Err(error) =
-                    battle.messenger(delivery, battle_id, participant, action, request, args)
-                {
+            AvatarCommand::Messenger(message) => {
+                if let Err(error) = battle.messenger(delivery, battle_id, participant, message) {
                     span.record("output.outcome", "delivery_failed");
                     span.record("otel.status_code", "ERROR");
                     error!(%error, "Battle messenger request failed");

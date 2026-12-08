@@ -53,37 +53,35 @@ impl Gateway {
             },
         );
         self.account_writes.release(account_id);
-        let Some((session, entity)) = self.sessions.get_mut(&client).and_then(|session| {
-            session
-                .location
-                .garage_entity()
-                .map(|entity| (session, entity))
-        }) else {
+        let Some(session) = self.sessions.get_mut(&client) else {
+            span.record("output.delivery", "unavailable");
+            return None;
+        };
+        let entity = session.location.garage_entity();
+        let receipt = match result {
+            Ok(GarageWrite::Committed { change, receipt }) => {
+                if !session.apply_garage_change(&mut self.base, client, entity, *change) {
+                    return None;
+                }
+                Ok(receipt)
+            }
+            Ok(GarageWrite::Unchanged) => Ok(wot_platform::pickle!({})),
+            Ok(GarageWrite::Rejected(error)) => Err(error.to_string()),
+            Ok(GarageWrite::Stale) => Err("accountChanged".into()),
+            Err(_) => Err("databaseUnavailable".into()),
+        };
+        let Some(entity) = entity else {
             span.record("output.delivery", "unavailable");
             return None;
         };
         let response = self
             .base
             .entity(entity)
-            .and_then(|mut account| match result {
-                Ok(GarageWrite::Committed { change, receipt }) => {
-                    session.account = change.prepared;
-                    account.update(Pickle(change.diff))?;
+            .and_then(|mut account| match receipt {
+                Ok(receipt) => {
                     account.onCmdResponseExt(request_id, SUCCESS, String::new(), Pickle(receipt))
                 }
-                Ok(GarageWrite::Unchanged) => account.onCmdResponseExt(
-                    request_id,
-                    SUCCESS,
-                    String::new(),
-                    Pickle(wot_platform::pickle!({})),
-                ),
-                Ok(GarageWrite::Rejected(error)) => {
-                    account.onCmdResponse(request_id, FAILURE, error.to_string())
-                }
-                Ok(GarageWrite::Stale) => {
-                    account.onCmdResponse(request_id, FAILURE, "accountChanged".into())
-                }
-                Err(_) => account.onCmdResponse(request_id, FAILURE, "databaseUnavailable".into()),
+                Err(reason) => account.onCmdResponse(request_id, FAILURE, reason),
             });
         match response {
             Ok(()) => {

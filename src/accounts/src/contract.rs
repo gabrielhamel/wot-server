@@ -27,7 +27,7 @@ pub use super::infrastructure::client::{CustomBattleLoadout, CustomBattleLoadout
 /// Garage reads and atomic, revision-checked writes.
 pub mod garage {
     pub use crate::application::{
-        garage::{CommittedGarageChange, GarageCommands, GarageWrite},
+        garage::{CommittedGarageChange, GarageCommands, GarageCommit, GarageWrite},
         queries::GarageQueries,
     };
 }

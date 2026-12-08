@@ -55,12 +55,7 @@ impl Gateway {
             (true, [team @ (1 | 2), 0 | 1, 0]) | (false, [team @ (1 | 2), 0, 0]) => team as u8,
             _ => return reject(&mut self.base, "invalid_arguments", "Invalid training team"),
         };
-        let Some(room) = self
-            .sessions
-            .get(&client)
-            .and_then(|session| session.training_room)
-            .and_then(|id| self.training_rooms.get_mut(&id))
-        else {
+        let Some(room) = self.training_rooms.room_for_mut(&client) else {
             return reject(
                 &mut self.base,
                 "room_unavailable",

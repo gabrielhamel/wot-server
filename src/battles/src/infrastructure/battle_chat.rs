@@ -3,11 +3,14 @@
 use super::{
     ArenaDelivery, AvatarUpdate, Battle, Participant, ParticipantId, avatar::MessengerArgs,
 };
+use crate::{
+    application::{BattleChatCommand, BattleChatRequest},
+    domain::chat::{ChannelUnavailable, ChatAudience},
+};
 use anyhow::Result;
 use flate2::{Compression, write::ZlibEncoder};
 use std::{
     collections::VecDeque,
-    num::NonZeroU8,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -18,12 +21,9 @@ use wot_platform::{
 };
 
 const INIT_BATTLE_CHAT: i16 = 19;
-const REINIT_BATTLE_CHAT: i16 = 20;
-const BROADCAST_BATTLE_MESSAGE: i16 = 22;
 const ON_BATTLE_MESSAGE: i16 = 23;
 const INIT_UNIT_CHAT: i16 = 127;
 const DEINIT_UNIT_CHAT: i16 = 128;
-const BROADCAST_UNIT_MESSAGE: i16 = 129;
 const ON_UNIT_MESSAGE: i16 = 130;
 const SQUAD: i32 = 1;
 
@@ -146,33 +146,6 @@ impl Participant {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Channel {
-    Team(u8),
-    Global,
-    Unit(u8, NonZeroU8),
-}
-
-impl Channel {
-    fn includes(self, recipient: &Participant) -> bool {
-        match self {
-            Self::Team(team) => recipient.team == team,
-            Self::Global => true,
-            Self::Unit(team, unit) => {
-                recipient.team == team && recipient.tactical_unit == Some(unit)
-            }
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Team(_) => "team",
-            Self::Global => "global",
-            Self::Unit(..) => "tactical_unit",
-        }
-    }
-}
-
 fn rejected(
     delivery: &mut impl ArenaDelivery,
     sender: ParticipantId,
@@ -196,7 +169,7 @@ fn valid_text(text: &[u8], max_chars: usize) -> bool {
 impl Battle {
     #[tracing::instrument(name = "battles.messenger", skip_all, fields(
         ddd.bounded_context.name = "battles", input.battle.id = battle_id, input.participant.id = sender.0,
-        input.action = action, input.request_id = request, input.chat.channel = Empty, input.text.bytes = Empty,
+        input.action = message.action, input.request_id = message.request, input.chat.channel = Empty, input.text.bytes = Empty,
         output.recipients.count = Empty, output.outcome = Empty, otel.status_code = Empty
     ), err)]
     pub(super) fn messenger(
@@ -204,69 +177,73 @@ impl Battle {
         delivery: &mut impl ArenaDelivery,
         battle_id: u32,
         sender: ParticipantId,
-        action: i16,
-        request: u16,
-        args: Option<MessengerArgs>,
+        message: BattleChatRequest,
     ) -> Result<()> {
         let span = Span::current();
-        let Some(args) = args else {
-            return rejected(delivery, sender, request, WRONG_ARGS, "payload_too_large");
-        };
-        let Some(player) = self
+        let BattleChatRequest {
+            action,
+            request,
+            command,
+        } = message;
+        let player = self
             .players
             .get_mut(&sender)
-            .filter(|p| p.entered && !p.departed)
-        else {
-            span.record("output.outcome", "entity_unavailable");
-            return Ok(());
-        };
+            .filter(|p| p.entered && !p.departed);
         let now = Instant::now();
-        if action == REINIT_BATTLE_CHAT {
-            if player
-                .chat
-                .last_reinit
-                .is_some_and(|last| now.duration_since(last) < MESSAGE_COOLDOWN)
-            {
-                return rejected(delivery, sender, request, IN_COOLDOWN, "rate_limited");
+        match (command, player) {
+            (BattleChatCommand::PayloadTooLarge, _) => {
+                rejected(delivery, sender, request, WRONG_ARGS, "payload_too_large")
             }
-            player.chat.last_reinit = Some(now);
-            player.initialize_arena_chat(delivery, sender)?;
-            let team = player.team;
-            if self.round.phase == super::RoundPhase::Countdown {
-                self.send_prebattle_markers(delivery, battle_id, sender, team, false)?;
+            (_, None) => {
+                span.record("output.outcome", "entity_unavailable");
+                Ok(())
             }
-            span.record("output.outcome", "initialized");
-            return Ok(());
-        }
-        if matches!(action, BROADCAST_BATTLE_MESSAGE | BROADCAST_UNIT_MESSAGE) {
-            span.record("input.text.bytes", args.strArg1.0.len());
-        }
-        let channel = match (action, args.int32Arg1) {
-            (BROADCAST_BATTLE_MESSAGE, 0) => Channel::Team(player.team),
-            (BROADCAST_BATTLE_MESSAGE, 1) if self.parameters.global_chat_enabled => Channel::Global,
-            (BROADCAST_BATTLE_MESSAGE, 1) => {
-                span.record("input.chat.channel", "global");
-                return rejected(
-                    delivery,
-                    sender,
-                    request,
-                    NOT_ALLOWED,
-                    "global_chat_disabled",
-                );
-            }
-            (BROADCAST_BATTLE_MESSAGE, _) => {
-                return rejected(delivery, sender, request, WRONG_ARGS, "invalid_channel");
-            }
-            (BROADCAST_UNIT_MESSAGE, _) => match player.tactical_unit {
-                Some(unit) => Channel::Unit(player.team, unit),
-                None => {
-                    span.record("input.chat.channel", "tactical_unit");
-                    return rejected(delivery, sender, request, NOT_ALLOWED, "no_tactical_unit");
+            (BattleChatCommand::Reinitialize, Some(player)) => {
+                if player
+                    .chat
+                    .last_reinit
+                    .is_some_and(|last| now.duration_since(last) < MESSAGE_COOLDOWN)
+                {
+                    return rejected(delivery, sender, request, IN_COOLDOWN, "rate_limited");
                 }
-            },
-            _ => return self.battle_ping(delivery, battle_id, sender, action, request, args),
-        };
-        self.broadcast_chat(delivery, sender, request, channel, args.strArg1, now)
+                player.chat.last_reinit = Some(now);
+                player.initialize_arena_chat(delivery, sender)?;
+                let team = player.team;
+                if self.round.phase == super::RoundPhase::Countdown {
+                    self.send_prebattle_markers(delivery, battle_id, sender, team, false)?;
+                }
+                span.record("output.outcome", "initialized");
+                Ok(())
+            }
+            (BattleChatCommand::Broadcast { channel, text }, Some(player)) => {
+                span.record("input.text.bytes", text.len());
+                span.record("input.chat.channel", channel.name());
+                match ChatAudience::for_sender(
+                    channel,
+                    player.team,
+                    player.tactical_unit,
+                    self.parameters.global_chat_enabled,
+                ) {
+                    Ok(audience) => {
+                        self.broadcast_chat(delivery, sender, request, audience, text, now)
+                    }
+                    Err(reason) => {
+                        let outcome = match reason {
+                            ChannelUnavailable::GlobalChatDisabled => "global_chat_disabled",
+                            ChannelUnavailable::NoTacticalUnit => "no_tactical_unit",
+                        };
+                        rejected(delivery, sender, request, NOT_ALLOWED, outcome)
+                    }
+                }
+            }
+            (BattleChatCommand::InvalidChannel { text_bytes }, Some(_)) => {
+                span.record("input.text.bytes", text_bytes);
+                rejected(delivery, sender, request, WRONG_ARGS, "invalid_channel")
+            }
+            (BattleChatCommand::TacticalPing(input), Some(_)) => {
+                self.battle_ping(delivery, battle_id, sender, action, request, input)
+            }
+        }
     }
 
     fn broadcast_chat(
@@ -274,21 +251,20 @@ impl Battle {
         delivery: &mut impl ArenaDelivery,
         sender: ParticipantId,
         request: u16,
-        channel: Channel,
-        text: Bytes,
+        audience: ChatAudience,
+        text: Vec<u8>,
         now: Instant,
     ) -> Result<()> {
         let span = Span::current();
         let Some(player) = self.players.get_mut(&sender) else {
             return Ok(());
         };
-        span.record("input.chat.channel", channel.name());
-        let unit = matches!(channel, Channel::Unit(..));
+        let unit = matches!(audience, ChatAudience::TacticalUnit(..));
         if !unit && self.round.phase == super::RoundPhase::Loading {
             return rejected(delivery, sender, request, 2, "arena_waiting");
         }
         if !valid_text(
-            &text.0,
+            &text,
             if unit {
                 UNIT_MAX_CHARS
             } else {
@@ -310,7 +286,7 @@ impl Battle {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64();
-        let common = matches!(channel, Channel::Global);
+        let common = matches!(audience, ChatAudience::Global);
         let args = MessengerArgs {
             int32Arg1: i32::from(common),
             int64Arg1: if unit {
@@ -319,7 +295,7 @@ impl Battle {
                 i64::from(player.vehicle.entity_id)
             },
             floatArg1: sent_at,
-            strArg1: text,
+            strArg1: Bytes(text),
             strArg2: if unit {
                 Bytes(player.name.as_bytes().to_vec())
             } else {
@@ -344,7 +320,10 @@ impl Battle {
         let mut queued = 0;
         let mut failed = false;
         for (&peer, player) in &mut self.players {
-            if player.departed || player.entry.is_none() || !channel.includes(player) {
+            if player.departed
+                || player.entry.is_none()
+                || !audience.includes(player.team, player.tactical_unit)
+            {
                 continue;
             }
             player.chat.remember(unit, history.clone());

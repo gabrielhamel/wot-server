@@ -1,6 +1,7 @@
 //! Adapts the gateway's live Mercury connection to the in-memory Battles contract.
 
 mod cell;
+pub(super) mod chat;
 
 use super::avatar::Avatar;
 use super::{AvatarUpdate, BattleRuntime, ParticipantId, ScriptValue, wire::EntryBootstrap};
@@ -86,13 +87,9 @@ impl<'a> MercuryArena<'a> {
                 },
             )) => {
                 event.span.record("input.request_id", request);
-                let bounded = args.strArg1.0.len() <= super::battle_chat::MAX_REQUEST_BYTES
-                    && args.strArg2.0.len() <= super::battle_chat::MAX_REQUEST_BYTES;
-                Some(AvatarCommand::Messenger {
-                    action,
-                    request,
-                    args: bounded.then_some(args),
-                })
+                Some(AvatarCommand::Messenger(chat::decode(
+                    action, request, args,
+                )))
             }
             Ok((_, AvatarBase::LeaveArena {})) => Some(AvatarCommand::Leave),
             Err(error) => {

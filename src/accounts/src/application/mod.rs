@@ -26,7 +26,11 @@ pub trait AccountRepository: Send + Sync + 'static {
     async fn snapshot(&self, id: i64) -> anyhow::Result<AccountSnapshot>;
     async fn save_progression(&self, change: &ProgressionChange) -> anyhow::Result<bool>;
     async fn save_ammunition(&self, change: &AmmunitionChange) -> anyhow::Result<bool>;
-    async fn save_settings(&self, id: i64, settings: BTreeMap<i32, i32>) -> anyhow::Result<i64>;
+    async fn save_settings(
+        &self,
+        id: i64,
+        settings: BTreeMap<i32, i32>,
+    ) -> anyhow::Result<AccountSnapshot>;
 }
 
 /// The session-facing account operations. Garage mutations use GarageCommands.
@@ -61,8 +65,10 @@ impl GameAccounts {
         id: i64,
         changes: BTreeMap<i32, i32>,
     ) -> anyhow::Result<AccountView> {
-        self.accounts.save_settings(id, changes).await?;
-        self.snapshot(id).await
+        self.accounts
+            .save_settings(id, changes)
+            .await
+            .map(AccountView)
     }
 }
 
@@ -114,7 +120,7 @@ impl Accounts {
         &self,
         id: i64,
         settings: BTreeMap<i32, i32>,
-    ) -> anyhow::Result<i64> {
+    ) -> anyhow::Result<AccountSnapshot> {
         self.repository.save_settings(id, settings).await
     }
 }

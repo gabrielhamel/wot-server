@@ -29,8 +29,8 @@ game's rules to the current Training implementation and identifies open work.
 
 | Layer | Responsibilities |
 | --- | --- |
-| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection and radio sharing. |
-| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
+| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection, radio sharing and chat channel eligibility. |
+| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, chat, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 
 Callers use [the published contract](src/contract.rs). Player Sessions assigns each
@@ -43,8 +43,11 @@ camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
 sample for first-person viewing.
-Each Avatar also sends native messenger commands through this adapter. Battles
-derives the sender identity and recipients from the active roster. Team chat
+The Mercury adapter decodes each native Avatar messenger request into a channel
+broadcast, a chat reinitialization, or a tactical ping before queueing it.
+The [chat audience policy](src/domain/chat.rs) resolves team and tactical-unit
+membership and checks whether global chat is enabled. Battles derives sender
+identity from the active roster. Team chat
 reaches allies, tactical-unit chat reaches the assigned group on that team,
 and global chat reaches both teams when enabled. Each seat receives only its
 own channel histories during initialization. [Battle chat](src/infrastructure/battle_chat.rs)

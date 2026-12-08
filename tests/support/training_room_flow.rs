@@ -880,6 +880,14 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "created",
             "onPrebattleJoined",
         );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.create"
+                    && child_of(span, create)
+                    && has(span, "output.outcome", "created")
+                    && has(span, "user.id", &account_id.to_string()))
+        );
         let sent = traces
             .iter()
             .find(|span| {
@@ -1026,10 +1034,17 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
                 .iter()
                 .any(|attr| attr.value.to_string().contains("training-fixture-comment"))
         );
-        assert_delivery(
+        let repeat = assert_delivery(
             "player_sessions.create_training_room",
             "already_hosting",
             "onPrebattleJoined",
+        );
+        assert!(
+            traces
+                .iter()
+                .any(|span| span.name == "training_rooms.create"
+                    && child_of(span, repeat)
+                    && has(span, "output.outcome", "already_hosting"))
         );
         let ready = assert_delivery(
             "player_sessions.set_training_ready",
@@ -1069,13 +1084,20 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
             "onPrebattleJoined",
         );
         assert!(has(joined, "output.players.count", "2"));
+        assert!(traces.iter().any(|span| span.name == "training_rooms.join"
+            && child_of(span, joined)
+            && has(span, "output.outcome", "joined")
+            && has(span, "output.players.count", "2")));
         for outcome in ["invitation_only", "room_unavailable"] {
-            assert_player_delivery(
+            let rejected = assert_player_delivery(
                 guest_account_id,
                 "player_sessions.join_training_room",
                 outcome,
                 "onPrebattleJoinFailure",
             );
+            assert!(traces.iter().any(|span| span.name == "training_rooms.join"
+                && child_of(span, rejected)
+                && has(span, "output.outcome", outcome)));
         }
         assert_player_delivery(
             guest_account_id,

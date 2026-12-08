@@ -32,7 +32,9 @@ Game authentication returns an opaque `AccountView` with identity and revision
 accessors. The [Garage contract](src/contract.rs) groups `GarageQueries` and
 `GarageCommands`. Queries publish session projections, resource-backed Store
 offers and dashboard inspections. Commands validate and commit garage changes
-against the current revision. A currency grant updates its selected balance and
+against the current revision. Store purchases and player grants return a
+`GarageCommit` outcome of committed, stale or rejected. A stale submission and
+a concurrent revision change both produce the stale outcome. A currency grant updates its selected balance and
 the account revision in one transaction. A crew book, equipment or crew skin grant
 writes its individual depot stock and revision in one conditional account-row
 update. The crew roster grants special recruits from a catalog profile and

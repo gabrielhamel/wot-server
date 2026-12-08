@@ -4,6 +4,41 @@ use wot_platform::client_formats::pickle;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_platform::mercury::script::{PythonValue, StringValue, Value};
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use wot_accounts::contract::{DirectoryLookup, PlayerDirectory};
+
+pub struct RosterReadFailure {
+    directory: Arc<dyn PlayerDirectory>,
+    peer: i64,
+    fail_next: AtomicBool,
+}
+
+impl RosterReadFailure {
+    pub fn new(directory: Arc<dyn PlayerDirectory>, peer: i64) -> Arc<Self> {
+        Arc::new(Self {
+            directory,
+            peer,
+            fail_next: AtomicBool::new(false),
+        })
+    }
+}
+
+impl PlayerDirectory for RosterReadFailure {
+    fn find<'a>(&'a self, ids: &'a [i64]) -> DirectoryLookup<'a> {
+        if ids == [self.peer] && self.fail_next.swap(false, Ordering::SeqCst) {
+            return Box::pin(async { anyhow::bail!("Injected roster directory failure") });
+        }
+        self.directory.find(ids)
+    }
+
+    fn search<'a>(&'a self, prefix: &'a str, ids: Option<&'a [i64]>) -> DirectoryLookup<'a> {
+        self.directory.search(prefix, ids)
+    }
+}
+
 fn text(s: &str) -> Value {
     Value::String(StringValue::String(s.into()))
 }
@@ -102,7 +137,14 @@ fn pause() {
     std::thread::sleep(std::time::Duration::from_millis(120));
 }
 
-pub fn exercise(a: &mut Peer, b: &mut Peer, script: &ScriptDispatch, a_id: i64, b_id: i64) {
+pub fn exercise(
+    a: &mut Peer,
+    b: &mut Peer,
+    script: &ScriptDispatch,
+    a_id: i64,
+    b_id: i64,
+    roster_failure: &RosterReadFailure,
+) {
     for (peer, request) in [(&mut *a, 1001), (&mut *b, 1002)] {
         chat(peer, script, request, 9, 0, 0, "");
         wait_event(peer, script, request, 13);
@@ -164,12 +206,22 @@ pub fn exercise(a: &mut Peer, b: &mut Peer, script: &ScriptDispatch, a_id: i64, 
         Some(32)
     );
     pause();
+    roster_failure.fail_next.store(true, Ordering::SeqCst);
     chat(a, script, 1004, 3, 0, b_id, "ForgedName");
     wait_event(a, script, 1004, 15);
     let pickle::Value::Tuple(contact) = python(&event(a, 1004, 15).unwrap()["data"]) else {
         panic!()
     };
-    assert_eq!(contact[1], pickle::Value::Bytes(b"TestPlayerB".to_vec()));
+    assert_eq!(
+        contact,
+        vec![
+            pickle::Value::I64(b_id),
+            pickle::Value::Bytes(b"TestPlayerB".to_vec()),
+            pickle::Value::I64(1)
+        ]
+    );
+    chat(a, script, 1199, 10, 0, b_id, "");
+    wait_presence(a, script, b_id, true);
     pause();
     chat(b, script, 1005, 3, 0, a_id, "TestPlayerA");
     wait_event(b, script, 1005, 15);
@@ -408,4 +460,81 @@ pub fn wait_presence(peer: &mut Peer, script: &ScriptDispatch, id: i64, online: 
             presence.get(&pickle::Value::I64(id)) == Some(&pickle::Value::Bool(online))
         })
     });
+}
+
+#[tokio::test]
+#[ignore = "Requires WOT_TEST_DATABASE_URL with a migrated Social and Accounts database"]
+async fn committed_contact_edit_survives_a_failed_roster_lookup() {
+    use wot_social::contract::{ContactChange, ContactEdit, EditedContact, Player};
+
+    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
+    let pool = wot_server_runtime::test_support::connect_database(&url, 1)
+        .await
+        .unwrap();
+    let fixture = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_nanos()
+        .to_string();
+    let players: Vec<i64> = sqlx::query_scalar(
+        "INSERT INTO accounts.accounts(username, display_name, password_hash) VALUES ($1, $1, 'fixture'), ($2, $2, 'fixture') RETURNING id",
+    )
+    .bind(format!("contact_owner_{fixture}"))
+    .bind(format!("contact_peer_{fixture}"))
+    .fetch_all(&pool).await.unwrap();
+    let [owner, peer] = players.as_slice() else {
+        panic!("Expected two accounts")
+    };
+    let directory =
+        RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()), *peer);
+    let social = wot_social::postgres::service(pool.clone(), directory.clone());
+    directory.fail_next.store(true, Ordering::SeqCst);
+    let listed = EditedContact::Listed {
+        player: Player {
+            id: *peer,
+            name: format!("contact_peer_{fixture}"),
+        },
+        ignored: false,
+    };
+    assert_eq!(
+        social
+            .change(*owner, *peer, ContactChange::Friend)
+            .await
+            .unwrap(),
+        ContactEdit::Changed(listed.clone())
+    );
+    assert!(social.roster(*owner).await.is_err());
+    assert_eq!(
+        social
+            .change(*owner, *peer, ContactChange::Friend)
+            .await
+            .unwrap(),
+        ContactEdit::Unchanged(listed)
+    );
+    assert_eq!(
+        social
+            .change(*owner, *peer, ContactChange::RemoveIgnored)
+            .await
+            .unwrap(),
+        ContactEdit::Unchanged(EditedContact::Removal {
+            peer: *peer,
+            still_listed_as_friend: true
+        })
+    );
+    assert_eq!(social.roster(*owner).await.unwrap()[0].player.id, *peer);
+    assert_eq!(
+        social
+            .change(*owner, *peer, ContactChange::RemoveFriend)
+            .await
+            .unwrap(),
+        ContactEdit::Changed(EditedContact::Removal {
+            peer: *peer,
+            still_listed_as_friend: false
+        })
+    );
+    sqlx::query("DELETE FROM accounts.accounts WHERE id=ANY($1)")
+        .bind(&players)
+        .execute(&pool)
+        .await
+        .unwrap();
 }

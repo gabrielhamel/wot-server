@@ -53,3 +53,28 @@ pub fn gateway_accounts(
         garage: garage_commands(accounts, catalog.clone()),
     }
 }
+
+/// Advance the persisted revision after planning and before the conditional write.
+pub fn race_garage_commit<T>(
+    accounts: &wot_accounts::test_support::Accounts,
+    account_id: i64,
+    request: impl FnOnce() -> T,
+) -> T {
+    let (planning_finished, resume) = super::telemetry_capture::pause_next_transition(
+        "accounts.garage.commit_progression",
+        Some(account_id),
+    );
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            planning_finished
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            runtime
+                .block_on(accounts.save_settings(account_id, [(102, 8)].into()))
+                .unwrap();
+            resume.send(()).unwrap();
+        });
+        request()
+    })
+}

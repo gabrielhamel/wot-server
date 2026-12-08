@@ -69,7 +69,7 @@ async fn migrate_context(
 mod tests {
     use super::*;
     use sqlx::{ConnectOptions, postgres::PgConnectOptions};
-    use wot_social::contract::ContactChange;
+    use wot_social::contract::{ContactChange, ContactEdit, FriendshipRejection};
 
     #[tokio::test]
     #[ignore = "Requires WOT_TEST_DATABASE_URL with permission to create a test database"]
@@ -119,11 +119,12 @@ mod tests {
         assert_eq!(rooms[0].id, room.id);
         assert_eq!(rooms[0].history[0].id, message);
         assert_eq!(rooms[0].history[0].text, "Saved before restart");
-        assert!(
+        assert_eq!(
             social
                 .change(*alice, i64::MAX, ContactChange::Friend)
                 .await
-                .is_err()
+                .unwrap(),
+            ContactEdit::Rejected(FriendshipRejection::UnknownPlayer)
         );
         assert!(social.open(*alice, i64::MAX).await.is_err());
 

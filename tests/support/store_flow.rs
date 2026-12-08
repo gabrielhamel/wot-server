@@ -152,6 +152,13 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
     );
     let store = gateway.configure_store_on_listener("192.168.1.3:8081".parse().unwrap());
     let store_accounts = player_fixture::gateway_accounts(&repository, &catalog);
+    let checkout_access = store.clone();
+    let premium_package = store_accounts
+        .catalog
+        .purchasable_offers()
+        .find(|offer| offer.item() == -3)
+        .unwrap()
+        .to_owned();
     let router = wot_store::contract::router(wot_store::contract::Store::new(
         store_accounts.accounts,
         store_accounts.catalog,
@@ -166,6 +173,25 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             runtime.block_on(store_request(&router, token, order))
         };
         assert_eq!(request(None, None).0, StatusCode::UNAUTHORIZED);
+        let before = runtime.block_on(accounts.snapshot(account_id)).unwrap();
+        let checkout = || runtime.block_on(checkout_access.checkout(
+            wot_player_sessions::contract::StoreCustomer::Dashboard(account_id),
+            Ok(wot_player_sessions::contract::StoreCheckout {
+                offer: premium_package.clone(),
+                revision: before.revision,
+            }),
+        ));
+        let lost_commit = player_fixture::race_garage_commit(&accounts, account_id, checkout);
+        let stale_submission = checkout();
+        for outcome in [lost_commit, stale_submission] {
+            assert!(matches!(outcome, Err(wot_player_sessions::contract::StoreError::Rejected(
+                wot_accounts::contract::StoreOrderError::Stale
+            ))));
+        }
+        let after = runtime.block_on(accounts.snapshot(account_id)).unwrap();
+        assert_eq!(after.revision, before.revision + 1);
+        assert_eq!(after.balances.gold, before.balances.gold);
+        assert_eq!(after.progression.premium_expires_at, before.progression.premium_expires_at);
         let connect = || {
             let mut peer = Peer::new(None);
             let LoginResponse::Success(ticket) = peer.authenticate(login, &username, "store")

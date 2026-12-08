@@ -36,10 +36,15 @@ pub fn assert_kicked(peer: &mut Peer, script: &ScriptDispatch) {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
-async fn replacement_waits_for_account_write_and_loads_its_revision() {
-    let spans = telemetry_capture::exporter();
+struct SessionFixture {
+    gateway: Gateway,
+    repository: PostgresAccounts,
+    script: ScriptDispatch,
+    username: String,
+    account_id: i64,
+}
+
+async fn session_fixture() -> SessionFixture {
     let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
     let directory = std::env::var("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(Path::new(&directory)).unwrap();
@@ -48,9 +53,8 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
             .await
             .unwrap(),
     );
-    let pool = repository.connection_pool();
     let username = format!(
-        "takeover_{}",
+        "garage_{}",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
     );
     let starter = ["usa:A01_T1_Cunningham".to_owned()];
@@ -86,6 +90,27 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
         tokio::runtime::Handle::current(),
     )
     .unwrap();
+    SessionFixture {
+        gateway,
+        repository,
+        script,
+        username,
+        account_id,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn replacement_waits_for_account_write_and_loads_its_revision() {
+    let spans = telemetry_capture::exporter();
+    let SessionFixture {
+        gateway,
+        repository,
+        script,
+        username,
+        account_id,
+    } = session_fixture().await;
+    let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
     let grants = gateway.player_grants();
     let stop = Arc::new(AtomicBool::new(false));
@@ -240,6 +265,114 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
     assert!(has(kick, "rpc.method", "onKickedFromServer") && has(kick, "output.delivery", "sent"));
     let reply = find_child(admit, "mercury.login.response");
     assert!(has(reply, "output.response_code", "1") && has(reply, "output.delivery", "sent"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
+    let spans = telemetry_capture::exporter();
+    let SessionFixture {
+        gateway,
+        repository,
+        script,
+        username,
+        account_id,
+    } = session_fixture().await;
+    let pool = repository.connection_pool();
+    let (login, _) = gateway.addresses().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
+    let exercise = tokio::task::spawn_blocking(move || {
+        let mut original = Peer::new(None);
+        original.connect(login, &username, "takeover");
+        original.until(&script, |peer| peer.created && peer.shown);
+        let initial = equipment_flow::full_cache(&mut original, &script);
+        assert_eq!(dict(&initial, "rev"), Pickle::I64(1));
+
+        let accounts = wot_accounts::test_support::Accounts::new(repository);
+        tokio::runtime::Handle::current()
+            .block_on(accounts.save_settings(account_id, [(21, 31)].into()))
+            .unwrap();
+        original.command(
+            &script,
+            "doCmdIntArr",
+            vec![
+                Value::Int16(3201),
+                Value::Int16(1600),
+                Value::Seq(vec![Value::Int32(22), Value::Int32(32)]),
+            ],
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let completion = loop {
+            let finished = spans.get_finished_spans().unwrap();
+            if let Some(span) = finished.into_iter().find(|span| {
+                span.name == "player_sessions.settings.response"
+                    && has(span, "user.id", &account_id.to_string())
+                    && has(span, "input.request_id", "3201")
+            }) {
+                break span;
+            }
+            assert!(Instant::now() < deadline, "Missing settings completion");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(has(&completion, "output.outcome", "committed"));
+        assert!(has(&completion, "output.delivery", "failed"));
+        assert!(matches!(
+            completion.status,
+            opentelemetry::trace::Status::Error { .. }
+        ));
+        let command_trace = spans
+            .get_finished_spans()
+            .unwrap()
+            .into_iter()
+            .filter(|span| span.span_context.trace_id() == completion.span_context.trace_id())
+            .collect::<Vec<_>>();
+        assert!(
+            command_trace
+                .iter()
+                .any(|span| span.name == "game.command" && has(span, "input.request_id", "3201"))
+        );
+        assert!(command_trace.iter().any(
+            |span| span.name == "postgresql.query" && has(span, "db.operation.name", "COMMIT")
+        ));
+        assert!(
+            !command_trace
+                .iter()
+                .any(|span| span.name == "mercury.response"
+                    && (has(span, "rpc.method", "update")
+                        || has(span, "rpc.method", "onCmdResponse")))
+        );
+
+        let mut fresh = Peer::new(None);
+        fresh.connect(login, &username, "takeover");
+        fresh.until(&script, |p| p.created && p.shown);
+        let state = equipment_flow::full_cache(&mut fresh, &script);
+        assert_eq!(dict(&state, "rev"), Pickle::I64(3));
+        assert_eq!(
+            dict(&state, "intUserSettings"),
+            wot_platform::pickle!({21: 31, 22: 32})
+        );
+        let admits = spans.get_finished_spans().unwrap();
+        assert!(
+            admits
+                .iter()
+                .any(|span| span.name == "player_sessions.admit"
+                    && has(span, "user.id", &account_id.to_string())
+                    && has(span, "input.revision", "3")
+                    && has(span, "output.outcome", "admitted"))
+        );
+        fresh.disconnect();
+    })
+    .await;
+    stop.store(true, Ordering::Relaxed);
+    worker.await.unwrap().unwrap();
+    sqlx::query("DELETE FROM accounts.accounts WHERE id=$1")
+        .bind(account_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    exercise.unwrap();
 }
 
 fn has(span: &SpanData, key: &str, value: &str) -> bool {

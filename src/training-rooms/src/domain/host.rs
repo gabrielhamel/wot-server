@@ -147,7 +147,7 @@ impl<K: Copy + Eq + Hash, D, I> RoomHost<'_, K, D, I> {
         ddd.bounded_context.name = "training_rooms", input.room.id = self.id,
         input.account_id = self.members.get(&key).map(|member| member.account_id), output.outcome = tracing::field::Empty
     ))]
-    pub fn kick(&mut self, key: K) -> Option<RoomMember<D>> {
+    pub(crate) fn kick(&mut self, key: K) -> Option<RoomMember<D>> {
         if self.host == key || self.members.get(&key).is_none_or(|member| member.in_battle) {
             tracing::Span::current().record("output.outcome", "invalid_target");
             return None;

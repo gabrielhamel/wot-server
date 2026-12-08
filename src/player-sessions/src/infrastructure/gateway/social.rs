@@ -1,8 +1,12 @@
 use super::*;
 use crate::infrastructure::schema::{ChatActionData, MessengerArgs};
+mod presence;
+pub(super) use presence::PresenceRoster;
+use presence::refresh_presence;
+use tokio::sync::oneshot;
 use wot_platform::mercury::app::entity::{Bytes, EntityId};
 use wot_social::contract::{
-    ContactChange, Conversation, FriendshipRejection, PrivateChatEligibility,
+    ContactChange, ContactEdit, Conversation, EditedContact, PrivateChatEligibility,
 };
 
 pub(super) struct PendingOperation {
@@ -75,6 +79,7 @@ impl PrivateCommand {
 pub(super) enum Reply {
     Players(Vec<Player>),
     Contacts(Vec<Contact>),
+    Edited(ContactEdit, oneshot::Receiver<Vec<Contact>>),
     Eligibility(PrivateChatEligibility),
 }
 
@@ -508,6 +513,7 @@ impl Gateway {
         self.runtime
             .spawn(tracing::Instrument::in_current_span(async move {
                 let _permit = permit;
+                let mut refresh = None;
                 let result = tokio::time::timeout(Duration::from_secs(10), async {
                     match &request {
                         Request::Private { peer, .. } => social
@@ -519,10 +525,14 @@ impl Gateway {
                             .await
                             .map(Reply::Players),
                         Request::Roster { .. } => social.roster(owner).await.map(Reply::Contacts),
-                        Request::Change { peer, change, .. } => social
-                            .change(owner, *peer, *change)
-                            .await
-                            .map(Reply::Contacts),
+                        Request::Change { peer, change, .. } => {
+                            let edit = social.change(owner, *peer, *change).await?;
+                            let (sender, receiver) = oneshot::channel();
+                            if !matches!(edit, ContactEdit::Rejected(_)) {
+                                refresh = Some(sender);
+                            }
+                            Ok(Reply::Edited(edit, receiver))
+                        }
                     }
                 })
                 .await
@@ -538,6 +548,10 @@ impl Gateway {
                 {
                     tracing::Span::current().record("output.outcome", "completion_unavailable");
                     tracing::error!("Social completion queue unavailable");
+                    return;
+                }
+                if let Some(refresh) = refresh {
+                    refresh_presence(&social, owner, refresh).await;
                 }
             }));
         Ok(())
@@ -553,13 +567,9 @@ impl Gateway {
     ) -> Result<()> {
         if let Err(error) = &result {
             let span = tracing::Span::current();
-            if let Some(reason) = error.downcast_ref::<FriendshipRejection>() {
-                span.record("output.outcome", reason.outcome());
-            } else {
-                span.record("otel.status_code", "ERROR")
-                    .record("output.outcome", "unavailable");
-                tracing::error!(%error, "Social operation failed");
-            }
+            span.record("otel.status_code", "ERROR")
+                .record("output.outcome", "unavailable");
+            tracing::error!(%error, "Social operation failed");
         }
         let Some(session) = self.sessions.get_mut(&client).filter(|session| {
             session
@@ -638,7 +648,7 @@ impl Gateway {
             (Request::Roster { request }, Ok(Reply::Contacts(contacts))) => {
                 let data = roster_data(&contacts);
                 session.social_ready = true;
-                session.contacts = contacts;
+                session.contacts.replace(&contacts);
                 self.send_chat(entity, action(request, 13, 0, data))?;
                 self.send_presence(client, entity, -1)?;
             }
@@ -646,28 +656,27 @@ impl Gateway {
                 Request::Change {
                     request,
                     action: event,
-                    peer,
                     ..
                 },
-                Ok(Reply::Contacts(contacts)),
+                Ok(Reply::Edited(edit, refresh)),
             ) => {
-                let data = if event == 15 || event == 14 {
-                    contacts
-                        .iter()
-                        .find(|c| c.player.id == peer)
-                        .map(|c| {
-                            wot_platform::pickle!((
-                                (c.player.id),
-                                (c.player.name.as_str()),
-                                (if c.ignored { 2 } else { 1 })
-                            ))
-                        })
-                        .unwrap_or(Value::None)
-                } else {
-                    Value::I64(peer)
+                tracing::Span::current().record("output.outcome", edit.outcome());
+                let (data, peer, friend) = match edit {
+                    ContactEdit::Changed(edited) | ContactEdit::Unchanged(edited) => match edited {
+                        EditedContact::Listed { player, ignored } => {
+                            (contact_data(&player, ignored), player.id, !ignored)
+                        }
+                        EditedContact::Removal {
+                            peer,
+                            still_listed_as_friend,
+                        } => (Value::I64(peer), peer, still_listed_as_friend),
+                    },
+                    ContactEdit::Rejected(_) => {
+                        return self.social_error(entity, request, event, 0, 9);
+                    }
                 };
                 session.social_ready = true;
-                session.contacts = contacts;
+                session.contacts.apply_edit(peer, friend, refresh);
                 self.send_chat(entity, action(request, event, 0, data))?;
                 self.send_presence(client, entity, peer)?;
             }
@@ -695,16 +704,25 @@ impl Gateway {
         entity: EntityKey<Account>,
         peer: i64,
     ) -> Result<()> {
-        let contacts = self
-            .sessions
-            .get(&client)
-            .map(|s| s.contacts.clone())
-            .unwrap_or_default();
-        for contact in contacts
-            .iter()
-            .filter(|c| !c.ignored && (peer == -1 || peer == c.player.id))
-        {
-            self.send_chat(entity, action(-1, 19, 0, wot_platform::pickle!({(contact.player.id): (self.online_player(contact.player.id).is_some())})))?;
+        let Some(session) = self.sessions.get_mut(&client) else {
+            return Ok(());
+        };
+        let friends = session.contacts.friends();
+        let peers: Vec<_> = if peer == -1 {
+            friends.iter().copied().collect()
+        } else {
+            friends.get(&peer).copied().into_iter().collect()
+        };
+        for peer in peers {
+            self.send_chat(
+                entity,
+                action(
+                    -1,
+                    19,
+                    0,
+                    wot_platform::pickle!({(peer): (self.online_player(peer).is_some())}),
+                ),
+            )?;
         }
         Ok(())
     }
@@ -712,9 +730,11 @@ impl Gateway {
     pub(super) fn notify_presence(&mut self, id: i64, online: bool) {
         let targets: Vec<_> = self
             .sessions
-            .values()
-            .filter(|s| s.contacts.iter().any(|c| c.player.id == id && !c.ignored))
-            .filter_map(|s| s.location.garage_entity())
+            .values_mut()
+            .filter_map(|s| {
+                let entity = s.location.garage_entity()?;
+                s.contacts.friends().contains(&id).then_some(entity)
+            })
             .collect();
         for target in targets {
             let _ = self.send_chat(
@@ -794,16 +814,18 @@ fn roster_data(contacts: &[Contact]) -> Value {
     Value::List(
         contacts
             .iter()
-            .map(|c| {
-                wot_platform::pickle!((
-                    (c.player.id),
-                    (c.player.name.as_str()),
-                    (if c.ignored { 2 } else { 1 })
-                ))
-            })
+            .map(|c| contact_data(&c.player, c.ignored))
             .collect(),
     )
 }
+fn contact_data(player: &Player, ignored: bool) -> Value {
+    wot_platform::pickle!((
+        (player.id),
+        (player.name.as_str()),
+        (if ignored { 2 } else { 1 })
+    ))
+}
+
 fn event_for(command: u8) -> u8 {
     match command {
         command::ADD_FRIEND => 15,

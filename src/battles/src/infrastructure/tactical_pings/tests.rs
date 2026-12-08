@@ -2,25 +2,16 @@ use super::*;
 use std::time::Duration;
 
 #[test]
-fn only_a_finite_wire_vector_within_the_arena_is_a_ground_ping() {
+fn only_a_finite_position_within_the_arena_is_a_ground_ping() {
     let bounds = [Vec2::splat(-500.0), Vec2::splat(500.0)];
-    let vector = |coordinates: [f32; 3]| {
-        coordinates
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect::<Vec<_>>()
-    };
-    assert!(valid_position(&vector([-500.0, 3.0, 500.0]), bounds));
+    assert!(valid_position(Vec3::new(-500.0, 3.0, 500.0), bounds));
     for coords in [
         [500.1, 0.0, 0.0],
         [f32::NAN, 1.0, 1.0],
         [0.0, f32::INFINITY, 0.0],
         [1.0, f32::MAX, 1.0],
     ] {
-        assert!(!valid_position(&vector(coords), bounds));
-    }
-    for len in [0, 11, 13, 30] {
-        assert!(!valid_position(&vec![0; len], bounds));
+        assert!(!valid_position(Vec3::from_array(coords), bounds));
     }
 }
 
