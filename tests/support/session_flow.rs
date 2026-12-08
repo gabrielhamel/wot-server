@@ -200,8 +200,14 @@ async fn overlapping_logins_refresh_only_the_account_whose_garage_changed() {
                 && has(span, "output.outcome", "refreshing_snapshot")),
             id == account_id
         );
-        assert!(trace.iter().any(|span| span.name == "game.authenticate"
-            && span.span_context.span_id() == admit.parent_span_id));
+        let parent = trace
+            .iter()
+            .find(|span| span.span_context.span_id() == admit.parent_span_id)
+            .expect("Missing admission parent");
+        assert_eq!(
+            parent.name, "game.authenticate",
+            "Admission parent for account {id}"
+        );
         assert!(
             trace
                 .iter()

@@ -67,7 +67,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`wot.client.protocol_version`](../src/player-sessions/src/infrastructure/gateway/mod.rs) | Protocol number supplied by the game login request; not a confirmed game release version. |
 | [`wot.client.resource_digest`](../src/player-sessions/src/infrastructure/gateway/mod.rs) | Optional login digest encoded as hexadecimal. Omitted when the request does not supply a digest. |
 | [`wot.client.language`](../src/player-sessions/src/infrastructure/gateway/mod.rs) | Login context `lang_id`, when valid JSON provides a string of at most 32 bytes; otherwise omitted. |
-| [`outcome`](../src/player-sessions/src/infrastructure/gateway/mod.rs) | Game authentication result: `authenticated`, `rejected` or `error` after credential work. Early exits record `invalid_username`, `malformed_request`, `rate_limited`, `admission_unavailable`, `admission_expired` or `completion_unavailable`. |
+| [`outcome`](../src/player-sessions/src/infrastructure/gateway/mod.rs) | Game authentication records `authenticated`, `rejected` or `error`. A snapshot refresh that cannot obtain a worker records `refresh_busy`. Other early exits record `invalid_username`, `malformed_request`, `rate_limited`, `admission_unavailable`, `admission_expired` or `completion_unavailable`. |
 
 ## HTTP and XMPP
 

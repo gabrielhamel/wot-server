@@ -42,7 +42,9 @@ impl Gateway {
             return;
         }
         match result {
-            Ok(Some(account_id)) => self.read_admission_snapshot(attempt, account_id, permit),
+            Ok(Some(account_id)) => {
+                self.read_admission_snapshot(attempt, account_id, permit, Span::current())
+            }
             Ok(None) => {
                 Span::current().record("outcome", "rejected");
                 self.reject_login(&attempt, LoginError::InvalidPassword);
@@ -122,7 +124,7 @@ impl Gateway {
             .snapshot_changed(attempt.addr, attempt.generation)
         {
             span.record("output.outcome", "refreshing_snapshot");
-            parent.in_scope(|| self.refresh_admission(attempt, account_id));
+            self.refresh_admission(attempt, account_id, parent);
             return;
         }
         let LoginAttempt {
@@ -217,7 +219,7 @@ impl Gateway {
             parent,
         } in ready
         {
-            parent.in_scope(|| self.refresh_admission(attempt, account_id));
+            self.refresh_admission(attempt, account_id, parent);
         }
     }
 
@@ -228,13 +230,13 @@ impl Gateway {
             .answer_login_error(attempt.addr, error, String::new());
     }
 
-    fn refresh_admission(&mut self, attempt: LoginAttempt, account_id: i64) {
+    fn refresh_admission(&mut self, attempt: LoginAttempt, account_id: i64, authentication: Span) {
         let Ok(permit) = self.workers.clone().try_acquire_owned() else {
-            Span::current().record("output.outcome", "refresh_busy");
-            self.reject_login(&attempt, LoginError::RateLimited);
+            authentication.record("outcome", "refresh_busy");
+            authentication.in_scope(|| self.reject_login(&attempt, LoginError::RateLimited));
             return;
         };
-        self.read_admission_snapshot(attempt, account_id, permit);
+        self.read_admission_snapshot(attempt, account_id, permit, authentication);
     }
 
     fn read_admission_snapshot(
@@ -242,6 +244,7 @@ impl Gateway {
         attempt: LoginAttempt,
         account_id: i64,
         permit: OwnedSemaphorePermit,
+        authentication: Span,
     ) {
         if !self.admissions.start_snapshot(
             attempt.addr,
@@ -249,7 +252,7 @@ impl Gateway {
             account_id,
             Instant::now(),
         ) {
-            Span::current().record("outcome", "admission_expired");
+            authentication.record("outcome", "admission_expired");
             return;
         }
         let accounts = self.accounts.clone();
@@ -275,7 +278,7 @@ impl Gateway {
                     tracing::error!("Login snapshot completion queue unavailable");
                 }
             }
-            .in_current_span(),
+            .instrument(authentication),
         );
     }
 
