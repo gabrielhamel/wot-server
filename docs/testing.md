@@ -75,7 +75,7 @@ Run the following checks from the repository root without a resource bundle or d
 
 ```sh
 cargo test --locked -p wot-training-rooms --lib application::tests
-cargo test --locked -p wot-battles --lib -- domain::chat:: infrastructure::mercury::chat::
+cargo test --locked -p wot-battles --lib chat::
 cargo test --locked -p wot-accounts --lib application::store::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
 ```
@@ -83,11 +83,11 @@ cargo test --locked -p wot-player-sessions --lib social::presence::tests
 The Training Rooms cases retry a join after consuming the invitation and verify
 that assigned seats, readiness and team confirmations survive. They also check
 one-room membership across leave, kick and host closure. The Battles cases check
-which recipients retain chat history, when a sender can send again, and how
-Mercury handles channel selectors, oversized messages and malformed ping
-coordinates. The Accounts checkout cases exercise a purchase, an outdated
-revision and insufficient funds using an in-memory catalog. The Player Sessions
-cases check that a committed contact edit
+which recipients retain chat history, when a sender can send again, how Mercury
+encodes live messages and history, and how it handles invalid selectors,
+oversized messages and malformed ping coordinates. The Accounts checkout cases
+exercise a purchase, an outdated revision and insufficient funds using an
+in-memory catalog. The Player Sessions cases check that a committed contact edit
 survives a failed roster refresh and that an older refresh cannot overwrite a
 newer edit or explicit roster read.
 

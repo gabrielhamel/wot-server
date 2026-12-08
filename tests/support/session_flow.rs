@@ -356,16 +356,30 @@ async fn check_settings_recovery(fault: SettingsFault) {
             ],
         );
         let deadline = Instant::now() + Duration::from_secs(10);
-        let completion = loop {
+        let (completion, command_trace) = loop {
             let finished = spans.get_finished_spans().unwrap();
-            if let Some(span) = finished.into_iter().find(|span| {
+            if let Some(completion) = finished.iter().find(|span| {
                 span.name == "player_sessions.settings.response"
                     && has(span, "user.id", &account_id.to_string())
                     && has(span, "input.request_id", "3201")
+            }) && finished.iter().any(|span| {
+                span.name == "game.command"
+                    && span.span_context.trace_id() == completion.span_context.trace_id()
+                    && has(span, "input.request_id", "3201")
             }) {
-                break span;
+                let completion = completion.clone();
+                let trace = finished
+                    .into_iter()
+                    .filter(|span| {
+                        span.span_context.trace_id() == completion.span_context.trace_id()
+                    })
+                    .collect::<Vec<_>>();
+                break (completion, trace);
             }
-            assert!(Instant::now() < deadline, "Missing settings completion");
+            assert!(
+                Instant::now() < deadline,
+                "Missing completed settings command trace"
+            );
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(has(&completion, "output.outcome", "committed"));
@@ -379,22 +393,11 @@ async fn check_settings_recovery(fault: SettingsFault) {
             completion.status,
             opentelemetry::trace::Status::Error { .. }
         ));
-        let command_trace = spans
-            .get_finished_spans()
-            .unwrap()
-            .into_iter()
-            .filter(|span| span.span_context.trace_id() == completion.span_context.trace_id())
-            .collect::<Vec<_>>();
         let update = command_trace
             .iter()
             .find(|span| span.name == "player_sessions.settings.update")
             .unwrap();
         assert_eq!(completion.parent_span_id, update.span_context.span_id());
-        assert!(
-            command_trace
-                .iter()
-                .any(|span| span.name == "game.command" && has(span, "input.request_id", "3201"))
-        );
         assert!(command_trace.iter().any(
             |span| span.name == "postgresql.query" && has(span, "db.operation.name", "COMMIT")
         ));
