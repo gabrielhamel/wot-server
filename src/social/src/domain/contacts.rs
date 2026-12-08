@@ -1,4 +1,4 @@
-use super::{Friendship, FriendshipRejection};
+use super::{Friendship, FriendshipRejection, Player};
 
 pub(crate) const MAX_ROSTER_CONTACTS: i64 = 300;
 pub const MAX_BLOCK_LIST_ITEMS: usize = 300;
@@ -54,6 +54,36 @@ impl ContactChange {
     }
 }
 
+/// The committed peer information needed to acknowledge a legacy contact edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditedContact {
+    Listed {
+        player: Player,
+        ignored: bool,
+    },
+    Removal {
+        peer: i64,
+        still_listed_as_friend: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContactEdit {
+    Changed(EditedContact),
+    Unchanged(EditedContact),
+    Rejected(FriendshipRejection),
+}
+
+impl ContactEdit {
+    pub fn outcome(&self) -> &'static str {
+        match self {
+            Self::Changed(_) => "changed",
+            Self::Unchanged(_) => "unchanged",
+            Self::Rejected(rejection) => rejection.outcome(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ContactEntry {
     pub ignored: bool,
@@ -69,7 +99,7 @@ pub(crate) struct ContactPair {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContactTransition {
     Changed(ContactPair),
-    Unchanged,
+    Unchanged(ContactPair),
     Rejected(FriendshipRejection),
 }
 
@@ -77,7 +107,7 @@ impl ContactTransition {
     pub(crate) fn outcome(self) -> &'static str {
         match self {
             Self::Changed(_) => "changed",
-            Self::Unchanged => "unchanged",
+            Self::Unchanged(_) => "unchanged",
             Self::Rejected(rejection) => rejection.outcome(),
         }
     }
@@ -126,7 +156,7 @@ impl ContactPair {
             }
         }
         if next == self {
-            ContactTransition::Unchanged
+            ContactTransition::Unchanged(self)
         } else {
             ContactTransition::Changed(next)
         }
@@ -210,13 +240,16 @@ mod tests {
             ),
         ] {
             let pair = ContactPair { owner, peer };
-            assert_eq!(pair.decide(other, 300), ContactTransition::Unchanged);
+            assert_eq!(pair.decide(other, 300), ContactTransition::Unchanged(pair));
             let removed = ContactPair { owner: None, peer };
             assert_eq!(
                 pair.decide(change, 300),
                 ContactTransition::Changed(removed)
             );
-            assert_eq!(removed.decide(change, 300), ContactTransition::Unchanged);
+            assert_eq!(
+                removed.decide(change, 300),
+                ContactTransition::Unchanged(removed)
+            );
         }
     }
 
@@ -228,7 +261,7 @@ mod tests {
         };
         assert_eq!(
             pair.decide(ContactChange::Ignore, 299),
-            ContactTransition::Unchanged
+            ContactTransition::Unchanged(pair)
         );
         let friends = ContactPair {
             owner: friend(Friendship::Accepted),
@@ -240,7 +273,7 @@ mod tests {
         );
         assert_eq!(
             friends.decide(ContactChange::Friend, 299),
-            ContactTransition::Unchanged
+            ContactTransition::Unchanged(friends)
         );
     }
 }

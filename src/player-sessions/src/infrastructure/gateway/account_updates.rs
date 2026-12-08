@@ -1,4 +1,4 @@
-use super::{Gateway, Pickle};
+use super::{Account, ClientKey, EntityKey, Gateway, Pickle, Session, base};
 use crate::GrantDelivery;
 use wot_accounts::contract::garage::CommittedGarageChange;
 
@@ -26,27 +26,9 @@ impl Gateway {
             .iter_mut()
             .find(|(_, session)| session.account.snapshot.id() == account_id)
         {
-            let previous_revision = session.account.snapshot.revision();
-            session.account = change.prepared;
-            if let Some(entity) = session.location.synchronized_entity() {
-                let send = if previous_revision == change.previous_revision {
-                    self.base
-                        .entity(entity)
-                        .and_then(|mut account| account.update(Pickle(change.diff)))
-                } else {
-                    Err(std::io::Error::other(
-                        "garage revision differs from the change base",
-                    ))
-                };
-                match send {
-                    Ok(()) => delivery = GrantDelivery::QueuedForGarage,
-                    Err(error) => {
-                        let span = tracing::Span::current();
-                        span.record("otel.status_code", "ERROR");
-                        tracing::warn!(%error, account_id, "Reclaiming garage session after account update delivery failed");
-                        self.base.disconnect_client(*client);
-                    }
-                }
+            let entity = session.location.synchronized_entity();
+            if session.apply_garage_change(&mut self.base, *client, entity, change) {
+                delivery = GrantDelivery::QueuedForGarage;
             }
         } else if let Some(ticket) = self
             .tickets
@@ -63,5 +45,42 @@ impl Gateway {
             },
         );
         delivery
+    }
+}
+
+impl Session {
+    pub(super) fn apply_garage_change(
+        &mut self,
+        base: &mut base::App,
+        client: ClientKey,
+        entity: Option<EntityKey<Account>>,
+        change: CommittedGarageChange,
+    ) -> bool {
+        let previous_revision = self.account.snapshot.revision();
+        self.account = change.prepared;
+        let Some(entity) = entity else {
+            tracing::Span::current().record("output.delivery", "unavailable");
+            return false;
+        };
+        let delivery = if previous_revision == change.previous_revision {
+            base.entity(entity)
+                .and_then(|mut account| account.update(Pickle(change.diff)))
+        } else {
+            Err(std::io::Error::other(
+                "garage revision differs from the change base",
+            ))
+        };
+        match delivery {
+            Ok(()) => true,
+            Err(error) => {
+                let span = tracing::Span::current();
+                span.record("output.delivery", "failed");
+                span.record("otel.status_code", "ERROR");
+                tracing::warn!(%error, account_id = self.account.snapshot.id(), previous_revision,
+                    change_base = change.previous_revision, "Reclaiming garage session after account update delivery failed");
+                base.disconnect_client(client);
+                false
+            }
+        }
     }
 }

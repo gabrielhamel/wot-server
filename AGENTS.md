@@ -181,6 +181,19 @@ integration contracts with the context that owns them.
 - Keep migrations scoped to their owning schema and preserve the checksums
   of previously applied context migrations.
 
+When changing a command, follow it from the caller to the context that can
+enforce its rules. Training Rooms checks membership across rooms, including
+repeat joins. The gateway asks the registry for the outcome. For battle chat,
+decode Mercury fields at ingress and let Battles decide who may receive the
+message from the sender's team, tactical unit and arena settings.
+
+For durable writes, identify what the caller can learn at commit and what can
+still fail during delivery. Preserve typed outcomes that callers handle
+differently, such as a stale garage revision and a rejected purchase. Build
+legacy contact acknowledgements from the committed peer result. When changing garage
+publication, exercise a stale diff followed by reconnect and check the saved
+revision. See the [focused regression tests](docs/testing.md#focused-workflow-tests).
+
 ### Directory organization
 
 At the root of each bounded context's directory, maintain a `README.md` that:
@@ -225,6 +238,10 @@ outgoing requests. Preserve that parent through Rust HTTP handling and
 downstream work. Record only allowlisted input and output fields, and keep
 browser exception messages, raw stacks, tokens and URLs with credentials
 out of telemetry.
+
+When changing registration email validation, update the examples shared by
+Accounts and the dashboard and run them on both sides. See
+[registration email validation](src/player-administration/README.md#registration-email-validation).
 
 ### Context maps
 

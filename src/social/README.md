@@ -28,6 +28,13 @@ and history responses. Native friendship changes, ignore commands and private wr
 participants in account ID order. Other legacy contact edits lock the owner's
 roster. Social counts entries for other peers so an existing contact can still
 change type when the roster has 300 entries.
+A legacy contact edit returns the committed change or no-op for the edited peer,
+or a typed rejection. Adds carry the canonical player name resolved before the
+transaction. Removals identify the peer and whether a friend entry remains.
+The session acknowledges the edit and applies its presence subscription immediately.
+A separately timed roster refresh reconciles other changes, including XMPP edits.
+A failed refresh leaves the committed acknowledgement and peer update intact.
+
 Social publishes private chat eligibility for live legacy windows. Each lookup
 locks both participants in account ID order and reads the same bilateral block
 rule as durable opens and sends. Durable operations retain the locks through

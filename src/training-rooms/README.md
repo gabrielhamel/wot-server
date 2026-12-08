@@ -3,7 +3,11 @@
 Training Rooms owns hosted lobbies, joining and leaving, invitation eligibility,
 team assignment, readiness and entry into a round. Room membership survives a round and the host's
 departure closes the room. The context uses an in-memory registry and does not
-persist rooms across server restarts.
+persist rooms across server restarts. The registry admits each member to one room.
+Repeating a join preserves the member’s seat and readiness, including after the
+room has consumed the invitation.
+A host who repeats creation receives the existing room, and a guest must leave
+before hosting or joining a different room.
 
 Player Sessions translates native room commands and supplies the opaque member
 keys and payloads used for delivery. It authenticates the live connection,
@@ -30,7 +34,7 @@ bounds and increment for both validation and dashboard options.
 | Layer | Responsibilities |
 | --- | --- |
 | `domain/` | Room settings, membership, invitation limits, roster capacity, team confirmation, preparation invalidation and round entry. |
-| `application/` | Allocate room IDs, look up hosted rooms and close a room when its host leaves. |
+| `application/` | Allocate room IDs, enforce membership across rooms, and release membership on departure, removal or room closure. |
 
 Clients of the library use its [published contract](src/lib.rs). The
 [Player Sessions adapter](../player-sessions/src/infrastructure/gateway/training.rs)

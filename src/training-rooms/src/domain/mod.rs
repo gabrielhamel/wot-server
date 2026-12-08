@@ -94,10 +94,25 @@ impl<D> RoomMember<D> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum JoinRejection {
+    RoomUnavailable,
+    AlreadyInRoom,
     InvitationUnavailable,
     InvitationOnly,
     Full,
+}
+
+impl JoinRejection {
+    pub fn outcome(&self) -> &'static str {
+        match self {
+            Self::RoomUnavailable => "room_unavailable",
+            Self::AlreadyInRoom => "already_in_room",
+            Self::InvitationUnavailable => "invitation_unavailable",
+            Self::InvitationOnly => "invitation_only",
+            Self::Full => "room_full",
+        }
+    }
 }
 
 pub struct TrainingRoom<K, D, I> {
@@ -176,44 +191,23 @@ impl<K: Copy + Eq + Hash, D, I> TrainingRoom<K, D, I> {
         self.invites.remove(&account)
     }
 
-    #[tracing::instrument(name = "training_rooms.join", skip_all, fields(
-        ddd.bounded_context.name = "training_rooms", input.room.id = self.id,
-        user.id = member.account_id, input.invitation = by_invitation,
-        output.outcome = tracing::field::Empty, output.players.count = tracing::field::Empty
-    ))]
-    pub fn join(
+    pub(crate) fn join(
         &mut self,
         key: K,
         member: RoomMember<D>,
         by_invitation: bool,
     ) -> Result<bool, JoinRejection> {
-        let rejection = if by_invitation && !self.invites.contains_key(&member.account_id) {
-            Some((
-                JoinRejection::InvitationUnavailable,
-                "invitation_unavailable",
-            ))
-        } else if !by_invitation && !self.settings.is_open() {
-            Some((JoinRejection::InvitationOnly, "invitation_only"))
-        } else if self.members.len() >= MAX_ROOM_PLAYERS {
-            Some((JoinRejection::Full, "room_full"))
-        } else {
-            None
-        };
-        let span = tracing::Span::current();
-        if let Some((reason, outcome)) = rejection {
-            span.record("output.outcome", outcome);
-            return Err(reason);
+        if by_invitation && !self.invites.contains_key(&member.account_id) {
+            return Err(JoinRejection::InvitationUnavailable);
+        }
+        if !by_invitation && !self.settings.is_open() {
+            return Err(JoinRejection::InvitationOnly);
+        }
+        if self.members.len() >= MAX_ROOM_PLAYERS {
+            return Err(JoinRejection::Full);
         }
         let invited = self.invites.remove(&member.account_id).is_some();
-        if self
-            .members
-            .insert(key, member)
-            .is_some_and(|previous| previous.roster.assigned_team().is_some())
-        {
-            self.clear_team_readiness();
-        }
-        span.record("output.outcome", "joined");
-        span.record("output.players.count", self.members.len());
+        self.members.insert(key, member);
         Ok(invited)
     }
 

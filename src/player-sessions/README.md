@@ -30,7 +30,7 @@ four Account creations at a time. The gateway attaches completed Accounts to
 their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
-The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. The progression handler resumes any queued crew commands after delivery.
+The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Native settings writes use the snapshot loaded in their write transaction. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
 Each admission has one session location. Garage creation moves through awaiting entities,
 encoding, loading and synchronization. Both launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They
@@ -69,7 +69,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `application/store.rs` | Garage Store tokens and the bounded request contract for token lookup and checkout coordination. |
 | `infrastructure/gateway/premium.rs` | Notify the live garage when an account’s Premium time expires. |
 | `infrastructure/gateway/store.rs` | Advertise the Store origin, resolve native tokens to live accounts, and coordinate purchase writes and garage publication. |
-| `infrastructure/gateway/account_updates.rs` | Update handoff and session snapshots and deliver committed cache diffs for external account writes. |
+| `infrastructure/gateway/account_updates.rs` | Apply committed garage changes to session snapshots, check diff revisions before delivery, and update outstanding handoff tickets for external writes. |
 | `infrastructure/gateway/cosmetics.rs` | Decode native cosmetic stock purchases and binary seasonal and common outfits for the shared progression transaction. |
 | `infrastructure/gateway/expendables.rs` | Decode consumable and directive layouts and auto-resupply settings for the shared progression transaction. |
 | `infrastructure/gateway/social.rs` | Messenger wire translation, bounded async Social requests, presence and private delivery. |

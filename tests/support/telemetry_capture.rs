@@ -169,7 +169,10 @@ where
         id: &tracing::Id,
         context: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        if attributes.metadata().name() == "player_sessions.encode_garage" {
+        if matches!(
+            attributes.metadata().name(),
+            "player_sessions.encode_garage" | "accounts.garage.commit_progression"
+        ) {
             let mut account = TransitionAccount::default();
             attributes.record(&mut account);
             if let Some(span) = context.span(id) {
@@ -184,7 +187,7 @@ where
         };
         let account = match span.name() {
             "battles.prepare" | "battles.encode_entry" => None,
-            "player_sessions.encode_garage" => span
+            "player_sessions.encode_garage" | "accounts.garage.commit_progression" => span
                 .extensions()
                 .get::<TransitionAccount>()
                 .and_then(|account| account.0),
@@ -573,6 +576,7 @@ pub fn assert_block_list_traces(owner: i64) {
 pub fn assert_contact_traces(owner: i64, peer: i64, other: i64) {
     let spans = exporter().get_finished_spans().unwrap();
     for (request, actor, target, change, outcome, writes, response) in [
+        ("1004", owner, peer, "Friend", "changed", 1, "0"),
         ("1020", peer, owner, "Ignore", "changed", 2, "0"),
         ("1022", peer, owner, "RemoveFriend", "unchanged", 0, "0"),
         ("1150", owner, peer, "Friend", "changed", 1, "0"),
@@ -649,9 +653,14 @@ pub fn assert_contact_traces(owner: i64, peer: i64, other: i64) {
             .iter()
             .find(|span| span.name == "player_sessions.social.social_complete")
             .unwrap();
-        if outcome == "contact_limit" {
-            assert!(has_attribute(complete, "output.outcome", outcome));
-            assert!(!matches!(complete.status, Status::Error { .. }));
+        assert!(has_attribute(complete, "output.outcome", outcome));
+        assert!(!matches!(complete.status, Status::Error { .. }));
+        assert!(!trace.iter().any(|span| span.name == "social.roster"
+            && span.parent_span_id == operation.span_context.span_id()));
+        if request == "1004" {
+            let refresh = child(job, "player_sessions.social.refresh_presence");
+            assert!(has_attribute(refresh, "output.outcome", "unavailable"));
+            assert!(matches!(refresh.status, Status::Error { .. }));
         }
         let reply = trace
             .iter()

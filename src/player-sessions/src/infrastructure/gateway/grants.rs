@@ -5,12 +5,12 @@ use crate::{
 };
 use tokio::sync::oneshot;
 use wot_accounts::contract::AccountNotFound;
-use wot_accounts::contract::garage::CommittedGarageChange;
+use wot_accounts::contract::garage::{CommittedGarageChange, GarageCommit};
 
 pub(super) struct Completion {
     account_id: i64,
     reply: oneshot::Sender<GrantResult>,
-    result: Result<CommittedGarageChange, GrantRequestError>,
+    result: Result<Box<CommittedGarageChange>, GrantRequestError>,
 }
 
 impl Gateway {
@@ -40,17 +40,13 @@ impl Gateway {
         let sender = self.sender.clone();
         self.runtime
             .spawn(tracing::Instrument::in_current_span(async move {
-                let result = async {
-                    let result = garage.grant(account_id, grant).await.map_err(|error| {
-                        if error.is::<AccountNotFound>() {
-                            GrantRequestError::NotFound
-                        } else {
-                            error.into()
-                        }
-                    })?;
-                    result?.ok_or(GrantRequestError::Busy)
-                }
-                .await;
+                let result = match garage.grant(account_id, grant).await {
+                    Ok(GarageCommit::Committed(change)) => Ok(change),
+                    Ok(GarageCommit::Stale) => Err(GrantRequestError::Busy),
+                    Ok(GarageCommit::Rejected(error)) => Err(error.into()),
+                    Err(error) if error.is::<AccountNotFound>() => Err(GrantRequestError::NotFound),
+                    Err(error) => Err(error.into()),
+                };
                 tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
                     move || {
                         let _permit = permit;
@@ -78,7 +74,7 @@ impl Gateway {
         self.account_writes.release(account_id);
         let result = result.map(|committed| {
             let snapshot = committed.prepared.snapshot.clone();
-            let delivery = self.publish_account_change(committed);
+            let delivery = self.publish_account_change(*committed);
             tracing::info!(
                 account_id,
                 revision = snapshot.revision(),

@@ -261,17 +261,22 @@ decompiled client, `Account.py` forwards the notice to
 5. `CMD_SYNC_DATA` (100), `CMD_SYNC_SHOP` (300) and `CMD_SYNC_DOSSIERS` (600)
    return zlib-compressed Python pickle resources, correlated to request IDs.
    Resource descriptions contain `(compressed length, signed CRC32)`.
-6. Integer preference writes (1600) update JSONB and revision atomically, then
-   rebuild the session projection and send the committed diff/response. A stale/initial
-   revision receives a complete snapshot; the follow-up request at the current
-   revision is acknowledged with `onCmdResponseExt` to finish synchronization.
+   For an initial or stale revision, `CMD_SYNC_DATA` sends the full garage cache.
+   A request at the current revision receives `onCmdResponseExt`.
+6. Integer preference writes (1600) merge the settings, advance the revision
+   and read the updated account snapshot in one transaction. When the live
+   garage matches the diff's base revision, the gateway queues `Account.update`
+   before the success receipt. If it cannot prepare or queue the committed
+   diff, or the base revision differs, it disconnects the session. Reconnecting
+   loads the saved settings and revision.
 
 Shop prices are loaded once from resources and shared; account projections are
 prepared outside the UDP loop and shared by reference during sync. Argon2 work and compression use Tokio's blocking
 pool. SQLx uses a shared asynchronous connection pool. Password jobs, result
-queues, handoffs and admitted clients have explicit bounds. Simultaneous logins
-for the same account are refused; different accounts have separate snapshots and
-entities. Disconnect messages and silent client expiry reclaim capacity.
+queues, handoffs and admitted clients have explicit bounds. Each account has
+its own snapshot and entity. A newer admission for the same account follows
+the [session replacement policy](#reconnecting-and-replacing-a-session).
+Disconnect messages and silent client expiry reclaim capacity.
 
 Atomic JSONB merge and revision increments prevent concurrent preference writes
 from losing unrelated keys. Reads use a repeatable-read transaction to keep

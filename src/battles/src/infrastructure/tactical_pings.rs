@@ -4,10 +4,12 @@ use super::{
     ArenaDelivery, AvatarUpdate, Battle, ParticipantId, avatar::MessengerArgs,
     battle_chat::response,
 };
+use crate::application::TacticalPingInput;
 use anyhow::Result;
 use glam::{Vec2, Vec3};
 use std::time::Instant;
 use tracing::{Span, error, field::Empty};
+use wot_platform::mercury::app::entity::Bytes;
 
 mod commands;
 mod state;
@@ -34,15 +36,7 @@ impl Rejection {
     }
 }
 
-fn valid_position(bytes: &[u8], [min, max]: [Vec2; 2]) -> bool {
-    let ([x, y, z], []) = bytes.as_chunks::<4>() else {
-        return false;
-    };
-    let p = Vec3::new(
-        f32::from_le_bytes(*x),
-        f32::from_le_bytes(*y),
-        f32::from_le_bytes(*z),
-    );
+fn valid_position(p: Vec3, [min, max]: [Vec2; 2]) -> bool {
     p.length_squared().is_finite()
         && (min.x..=max.x).contains(&p.x)
         && (min.y..=max.y).contains(&p.z)
@@ -56,7 +50,7 @@ struct Ping {
 impl Battle {
     #[tracing::instrument(name = "battles.tactical_ping", skip_all, fields(
         ddd.bounded_context.name = "battles", input.battle.id = battle_id, input.participant.id = sender.0,
-        input.messenger.action = action, input.request_id = request, input.ping.target_id = args.int32Arg1,
+        input.messenger.action = action, input.request_id = request, input.ping.target_id = input.target,
         output.recipients.count = Empty, output.outcome = Empty, otel.status_code = Empty,
     ), err)]
     pub(super) fn battle_ping(
@@ -66,12 +60,12 @@ impl Battle {
         sender: ParticipantId,
         action: i16,
         request: u16,
-        args: MessengerArgs,
+        input: TacticalPingInput,
     ) -> Result<()> {
         let span = Span::current();
         let now = Instant::now();
         self.pings.expire(now);
-        let ping = match self.prepare_ping(sender, action, args, now) {
+        let ping = match self.prepare_ping(sender, action, input, now) {
             Ok(ping) => ping,
             Err(reason) => {
                 let (outcome, code) = reason.result();
@@ -138,7 +132,7 @@ impl Battle {
         &mut self,
         sender: ParticipantId,
         action: i16,
-        args: MessengerArgs,
+        input: TacticalPingInput,
         now: Instant,
     ) -> std::result::Result<Ping, Rejection> {
         let player = self
@@ -176,7 +170,7 @@ impl Battle {
         {
             return Err(Rejection::Unavailable);
         }
-        let target = args.int32Arg1;
+        let target = input.target;
         let mut out = MessengerArgs {
             int64Arg1: i64::from(vehicle),
             ..Default::default()
@@ -189,10 +183,17 @@ impl Battle {
             ATTENTION_TO_CELL if (0..100).contains(&target) => out.int32Arg1 = target,
             ATTENTION_TO_CELL => return Err(Rejection::Invalid),
             ATTENTION_TO_POSITION | GOING_THERE | SPG_AIM_AREA => {
-                if !valid_position(&args.strArg2.0, self.map.bounds) {
-                    return Err(Rejection::Invalid);
-                }
-                out.strArg2 = args.strArg2;
+                let position = input
+                    .position
+                    .filter(|&p| valid_position(p, self.map.bounds))
+                    .ok_or(Rejection::Invalid)?;
+                out.strArg2 = Bytes(
+                    position
+                        .to_array()
+                        .into_iter()
+                        .flat_map(f32::to_le_bytes)
+                        .collect(),
+                );
             }
             POSITIVE | TURN_BACK | HELP_ME | THANKS | ATTACK_ENEMY | ATTACKING_ENEMY
             | ATTACK_WITH_SPG | SUPPORTING_ALLY => {
@@ -230,7 +231,7 @@ impl Battle {
                 out.int32Arg1 = target;
             }
             REPLY | CANCEL_REPLY => {
-                let answered = replied_action(&args.strArg1.0).ok_or(Rejection::Invalid)?;
+                let answered = replied_action(&input.marker).ok_or(Rejection::Invalid)?;
                 let authored =
                     answered == PREBATTLE_WAYPOINT && self.has_prebattle_marker(team, target);
                 let key = self
@@ -250,7 +251,7 @@ impl Battle {
                     .ok_or(Rejection::Unavailable)?;
                 private_target = key.other_recipient(vehicle);
                 out.int32Arg1 = target;
-                out.strArg1 = args.strArg1;
+                out.strArg1 = Bytes(input.marker);
                 reply = Some(key);
             }
             CLEAR => {
@@ -264,13 +265,13 @@ impl Battle {
                     return Err(Rejection::Unavailable);
                 }
                 if !matches!(
-                    args.strArg1.0.as_slice(),
+                    input.marker.as_slice(),
                     b"VEHICLE_MARKER_TYPE" | b"BASE_MARKER_TYPE" | b"LOCATION_MARKER_TYPE"
                 ) {
                     return Err(Rejection::Invalid);
                 }
                 out.int32Arg1 = target;
-                out.strArg1 = args.strArg1;
+                out.strArg1 = Bytes(input.marker);
             }
             // Only the arena creates named prebattle waypoints. The remaining actions
             // belong to Frontline, events, map training and server-issued commendations.
@@ -284,11 +285,11 @@ impl Battle {
             SPG_AIM_AREA | ATTACK_WITH_SPG | RELOADING | RELOADING_CLIP | OVERHEATED
         ) {
             let spg_empty =
-                matches!(action, SPG_AIM_AREA | ATTACK_WITH_SPG) && args.floatArg1 == -1.0;
-            if !spg_empty && !(0.0..=f64::from(i32::MAX)).contains(&args.floatArg1) {
+                matches!(action, SPG_AIM_AREA | ATTACK_WITH_SPG) && input.seconds == -1.0;
+            if !spg_empty && !(0.0..=f64::from(i32::MAX)).contains(&input.seconds) {
                 return Err(Rejection::Invalid);
             }
-            out.floatArg1 = args.floatArg1;
+            out.floatArg1 = input.seconds;
         }
         if !self.pings.permit(sender, now) {
             return Err(Rejection::Cooldown);

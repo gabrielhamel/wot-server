@@ -295,7 +295,10 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         accounts.save_settings(a.id, BTreeMap::from([(10, 20), (102, 4 | 16)])),
         accounts.save_settings(a.id, BTreeMap::from([(11, 21)]))
     );
-    assert_ne!(r1.unwrap(), r2.unwrap());
+    let mut commits = [r1.unwrap(), r2.unwrap()];
+    commits.sort_by_key(|snapshot| snapshot.revision);
+    assert_eq!([commits[0].revision, commits[1].revision], [2, 3]);
+    assert!(commits[0].settings.len() < commits[1].settings.len());
     let stored = repository.snapshot(a.id).await.unwrap();
     let training_vehicle_id = stored.vehicles[0].inventory_id;
     let guest_vehicle_id = repository.snapshot(b.id).await.unwrap().vehicles[0].inventory_id;
@@ -340,6 +343,10 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
     let public_key = private_key
         .as_ref()
         .map(|key| Arc::new(rsa::RsaPublicKey::from(&**key)));
+    let roster_failure = social_flow::RosterReadFailure::new(
+        wot_accounts::test_support::directory(repository.connection_pool()),
+        b.id,
+    );
     let garage_capacity = if training_room_available { 3 } else { 2 };
     let mut gateway = Gateway::bind(
         wot_battles::mercury::bind,
@@ -355,10 +362,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         },
         &resources,
         player_fixture::gateway_accounts(&repository, &catalog),
-        wot_social::postgres::service(
-            repository.connection_pool(),
-            wot_accounts::test_support::directory(repository.connection_pool()),
-        ),
+        wot_social::postgres::service(repository.connection_pool(), roster_failure.clone()),
         tokio::runtime::Handle::current(),
     )
     .unwrap();
@@ -439,7 +443,14 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         } else {
             None
         };
-        social_flow::exercise(&mut first_peer, &mut second_peer, &script, a.id, b.id);
+        social_flow::exercise(
+            &mut first_peer,
+            &mut second_peer,
+            &script,
+            a.id,
+            b.id,
+            &roster_failure,
+        );
         social_flow::assert_roster_capacity(
             &mut first_peer,
             &script,

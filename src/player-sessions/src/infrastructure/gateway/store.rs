@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use wot_accounts::contract::StoreOrderError;
-use wot_accounts::contract::garage::CommittedGarageChange;
+use wot_accounts::contract::garage::{CommittedGarageChange, GarageCommit};
 
 pub(super) struct StoreAccess {
     origin: StoreOrigin,
@@ -56,7 +56,7 @@ impl StoreOrigin {
 pub(super) struct Completion {
     account_id: i64,
     reply: StoreReply,
-    result: Result<CommittedGarageChange, StoreError>,
+    result: Result<Box<CommittedGarageChange>, StoreError>,
 }
 
 impl Gateway {
@@ -155,13 +155,15 @@ impl Gateway {
         let sender = self.sender.clone();
         self.runtime.spawn(
             async move {
-                let result = async {
-                    garage
-                        .purchase_offer(account_id, checkout.revision, checkout.offer)
-                        .await??
-                        .ok_or_else(|| StoreOrderError::Stale.into())
-                }
-                .await;
+                let result = match garage
+                    .purchase_offer(account_id, checkout.revision, checkout.offer)
+                    .await
+                {
+                    Ok(GarageCommit::Committed(change)) => Ok(change),
+                    Ok(GarageCommit::Stale) => Err(StoreOrderError::Stale.into()),
+                    Ok(GarageCommit::Rejected(error)) => Err(error.into()),
+                    Err(error) => Err(error.into()),
+                };
                 tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
                     move || {
                         let _permit = permit;
@@ -186,7 +188,7 @@ impl Gateway {
         self.account_writes.release(completion.account_id);
         let result = completion.result.map(|change| {
             let snapshot = change.prepared.snapshot.clone();
-            self.publish_account_change(change);
+            self.publish_account_change(*change);
             snapshot
         });
         let _ = completion.reply.send(result);

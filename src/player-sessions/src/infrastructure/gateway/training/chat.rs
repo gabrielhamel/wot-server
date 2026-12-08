@@ -58,9 +58,7 @@ impl Gateway {
         let Some(session) = self.sessions.get_mut(&client) else {
             return Ok(());
         };
-        let room = session
-            .training_room
-            .and_then(|id| self.training_rooms.get(&id));
+        let room = self.training_rooms.room_for(&client);
         let Some((room, sender)) =
             room.and_then(|room| room.members().get(&client).map(|sender| (room, sender)))
         else {

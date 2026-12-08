@@ -32,9 +32,9 @@ impl Gateway {
         let Some(session) = self.sessions.get_mut(&client) else {
             return;
         };
-        let Some(mut room) = session
-            .training_room
-            .and_then(|id| self.training_rooms.get_mut(&id))
+        let Some(mut room) = self
+            .training_rooms
+            .room_for_mut(&client)
             .and_then(|room| room.as_host(client).ok())
         else {
             span.record("output.outcome", "host_required");

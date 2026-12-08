@@ -118,11 +118,15 @@ impl Gateway {
         }
     }
 
-    fn admin_battle_unavailable_reason(&self, session: &Session) -> Option<&'static str> {
+    fn admin_battle_unavailable_reason(
+        &self,
+        client: &ClientKey,
+        session: &Session,
+    ) -> Option<&'static str> {
         if session.location == SessionLocation::Arena {
             return Some("In battle");
         }
-        if session.training_room.is_some() {
+        if self.training_rooms.room_for(client).is_some() {
             return Some("In a Training Room");
         }
         if self.pending_admin_battles.values().any(|pending| {
@@ -168,15 +172,15 @@ impl Gateway {
         maps.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         let mut players: Vec<_> = self
             .sessions
-            .values()
-            .map(|session| {
+            .iter()
+            .map(|(client, session)| {
                 let account = &session.account.snapshot;
                 let mut vehicles = self.catalog.battle_vehicle_choices(account);
                 vehicles.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
                 AvailablePlayer {
                     id: account.id(),
                     name: account.display_name().into(),
-                    unavailable_reason: self.admin_battle_unavailable_reason(session),
+                    unavailable_reason: self.admin_battle_unavailable_reason(client, session),
                     vehicles,
                 }
             })
@@ -285,9 +289,11 @@ impl Gateway {
     ) -> Result<(ClientKey, &Session), TrainingBattleError> {
         self.sessions
             .iter()
-            .find(|(_, session)| {
+            .find(|(client, session)| {
                 session.account.snapshot.id() == account_id
-                    && self.admin_battle_unavailable_reason(session).is_none()
+                    && self
+                        .admin_battle_unavailable_reason(client, session)
+                        .is_none()
             })
             .map(|(&client, session)| (client, session))
             .ok_or(TrainingBattleError::PlayerUnavailable)
@@ -394,7 +400,10 @@ impl Gateway {
         let players = &roster.players;
         if !players.iter().all(|player| {
             self.sessions.get(&player.client).is_some_and(|session| {
-                player.matches(session) && self.admin_battle_unavailable_reason(session).is_none()
+                player.matches(session)
+                    && self
+                        .admin_battle_unavailable_reason(&player.client, session)
+                        .is_none()
             })
         }) {
             return Err(PlayerUnavailable);

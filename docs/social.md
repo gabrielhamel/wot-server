@@ -252,6 +252,13 @@ has 299 other contacts. At 300, BW returns its existing error response (code 9)
 and the roster stays intact. The XMPP roster save uses the same capacity and
 initially saves a new contact without accepting a friendship.
 
+For a changed or unchanged edit, the gateway acknowledges the request with
+the edited peer's details and immediately updates the caller’s presence
+subscription for that peer. An attempt to remove a friend from the ignore list
+preserves the subscription. A separate roster read reconciles other changes,
+including XMPP edits. A failed or timed-out refresh leaves the acknowledgement
+and the edited peer's subscription intact.
+
 These legacy rooms retain independent subscriptions, cap 16 rooms per player and
 are reclaimed on both subscriptions closing or either game session disconnecting.
 Legacy room opens, new subscriptions and private sends ask Social whether either

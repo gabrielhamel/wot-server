@@ -243,9 +243,16 @@ logs to invalidate the token.
   over research, capacity or insufficient funds and returns HTTP 422.
   PostgreSQL commits the debit, entitlement or inventory change and next
   revision in one transaction.
-- The gateway publishes the committed diff to the garage. Replaying an order
-  after commit returns HTTP 409. A concurrent request may return HTTP 503.
-  Both outcomes require a fresh catalog before submitting another order.
+- HTTP 409 means the quote or account revision changed. This includes replaying
+  a committed order and losing a revision race while committing. Reload the
+  catalog and review the current price, ownership and revision before ordering.
+  A busy HTTP 503 means the gateway could not reserve capacity for the write.
+  Retry after contention clears. An unavailable HTTP 503 means the gateway
+  could not return a result. If its result is uncertain, check the catalog
+  before retrying.
+- A successful checkout returns the updated catalog. If the synced garage's
+  base revision differs or the gateway cannot queue the committed diff, the
+  gateway disconnects that session. Reconnect to load the purchase and balances.
 
 ## Purchase feedback
 

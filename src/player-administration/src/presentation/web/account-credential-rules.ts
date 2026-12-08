@@ -1,5 +1,5 @@
 export const emailHelp = "Enter a valid email address of up to 128 characters.";
-const emailAtom = /^[A-Za-z0-9!#$%&'*+\-/=?^`{|}~]+$/;
+const emailAtom = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+$/;
 const domainLabel = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 export const passwordHelp =
   "Use 8 to 128 characters, including at least one digit, one uppercase letter, one lowercase letter, and one symbol.";

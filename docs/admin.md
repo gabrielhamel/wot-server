@@ -427,9 +427,11 @@ modules become available in account progression.
 
 An unknown player returns `404`. An invalid amount, unknown or unsupported tank,
 unknown catalog item, or stock, ownership or balance over the limit returns
-`422`. A duplicate tank, full garage or account write already in progress
-returns `409`. Refresh the player's garage if
-a submission loses its HTTP response before deciding whether to submit again.
+`422`. A duplicate tank or full garage returns `409`. A busy `409` also covers
+an occupied write slot, unavailable worker or queue capacity, or a competing
+change to the account revision. Each busy response leaves the grant unapplied.
+If a submission loses its HTTP response, refresh the player's garage before
+deciding whether to submit again.
 
 After a revision-checked commit, the game gateway refreshes its account snapshot
 and queues a reliable Mercury `Account.update` for the synced garage session
@@ -438,9 +440,11 @@ and queues a reliable Mercury `Account.update` for the synced garage session
 `stats.equipCoin`. Crew book grants update the crew book (14) table. Bounty
 and Experimental Equipment grants update optional device inventory (9). Tank grants use
 the same inventory tables as garage purchases. Attachment grants use the
-customization depot table. `on_next_sync` means the
-committed snapshot will be available at the next sync, including for an offline
-player or one still connecting.
+customization depot table. A `200` with `on_next_sync` confirms that the grant
+was applied. An offline or connecting player receives it on the next garage
+sync. If a synced garage has a different base revision or the update cannot
+be queued, the gateway disconnects that session. The player can reconnect to
+load the grant.
 
 The decompiled `client/Account.py` calls `onClientUpdated`, which dispatches the
 diff through `client/gui/shared/personality.py` to the garage and wallet. The

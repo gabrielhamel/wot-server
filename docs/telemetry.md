@@ -821,7 +821,7 @@ through offline presence cleanup. XMPP connection failures set error status.
 
 An XMPP block or unblock request calls `social.update_block_list` once. The service resolves the players before opening the Social transaction. The trace contains the individual contact decisions and a single commit or rollback for the batch. The IQ response records the batch outcome. A malformed JID is rejected before the Social call.
 
-Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. The decision records the requested change and whether it changed the roster, left it unchanged or reached its contact limit.
+Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. A committed edit carries the affected peer into the native acknowledgement and presence update. The separate `player_sessions.social.refresh_presence` span records whether the full roster could be refreshed. Its failure leaves the command outcome intact.
 
 A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states or rejection and records delivery under the request.
 

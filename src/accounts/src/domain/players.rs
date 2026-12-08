@@ -288,3 +288,35 @@ impl PlayerPagination {
         self.limit
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_email_contract() {
+        #[derive(Deserialize)]
+        struct Example {
+            email: String,
+            accepted: bool,
+        }
+
+        let examples: Vec<Example> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/registration-emails.json"
+        ))
+        .unwrap();
+        for Example { email, accepted } in examples {
+            let result = NewPlayer::from_registration(
+                email.clone(),
+                "Commander".into(),
+                "Tank123!".into(),
+                "Tank123!",
+            );
+            if accepted {
+                assert!(result.is_ok(), "{email} should be accepted");
+            } else {
+                assert!(matches!(result, Err(RegistrationError::Email)), "{email}");
+            }
+        }
+    }
+}

@@ -104,7 +104,6 @@ struct Session {
     generation: u64,
     account: PreparedAccount,
     location: SessionLocation<EntityKey<Account>>,
-    training_room: Option<u32>,
     training_invite_next: Instant,
     garage_return: Option<tracing::Span>,
     reported_premium_expiry: Option<u32>,
@@ -114,7 +113,7 @@ struct Session {
     social_pending: Option<social::PendingOperation>,
     social_ready: bool,
     social_budget: wot_social::contract::RequestBudget,
-    contacts: Vec<Contact>,
+    contacts: social::PresenceRoster,
     social_next: Instant,
     message_next: Instant,
 }
@@ -142,17 +141,11 @@ enum Completion {
     },
     Login {
         attempt: LoginAttempt,
-        result: Result<Option<PreparedAccount>>,
+        result: Result<Option<Box<PreparedAccount>>>,
     },
     Ammunition(ammunition::Completion),
     Progression(progression::Completion),
-    Settings {
-        client: ClientKey,
-        account_id: i64,
-        request_id: i16,
-        changes: BTreeMap<i32, i32>,
-        result: Result<PreparedAccount>,
-    },
+    Settings(settings::Completion),
     Grant(grants::Completion),
     Store(store::Completion),
 }
@@ -500,7 +493,7 @@ impl Gateway {
                         move || catalog.prepare(snapshot),
                     ))
                     .await?
-                    .map(Some)
+                    .map(|account| Some(Box::new(account)))
                 }
                 .await;
                 tracing::Span::current().record(
@@ -549,15 +542,7 @@ impl Gateway {
             Completion::Ammunition(completion) => self.complete_ammunition(completion),
             Completion::Grant(completion) => self.complete_grant(completion),
             Completion::Store(completion) => self.complete_store(completion),
-            Completion::Settings {
-                client,
-                account_id,
-                request_id,
-                changes,
-                result,
-            } => {
-                self.complete_settings(client, account_id, request_id, changes, result);
-            }
+            Completion::Settings(completion) => self.complete_settings(completion),
         }
     }
 
@@ -578,7 +563,6 @@ impl Gateway {
                     generation: ticket.generation,
                     account: ticket.account,
                     location: SessionLocation::AwaitingGarage,
-                    training_room: None,
                     training_invite_next: Instant::now(),
                     garage_return: None,
                     reported_premium_expiry: None,
@@ -588,7 +572,7 @@ impl Gateway {
                     social_pending: None,
                     social_ready: false,
                     social_budget: Default::default(),
-                    contacts: Vec::new(),
+                    contacts: social::PresenceRoster::default(),
                     social_next: Instant::now(),
                     message_next: Instant::now(),
                 },
