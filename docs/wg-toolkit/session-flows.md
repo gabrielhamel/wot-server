@@ -198,20 +198,27 @@ and [training entry](../references/wot-src/sources/res/scripts/client/gui/prb_co
 show these boundaries.
 
 Invalid creation sends `onPrebattleJoinFailure`, which dismisses the creation
-overlay. Repeat requests replay the existing room snapshot. The gateway owns
-the room and the roster in memory. Each connected session belongs to at most
-one training room, with up to 30 players per room.
+overlay. The Training Rooms registry keeps each connected member in at most one
+room, with up to 30 members per room. A valid create request from an existing
+host replays that room’s current snapshot. A guest who tries to create a room
+receives `ACCOUNT_LOCK` (3). [Registry operations](../../src/training-rooms/src/application/mod.rs)
 
 The [client joins](../references/wot-src/sources/res/scripts/client/Account.py#L789)
 with command `400`, using the selected room and cluster IDs (cluster `0` on
-this server). A successful request gets the same initial state as the host,
-with the guest role and the shared roster. Existing players receive the
-player-added roster update. Guests can change their own readiness and observer selection.
+this server). On first admission, Player Sessions sends the guest the room snapshot
+with their guest role and the shared roster. Other members in the garage receive
+the player-added roster update. A repeat join to the same room replays its
+snapshot to the requester and preserves their seat, readiness and chat membership.
+A member who tries to join another existing room receives `ACCOUNT_LOCK` (3).
+[Native join handling](../../src/player-sessions/src/infrastructure/gateway/training.rs)
+
+Guests can change their own readiness and observer selection.
 The host controls team assignments, swaps, room settings and battle launch.
 
-When a participant leaves an active battle, the first garage sync restores the
-room with their fresh Account entity and a full roster. Roster entries for
-players still in the arena carry state `8` and retain their vehicle descriptors.
+When a participant leaves an active battle and still belongs to the room, the
+first garage sync restores it with their fresh Account entity and a full roster.
+Roster entries for players still in the arena carry state `8` and retain their
+vehicle descriptors.
 The [client roster model](../references/wot-src/sources/res/scripts/client/gui/prb_control/items/prb_items.py#L54)
 treats this state as having a vehicle. The native EU `v.2.4.1.1 #993`
 `game.log` entry at 15:07:37 on November 23, 2026 shows the Training Room view
@@ -223,16 +230,19 @@ they can ready up with their current garage vehicle.
 Both **Delete Room** and **Exit** go through
 [the client's leave action](../references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/lobby/trainings/TrainingRoomBase.py#L131)
 and send command `401`. The room advertises `destroyIfCreatorOut`, which the
-client uses to label the host's button. A host's leave removes the room from
-the directory, clears the guest memberships and sends `onPrebattleLeft` to
-everyone. A guest leaving only removes that guest and refreshes the room's
-roster. The same cleanup runs when a session disconnects or is replaced.
+client uses to label the host's button. A host’s departure closes the room and
+releases every membership, including those of players still in the arena. Player
+Sessions sends `onPrebattleLeft` and the chat close action to the remaining
+guests in the garage. A guest’s departure removes that guest and publishes the
+roster removal to the remaining garage members. An explicit leave also sends
+`onPrebattleLeft` to the departing member. Disconnecting or replacing a session
+runs the same membership cleanup.
 
 **Exclude from tactical unit** sends
 [`CMD_PRB_KICK`](../references/wot-src/sources/res/scripts/client/Account.py#L878)
 (`414`) with the guest's Account entity ID and two zeros. The server verifies
-that the caller hosts the room and that the target is another member. It
-removes the guest from the roster, updates the remaining players, and sends
+that the caller hosts the room and that the target is another member outside
+the arena. It removes the guest, updates the remaining garage members, and sends
 the guest `onKickedFromPrebattle(10)` and the Training chat close action.
 The client uses reason `10` (`PLAYERKICK`) to return to the lobby. The room's
 usual join rules apply after removal.
@@ -289,11 +299,13 @@ notification and applies its invitation and ignore preferences. The configured
 [`periphery_id`](../server.md#running) must match the server-list entry used by
 the recipient. The installed EU build's custom server entry uses `250`.
 
-Accept (`417`) joins the room, including a **By invitation** room, after
-checking the recipient has an active invitation. Decline (`418`) consumes the
-invitation and updates the notification. Deleting the room or losing the
-host expires outstanding invitations. Invitations live with the in-memory
-room and survive recipient disconnects and subsequent rounds.
+Accept (`417`) admits a new member to an open or **By invitation** room when
+the invitation is active and the room has space. The join consumes the invitation
+and marks the notification accepted. A member who repeats Accept for that room
+receives the current snapshot, even after the first request consumed the
+invitation. Decline (`418`) consumes an active invitation and updates the
+notification. Closing the room expires its outstanding invitations. Active invitations survive recipient disconnects and
+subsequent rounds while the room stays open.
 
 ## Training Room text chat
 
@@ -302,18 +314,18 @@ After the room settings and roster, the server sends BW_CHAT2
 an empty message list. The [client's unit chat handler](../references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/chat_handlers.py#L243)
 opens the built-in **Training** channel through the
 [localized channel entity](../references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/entities.py#L39).
-Joining an open room follows the same path as creating one. Leaving closes
-the channel with `DEINIT_UNIT_CHAT` (128). When the host leaves or disconnects,
-the server closes it for each remaining player. Existing members receive
-player-added and player-removed roster updates so the native channel can
-refresh its member list. The action IDs were checked in the installed
-EU build's compiled `messenger_common_chat2.pyc`. Its English `chat.mo`
-renders the channel name as **Training**.
+A new admission opens the channel. Replaying a room snapshot preserves the
+existing channel. Leaving closes it with `DEINIT_UNIT_CHAT` (128). When the host
+leaves or disconnects, the server closes it for each remaining guest in the
+garage. Garage members receive player-added and player-removed roster updates
+so the native channel can refresh its member list. The action IDs were checked
+in the installed EU build’s compiled `messenger_common_chat2.pyc`. Its English
+`chat.mo` renders the channel name as **Training**.
 
 Clients send `BROADCAST_UNIT_MESSAGE` (129) with UTF-8 text in `strArg1`.
-The server derives the room and sender from the authenticated session.
-It sends `ON_UNIT_MESSAGE_BROADCAST` (130) to current members, including the
-sender, and acknowledges the request separately. The
+The gateway uses the authenticated session to look up the sender’s room in the
+registry. It sends `ON_UNIT_MESSAGE_BROADCAST` (130) to room members in the
+garage, including the sender, and acknowledges the request separately. The
 [message wrapper](../references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/wrappers.py#L35)
 reads the server timestamp, player ID, text and display name from the
 fixed argument dictionary. All roster slots share the channel, including

@@ -49,3 +49,26 @@ inspection and grant catalogs. The Player Sessions contract coordinates grant
 delivery. Administration supplies the embedded Store with its
 dashboard HTTP transport, including the request paths and write header. Player
 Administration has no database schema of its own.
+
+## Registration email validation
+
+Accounts decides which sign-in email addresses it accepts for self-service
+registration, managed player creation and first-administrator setup. The
+dashboard mirrors that rule to give feedback before submission. For example,
+`first_last@example.test` is valid, while an underscore in the domain is
+invalid. [Accounts validation](../accounts/src/domain/players.rs) ·
+[Dashboard validation](src/presentation/web/account-credential-rules.ts)
+
+When the rule changes, add accepted and rejected addresses to the shared
+fixture. The Accounts test passes them through `NewPlayer::from_registration`.
+The browser test enters the same addresses into the registration form, then
+registers and signs in with an underscore address through mocked HTTP endpoints.
+[Shared email examples](../../tests/fixtures/registration-emails.json) ·
+[Registration workflow test](src/presentation/web/admin.web.test.tsx)
+
+Run both checks from the repository root.
+
+```sh
+cargo test -p wot-accounts --lib registration_email_contract
+npm run test --workspace wot-server-web -- --run -t 'registers a player and opens their read-only garage'
+```

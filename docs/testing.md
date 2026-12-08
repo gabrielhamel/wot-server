@@ -2,8 +2,9 @@
 
 The CI workflow runs Rust formatting, Clippy, workspace tests, the shared web UI
 build, and E2E Tests on pull requests. Both Rust jobs
-cache Cargo downloads and compiled dependencies between runs. CI does not need
-the research submodules or a game installation.
+cache Cargo downloads and compiled dependencies between runs. The default Rust
+and browser tests run without a game installation. The native E2E job prepares
+a resource bundle from the current EU client.
 Container builds and publishing run only when a Git tag is created; see the
 [container guide](container.md).
 
@@ -64,6 +65,50 @@ grants, Store catalog and checkout, stale offer recovery and browser exception
 privacy. Trace assertions match the propagated `traceparent` to the exported
 client span and its operation parent. The Rust HTTP tests check that the
 exported server span continues that remote parent into downstream work.
+
+The registration form and Accounts exercise the same email examples. To change
+the fixture or run both validators, see [registration email validation](../src/player-administration/README.md#registration-email-validation).
+
+## Focused workflow tests
+
+Run the following checks from the repository root without a resource bundle or database.
+
+```sh
+cargo test --locked -p wot-training-rooms --lib application::tests
+cargo test --locked -p wot-battles --lib -- domain::chat:: infrastructure::mercury::chat::
+cargo test --locked -p wot-player-sessions --lib social::presence::tests
+```
+
+The Training Rooms cases retry a join after consuming the invitation and verify
+that assigned seats, readiness and team confirmations survive. They also check
+one-room membership across leave, kick and host closure. The Battles cases check
+which teams and tactical units receive chat, how Mercury maps channel selectors,
+and how it handles invalid selectors, oversized messages and malformed ping
+coordinates. The Player Sessions cases check that a committed contact edit
+survives a failed roster refresh and that an older refresh cannot overwrite a
+newer edit or explicit roster read.
+
+For a focused PostgreSQL run, set `WOT_TEST_DATABASE_URL` to a development
+database. This example needs only PostgreSQL. Substitute another test name from
+the table and set `WOT_RESOURCE_DIR` to a full extracted client bundle for native
+garage workflows.
+
+```sh
+cargo test --locked --features integration-test-support --test garage \
+  social_flow::committed_contact_edit_survives_a_failed_roster_lookup -- --ignored --exact
+```
+
+| Garage test | What to verify |
+| --- | --- |
+| `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
+| `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
+| `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |
+| `session_flow::settings_diff_with_a_stale_base_recovers_the_committed_garage` | The settings write commits. The stale session receives no incremental update or success reply, the trace records failed delivery, and reconnect loads both saved preferences at the committed revision. |
+
+The full native suite below also runs `postgres_to_encrypted_garage_with_isolated_clients`.
+Its contact-edit trace checks a successful native acknowledgement alongside a
+failed presence refresh. Its Training Room traces check that the registry’s
+decisions and the native create or join responses share the incoming command trace.
 
 ## E2E Tests
 

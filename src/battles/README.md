@@ -43,8 +43,10 @@ camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
 sample for first-person viewing.
-The Mercury adapter decodes each native Avatar messenger request into a channel
-broadcast, a chat reinitialization, or a tactical ping before queueing it.
+The [Mercury decoder](src/infrastructure/mercury/chat.rs) translates native
+Avatar messenger requests into chat or tactical commands before queueing them.
+It also identifies invalid channel selectors and oversized arguments so Battles
+can send an error with the original request ID.
 The [chat audience policy](src/domain/chat.rs) resolves team and tactical-unit
 membership and checks whether global chat is enabled. Battles derives sender
 identity from the active roster. Team chat
