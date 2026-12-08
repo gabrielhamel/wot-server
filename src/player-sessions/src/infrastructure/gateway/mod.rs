@@ -141,7 +141,7 @@ enum Completion {
     },
     Login {
         attempt: LoginAttempt,
-        result: Result<Option<PreparedAccount>>,
+        result: Result<Option<Box<PreparedAccount>>>,
     },
     Ammunition(ammunition::Completion),
     Progression(progression::Completion),
@@ -493,7 +493,7 @@ impl Gateway {
                         move || catalog.prepare(snapshot),
                     ))
                     .await?
-                    .map(Some)
+                    .map(|account| Some(Box::new(account)))
                 }
                 .await;
                 tracing::Span::current().record(

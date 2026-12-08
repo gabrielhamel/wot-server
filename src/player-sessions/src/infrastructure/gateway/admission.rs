@@ -31,7 +31,7 @@ impl Gateway {
     pub(super) fn complete_login(
         &mut self,
         attempt: LoginAttempt,
-        result: anyhow::Result<Option<PreparedAccount>>,
+        result: anyhow::Result<Option<Box<PreparedAccount>>>,
     ) {
         let LoginAttempt {
             addr, generation, ..
@@ -53,7 +53,7 @@ impl Gateway {
                 return;
             }
         };
-        self.admit(attempt, account, Span::current());
+        self.admit(attempt, *account, Span::current());
     }
 
     #[tracing::instrument(name = "player_sessions.admit", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = account.snapshot.id(), input.revision = account.snapshot.revision(), output.outcome = Empty, otel.status_code = Empty))]
@@ -216,7 +216,7 @@ impl Gateway {
                         move || catalog.prepare(snapshot),
                     ))
                     .await?
-                    .map(Some)
+                    .map(|account| Some(Box::new(account)))
                 }
                 .await;
                 if sender
