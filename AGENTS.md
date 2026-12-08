@@ -210,15 +210,16 @@ layout based on which files contributors change together.
   when the layers serve one workflow or several workflows share an adapter.
 - **By responsibility.** When changes to a named capability routinely touch
   its own rules, use cases, or adapters together, group those files under a
-  private module and put the layers it uses inside it. In Battles, for
-  example, that could mean `chat/domain/` and `chat/infrastructure/`.
+  private module and put the layers it uses inside it. For
+  example, Battles groups chat rules in `chat/domain.rs` and the Mercury
+  codec in `chat/infrastructure/`.
 
 Both layouts may coexist in one crate. Create only the layers that have
 code to own. A domain rule can stay in a single file. Keep coordination and
 adapters used by several capabilities at context scope. Dependencies still
 point toward the domain, including across module boundaries. Other contexts
 use the owning crate's published contract. See the
-[layout assessment and refactor plan](docs/bounded-context-layouts.md).
+[layout assessment and implemented refactors](docs/bounded-context-layouts.md).
 
 Keep executable bootstrapping small, use focused modules with clear ownership,
 and expose context entry points instead of reaching into another context's

@@ -1,4 +1,5 @@
-use crate::infrastructure::client::{
+use super::{
+    GarageCatalog,
     item_defs::NATIONS,
     item_prices::{NO_NATION, Price},
     items::{IntCompactDescr, item_type},
@@ -12,8 +13,8 @@ use std::collections::BTreeMap;
 use wot_resources::catalog::ArtefactFamily;
 use wot_resources::catalog::TranslationCatalog;
 
-pub(in crate::infrastructure::client) fn load(
-    catalog: &super::GarageCatalog,
+pub(super) fn load(
+    catalog: &GarageCatalog,
     bond_vehicles: &[BondVehicleOffer],
 ) -> Result<Vec<StoreOffer>> {
     let fs = &catalog.filesystem;
@@ -108,10 +109,7 @@ pub(in crate::infrastructure::client) fn load(
         }
     }
     offers.extend(vehicle_listings(&catalog.offers, bond_vehicles));
-    offers.extend(super::super::crew_skins::store_offers(
-        &catalog.crew_skins,
-        prices,
-    ));
+    offers.extend(super::crew_skins::store_offers(&catalog.crew_skins, prices));
     offers.sort_by(|a, b| {
         a.category
             .cmp(&b.category)
@@ -185,7 +183,7 @@ fn vehicle_listings<'a>(
         })
 }
 
-pub(in crate::infrastructure::client) fn listing(
+pub(super) fn listing(
     item: i32,
     name: String,
     category: Category,
@@ -205,4 +203,23 @@ fn humanize(key: &str) -> String {
     let name = key.split_once("_tier").map_or(key, |(name, _)| name);
     let name = name.strip_suffix("BattleBooster").unwrap_or(name);
     humanize_item_name(name)
+}
+
+impl GarageCatalog {
+    pub fn store_offers(&self) -> &[StoreOffer] {
+        &self.store_offers
+    }
+
+    pub(crate) fn offer_vehicle_key(&self, item: i32) -> Option<&str> {
+        self.offers.get(&item).map(|vehicle| vehicle.key.as_str())
+    }
+
+    pub(crate) fn crew_skin_stock_limit(&self, id: u16) -> Option<u32> {
+        self.crew_skins.get(&id).and_then(|skin| skin.max_owned)
+    }
+
+    pub(crate) fn store_style_rules(&self, item: i32) -> (u16, Option<u32>) {
+        let id = IntCompactDescr::from_int(i64::from(item)).id;
+        (id, self.cosmetics.store_style_limit(id))
+    }
 }

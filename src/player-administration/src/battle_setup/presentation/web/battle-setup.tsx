@@ -1,5 +1,5 @@
 import type { Context } from "@opentelemetry/api";
-import { webOperation } from "../../../../shared-infrastructure/src/infrastructure/web/telemetry";
+import { webOperation } from "../../../../../shared-infrastructure/src/infrastructure/web/telemetry";
 import {
   Alert,
   Autocomplete,
@@ -19,9 +19,9 @@ import type {
   BattleOptions,
   BotConnectorChoice,
   CustomBattleLoadout,
-} from "../../application/admin-contracts";
-import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/admin-api";
-import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
+} from "../../application/battle-contracts";
+import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/battle-api";
+import { errorMessage } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
 import {
   findBotConnector,
   type BattleBotDraft,
@@ -29,7 +29,7 @@ import {
   battleEntries,
   storeEntry,
   type BattleEntry,
-} from "./last-battle";
+} from "../../infrastructure/last-battle";
 import { BattleLibrary } from "./battle-library";
 import { snapshotPlayer } from "./battle-snapshot";
 import { BattleParameterEditor } from "./battle-parameters";

@@ -27,11 +27,12 @@ The last connected player's departure releases the arena and its bots.
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
 game's rules to the current Training implementation and identifies open work.
 
-| Layer | Responsibilities |
+| Source directory | Responsibilities |
 | --- | --- |
-| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection, radio sharing, chat eligibility, cooldowns and participant histories. |
-| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, chat, vehicle and bot commands and bot observations. |
+| `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection and radio sharing. |
+| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
+| [`chat/`](src/chat) | Chat audience, text, cooldown and history rules, the typed messenger request, and the native codec for chat requests and notifications. |
 
 Callers use [the published contract](src/contract.rs). Player Sessions assigns each
 connected participant the identifier of the current session admission and keeps the
@@ -43,18 +44,23 @@ camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
 sample for first-person viewing.
-The [Mercury decoder](src/infrastructure/mercury/chat.rs) translates native
-Avatar messenger requests into chat or tactical commands before queueing them.
-It also identifies invalid channel selectors and oversized arguments so Battles
-can send an error with the original request ID.
-The [chat policy](src/domain/chat.rs) resolves the audience from the active
-roster and the global chat setting. It validates message text and enforces
-separate cooldowns for arena broadcasts, tactical-unit broadcasts and history
-requests. Loading seats retain eligible messages for replay on entry. Entered
-seats also receive them live. Each history holds the latest 10 team or global
-messages and 20 tactical-unit messages per eligible seat.
-The [delivery adapter](src/infrastructure/battle_chat.rs) encodes those histories
-and live messages for the native client.
+
+Mercury decodes Avatar messenger arguments into a typed request before the
+battle worker receives it. An invalid channel selector or oversized argument
+produces a rejection with the original request ID.
+[Decoder](src/chat/infrastructure/decode.rs) · [Request](src/chat/application.rs)
+
+The arena supplies each seat’s team, tactical unit and entry status. The chat
+rules use these facts and the global chat setting to determine who can receive
+a message. They validate text and enforce separate cooldowns for arena
+broadcasts, tactical-unit broadcasts and history requests. Loading seats retain
+eligible messages for replay on entry. Entered seats also receive them live.
+Each seat retains up to 10 team or global messages and 20 tactical-unit messages.
+[Chat rules](src/chat/domain.rs)
+
+The chat encoder prepares histories and live messages for the native client.
+The arena delivers them and routes tactical pings to its marker handler.
+[Native encoder](src/chat/infrastructure/encode.rs) · [Arena adapter](src/infrastructure/battle_chat.rs)
 
 The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.

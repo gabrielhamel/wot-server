@@ -19,6 +19,7 @@
 mod application;
 mod domain;
 mod infrastructure;
+mod offer_fulfillment;
 use application::{
     AccountNotFound, AccountRepository, Accounts, AmmunitionChange, DepotSaleRequest,
     ProgressionChange, ProgressionCommand,
@@ -26,10 +27,11 @@ use application::{
 use application::{CreatePlayerError, PlayerAccessRepository, PlayerProvision, PlayerRepository};
 use contract::PreparedAccount;
 use domain::*;
-use infrastructure::client::{
-    CosmeticGrantEntry, GarageCatalog, StoreListing, VehicleCatalogEntry,
-};
+use infrastructure::client::{CosmeticGrantEntry, GarageCatalog, VehicleCatalogEntry};
 use infrastructure::postgres::PostgresAccounts;
+use offer_fulfillment::{
+    BondVehicleOffer, StoreCategory, StoreListing, StoreOffer, StoreOrderError, StorePrice,
+};
 
 use application::inspection::{GarageInspection, PlayerGarage};
 

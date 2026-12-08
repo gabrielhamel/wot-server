@@ -4,7 +4,7 @@ use super::{
     ArenaDelivery, AvatarUpdate, Battle, ParticipantId, avatar::MessengerArgs,
     battle_chat::response,
 };
-use crate::application::TacticalPingInput;
+use crate::chat::application::TacticalPingInput;
 use anyhow::Result;
 use glam::{Vec2, Vec3};
 use std::time::Instant;

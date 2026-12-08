@@ -5,10 +5,11 @@ The `wot-accounts` library publishes its operations through `wot_accounts::contr
 Accounts owns durable player identity, password hashes, player roles, dashboard sessions, balances, vehicle ownership,
 integer preferences, tank/module research, vehicle purchases and sales, garage capacity, module installation, mounted equipment, consumables, directives, cosmetic ownership and outfits, loaded ammunition, shared depot stock and sales, crew and barracks, and account revisions. It publishes account views and garage projections to Player Sessions.
 
-| Layer | Responsibilities |
+| Source | Responsibilities |
 | --- | --- |
-| `domain/` | Account snapshots, balances, owned vehicles and ammunition, progression, equipment, consumables, directives, depot sales, crew rosters, training, Store offers and purchase rules, and registration validation. |
-| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries, preferences, and ammunition, progression, grant and Store purchase planning and commit. |
+| `domain/` | Account snapshots, balances, owned vehicles and ammunition, progression, equipment, consumables, directives, depot sales, crew rosters, training, and registration validation. |
+| `application/` | Repository ports, credential verification, paginated player listing, managed provisioning and self-service registration, snapshot queries and preferences. Plans ammunition, progression and grant changes, and commits garage changes against the expected revision. |
+| [`offer_fulfillment/`](src/offer_fulfillment/) | Decides offer eligibility for listing and checkout, plans purchases, and adapts garage catalog facts to both operations. |
 | `infrastructure/postgres.rs` | PostgreSQL adapter, coherent snapshot reads, atomic preference updates and revision-checked inventory transactions. |
 | `infrastructure/directory.rs` | PostgreSQL adapter for the published player directory. |
 | `infrastructure/players.rs` | PostgreSQL player directory pages and atomic creation with initial balances and starter garage provisioning. |
@@ -45,16 +46,17 @@ gold, the entitlement expiration and the revision in a single conditional
 account-row update. A stale grant rolls back and the
 gateway publishes a garage delta only for a committed revision. [Store](../store/README.md) verifies the
 client's quote and passes the selected server offer for fulfillment. The
-[purchase use case](src/application/store.rs) checks the expected revision,
+[purchase use case](src/offer_fulfillment/application.rs) checks the expected revision,
 then asks its catalog for the facts used to decide eligibility. Once the offer
-is eligible, the [catalog adapter](src/infrastructure/client/store.rs) supplies
+is eligible, the [catalog adapter](src/offer_fulfillment/infrastructure.rs) supplies
 the rules for that purchase, such as a vehicle's stock loadout or a crew skin's
 ownership limit. Garage applies those rules to the account snapshot. The
 client adapter prepares the cache and delta before the conditional commit.
 The [native progression planner](src/application/progression.rs) and
 [admin grant planner](src/application/grants.rs) also use catalog facts and
-domain rules to produce garage changes. Garage checks the same inventory eligibility for Store listings and checkout.
-Store supplies the bond vehicle assortment and prices at startup. The
+domain rules to produce garage changes. Store listings and checkout apply the
+same [offer eligibility rules](src/offer_fulfillment/domain.rs). Store supplies
+the bond vehicle assortment and prices to the [garage catalog builder](src/infrastructure/client/store_catalog.rs) at startup. The
 [vehicle sale decision](src/domain/vehicle_sales.rs) settles vehicle proceeds,
 demount fees, returned stock and crew disposition. The client adapter supplies
 resource prices and loadouts, resolves descriptors and encodes the resulting

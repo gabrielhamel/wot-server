@@ -191,7 +191,7 @@ pub(super) fn store_offers(
     skins: &BTreeMap<u16, CrewSkin>,
     prices: &ItemPrices,
 ) -> Vec<super::StoreOffer> {
-    use super::store::listing;
+    use super::store_catalog::listing;
     use crate::{StoreCategory, StorePrice};
     prices
         .prices

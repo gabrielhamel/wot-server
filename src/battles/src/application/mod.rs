@@ -4,10 +4,7 @@ pub(crate) mod bots;
 mod commands;
 pub(crate) mod feedback;
 
-pub use commands::{
-    AvatarCommand, BattleChatRequest, RemoteCamera, VehicleCommand, VehicleControl,
-};
-pub(crate) use commands::{BattleChatCommand, TacticalPingInput};
+pub use commands::{AvatarCommand, RemoteCamera, VehicleCommand, VehicleControl};
 
 /// Identifies a live admission generation or a bot in the battle worker.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

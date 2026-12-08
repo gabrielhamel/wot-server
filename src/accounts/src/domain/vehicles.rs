@@ -192,7 +192,7 @@ impl VehiclePurchaseRules {
     pub(crate) fn buy_store_vehicle(
         &self,
         snapshot: &mut AccountSnapshot,
-        price: super::StorePrice,
+        price: crate::StorePrice,
     ) -> Result<i64, ProgressionError> {
         snapshot.check_vehicle_capacity(&self.catalog_key)?;
         let inventory_id = snapshot.next_vehicle_id()?;

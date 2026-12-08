@@ -1,10 +1,13 @@
 mod access;
-mod battles;
 #[cfg(test)]
 mod client_address;
 mod garage;
 mod players;
 mod registration;
+
+use crate::battle_setup::presentation as battles;
+pub(crate) use garage::VehicleRecord;
+pub(crate) use players::ApiError;
 
 use axum::{
     Router,
@@ -34,8 +37,6 @@ struct AdminState {
     garage_accounts: GameAccounts,
     catalog: GarageQueries,
     grants: PlayerGrants,
-    battles: Option<TrainingBattleLaunches>,
-    battle_loadout_slots: Arc<Semaphore>,
     create_slots: Arc<Semaphore>,
     username_check_slots: Arc<Semaphore>,
 }
@@ -69,8 +70,6 @@ pub fn router(
         garage_accounts,
         catalog,
         grants,
-        battles,
-        battle_loadout_slots: Arc::new(Semaphore::new(2)),
         create_slots: Arc::new(Semaphore::new(2)),
         username_check_slots: Arc::new(Semaphore::new(4)),
         sign_in_slots: Arc::new(Semaphore::new(2)),
@@ -88,6 +87,10 @@ pub fn router(
             "/battles/players/{account}/vehicles/{inventory}",
             get(battles::owned_loadout),
         )
+        .with_state(battles::BattleSetupState::new(
+            battles,
+            state.catalog.clone(),
+        ))
         .route("/players", get(players::list).post(players::create))
         .route("/players/{id}/role", post(access::change_role))
         .route("/players/{id}/garage", get(garage::show))

@@ -5,7 +5,7 @@ import { PlayerCreate, PlayerList } from "./players";
 import { PlayerGarage } from "./garage/garage-page";
 import { serverTheme } from "../../../../shared-infrastructure/src/presentation/web/theme";
 import { AdminLogin } from "./admin-login";
-import { BattleSetup } from "./battle-setup";
+import { BattleSetup } from "../../battle_setup/presentation/web/battle-setup";
 import { ServerLayout } from "./admin-layout";
 
 const theme = {

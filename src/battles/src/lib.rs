@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod application;
+mod chat;
 mod domain;
 mod infrastructure;
 

@@ -2,7 +2,7 @@ use super::{GarageMutation, OwnedVehicleChange};
 use crate::{
     AccountSnapshot, EquipmentUpgradeSource, FREE_VEHICLE_SLOTS, GarageCatalog, ModuleKind,
     ProgressionChange, ProgressionCommand, ProgressionError, VEHICLE_SLOT_CREDITS,
-    VehicleAmmunition, VehicleCost, domain::store::collector_tier_unlocked,
+    VehicleAmmunition, VehicleCost, offer_fulfillment::collector_tier_unlocked,
 };
 
 pub(crate) enum NativeDepotKind {

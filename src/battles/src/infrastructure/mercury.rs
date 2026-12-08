@@ -1,10 +1,10 @@
 //! Adapts the gateway's live Mercury connection to the in-memory Battles contract.
 
 mod cell;
-pub(super) mod chat;
 
 use super::avatar::Avatar;
 use super::{AvatarUpdate, BattleRuntime, ParticipantId, ScriptValue, wire::EntryBootstrap};
+use crate::chat::infrastructure::decode_request;
 use crate::contract::{AvatarCommand, VehicleControl};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, io};
@@ -87,7 +87,7 @@ impl<'a> MercuryArena<'a> {
                 },
             )) => {
                 event.span.record("input.request_id", request);
-                Some(AvatarCommand::Messenger(chat::decode(
+                Some(AvatarCommand::Messenger(decode_request(
                     action, request, args,
                 )))
             }

@@ -26,7 +26,7 @@ pub(super) struct DepotGrantRecord {
 }
 
 #[derive(Serialize)]
-pub(super) struct VehicleRecord {
+pub(crate) struct VehicleRecord {
     id: i32,
     key: String,
     name: String,

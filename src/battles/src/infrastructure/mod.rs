@@ -222,7 +222,7 @@ struct Participant {
     account_id: i64,
     name: String,
     tactical_unit: Option<std::num::NonZeroU8>,
-    chat: crate::domain::chat::ParticipantChat,
+    chat: crate::chat::domain::ParticipantChat,
     vehicle_type_id: Option<i64>,
     appearance: Option<wot_resources::catalog::VehicleAppearance>,
     roster_row: usize,

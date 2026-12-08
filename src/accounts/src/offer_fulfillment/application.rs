@@ -1,11 +1,11 @@
-use super::{
+use super::domain::{StoreItemFacts, StoreOffer, StoreOrderError};
+use crate::application::{
     GarageMutation, OwnedVehicleChange,
     crew::{CrewSkinOwnership, check_crew_skin_limit},
 };
 use crate::{
     AccountSnapshot, ConsumableRules, CrewRoster, DirectiveRules, EquipmentRules,
-    ProgressionChange, ProgressionError, StoreOffer, StoreOrderError, VehiclePurchaseRules,
-    domain::store::StoreItemFacts,
+    ProgressionChange, ProgressionError, VehiclePurchaseRules,
 };
 
 pub(crate) trait StorePurchaseCatalog {
@@ -106,9 +106,14 @@ pub(crate) fn plan_store_purchase(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Balances, DirectivePrice, StoreCategory, StorePrice, StoreRestriction};
+    use crate::offer_fulfillment::domain::{StoreCategory, StorePrice, StoreRestriction};
+    use crate::{Balances, DirectivePrice};
 
-    struct DirectiveCatalog(DirectiveRules);
+    #[derive(Default)]
+    struct DirectiveCatalog {
+        rules: DirectiveRules,
+        fulfillment_calls: std::cell::Cell<u32>,
+    }
 
     impl StorePurchaseCatalog for DirectiveCatalog {
         fn eligibility_facts(&self, _: &AccountSnapshot, _: &StoreOffer) -> StoreItemFacts<'_> {
@@ -120,7 +125,8 @@ mod tests {
             _: &AccountSnapshot,
             _: &StoreOffer,
         ) -> Result<StoreFulfillment<'_>, ProgressionError> {
-            Ok(StoreFulfillment::Directive(&self.0))
+            self.fulfillment_calls.set(self.fulfillment_calls.get() + 1);
+            Ok(StoreFulfillment::Directive(&self.rules))
         }
     }
 
@@ -155,10 +161,14 @@ mod tests {
     #[test]
     fn checkout_charges_the_directive_and_advances_one_revision() {
         let offer = directive_offer();
-        let catalog = DirectiveCatalog(DirectiveRules {
-            items: [(offer.item, Some(DirectivePrice::Bonds(7)))].into(),
-        });
+        let catalog = DirectiveCatalog {
+            rules: DirectiveRules {
+                items: [(offer.item, Some(DirectivePrice::Bonds(7)))].into(),
+            },
+            ..Default::default()
+        };
         let change = plan_store_purchase(&catalog, account(10), 3, &offer).unwrap();
+        assert_eq!(catalog.fulfillment_calls.get(), 1);
         assert_eq!(change.previous_revision, 3);
         assert_eq!(change.snapshot.revision, 4);
         assert_eq!(change.snapshot.balances.bonds, 3);
@@ -168,7 +178,7 @@ mod tests {
     #[test]
     fn checkout_checks_revision_and_funds_before_item_fulfillment() {
         let offer = directive_offer();
-        let catalog = DirectiveCatalog(DirectiveRules::default());
+        let catalog = DirectiveCatalog::default();
         assert!(matches!(
             plan_store_purchase(&catalog, account(0), 2, &offer),
             Err(StoreOrderError::Stale)
@@ -179,5 +189,6 @@ mod tests {
                 StoreRestriction::InsufficientFunds
             ))
         ));
+        assert_eq!(catalog.fulfillment_calls.get(), 0);
     }
 }

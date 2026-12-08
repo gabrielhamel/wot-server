@@ -1,9 +1,9 @@
 import type { Context } from "@opentelemetry/api";
-import type { BattleOptions, CustomBattleLoadoutOptions } from "../../application/admin-contracts";
+import type { BattleOptions, CustomBattleLoadoutOptions } from "../../application/battle-contracts";
 import { resolveBattleWeapon } from "../../application/battle-weapon-loadout";
-import { getOwnedBattleLoadout } from "../../infrastructure/admin-api";
+import { getOwnedBattleLoadout } from "../../infrastructure/battle-api";
 import type { PlayerDraft } from "./battle-player-seat";
-import type { SavedPlayer } from "./last-battle";
+import type { SavedPlayer } from "../../infrastructure/last-battle";
 
 function ownedConfiguration(
   catalog: CustomBattleLoadoutOptions,

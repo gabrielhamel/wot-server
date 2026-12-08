@@ -2,9 +2,9 @@ import type {
   AdminBattleSetup,
   BattleOptions,
   CustomBattleLoadout,
-} from "../../application/admin-contracts";
+} from "../../application/battle-contracts";
 
-import type { SavedPlayer } from "./last-battle";
+import type { SavedPlayer } from "../../infrastructure/last-battle";
 
 type Unselected = { kind: "unselected" };
 type GarageSeat = Unselected | { kind: "observer" } | { kind: "owned"; inventoryId: number };

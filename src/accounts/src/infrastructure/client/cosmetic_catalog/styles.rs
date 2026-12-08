@@ -4,7 +4,9 @@ use super::{
     cosmetic_descriptor, style_display_name,
 };
 use crate::infrastructure::client::item_prices::ItemPrices;
-use crate::{StoreCategory, StoreOffer, StorePrice, infrastructure::client::store::listing};
+use crate::{
+    StoreCategory, StoreOffer, StorePrice, infrastructure::client::store_catalog::listing,
+};
 
 // Prices and labels follow the EU Store catalog in docs/store-eu-catalog.md.
 // The installed client supplies the style IDs, 2D/3D tags, and compatible vehicles.

@@ -20,7 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import ExpandMore from "@mui/icons-material/ExpandMore";
-import { type BattleEntry, type Collection } from "./last-battle";
+import { type BattleEntry, type Collection } from "../../infrastructure/last-battle";
 
 export function BattleLibrary({
   onSave,
