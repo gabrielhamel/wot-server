@@ -76,15 +76,18 @@ Run the following checks from the repository root without a resource bundle or d
 ```sh
 cargo test --locked -p wot-training-rooms --lib application::tests
 cargo test --locked -p wot-battles --lib -- domain::chat:: infrastructure::mercury::chat::
+cargo test --locked -p wot-accounts --lib application::store::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
 ```
 
 The Training Rooms cases retry a join after consuming the invitation and verify
 that assigned seats, readiness and team confirmations survive. They also check
 one-room membership across leave, kick and host closure. The Battles cases check
-which teams and tactical units receive chat, how Mercury maps channel selectors,
-and how it handles invalid selectors, oversized messages and malformed ping
-coordinates. The Player Sessions cases check that a committed contact edit
+which recipients retain chat history, when a sender can send again, and how
+Mercury handles channel selectors, oversized messages and malformed ping
+coordinates. The Accounts checkout cases exercise a purchase, an outdated
+revision and insufficient funds using an in-memory catalog. The Player Sessions
+cases check that a committed contact edit
 survives a failed roster refresh and that an older refresh cannot overwrite a
 newer edit or explicit roster read.
 
@@ -104,6 +107,7 @@ cargo test --locked --features integration-test-support --test garage \
 | `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
 | `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |
 | `session_flow::settings_diff_with_a_stale_base_recovers_the_committed_garage` | The settings write commits. The stale session receives no incremental update or success reply, the trace records failed delivery, and reconnect loads both saved preferences at the committed revision. |
+| `session_flow::settings_projection_failure_recovers_the_committed_garage` | A missing vehicle catalog entry prevents garage projection after a settings commit. The trace reports the committed revision and failed delivery. Restoring the vehicle entry lets a fresh session load that revision. |
 
 The full native suite below also runs `postgres_to_encrypted_garage_with_isolated_clients`.
 Its contact-edit trace checks a successful native acknowledgement alongside a

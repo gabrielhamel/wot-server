@@ -1,9 +1,11 @@
 use crate::{
     application::{BattleChatCommand, BattleChatRequest, TacticalPingInput},
-    domain::chat::ChatChannel,
-    infrastructure::{avatar::MessengerArgs, battle_chat::MAX_REQUEST_BYTES},
+    domain::chat::{ChatChannel, UNIT_MAX_CHARS},
+    infrastructure::avatar::MessengerArgs,
 };
 use glam::Vec3;
+
+const MAX_REQUEST_BYTES: usize = UNIT_MAX_CHARS * 4;
 
 const REINIT_BATTLE_CHAT: i16 = 20;
 const BROADCAST_BATTLE_MESSAGE: i16 = 22;

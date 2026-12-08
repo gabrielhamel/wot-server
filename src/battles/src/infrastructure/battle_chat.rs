@@ -5,14 +5,13 @@ use super::{
 };
 use crate::{
     application::{BattleChatCommand, BattleChatRequest},
-    domain::chat::{ChannelUnavailable, ChatAudience},
+    domain::chat::{ChannelUnavailable, ChatAudience, ChatMessage, MessageRejection},
 };
 use anyhow::Result;
 use flate2::{Compression, write::ZlibEncoder};
 use std::{
-    collections::VecDeque,
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tracing::{Span, error, field::Empty};
 use wot_platform::{
@@ -30,39 +29,61 @@ const SQUAD: i32 = 1;
 const IN_COOLDOWN: i32 = 3;
 const NOT_ALLOWED: i32 = 7;
 const WRONG_ARGS: i32 = 8;
-const MESSAGE_COOLDOWN: Duration = Duration::from_millis(400);
-const ARENA_MAX_CHARS: usize = 140;
-const UNIT_MAX_CHARS: usize = 512;
-pub(super) const MAX_REQUEST_BYTES: usize = UNIT_MAX_CHARS * 4;
 
-#[derive(Default)]
-pub(super) struct ChatHistory {
-    arena: VecDeque<Arc<Value>>,
-    unit: VecDeque<Arc<Value>>,
-    last_arena_message: Option<Instant>,
-    last_unit_message: Option<Instant>,
-    last_reinit: Option<Instant>,
-}
+impl ChatMessage {
+    fn native_timestamp(&self) -> f64 {
+        self.sent_at
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
 
-impl ChatHistory {
-    fn remember(&mut self, unit: bool, message: Arc<Value>) {
-        let (history, limit) = if unit {
-            (&mut self.unit, 20)
-        } else {
-            (&mut self.arena, 10)
+    fn broadcast_args(&self) -> (i16, MessengerArgs) {
+        let mut args = MessengerArgs {
+            floatArg1: self.native_timestamp(),
+            strArg1: Bytes(self.text.as_bytes().to_vec()),
+            ..Default::default()
         };
-        if history.len() == limit {
-            history.pop_front();
-        }
-        history.push_back(message);
+        let action = match self.audience {
+            ChatAudience::TacticalUnit(..) => {
+                args.int64Arg1 = self.sender_account;
+                args.strArg2 = Bytes(self.sender_name.as_bytes().to_vec());
+                ON_UNIT_MESSAGE
+            }
+            _ => {
+                args.int32Arg1 = i32::from(self.audience == ChatAudience::Global);
+                args.int64Arg1 = i64::from(self.sender_vehicle);
+                ON_BATTLE_MESSAGE
+            }
+        };
+        (action, args)
+    }
+
+    fn history_entry(&self) -> Value {
+        let (channel_or_account, sender) = match self.audience {
+            ChatAudience::TacticalUnit(..) => (
+                Value::I64(self.sender_account),
+                Value::Bytes(self.sender_name.as_bytes().to_vec()),
+            ),
+            _ => (
+                Value::Bool(self.audience == ChatAudience::Global),
+                Value::I64(i64::from(self.sender_vehicle)),
+            ),
+        };
+        Value::Tuple(vec![
+            Value::F64(self.native_timestamp()),
+            channel_or_account,
+            sender,
+            Value::Bytes(self.text.as_bytes().to_vec()),
+        ])
     }
 }
 
-fn history_args(history: &VecDeque<Arc<Value>>, unit_type: i32) -> Result<MessengerArgs> {
-    let entries = history
-        .iter()
-        .map(|message| message.as_ref().clone())
-        .collect();
+fn history_args<'a>(
+    history: impl Iterator<Item = &'a ChatMessage>,
+    unit_type: i32,
+) -> Result<MessengerArgs> {
+    let entries = history.map(ChatMessage::history_entry).collect();
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     pickle::to_writer(&mut encoder, &Value::List(entries))?;
     Ok(MessengerArgs {
@@ -105,7 +126,7 @@ impl Participant {
                 AvatarUpdate::Messenger {
                     action: INIT_UNIT_CHAT,
                     request: 0,
-                    args: history_args(&self.chat.unit, SQUAD)?,
+                    args: history_args(self.chat.unit_history(), SQUAD)?,
                 },
             )?;
         }
@@ -122,7 +143,7 @@ impl Participant {
             AvatarUpdate::Messenger {
                 action: INIT_BATTLE_CHAT,
                 request: 0,
-                args: history_args(&self.chat.arena, 0)?,
+                args: history_args(self.chat.arena_history(), 0)?,
             },
         )?;
         Ok(())
@@ -155,15 +176,6 @@ fn rejected(
 ) -> Result<()> {
     Span::current().record("output.outcome", reason);
     response(delivery, sender, request, Some(code))
-}
-
-fn valid_text(text: &[u8], max_chars: usize) -> bool {
-    text.len() <= max_chars * 4
-        && std::str::from_utf8(text).is_ok_and(|text| {
-            !text.trim().is_empty()
-                && text.chars().count() <= max_chars
-                && !text.chars().any(|c| c.is_control() && c != '\n')
-        })
 }
 
 impl Battle {
@@ -199,14 +211,9 @@ impl Battle {
                 Ok(())
             }
             (BattleChatCommand::Reinitialize, Some(player)) => {
-                if player
-                    .chat
-                    .last_reinit
-                    .is_some_and(|last| now.duration_since(last) < MESSAGE_COOLDOWN)
-                {
+                if !player.chat.reinitialize(now) {
                     return rejected(delivery, sender, request, IN_COOLDOWN, "rate_limited");
                 }
-                player.chat.last_reinit = Some(now);
                 player.initialize_arena_chat(delivery, sender)?;
                 let team = player.team;
                 if self.round.phase == super::RoundPhase::Countdown {
@@ -259,83 +266,43 @@ impl Battle {
         let Some(player) = self.players.get_mut(&sender) else {
             return Ok(());
         };
-        let unit = matches!(audience, ChatAudience::TacticalUnit(..));
-        if !unit && self.round.phase == super::RoundPhase::Loading {
-            return rejected(delivery, sender, request, 2, "arena_waiting");
-        }
-        if !valid_text(
-            &text,
-            if unit {
-                UNIT_MAX_CHARS
-            } else {
-                ARENA_MAX_CHARS
-            },
-        ) {
-            return rejected(delivery, sender, request, WRONG_ARGS, "invalid_message");
-        }
-        let last = if unit {
-            &mut player.chat.last_unit_message
-        } else {
-            &mut player.chat.last_arena_message
+        let text = match player
+            .chat
+            .accept_text(audience, self.round.phase, text, now)
+        {
+            Ok(text) => text,
+            Err(reason) => {
+                let (code, outcome) = match reason {
+                    MessageRejection::ArenaWaiting => (2, "arena_waiting"),
+                    MessageRejection::InvalidMessage => (WRONG_ARGS, "invalid_message"),
+                    MessageRejection::RateLimited => (IN_COOLDOWN, "rate_limited"),
+                };
+                return rejected(delivery, sender, request, code, outcome);
+            }
         };
-        if last.is_some_and(|last| now.duration_since(last) < MESSAGE_COOLDOWN) {
-            return rejected(delivery, sender, request, IN_COOLDOWN, "rate_limited");
-        }
-        *last = Some(now);
-        let sent_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64();
-        let common = matches!(audience, ChatAudience::Global);
-        let args = MessengerArgs {
-            int32Arg1: i32::from(common),
-            int64Arg1: if unit {
-                player.account_id
-            } else {
-                i64::from(player.vehicle.entity_id)
-            },
-            floatArg1: sent_at,
-            strArg1: Bytes(text),
-            strArg2: if unit {
-                Bytes(player.name.as_bytes().to_vec())
-            } else {
-                Bytes::default()
-            },
-            ..Default::default()
-        };
-        let history = Arc::new(Value::Tuple(vec![
-            Value::F64(sent_at),
-            if unit {
-                Value::I64(args.int64Arg1)
-            } else {
-                Value::Bool(common)
-            },
-            if unit {
-                Value::Bytes(args.strArg2.0.clone())
-            } else {
-                Value::I64(args.int64Arg1)
-            },
-            Value::Bytes(args.strArg1.0.clone()),
-        ]));
+        let message = Arc::new(ChatMessage {
+            audience,
+            sent_at: SystemTime::now(),
+            sender_account: player.account_id,
+            sender_vehicle: player.vehicle.entity_id,
+            sender_name: player.name.clone(),
+            text,
+        });
+        let (action, args) = message.broadcast_args();
         let mut queued = 0;
         let mut failed = false;
         for (&peer, player) in &mut self.players {
-            if player.departed
-                || player.entry.is_none()
-                || !audience.includes(player.team, player.tactical_unit)
-            {
+            if player.departed || player.entry.is_none() {
                 continue;
             }
-            player.chat.remember(unit, history.clone());
-            if !player.entered {
+            let eligible = player
+                .chat
+                .receive(&message, player.team, player.tactical_unit);
+            if !eligible || !player.entered {
                 continue;
             }
             let message = AvatarUpdate::Messenger {
-                action: if unit {
-                    ON_UNIT_MESSAGE
-                } else {
-                    ON_BATTLE_MESSAGE
-                },
+                action,
                 request: 0,
                 args: args.clone(),
             };
@@ -364,36 +331,72 @@ mod tests {
     use std::io::Read;
 
     #[test]
-    fn native_message_limits_count_unicode_characters_and_reject_invalid_text() {
-        let max = "😀".repeat(ARENA_MAX_CHARS);
-        assert!(valid_text(max.as_bytes(), ARENA_MAX_CHARS));
-        assert!(!valid_text((max.clone() + "a").as_bytes(), ARENA_MAX_CHARS));
-        assert!(valid_text((max + "a").as_bytes(), UNIT_MAX_CHARS));
-        for text in [b" \t\n".as_slice(), b"hello\0", &[0xff, 0x80]] {
-            assert!(!valid_text(text, UNIT_MAX_CHARS));
-        }
-    }
+    fn native_broadcast_and_history_preserve_channel_and_sender_fields() {
+        use std::{num::NonZeroU8, time::Duration};
 
-    #[test]
-    fn arena_and_unit_history_keep_native_limits_and_encode_distinct_ordered_lists() {
-        let mut history = ChatHistory::default();
-        for index in 0..30 {
-            history.remember(false, Arc::new(Value::I64(index)));
-            history.remember(true, Arc::new(Value::I64(100 + index)));
-        }
-        for (history, unit_type, expected) in [
-            (&history.arena, 0, 20..30),
-            (&history.unit, SQUAD, 110..130),
+        for (audience, action, selector, sender, name, history_sender) in [
+            (
+                ChatAudience::Team(1),
+                ON_BATTLE_MESSAGE,
+                0,
+                29i64,
+                "",
+                Value::I64(29),
+            ),
+            (
+                ChatAudience::Global,
+                ON_BATTLE_MESSAGE,
+                1,
+                29,
+                "",
+                Value::I64(29),
+            ),
+            (
+                ChatAudience::TacticalUnit(1, NonZeroU8::MIN),
+                ON_UNIT_MESSAGE,
+                0,
+                73,
+                "Mélanie",
+                Value::Bytes("Mélanie".as_bytes().to_vec()),
+            ),
         ] {
-            let args = history_args(history, unit_type).unwrap();
+            let message = ChatMessage {
+                audience,
+                sent_at: UNIX_EPOCH + Duration::from_millis(5125),
+                sender_vehicle: 29,
+                sender_account: 73,
+                sender_name: "Mélanie".into(),
+                text: "bonjour".into(),
+            };
+            let (actual_action, args) = message.broadcast_args();
+            assert_eq!(actual_action, action);
+            assert_eq!(args.int32Arg1, selector);
+            assert_eq!(args.int64Arg1, sender);
+            assert_eq!(args.floatArg1, 5.125);
+            assert_eq!(args.strArg1.0, b"bonjour");
+            assert_eq!(args.strArg2.0, name.as_bytes());
+
+            let unit = action == ON_UNIT_MESSAGE;
+            let unit_type = if unit { SQUAD } else { 0 };
+            let history = history_args(std::iter::once(&message), unit_type).unwrap();
+            assert_eq!(history.int32Arg1, unit_type);
             let mut pickle = Vec::new();
-            flate2::read::ZlibDecoder::new(args.strArg1.0.as_slice())
+            flate2::read::ZlibDecoder::new(history.strArg1.0.as_slice())
                 .read_to_end(&mut pickle)
                 .unwrap();
-            assert_eq!(args.int32Arg1, unit_type);
+            let channel_or_account = if unit {
+                Value::I64(73)
+            } else {
+                Value::Bool(selector == 1)
+            };
             assert_eq!(
                 pickle::from_bytes(pickle).unwrap(),
-                Value::List(expected.map(Value::I64).collect())
+                Value::List(vec![Value::Tuple(vec![
+                    Value::F64(5.125),
+                    channel_or_account,
+                    history_sender,
+                    Value::Bytes(b"bonjour".to_vec())
+                ])])
             );
         }
     }

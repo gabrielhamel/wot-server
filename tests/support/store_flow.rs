@@ -573,7 +573,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let persisted = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         assert_eq!(persisted.balances.bonds, saved.balances.bonds - improved_price);
         assert_eq!(persisted.progression.depot.get(&(improved_item as i32)), Some(&1));
-        assert_store_traces(account_id, improved_item, "bonds", improved_price);
+        assert_store_traces(account_id, improved_item, "bonds", improved_price, "accounts.equipment.buy");
 
         super::depot_flow::send_array(&mut expiring, &dispatch, 817, 301, &[1, test_tank, 0, 0, -1, 0], -1);
         for (item, amount, expected) in [
@@ -602,14 +602,14 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let diff = next_update(&mut expiring, &dispatch, before.revision + 1);
         assert_eq!(dict(&dict(&diff, "stats"), "credits"), Pickle::I64(before.balances.credits - 50_000));
         assert_eq!(request(Some(&expiry_token), Some(&buy_birthday)).0, StatusCode::CONFLICT);
-        assert_store_traces(account_id, birthday_item, "credits", 50_000);
+        assert_store_traces(account_id, birthday_item, "credits", 50_000, "accounts.crew_skins.check_purchase_limit");
 
         expiring.disconnect();
         assert_tech_tree_traces(account_id);
-        assert_store_traces(account_id, item, "credits", cost);
-        assert_store_traces(account_id, -1, "gold", 250);
-        assert_store_traces(account_id, su_gold["item"].as_i64().unwrap(), "gold", 2900);
-        assert_store_traces(account_id, i64::from(bz176), "gold", 8800);
+        assert_store_traces(account_id, item, "credits", cost, "accounts.equipment.buy");
+        assert_store_traces(account_id, -1, "gold", 250, "accounts.premium.extend");
+        assert_store_traces(account_id, su_gold["item"].as_i64().unwrap(), "gold", 2900, "accounts.vehicles.buy_store_vehicle");
+        assert_store_traces(account_id, i64::from(bz176), "gold", 8800, "accounts.vehicles.buy_store_vehicle");
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -910,7 +910,13 @@ fn assert_tech_tree_traces(account_id: i64) {
     }
 }
 
-fn assert_store_traces(account_id: i64, item: i64, currency: &str, amount: i64) {
+fn assert_store_traces(
+    account_id: i64,
+    item: i64,
+    currency: &str,
+    amount: i64,
+    decision_name: &str,
+) {
     let has = |span: &opentelemetry_sdk::trace::SpanData, key, expected: &str| {
         span.attributes
             .iter()
@@ -993,13 +999,17 @@ fn assert_store_traces(account_id: i64, item: i64, currency: &str, amount: i64) 
     let plan = child(purchase, "accounts.store.plan_purchase");
     assert!(has(plan, "input.price.currency", currency));
     assert!(has(plan, "input.price.amount", &amount.to_string()));
+    let decision = child(plan, decision_name);
+    if decision_name == "accounts.crew_skins.check_purchase_limit" {
+        assert!(has(decision, "user.id", &account_id.to_string()));
+        assert!(has(decision, "input.item", &item.to_string()));
+        assert!(has(decision, "input.count", "1"));
+    }
     if item == -1 {
-        let progression = child(plan, "accounts.progression.plan_progression");
-        let premium = child(progression, "accounts.premium.extend");
-        assert!(has(premium, "input.duration.days", "1"));
-        assert!(has(premium, "input.price.gold", "250"));
+        assert!(has(decision, "input.duration.days", "1"));
+        assert!(has(decision, "input.price.gold", "250"));
         assert!(
-            premium
+            decision
                 .attributes
                 .iter()
                 .any(|attr| attr.key.as_str() == "output.premium.expires_at")

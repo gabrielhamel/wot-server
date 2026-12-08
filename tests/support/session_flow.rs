@@ -219,6 +219,17 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
     result.unwrap();
 
     let spans = spans.get_finished_spans().unwrap();
+    let settings = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.settings.response"
+                && has(span, "user.id", &account_id.to_string())
+                && has(span, "input.request_id", "3200")
+        })
+        .expect("Missing settings completion");
+    assert!(has(settings, "output.outcome", "committed"));
+    assert!(has(settings, "output.revision", "2"));
+    assert!(has(settings, "output.delivery", "queued"));
     let find_child = |parent: &SpanData, name| {
         spans
             .iter()
@@ -270,6 +281,32 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
+    check_settings_recovery(SettingsFault::StaleRevision).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn settings_projection_failure_recovers_the_committed_garage() {
+    check_settings_recovery(SettingsFault::MissingVehicle).await;
+}
+
+enum SettingsFault {
+    StaleRevision,
+    MissingVehicle,
+}
+
+async fn set_fixture_vehicle(pool: &sqlx::PgPool, account_id: i64, catalog_key: &str) {
+    let update =
+        sqlx::query("UPDATE accounts.owned_vehicles SET catalog_key=$2 WHERE account_id=$1")
+            .bind(account_id)
+            .bind(catalog_key)
+            .execute(pool)
+            .await
+            .unwrap();
+    assert_eq!(update.rows_affected(), 1);
+}
+
+async fn check_settings_recovery(fault: SettingsFault) {
     let spans = telemetry_capture::exporter();
     let SessionFixture {
         gateway,
@@ -290,10 +327,25 @@ async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
         let initial = equipment_flow::full_cache(&mut original, &script);
         assert_eq!(dict(&initial, "rev"), Pickle::I64(1));
 
-        let accounts = wot_accounts::test_support::Accounts::new(repository);
-        tokio::runtime::Handle::current()
-            .block_on(accounts.save_settings(account_id, [(21, 31)].into()))
-            .unwrap();
+        let runtime = tokio::runtime::Handle::current();
+        let fixture_pool = repository.connection_pool();
+        let (expected_revision, expected_settings) = match fault {
+            SettingsFault::StaleRevision => {
+                let accounts = wot_accounts::test_support::Accounts::new(repository);
+                runtime
+                    .block_on(accounts.save_settings(account_id, [(21, 31)].into()))
+                    .unwrap();
+                (3, wot_platform::pickle!({21: 31, 22: 32}))
+            }
+            SettingsFault::MissingVehicle => {
+                runtime.block_on(set_fixture_vehicle(
+                    &fixture_pool,
+                    account_id,
+                    "usa:missing_for_projection",
+                ));
+                (2, wot_platform::pickle!({22: 32}))
+            }
+        };
         original.command(
             &script,
             "doCmdIntArr",
@@ -318,6 +370,11 @@ async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
         };
         assert!(has(&completion, "output.outcome", "committed"));
         assert!(has(&completion, "output.delivery", "failed"));
+        assert!(has(
+            &completion,
+            "output.revision",
+            &expected_revision.to_string()
+        ));
         assert!(matches!(
             completion.status,
             opentelemetry::trace::Status::Error { .. }
@@ -328,6 +385,11 @@ async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
             .into_iter()
             .filter(|span| span.span_context.trace_id() == completion.span_context.trace_id())
             .collect::<Vec<_>>();
+        let update = command_trace
+            .iter()
+            .find(|span| span.name == "player_sessions.settings.update")
+            .unwrap();
+        assert_eq!(completion.parent_span_id, update.span_context.span_id());
         assert!(
             command_trace
                 .iter()
@@ -344,22 +406,40 @@ async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
                         || has(span, "rpc.method", "onCmdResponse")))
         );
 
+        if matches!(fault, SettingsFault::MissingVehicle) {
+            let prepare = command_trace
+                .iter()
+                .find(|span| {
+                    span.name == "accounts.prepare"
+                        && has(span, "input.revision", &expected_revision.to_string())
+                })
+                .unwrap();
+            assert_eq!(prepare.parent_span_id, update.span_context.span_id());
+            assert!(
+                completion
+                    .events
+                    .iter()
+                    .any(|event| event.name.contains("Could not project committed settings"))
+            );
+            runtime.block_on(set_fixture_vehicle(
+                &fixture_pool,
+                account_id,
+                "usa:A01_T1_Cunningham",
+            ));
+        }
         let mut fresh = Peer::new(None);
         fresh.connect(login, &username, "takeover");
         fresh.until(&script, |p| p.created && p.shown);
         let state = equipment_flow::full_cache(&mut fresh, &script);
-        assert_eq!(dict(&state, "rev"), Pickle::I64(3));
-        assert_eq!(
-            dict(&state, "intUserSettings"),
-            wot_platform::pickle!({21: 31, 22: 32})
-        );
+        assert_eq!(dict(&state, "rev"), Pickle::I64(expected_revision));
+        assert_eq!(dict(&state, "intUserSettings"), expected_settings);
         let admits = spans.get_finished_spans().unwrap();
         assert!(
             admits
                 .iter()
                 .any(|span| span.name == "player_sessions.admit"
                     && has(span, "user.id", &account_id.to_string())
-                    && has(span, "input.revision", "3")
+                    && has(span, "input.revision", &expected_revision.to_string())
                     && has(span, "output.outcome", "admitted"))
         );
         fresh.disconnect();

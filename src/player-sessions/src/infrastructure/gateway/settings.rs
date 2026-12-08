@@ -12,7 +12,7 @@ pub(super) struct Completion {
 enum SettingsWrite {
     Failed(anyhow::Error),
     Committed(Box<CommittedGarageChange>),
-    CommittedWithoutDiff(anyhow::Error),
+    CommittedWithoutDiff { revision: i64, error: anyhow::Error },
 }
 
 fn project_settings(
@@ -80,6 +80,7 @@ impl Gateway {
                 let write = match accounts.change_settings(id, changes.clone()).await {
                     Err(error) => SettingsWrite::Failed(error),
                     Ok(snapshot) => {
+                        let revision = snapshot.revision();
                         let projection = tokio::task::spawn_blocking(
                             wot_platform::observability::in_current_span(move || {
                                 project_settings(&catalog, snapshot, changes)
@@ -91,7 +92,7 @@ impl Gateway {
                             .and_then(|change| change)
                         {
                             Ok(change) => SettingsWrite::Committed(Box::new(change)),
-                            Err(error) => SettingsWrite::CommittedWithoutDiff(error),
+                            Err(error) => SettingsWrite::CommittedWithoutDiff { revision, error },
                         }
                     }
                 };
@@ -115,7 +116,7 @@ impl Gateway {
         Ok(())
     }
 
-    #[tracing::instrument(name = "player_sessions.settings.response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, input.changes.count = completion.changes_count, output.outcome = tracing::field::Empty, output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
+    #[tracing::instrument(name = "player_sessions.settings.response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, input.request_id = completion.request_id, input.changes.count = completion.changes_count, output.outcome = tracing::field::Empty, output.revision = tracing::field::Empty, output.delivery = tracing::field::Empty, otel.status_code = tracing::field::Empty))]
     pub(super) fn complete_settings(&mut self, completion: Completion) {
         let Completion {
             client,
@@ -133,6 +134,7 @@ impl Gateway {
         let (code, message) = match write {
             SettingsWrite::Committed(change) => {
                 span.record("output.outcome", "committed");
+                span.record("output.revision", change.prepared.snapshot.revision());
                 let Some(session) = session else {
                     span.record("output.delivery", "unavailable");
                     return;
@@ -142,8 +144,9 @@ impl Gateway {
                 }
                 (SUCCESS, String::new())
             }
-            SettingsWrite::CommittedWithoutDiff(error) => {
+            SettingsWrite::CommittedWithoutDiff { revision, error } => {
                 span.record("output.outcome", "committed");
+                span.record("output.revision", revision);
                 span.record(
                     "output.delivery",
                     if session.is_some() {

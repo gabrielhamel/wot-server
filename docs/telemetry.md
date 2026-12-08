@@ -265,6 +265,10 @@ The new grant paths record the style, skin or recruit catalog ID. Successful
 style planning records the resulting total copies, and special-recruit planning
 records the new crew member inventory ID.
 
+Native preference updates record the committed account revision on
+`player_sessions.settings.response`, including when garage projection or
+delivery fails. The commit and response share the original game command trace.
+
 A Store checkout joins the HTTP request to the account transaction and garage
 delivery even though they run on separate workers.
 
@@ -273,8 +277,7 @@ delivery even though they run on separate workers.
         store.resolve_quote                       [quoted]
         player_sessions.store.purchase
           accounts.store.plan_purchase
-            accounts.progression.plan_progression
-              accounts.equipment.buy
+            accounts.equipment.buy
           accounts.garage.commit_progression
             accounts.save_progression
               accounts.postgres.save_progression

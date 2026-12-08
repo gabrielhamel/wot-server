@@ -44,8 +44,12 @@ gold, the entitlement expiration and the revision in a single conditional
 account-row update. A stale grant rolls back and the
 gateway publishes a garage delta only for a committed revision. [Store](../store/README.md) verifies the
 client's quote and passes the selected server offer for fulfillment. The
-[purchase use case](src/application/store.rs) applies domain rules to catalog
-facts such as stock vehicle rules, researched tiers and ownership limits.
+[purchase use case](src/application/store.rs) checks the expected revision,
+then asks its catalog for the facts used to decide eligibility. Once the offer
+is eligible, the [catalog adapter](src/infrastructure/client/store.rs) supplies
+the rules for that purchase, such as a vehicle's stock loadout or a crew skin's
+ownership limit. Garage applies those rules to the account snapshot. The
+client adapter prepares the cache and delta before the conditional commit.
 The [native progression planner](src/application/progression.rs) and
 [admin grant planner](src/application/grants.rs) also use catalog facts and
 domain rules to produce garage changes. Garage checks the same inventory eligibility for Store listings and checkout.
