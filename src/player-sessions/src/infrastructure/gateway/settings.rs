@@ -126,34 +126,39 @@ impl Gateway {
         } = completion;
         let span = tracing::Span::current();
         self.account_writes.release(account_id);
-        span.record(
-            "output.outcome",
-            if matches!(write, SettingsWrite::Failed(_)) {
-                "error"
-            } else {
-                "committed"
-            },
-        );
-        let Some(session) = self.sessions.get_mut(&client) else {
-            span.record("output.delivery", "unavailable");
-            return;
-        };
-        let entity = session.location.garage_entity();
+        let session = self.sessions.get_mut(&client);
+        let entity = session
+            .as_ref()
+            .and_then(|session| session.location.garage_entity());
         let (code, message) = match write {
             SettingsWrite::Committed(change) => {
+                span.record("output.outcome", "committed");
+                let Some(session) = session else {
+                    span.record("output.delivery", "unavailable");
+                    return;
+                };
                 if !session.apply_garage_change(&mut self.base, client, entity, *change) {
                     return;
                 }
                 (SUCCESS, String::new())
             }
             SettingsWrite::CommittedWithoutDiff(error) => {
-                span.record("output.delivery", "failed");
+                span.record("output.outcome", "committed");
+                span.record(
+                    "output.delivery",
+                    if session.is_some() {
+                        "failed"
+                    } else {
+                        "unavailable"
+                    },
+                );
                 span.record("otel.status_code", "ERROR");
                 error!(%error, "Could not project committed settings for the garage");
                 self.base.disconnect_client(client);
                 return;
             }
             SettingsWrite::Failed(error) => {
+                span.record("output.outcome", "error");
                 span.record("otel.status_code", "ERROR");
                 error!(%error, "Persist settings failed");
                 (FAILURE, "Database unavailable".into())
