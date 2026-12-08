@@ -32,6 +32,12 @@ respective layers. The shared browser build and test workspace lives in
 `src/server-runtime/src/infrastructure/web/`. Browser pages stay in their owning
 contexts’ presentation layers.
 
+Within a crate, layers can sit at the source root or inside a module named
+for a responsibility the context owns. Moving files within the crate
+preserves its published contract and transaction boundaries.
+See the [directory guidelines](../AGENTS.md#directory-organization) and the
+[layout assessment and refactor plan](bounded-context-layouts.md).
+
 A crate boundary lets Rust enforce visibility across contexts and lets Cargo
 check or test one context with its declared dependencies. Workspace-wide
 builds still compile the full dependency graph. For example, run
