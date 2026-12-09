@@ -115,6 +115,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.entity_id`](../src/shared-infrastructure/src/mercury/app/base/mod.rs) | Protocol entity ID of the player's target entity. |
 | [`input.string.bytes`](../src/player-sessions/src/infrastructure/gateway/commands.rs) | Byte length of the `doCmdStr` argument, Training Room creation description, or Training Room invitation message. The text stays out of telemetry. |
 | [`input.arena_type_id`](../src/player-sessions/src/infrastructure/gateway/training.rs) | Client-supplied arena type ID on Training Room creation, or the server-selected arena on battle preparation, obstacle loading and entry. |
+| [`input.dog_tag.background_id`, `input.dog_tag.engraving_id`](../src/battles/src/infrastructure/mod.rs) | Unitless component IDs from the bundle's starting dog tag. `battles.prepare` records them once the battle wire definitions are available. |
 | [`input.round_length.seconds`](../src/player-sessions/src/infrastructure/gateway/training.rs) | Requested duration in seconds on Training Room creation, dashboard battle launch and battle preparation. |
 | [`input.room.open_flag`](../src/player-sessions/src/infrastructure/gateway/training.rs) | Wire privacy flag on Training Room creation. `0` denotes invite-only and `1` denotes open. |
 | [`input.room.id`](../src/player-sessions/src/infrastructure/gateway/training.rs) | Training Room ID supplied by the client on join or decline, or set by the server for invitation delivery, channel membership and Training launch preparation. |

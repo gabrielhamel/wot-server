@@ -64,6 +64,14 @@ countdown and the battle duration defined by the selected map. Global chat is di
 [native queue protocol](#random-battle-queue-protocol) and the
 [arena launch contract](../src/battles/src/contract.rs).
 
+When the last human client finishes starting its vehicle visuals and sends
+`Avatar.setClientReady`, the server starts the countdown. Bots enter ready.
+Each visible Vehicle, including the driver's tank, carries the starting dog
+tag from the client catalog. The client reads its background and engraving
+while attaching vehicle visuals and camera matrices. A missing component can
+interrupt that work and leave the round waiting for its loading deadline.
+See the [Random Battle entry recording](battle-replays.md#random-battle-entry-on-9-december-2026).
+
 ### Effective vehicle stats
 
 The archive distinguishes displayed stats from effective stats in battle.

@@ -35,6 +35,7 @@ pub(super) struct ArenaWire {
     pub(super) area_type: u16,
     avatar_type: u16,
     vehicle_type: u16,
+    pub(super) starting_dog_tag: [i32; 2],
     info_type: u16,
     roster_component: u16,
     roster_nrl_type: u16,
@@ -104,6 +105,7 @@ impl ArenaWire {
             observer_camera: observer_camera::CameraWire::bind(&dispatch, avatar_type)?,
             avatar_type,
             vehicle_type,
+            starting_dog_tag: resources.starting_dog_tag()?,
             info_type: type_id("AvatarInfo")?,
             area_type: type_id("AreaDestructibles")?,
             roster_component,
@@ -371,6 +373,7 @@ impl ArenaWire {
                 vehicle,
                 [
                     ("publicInfo", public),
+                    ("dogTag", self.battle_dog_tag(property_type("dogTag")?)?),
                     ("health", WireValue::Int16(player.initial_health())),
                     (
                         "avatarID",
@@ -387,6 +390,32 @@ impl ArenaWire {
                 ],
             )?,
         })
+    }
+
+    fn battle_dog_tag(&self, ty: &Ty) -> Result<WireValue> {
+        let tag = field(ty, "dogTag")?;
+        let TyKind::Array(components) = unalias(field(tag, "components")?) else {
+            anyhow::bail!("Expected an array of dog tag components");
+        };
+        let components = self
+            .starting_dog_tag
+            .iter()
+            .map(|&id| {
+                dict(
+                    &components.ty,
+                    [
+                        ("id", WireValue::Int32(id)),
+                        ("progress", WireValue::Float32(0.0)),
+                        ("grade", WireValue::Int8(0)),
+                    ],
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let starting = dict(tag, [("components", WireValue::Seq(components))])?;
+        dict(
+            ty,
+            [("dogTag", starting.clone()), ("defaultDogTag", starting)],
+        )
     }
 
     fn roster(

@@ -146,8 +146,11 @@ unowned tank, cancellation, queue statistics and the oldest player's 30-second
 deadline. A solo player receives 29 numbered stationary bots. A second match
 puts two humans on opposite teams and fills 28 seats with a registered gRPC
 controller. Both matches check the 15-a-side roster, disabled global chat,
-30-second prebattle countdown and request-to-handoff trace with Training Rooms
-disabled.
+the request-to-handoff trace and the 30-second prebattle countdown with
+Training Rooms disabled. The test traces the countdown and delivery to every
+human back to the last player's native ready command. It decodes the starting
+dog tag on the driver's tank and each allied Vehicle, and checks that the
+Avatar rides the tank at its spawn during the countdown.
 
 The admin battle E2E stages QuickyBaby beside the server's full resource bundle.
 It launches the executable from an empty working directory with only

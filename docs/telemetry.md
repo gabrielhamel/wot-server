@@ -619,7 +619,11 @@ outcomes.
 Battle preparation traces the map geometry and the number of height tiles,
 driving surface tiles and obstacle instances loaded from the extracted resource bundle. A native `setClientReady`
 command parents the nested roster update and generation commit for both
-peers. Departure records the retained roster readiness on
+peers. When the last human becomes ready, that command also parents
+`battles.period` with `output.phase=countdown`. Each human's reliable
+`updateArena` delivery is a child of that period span. Battle preparation
+records the selected dog-tag background and engraving IDs used in Vehicle creation.
+Departure records the retained roster readiness on
 `battles.remove_participant`. Arena transport
 acknowledgements record socket delivery and the transport sequence number,
 with no game payload.
