@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use glam::Vec2;
@@ -19,10 +22,17 @@ pub struct ArenaLayout {
     pub name: String,
     pub localized_name: Option<String>,
     pub mode: ArenaMode,
+    pub standard_battle: Option<StandardBattleFormat>,
     pub camouflage_kind: Option<String>,
     pub bounds: [Vec2; 2],
     pub spawns: [Vec2; 2],
     pub base_ids: Vec<i32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct StandardBattleFormat {
+    pub max_players_in_team: usize,
+    pub duration: Duration,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +78,15 @@ impl ResourceBundle {
                 continue;
             }
             let map = self.read_xml(&path)?;
-            variants(&mut definitions, id, name, &map, &defaults, &names);
+            variants(
+                &mut definitions,
+                id,
+                name,
+                &map,
+                &defaults,
+                &names,
+                entry.get_child_boolean("isDevelopment") == Some(true),
+            );
         }
         Ok(definitions)
     }
@@ -81,6 +99,7 @@ fn variants(
     map: &Element,
     defaults: &Element,
     names: &BTreeMap<String, String>,
+    development: bool,
 ) {
     let Some(gameplays) = map.get_child_element("gameplayTypes") else {
         out.push(ArenaDefinition {
@@ -107,12 +126,42 @@ fn variants(
                     .get_child_value_at(&["gameplayTypes", tag, "explicitRequestOnly"])
                     .and_then(pxml::Value::as_boolean)
             });
+        let standard_battle = variant.and_then(|variant| {
+            let mode_defaults = defaults
+                .get_child_value_at(&["gameplayTypes", tag])
+                .and_then(pxml::Value::as_element);
+            standard_format(
+                mode,
+                development || map.get_child_boolean("isDevelopment") == Some(true),
+                [Some(variant), mode_defaults, Some(map), Some(defaults)],
+            )
+        });
         out.push(ArenaDefinition {
             id: (mode_id << 16) | i32::from(id),
             explicit_request_only: explicit == Some(true),
-            layout: variant.and_then(|variant| layout(name, mode, map, variant, names)),
+            layout: variant
+                .and_then(|variant| layout(name, mode, map, variant, names, standard_battle)),
         });
     }
+}
+
+fn standard_format(
+    mode: ArenaMode,
+    development: bool,
+    settings: [Option<&Element>; 4],
+) -> Option<StandardBattleFormat> {
+    let sections = || settings.into_iter().flatten();
+    let explicit = sections().find_map(|section| section.get_child_boolean("explicitRequestOnly"));
+    if development || !matches!(mode, ArenaMode::Standard) || explicit == Some(true) {
+        return None;
+    }
+    let integer = |name| sections().find_map(|section| section.get_child_integer(name));
+    let max_players_in_team = usize::try_from(integer("maxPlayersInTeam")?).ok()?;
+    let duration = Duration::from_secs(u64::try_from(integer("roundLength")?).ok()?);
+    (integer("maxTeamsInArena") == Some(2) && !duration.is_zero()).then_some(StandardBattleFormat {
+        max_players_in_team,
+        duration,
+    })
 }
 
 fn layout(
@@ -121,6 +170,7 @@ fn layout(
     map: &Element,
     variant: &Element,
     names: &BTreeMap<String, String>,
+    standard_battle: Option<StandardBattleFormat>,
 ) -> Option<ArenaLayout> {
     let corner = |key| {
         map.get_child_value_at(&["boundingBox", key])
@@ -146,6 +196,7 @@ fn layout(
     Some(ArenaLayout {
         name: name.into(),
         mode,
+        standard_battle,
         localized_name,
         bounds,
         geometry: map.get_child_string("geometry")?.to_owned(),
@@ -229,6 +280,32 @@ pub(super) fn visibility_mask(
 mod tests {
     use super::*;
     use crate::pxml::Value;
+
+    #[test]
+    fn standard_format_inherits_team_size_and_round_length_and_excludes_explicit_maps() {
+        let mut defaults = Element::new();
+        defaults.add_children("maxPlayersInTeam", Value::Integer(15));
+        defaults.add_children("roundLength", Value::Integer(900));
+        defaults.add_children("maxTeamsInArena", Value::Integer(2));
+        let mut mode = Element::new();
+        mode.add_children("roundLength", Value::Integer(600));
+        let mut map = Element::new();
+        let layers = [Some(&mode), None, Some(&map), Some(&defaults)];
+        let format = standard_format(ArenaMode::Standard, false, layers).unwrap();
+        assert_eq!(format.max_players_in_team, 15);
+        assert_eq!(format.duration, Duration::from_secs(600));
+        assert!(standard_format(ArenaMode::Standard, true, layers).is_none());
+        assert!(standard_format(ArenaMode::Assault, false, layers).is_none());
+        map.add_children("explicitRequestOnly", Value::Boolean(true));
+        assert!(
+            standard_format(
+                ArenaMode::Standard,
+                false,
+                [Some(&mode), None, Some(&map), Some(&defaults)]
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn marker_numbers_follow_counts_of_neutral_points_and_distinct_team_bases() {

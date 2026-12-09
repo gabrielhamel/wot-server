@@ -58,7 +58,7 @@ fn battle_runtime() -> BattleRuntime {
     let dispatch = Arc::new(ScriptDispatch::new(
         wot_platform::mercury::script::load(&resources).unwrap(),
     ));
-    BattleRuntime::load(dispatch, &resources, true).unwrap()
+    BattleRuntime::load(dispatch, &resources).unwrap()
 }
 
 fn battle_launch(
@@ -107,6 +107,31 @@ fn battle_launch(
             })
             .collect(),
     )
+}
+
+#[test]
+fn random_launch_requires_fifteen_combatants_on_each_team() {
+    use crate::contract::RANDOM_TEAM_SIZE;
+    let teams: Vec<_> = (0..RANDOM_TEAM_SIZE).flat_map(|_| [1, 2]).collect();
+    let (mut launch, ids) = battle_launch(&teams, Default::default(), None);
+    launch.mode = BattleMode::Random { battle_level: 5 };
+    assert_eq!(launch.validate(ids.len()), Ok(()));
+    launch.participants[0].observer = true;
+    assert_eq!(
+        launch.validate(ids.len()),
+        Err(BattleLaunchRejection::InvalidRoster)
+    );
+    launch.participants[0].observer = false;
+    launch.participants[0].team = 2;
+    assert_eq!(
+        launch.validate(ids.len()),
+        Err(BattleLaunchRejection::InvalidRoster)
+    );
+    launch.participants.pop();
+    assert_eq!(
+        launch.validate(ids.len() - 1),
+        Err(BattleLaunchRejection::InvalidRoster)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

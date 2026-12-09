@@ -1,7 +1,10 @@
 mod account_writes;
 mod location;
+pub(crate) mod matchmaking;
+mod random_queue;
 pub(crate) use account_writes::AccountWrites;
 pub(crate) use location::SessionLocation;
+pub(crate) use random_queue::RandomQueue;
 
 use std::{
     collections::HashMap,

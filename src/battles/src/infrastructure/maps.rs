@@ -10,6 +10,7 @@ pub(super) struct ArenaMap {
     pub(super) geometry: String,
     pub(super) season: ArenaSeason,
     pub(super) name: String,
+    pub(super) random_duration: Option<std::time::Duration>,
     pub(super) spawns: [Vec2; 2],
     pub(super) bounds: [Vec2; 2],
     pub(super) base_ids: Vec<i32>,
@@ -43,6 +44,10 @@ impl From<ArenaLayout> for ArenaMap {
                 .join(" ")
         });
         Self {
+            random_duration: layout
+                .standard_battle
+                .filter(|format| format.max_players_in_team >= crate::contract::RANDOM_TEAM_SIZE)
+                .map(|format| format.duration),
             bounds: layout.bounds,
             spawns: layout.spawns,
             base_ids: layout.base_ids,

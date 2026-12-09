@@ -29,6 +29,9 @@ mod grants;
 mod metrics;
 mod premium;
 mod progression;
+mod random_battle;
+mod random_queue;
+mod random_roster;
 mod settings;
 mod social;
 mod sockets;
@@ -74,7 +77,7 @@ const REQUEST_NO_RESPONSE: i16 = 202;
 const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Attaches the Battles adapter once the shared BaseApp is ready.
-pub type BindBattles = fn(&mut base::App, &ResourceBundle, bool) -> Result<BattleRuntime>;
+pub type BindBattles = fn(&mut base::App, &ResourceBundle) -> Result<BattleRuntime>;
 
 pub struct GatewayAccounts {
     pub accounts: GameAccounts,
@@ -171,6 +174,7 @@ pub struct Gateway {
     sessions: HashMap<ClientKey, Session>,
     battle_worker: BattleWorker,
     pending_admin_battles: HashMap<BattlePreparationId, admin_battles::PendingAdminBattle>,
+    pending_random_battles: HashMap<BattlePreparationId, random_battle::PendingRandomBattle>,
     admin_battle_requests:
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
     admin_battles: crate::contract::TrainingBattleLaunches,
@@ -183,6 +187,7 @@ pub struct Gateway {
     account_bootstrap: AccountBootstrap,
     garage_bootstraps: garage_bootstrap::GarageJobs,
     training_rooms: training::Rooms,
+    random_queue: crate::domain::RandomQueue<ClientKey, random_queue::QueuedPlayer>,
     account_writes: AccountWrites,
     grants: tokio::sync::mpsc::Receiver<crate::application::grants::GrantRequest>,
     grant_handle: crate::PlayerGrants,
@@ -229,7 +234,7 @@ impl Gateway {
             .context("Bind garage Account schema")?;
         let account_bootstrap =
             AccountBootstrap::bind(base.dispatch()).context("Bind garage Account creation data")?;
-        let battles = bind_battles(&mut base, resources, config.training_room_visible)?;
+        let battles = bind_battles(&mut base, resources)?;
         let (sender, completions) = mpsc::sync_channel(config.max_pending + 2 * config.max_clients);
         let workers = Arc::new(Semaphore::new(config.max_pending));
         let (grant_handle, grants) = crate::PlayerGrants::channel();
@@ -254,8 +259,10 @@ impl Gateway {
         }
         let garage_bootstraps =
             garage_bootstrap::GarageJobs::new(config.max_clients, garage_bootstrap::CONCURRENCY);
+        let random_queue = crate::domain::RandomQueue::new(config.max_clients);
         Ok(Self {
             xmpp,
+            random_queue,
             social,
             conversations: Conversations::default(),
             login,
@@ -271,6 +278,7 @@ impl Gateway {
             battle_worker,
             pending_battle_launches: HashMap::new(),
             pending_admin_battles: HashMap::new(),
+            pending_random_battles: HashMap::new(),
             admin_battles,
             admin_battle_requests,
             battle_departures: VecDeque::new(),
@@ -382,6 +390,7 @@ impl Gateway {
                 _ => {}
             }
             if Instant::now() >= tick {
+                self.match_random_queue(Instant::now());
                 self.admissions.expire(Instant::now());
                 self.expire_premium();
                 self.base.disconnect_idle_clients(Duration::from_secs(120));

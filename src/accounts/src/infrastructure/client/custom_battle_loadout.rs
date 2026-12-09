@@ -40,6 +40,23 @@ pub struct CustomBattleLoadout {
     pub modules: ModuleLoadout,
 }
 
+impl CustomBattleLoadout {
+    pub fn stock(vehicle: i32) -> Self {
+        Self {
+            vehicle,
+            modules: ModuleLoadout::new(),
+            equipment: None,
+            consumables: None,
+            crew_perks: Vec::new(),
+            crew_perk_efficiency: Vec::new(),
+            hit_points: None,
+            ramming_dealt_multiplier: None,
+            ramming_received_multiplier: None,
+            ammunition: None,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct CustomBattleLoadoutOptions {
     equipment_slots: usize,

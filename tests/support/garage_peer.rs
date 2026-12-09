@@ -84,6 +84,7 @@ pub struct Peer {
     pub responses: Vec<(i16, i16)>,
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
+    pub expected_arena_type: u8,
     pub friendly_fire: Option<bool>,
     pub global_chat_enabled: Option<bool>,
     pub auto_flip: Option<bool>,
@@ -91,6 +92,7 @@ pub struct Peer {
     pub geometry: Option<client::arena::GeometryMapping>,
     pub arena_entities: Vec<client::arena::CreateArenaEntity>,
     pub arena_roster: Option<Vec<u8>>,
+    pub vehicles_info: Option<Vec<u8>>,
     pub resets: usize,
     pub positions: BTreeMap<u32, glam::Vec3>,
     pub vehicle_position_frames: BTreeMap<u32, usize>,
@@ -151,6 +153,7 @@ impl Peer {
             responses: Vec::new(),
             player_entity_id: 0,
             entered_arena: None,
+            expected_arena_type: 2,
             friendly_fire: None,
             global_chat_enabled: None,
             auto_flip: None,
@@ -158,6 +161,7 @@ impl Peer {
             geometry: None,
             arena_entities: Vec::new(),
             arena_roster: None,
+            vehicles_info: None,
             resets: 0,
             positions: BTreeMap::new(),
             vehicle_position_frames: BTreeMap::new(),
@@ -419,10 +423,21 @@ impl Peer {
     pub fn until_with_diagnostics(
         &mut self,
         dispatch: &ScriptDispatch,
+        condition: impl FnMut(&Self) -> bool,
+        diagnostics: impl Fn(&Self) -> String,
+    ) {
+        self.until_with_timeout(dispatch, Duration::from_secs(15), condition, diagnostics);
+    }
+
+    #[track_caller]
+    pub fn until_with_timeout(
+        &mut self,
+        dispatch: &ScriptDispatch,
+        timeout: Duration,
         mut condition: impl FnMut(&Self) -> bool,
         diagnostics: impl Fn(&Self) -> String,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + timeout;
         while !condition(self) {
             assert!(
                 Instant::now() < deadline,
@@ -496,8 +511,9 @@ impl Peer {
                                 let Value::Int32(map) = properties["arenaTypeID"] else {
                                     panic!("arena type")
                                 };
-                                assert_eq!(properties["arenaBonusType"], Value::UInt8(2));
-                                assert_eq!(properties["arenaGuiType"], Value::UInt8(2));
+                                let mode = self.expected_arena_type;
+                                assert_eq!(properties["arenaBonusType"], Value::UInt8(mode));
+                                assert_eq!(properties["arenaGuiType"], Value::UInt8(mode));
                                 let Value::Python(
                                     wot_platform::mercury::script::PythonValue::Decoded(
                                         pickle::Value::Dict(extra),
@@ -506,12 +522,17 @@ impl Peer {
                                 else {
                                     panic!("Avatar arena extra data");
                                 };
+                                if mode == 1 {
+                                    assert_eq!(extra[&"queueType".into()], pickle::Value::I64(1));
+                                }
                                 let caps = &extra[&"bonusCapsOverrides".into()];
                                 let pickle::Value::Dict(by_mode) = caps else {
                                     panic!("expected arena capabilities");
                                 };
-                                let pickle::Value::Dict(overrides) = &by_mode[&2.into()] else {
-                                    panic!("expected Training capabilities");
+                                let pickle::Value::Dict(overrides) =
+                                    &by_mode[&i32::from(mode).into()]
+                                else {
+                                    panic!("expected arena mode capabilities");
                                 };
                                 let pickle::Value::Set(add) = &overrides[&"add".into()] else {
                                     panic!("expected added capabilities");
@@ -684,6 +705,7 @@ impl Peer {
                             self.geometry = None;
                             self.arena_entities.clear();
                             self.arena_roster = None;
+                            self.vehicles_info = None;
                             self.resets += 1;
                             self.engine_gear = None;
                         }
@@ -732,13 +754,23 @@ impl Peer {
                             );
                         }
                         client::arena::NrlCreateNode::ID => {
-                            self.arena_roster = Some(
-                                element
-                                    .read_simple::<client::arena::NrlCreateNode>()
-                                    .unwrap()
-                                    .element
-                                    .0,
-                            );
+                            let node = element
+                                .read_simple::<client::arena::NrlCreateNode>()
+                                .unwrap()
+                                .element
+                                .0;
+                            let roster_type = dispatch
+                                .entity_from_name("AvatarVehiclesInfo")
+                                .and_then(|(id, _)| dispatch.component_nrl_id(id))
+                                .unwrap();
+                            // Compound create instruction with an entity node followed by a component node.
+                            if node.get(4) == Some(&1)
+                                && node.get(14) == Some(&2)
+                                && node.get(15..17) == Some(&roster_type.to_le_bytes())
+                            {
+                                self.vehicles_info = Some(node.clone());
+                            }
+                            self.arena_roster = Some(node);
                         }
                         client::arena::SpaceProperty::ID => {
                             element

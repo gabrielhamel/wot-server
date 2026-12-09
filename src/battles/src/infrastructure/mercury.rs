@@ -21,12 +21,8 @@ use wot_platform::mercury::{
 };
 use wot_resources::ResourceBundle;
 
-pub fn bind(
-    base: &mut base::App,
-    resources: &ResourceBundle,
-    enabled: bool,
-) -> Result<BattleRuntime> {
-    let runtime = BattleRuntime::load(base.shared_dispatch(), resources, enabled)?;
+pub fn bind(base: &mut base::App, resources: &ResourceBundle) -> Result<BattleRuntime> {
+    let runtime = BattleRuntime::load(base.shared_dispatch(), resources)?;
     if runtime.wire.is_some() {
         base.register::<Avatar>()
             .context("Bind battle Avatar schema")?;

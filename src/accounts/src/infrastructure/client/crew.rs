@@ -132,9 +132,7 @@ impl GarageCatalog {
             premium: offer.tags.contains("premium") || offer.tags.contains("premiumIGR"),
             no_transfer_penalty: offer.tags.contains("noCrewTransferPenalty")
                 || offer.tags.contains("wotPlus"),
-            class_tag: ["lightTank", "mediumTank", "heavyTank", "SPG", "AT-SPG"]
-                .into_iter()
-                .find(|&tag| offer.tags.contains(tag)),
+            class_tag: offer.class_tag(),
         })
     }
 

@@ -140,6 +140,15 @@ gRPC registration, routing across battles and seats, stream cleanup, and
 bounded delivery. The admin battle E2E additionally runs the real connector
 listener alongside the gateway and inspects command and notification traces.
 
+The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
+Battle button commands from an encrypted garage. It checks refusal of an
+unowned tank, cancellation, queue statistics and the oldest player's 30-second
+deadline. A solo player receives 29 numbered stationary bots. A second match
+puts two humans on opposite teams and fills 28 seats with a registered gRPC
+controller. Both matches check the 15-a-side roster, disabled global chat,
+30-second prebattle countdown and request-to-handoff trace with Training Rooms
+disabled.
+
 The admin battle E2E stages QuickyBaby beside the server's full resource bundle.
 It launches the executable from an empty working directory with only
 `--endpoint`, assigns three seats across two teams on one map and checks that

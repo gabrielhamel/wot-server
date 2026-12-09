@@ -4276,6 +4276,7 @@ dependencies = [
  "blowfish",
  "chrono",
  "crc32fast",
+ "fastrand",
  "flate2",
  "opentelemetry",
  "opentelemetry_sdk",

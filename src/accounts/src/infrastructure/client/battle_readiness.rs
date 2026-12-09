@@ -1,11 +1,29 @@
 use super::GarageCatalog;
 use crate::{
     AccountSnapshot, OwnedVehicle,
-    contract::{BattleVehicle, BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout},
+    contract::{
+        BattleVehicle, BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout,
+        MatchmakingVehicle,
+    },
 };
 use std::collections::BTreeSet;
 
 impl GarageCatalog {
+    pub(crate) fn matchmaking_vehicle(&self, id: i32) -> Option<MatchmakingVehicle> {
+        let offer = self.offers.get(&id).filter(|offer| offer.grantable())?;
+        Some(MatchmakingVehicle {
+            id,
+            tier: u8::try_from(offer.level?).ok()?,
+            class_tag: offer.class_tag()?,
+        })
+    }
+
+    pub(crate) fn matchmaking_bot_vehicles(&self) -> impl Iterator<Item = MatchmakingVehicle> + '_ {
+        self.tech_tree
+            .iter()
+            .filter_map(|&id| self.matchmaking_vehicle(id))
+    }
+
     pub(crate) fn battle_vehicle_choices(
         &self,
         account: &AccountSnapshot,

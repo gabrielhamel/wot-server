@@ -7,6 +7,7 @@ use std::sync::Arc;
 use wot_platform::client_formats::pickle::Value;
 
 /// The equipped vehicle data needed to enter a battle.
+#[derive(Clone)]
 pub struct BattleVehicle {
     pub vehicle_type_id: i64,
     pub descriptor: Vec<u8>,
@@ -44,6 +45,14 @@ pub struct BattleVehicleChoice {
     pub id: i64,
     pub name: String,
     pub unavailable_reason: Option<String>,
+}
+
+/// Resource identity, tier and native class of a vehicle eligible for battle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MatchmakingVehicle {
+    pub id: i32,
+    pub tier: u8,
+    pub class_tag: &'static str,
 }
 
 /// Read operations for player sessions and the administration dashboard.
@@ -143,6 +152,14 @@ impl GarageQueries {
         inventory_id: i64,
     ) -> anyhow::Result<Option<BattleVehicle>> {
         self.0.battle_vehicle(&account.0, inventory_id)
+    }
+
+    pub fn matchmaking_vehicle(&self, vehicle_type_id: i32) -> Option<MatchmakingVehicle> {
+        self.0.matchmaking_vehicle(vehicle_type_id)
+    }
+
+    pub fn matchmaking_bot_vehicles(&self) -> impl Iterator<Item = MatchmakingVehicle> + '_ {
+        self.0.matchmaking_bot_vehicles()
     }
 
     pub fn custom_battle_vehicle(

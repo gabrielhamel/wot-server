@@ -189,6 +189,7 @@ impl ArenaWire {
             .entity_from_id(self.avatar_type)
             .context("Missing Avatar")?;
         let (bonus_type, gui_type) = match mode {
+            BattleMode::Random { .. } => (1, 1),
             BattleMode::Training => (2, 2),
         };
         let mut add = std::collections::BTreeSet::new();
@@ -211,6 +212,15 @@ impl ArenaWire {
             let remove = wot_platform::client_formats::pickle::Value::Set(remove);
             wot_platform::pickle!({"add": add, "remove": remove})
         };
+        let overrides = wot_platform::pickle!({(i32::from(bonus_type)): caps});
+        let extra = match mode {
+            BattleMode::Random { battle_level } => wot_platform::pickle!({
+                "bonusCapsOverrides": overrides, "battleLevel": (i32::from(battle_level)), "queueType": 1
+            }),
+            BattleMode::Training => {
+                wot_platform::pickle!({"bonusCapsOverrides": overrides, "battleLevel": 1})
+            }
+        };
         let base_properties = dict(
             &avatar.data_ty,
             [
@@ -230,13 +240,7 @@ impl ArenaWire {
                 ("arenaTypeID", WireValue::Int32(arena_type)),
                 ("arenaBonusType", WireValue::UInt8(bonus_type)),
                 ("arenaGuiType", WireValue::UInt8(gui_type)),
-                (
-                    "arenaExtraData",
-                    python(wot_platform::pickle!({
-                        "bonusCapsOverrides": {(i32::from(bonus_type)): caps},
-                        "battleLevel": 1
-                    })),
-                ),
+                ("arenaExtraData", python(extra)),
                 (
                     "playLimits",
                     dict(

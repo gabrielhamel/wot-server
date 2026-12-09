@@ -13,7 +13,7 @@ const RESULT_CAPACITY: usize = 8;
 
 struct Request {
     id: BattlePreparationId,
-    launch: BattleLaunch,
+    roster: Box<dyn FnOnce() -> Result<BattleLaunch> + Send>,
     entity_ids: Vec<BattleEntityIds>,
     parent: Span,
 }
@@ -50,7 +50,7 @@ impl PreparationWorker {
             {
                 let result = request
                     .parent
-                    .in_scope(|| prepare(request.launch, request.entity_ids));
+                    .in_scope(|| prepare((request.roster)()?, request.entity_ids));
                 if outbox
                     .blocking_send(BattlePrepared {
                         request: request.id,
@@ -72,7 +72,7 @@ impl PreparationWorker {
 
     pub(super) fn submit(
         &mut self,
-        launch: BattleLaunch,
+        roster: impl FnOnce() -> Result<BattleLaunch> + Send + 'static,
         entity_ids: Vec<BattleEntityIds>,
     ) -> Result<BattlePreparationId, BattleQueueError> {
         let next = self
@@ -82,7 +82,7 @@ impl PreparationWorker {
         let id = BattlePreparationId(next);
         self.requests.try_send(Request {
             id,
-            launch,
+            roster: Box::new(roster),
             entity_ids,
             parent: Span::current(),
         })?;

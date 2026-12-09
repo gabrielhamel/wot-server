@@ -330,8 +330,9 @@ sales of unmounted equipment, modules, shells and consumables.
 Tank research, permanent vehicle purchases and sales, and garage slot purchases are covered in
 [tank progression](vehicles.md). The [crew guide](crew.md) covers hiring,
 assignments, barracks, retraining, perks and the related shop operations.
-Stock modules come from the extracted vehicle definitions. Battle entry,
-matchmaking and results remain outside the garage server.
+Stock modules come from the extracted vehicle definitions. The garage Battle
+button enters the [Random Battle queue](battle-mechanics.md#random-battles).
+Player Sessions hands the matched roster to Battles for arena entry.
 Contacts search, durable directed friends/ignored users, presence, offline private
 messages and retained history use the native XMPP TCP endpoint authenticated through
 the game connection; see [social protocol](social.md).

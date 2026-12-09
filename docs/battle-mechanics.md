@@ -38,9 +38,31 @@ and finish reason are final.
 | --- | --- | --- |
 | Base capture | Occupying an objective can accrue capture progress and decide a round. The objective and victory conditions depend on the mode. | **Partial.** Training supports team elimination, departure-based outcomes and a time-limit draw. Capture zones, progress, resets and capture wins are open. See [round state](../src/battles/src/domain/round.rs) and [outcome delivery](../src/battles/src/infrastructure/mod.rs). |
 | Battle communication | Players can send contextual requests and ping vehicles or map locations. See [Wargaming's communication guide][eu-communication]. | The Avatar messenger delivers team, tactical-unit and optional global text, contextual commands, minimap pings and marker replies. See [in-arena communication](#in-arena-communication). |
-| Matchmaking | Random Battles assemble teams using tier, vehicle role, class limits, and queue and map policies. Wargaming has revised those policies since the snapshot. See the [2.0 matchmaker notes][eu-matchmaker] and [update history][eu-history]. | **Open.** Player Sessions hands an assigned Training roster to Battles. See the [launch contract](../src/battles/src/contract.rs). |
+| Matchmaking | Random Battles assemble teams using tier, vehicle role, class limits, and queue and map policies. Wargaming has revised those policies since the snapshot. See the [2.0 matchmaker notes][eu-matchmaker] and [update history][eu-history]. | Player Sessions matches the native queue into 15-a-side teams and fills open seats with bots. See [Random Battles](#random-battles). |
 | Tank stats | Equipped modules define base characteristics. Crew, equipment, consumables and directives can modify applicable stats. The archive's crew formulas and examples need separate verification against the current crew system. See the [EU crew rework][eu-crew]. | **Partial.** The launch profile includes base mobility, gun and ammunition data derived from the equipped modules. Supported passive modifiers apply during projection, including `miscAttrs/healthFactor` from equipment and matching slots. Full battle modifier calculation and application remain open. See [profile extraction](../src/accounts/src/infrastructure/client/battle_performance.rs), [crew](crew.md), [equipment](equipment.md), [consumables](consumables.md) and [directives](directives.md). |
 | Experience and credits | Eligible battle modes award credits and progression based on the result and contributions such as damage and assistance. Combat XP, Free XP and Crew XP have distinct destinations and rules. | **Partial.** Accounts has a rule to route trusted Combat and Crew XP awards. Training publishes a round outcome and returns players to the garage. Battle award calculation, persistent settlement, repair charges and resupply deductions are open. See [Battle XP routing](crew.md#battle-xp-routing). |
+
+### Random Battles
+
+Select a vehicle in the garage and press **Battle!** in Random Battle mode. The
+first waiting player starts a 30-second matchmaking window. At the deadline the
+server takes up to 30 waiting players in arrival order. Players can leave while
+waiting. A player beyond the first 30 keeps their original deadline for the
+next match. One human is enough to start a battle.
+
+Each team gets 15 vehicles. The matchmaker divides the humans between the two
+teams and fills the open seats from the vehicle catalog. It aims to keep the
+bots within two tiers of the humans’ average tier and to spread the five
+vehicle classes between the teams. Each bot gets a randomly selected
+controller with a free seat. Its display name contains the registered
+controller name and a number, such as `QuickyBaby 1`. When no controller can
+accept a seat, the server fills it with a stationary bot.
+
+The matchmaker picks a standard map with terrain from the installed bundle.
+Random Battles use Arcade spotting, team chat, a separate 30-second prebattle
+countdown and the battle duration defined by the selected map. Global chat is disabled. See the
+[native queue protocol](#random-battle-queue-protocol) and the
+[arena launch contract](../src/battles/src/contract.rs).
 
 ### Effective vehicle stats
 
@@ -1713,3 +1735,37 @@ events and verify cue selection in the client.
 [eu-recovery]: https://worldoftanks.eu/en/content/docs/release_notes/release-notes-1-22/
 
 [wg-archived-battle-mechanics]: https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics
+
+## Random Battle queue protocol
+
+The installed EU client's `res/packages/scripts.pkg` confirms the garage
+commands in the table. On 2026-12-09, disassembly of `scripts/client/Account.pyc`
+and `scripts/common/AccountCommands.pyc` from client `v.2.4.2.1 #1011`,
+executable SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`,
+showed that all three use `REQUEST_ID_NO_RESPONSE`. Their native response is an
+Account callback. The gateway binds the callbacks against the current bundle's
+entity definitions when it starts. [Client Account](references/wot-src/sources/res/scripts/client/Account.py) · [Account schema](../src/player-sessions/src/infrastructure/schema.rs)
+
+| Garage action | Account base method and command | Account callback |
+| --- | --- | --- |
+| Click Battle in Random Battles | `doCmdIntArr`, 700, arguments `[1, vehicleInventoryID, gameplaysMask, arenaTypeID]` | `onEnqueued(1)` or `onEnqueueFailure(1, JOIN_FAILURE, "")` |
+| Refresh the queue screen | `doCmdInt3`, 502, arguments `[1, 0, 0]` | `receiveQueueInfo` with `classes` and `players` |
+| Leave the queue | `doCmdInt`, 701, argument `1` | `onDequeued(1)` |
+
+The compiled `RandomQueueProvider.processQueueInfo` sums the `classes` list
+for the displayed total. It indexes that list using `VEHICLE_CLASS_INDICES`
+in the order light, medium, heavy, artillery, tank destroyer. The queue screen
+requests another snapshot every five seconds. Counts include queued humans
+whose match is being prepared until handoff, cancellation, or failure.
+The oldest ready ticket starts matchmaking on the server timer even if no
+queue-info request arrives. [Queue provider](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/lobby/battle_queue/battle_queue.py) · [Class indices and queue types](references/wot-src/sources/res/scripts/common/constants.py) · [Gateway adapter](../src/player-sessions/src/infrastructure/gateway/random_queue.rs)
+
+A duplicate admission keeps the first vehicle and its original deadline.
+Disconnecting or explicitly leaving cancels that admission, including during
+arena preparation. A subsequent entry creates a new ticket. Players whose
+garage writes are in progress keep their place and become eligible when the
+writes finish. If preparation fails, the gateway sends `onKickedFromQueue(1)`
+to the affected queued players. A successful handoff sends `onArenaCreated()`
+before replacing the garage Account with its arena Avatar. The encrypted E2E
+peer exercises the garage and battle wire sequence. Timing and roster policy
+are server choices. [E2E flow](../tests/support/random_battle_flow.rs) · [Arena handoff](../src/player-sessions/src/infrastructure/gateway/battles.rs)

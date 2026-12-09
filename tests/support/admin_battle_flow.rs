@@ -2058,7 +2058,7 @@ fn wait_grpc_event(
         .expect("bot event timed out")
 }
 
-fn connect_bot(
+pub(super) fn connect_bot(
     runtime: &tokio::runtime::Handle,
     address: std::net::SocketAddr,
     name: &str,

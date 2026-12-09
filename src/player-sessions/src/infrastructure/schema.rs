@@ -28,6 +28,9 @@ entity_schema! {
             fn receiveServerStats(stats: ServerStats);
             fn receiveQueueInfo(info: Pickle);
             fn onEnqueued(queue_type: u8);
+            fn onDequeued(queue_type: u8);
+            fn onKickedFromQueue(queue_type: u8);
+            fn onEnqueueFailure(queue_type: u8, reason: u8, error: String);
             fn onTokenReceived(request_id: u16, token_type: u8, data: Pickle);
         }
         base {

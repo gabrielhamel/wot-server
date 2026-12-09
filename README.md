@@ -179,8 +179,11 @@ See the [server guide](docs/server.md) for more configuration options or the
 </details>
 
 <details>
-<summary>Training Rooms and battles</summary>
+<summary>Random Battles and Training Rooms</summary>
 
+- Press **Battle!** to enter a 30-second matchmaking window. Play 15 vs. 15
+  on a random Standard map, with bots filling the remaining seats.
+  [Random Battles](docs/battle-mechanics.md#random-battles)
 - Browse public and invitation-only Training Rooms, invite players, and use room
   text chat. Hosts can set the map and time limit, organize teams, and start
   a shared battle once both teams are ready.
@@ -242,8 +245,8 @@ _Dashboard preview with sample player data._
 - **More combat mechanics.** Complete module damage and crew injury effects,
   implement repair kits, first-aid kits and fire extinguishers, and add ramming
   and fall damage. [Penetration and damage](docs/battle-mechanics.md#penetration-damage-and-feedback)
-- **More battle modes and Training Room support.** Add Random Battle
-  matchmaking, base capture, Training Room voice chat, and in-battle spectating.
+- **More battle modes and Training Room support.** Add base capture, Training
+  Room voice chat, and in-battle spectating.
   [Training Room behavior](docs/wg-toolkit/session-flows.md#creating-a-training-room)
 - **More Store and exterior support.** Editable and progressive styles, Personal
   Reserves, and Premium Account battle benefits remain open.

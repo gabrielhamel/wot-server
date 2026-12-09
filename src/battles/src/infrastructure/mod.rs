@@ -456,13 +456,9 @@ pub struct BattleRuntime {
 }
 
 impl BattleRuntime {
-    fn load(
-        dispatch: Arc<ScriptDispatch>,
-        resources: &ResourceBundle,
-        enabled: bool,
-    ) -> Result<Self> {
+    fn load(dispatch: Arc<ScriptDispatch>, resources: &ResourceBundle) -> Result<Self> {
         let maps = maps::load(resources).context("Load arena maps")?;
-        let wire = if enabled && maps.values().any(Option::is_some) {
+        let wire = if maps.values().any(Option::is_some) {
             Some(Arc::new(
                 ArenaWire::bind(dispatch, resources).context("Validate arena layout")?,
             ))
