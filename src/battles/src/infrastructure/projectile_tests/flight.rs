@@ -3,6 +3,7 @@ mod artillery_tracers;
 mod blast;
 mod hit_feedback;
 mod replay_shots;
+mod siege;
 mod spotting_feedback;
 
 use super::*;

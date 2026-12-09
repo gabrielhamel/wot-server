@@ -33,6 +33,7 @@ impl Battle {
             let mut delivered = 0;
             for (&peer, viewer) in self.players.iter().filter(|(_, viewer)| {
                 viewer.entered
+                    && (viewer.observer || viewer.spectating.is_none())
                     && (viewer.visible_vehicles.contains(&target)
                         || viewer.minimap_positions.contains_key(&target))
             }) {

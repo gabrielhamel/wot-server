@@ -289,6 +289,11 @@ impl Spotting {
 
     pub fn knows_vehicle(&self, viewer: u32, target: u32) -> bool {
         self.reports(viewer, target).next().is_some()
+            || self
+                .contacts
+                .get(&target)
+                .and_then(|contact| contact.reports.get(&viewer))
+                .is_some_and(|report| report.enemy)
     }
 }
 
@@ -511,6 +516,8 @@ mod tests {
         state.update(&parameters, 1, &vehicles, observe(&[1]));
         vehicles.remove(0);
         state.update(&parameters, 10, &vehicles, observe(&[]));
+        assert!(state.knows_vehicle(1, 4));
+        assert!(!state.linked(1, 2));
         assert!(state.knows_vehicle(2, 4));
         assert!(state.knows_vehicle(5, 4));
         vehicles.last_mut().unwrap().position = Vec3::ZERO;
@@ -520,6 +527,7 @@ mod tests {
         assert_eq!(state.enemy_reporters(2, 4).collect::<Vec<_>>(), [1]);
         let expired = state.update(&parameters, 120, &vehicles, observe(&[]));
         assert_eq!(expired.went_dark, [4]);
+        assert!(!state.knows_vehicle(1, 4));
         assert!(!state.knows_vehicle(2, 4));
         let reacquired = state.update(&parameters, 121, &vehicles, observe(&[3]));
         assert!(reacquired.first_detections.is_empty());

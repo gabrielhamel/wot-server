@@ -9,6 +9,40 @@ use wot_shared_kernel::{
 use wot_resources::catalog::{GunGeometry, track_carrying_point};
 pub(super) use wot_resources::catalog::{collision_bounds, module_vector as vector};
 
+pub(super) fn rotation_is_still(vehicle: &Element) -> bool {
+    vehicle
+        .get_child_boolean("isRotationStill")
+        .unwrap_or_else(|| {
+            vehicle
+                .get_child_string("isRotationStill")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+        })
+}
+
+pub(super) fn hydraulic_siege(
+    settings: &Element,
+    mode: &Element,
+    travel_limits: Option<[f32; 2]>,
+) -> Option<wot_shared_kernel::HydraulicSiege> {
+    if !rotation_is_still(mode)
+        || settings
+            .get_child_string("device")
+            .is_some_and(|device| device != "engine")
+    {
+        return None;
+    }
+    let travel = travel_limits?;
+    let siege = speed_limits(mode)?;
+    Some(wot_shared_kernel::HydraulicSiege {
+        enter_seconds: non_negative(settings.get_child_float("switchOnTime")?)?,
+        exit_seconds: non_negative(settings.get_child_float("switchOffTime")?)?,
+        damaged_engine_factor: non_negative(
+            settings.get_child_float("engineDamageCoeff").unwrap_or(2.0),
+        )?,
+        speed_delta: [siege[0] - travel[0], siege[1] - travel[1]],
+    })
+}
+
 pub(super) fn speed_limits(vehicle: &Element) -> Option<[f32; 2]> {
     let speed = vehicle.get_child_element("speedLimits")?;
     Some([
@@ -308,6 +342,13 @@ mod tests {
 
         let t1 = performance("usa:A01_T1_Cunningham");
         assert!(!t1.artillery);
+        assert!(t1.mobility.hydraulic_siege.is_none());
+        let strv = performance("sweden:S11_Strv_103B");
+        let siege = strv.mobility.hydraulic_siege.unwrap();
+        assert!(!strv.mobility.rotation_is_still);
+        assert_eq!((siege.enter_seconds, siege.exit_seconds), (2.0, 1.3));
+        assert_eq!(siege.damaged_engine_factor, 2.0);
+        assert!((strv.forward_speed + siege.speed_delta[0] - 10.0 / 3.6).abs() < 1e-5);
         assert_eq!(
             t1.gun.base_dispersion_angle,
             Some((0.48_f32 / 100.0).atan())

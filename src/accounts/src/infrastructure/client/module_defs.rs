@@ -51,6 +51,8 @@ pub(super) struct VehicleModules {
     chassis_exteriors: BTreeMap<i32, ChassisExterior>,
     artillery: bool,
     speed_limits: Option<[f32; 2]>,
+    rotation_is_still: bool,
+    hydraulic_siege: Option<wot_shared_kernel::HydraulicSiege>,
     hull_traverse: BTreeMap<i32, f32>,
     chassis_mobility: BTreeMap<i32, Mobility>,
     engine_power_hp: BTreeMap<i32, f32>,
@@ -126,6 +128,8 @@ impl VehicleModules {
             mobility.mass_kg = mass;
             mobility.power_per_kg = (power * METRIC_HORSEPOWER_TO_WATTS / mass).clamp(1.0, 100.0);
         }
+        mobility.rotation_is_still = self.rotation_is_still;
+        mobility.hydraulic_siege = self.hydraulic_siege;
         let stock_mass = self.rules.loadout_weight(&self.rules.stock);
         let installed_mass = self.rules.loadout_weight(modules);
         let stock_power = self
@@ -289,6 +293,17 @@ impl VehicleModules {
             .and_then(|hull| hull.get_child_integer("maxHealth"));
         let speed_limits = battle_performance::speed_limits(&vehicle);
         let tags = modules.vehicle_tags(name);
+        let rotation_is_still = battle_performance::rotation_is_still(&vehicle);
+        let hydraulic_siege = if tags.split_whitespace().any(|tag| tag == "hydraulicChassis")
+            && tags.split_whitespace().any(|tag| tag == "AT-SPG")
+            && !tags.split_whitespace().any(|tag| tag == "autoSiege")
+            && let Some(siege) = vehicle.get_child_element("siege_mode")
+        {
+            let mode = source.vehicle(&format!("{name}_siege_mode"))?;
+            battle_performance::hydraulic_siege(siege, &mode, speed_limits)
+        } else {
+            None
+        };
         let artillery = tags.split_whitespace().any(|tag| tag == "SPG");
         let wheeled = tags.split_whitespace().any(|tag| tag == "wheeledVehicle");
         let track_lock = !wheeled
@@ -784,6 +799,8 @@ impl VehicleModules {
             gun_armor,
             artillery,
             speed_limits,
+            rotation_is_still,
+            hydraulic_siege,
             hull_traverse,
             chassis_mobility,
             engine_power_hp,

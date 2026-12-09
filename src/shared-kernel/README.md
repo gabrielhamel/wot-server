@@ -9,6 +9,8 @@ fittings, performance and seasonal outfits that Accounts projects and Player Ses
 passes to Battles at launch. The equipped spotting profile carries conditional
 stationary equipment and crew contributions so Battles can recalculate view
 range, radio range and concealment after movement, injuries and repairs.
+The mobility profile includes hydraulic siege switch times and whether the
+vehicle treats a hull pivot as stationary in the selected mode.
 Battles and QuickyBaby share the game’s trajectory solver, ray intersections with vehicle collision geometry and angle-dependent plate thickness calculation. QuickyBaby uses those operations on stock client models and the poses its seat can see.
 
 | Layer | Responsibility |

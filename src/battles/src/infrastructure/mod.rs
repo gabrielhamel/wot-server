@@ -68,6 +68,7 @@ mod ramming;
 #[cfg(test)]
 mod rapier_scenarios;
 mod scenery;
+mod siege;
 mod spotting;
 mod tactical_pings;
 mod terrain;
@@ -265,6 +266,7 @@ struct Participant {
     pending_drive: Option<tracing::Span>,
     spotting_shot: Option<tracing::Span>,
     spotting_parent: Option<tracing::Span>,
+    siege_parent: Option<tracing::Span>,
     held_drive: Option<tracing::Span>,
     pending_aim: Option<tracing::Span>,
     pending_reload: Option<tracing::Span>,
@@ -720,6 +722,7 @@ impl BattleRuntime {
                         pending_drive: None,
                         spotting_shot: None,
                         spotting_parent: None,
+                        siege_parent: None,
                         held_drive: None,
                         pending_aim: None,
                         pending_reload: None,
@@ -948,6 +951,16 @@ impl BattleSimulation {
             player.initialize_chat(delivery, client)?;
             span.record("output.avatar_control", "server");
             if let Some(wire) = &self.wire {
+                if player.tank.siege_state() != 0 {
+                    let now = Instant::now();
+                    let time = now
+                        .saturating_duration_since(battle.started_at)
+                        .as_secs_f32();
+                    if let Some(status) = player.tank.siege_status(now, time) {
+                        wire.siege_status(delivery, client, true, status)?;
+                        wire.siege_state(delivery, client, player.vehicle.entity_id, status.0)?;
+                    }
+                }
                 let tipped =
                     player.tank.is_resting_on_side() || player.tank.gun_locked_by_overturn();
                 if !player.observer && tipped {

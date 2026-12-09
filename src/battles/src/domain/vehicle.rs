@@ -1,4 +1,5 @@
 mod aiming;
+mod siege;
 
 use super::{
     ammunition::{Ammunition, Reload},
@@ -44,6 +45,7 @@ pub(crate) struct Tank {
     impact_crew_traverse: Option<f32>,
     last_shot: Option<Instant>,
     threat_search_until: Option<Instant>,
+    siege: siege::SiegeMode,
     stationary_seconds: f32,
     stationary_since: Option<Instant>,
     pub(crate) season: wot_shared_kernel::ArenaSeason,
@@ -154,6 +156,7 @@ impl Tank {
             impact_crew_traverse: None,
             last_shot: None,
             threat_search_until: None,
+            siege: Default::default(),
             stationary_seconds: 0.0,
             stationary_since: None,
             season: Default::default(),
@@ -321,7 +324,11 @@ impl Tank {
             f64::from(self.parameters.fallback_engine_power_watts),
             |profile| f64::from(self.base_mass_kg()) * f64::from(profile.mobility.power_per_kg),
         );
-        base_power * f64::from(self.parameters.horsepower_multiplier)
+        if self.siege.switching() {
+            0.0
+        } else {
+            base_power * f64::from(self.parameters.horsepower_multiplier)
+        }
     }
 
     pub fn scenery_push_load(&self, seconds: f32, turning: bool) -> f32 {
@@ -379,7 +386,7 @@ impl Tank {
     }
 
     pub fn engine_mode(&self) -> [u8; 2] {
-        if self.condition.immobilized() {
+        if self.siege.switching() || self.condition.immobilized() {
             [1, 0]
         } else {
             self.drive.engine_mode()
@@ -452,9 +459,10 @@ impl Tank {
                 0.0,
             );
         }
-        if TRACKS
-            .into_iter()
-            .any(|track| self.condition.disabled(track))
+        if self.siege.switching()
+            || TRACKS
+                .into_iter()
+                .any(|track| self.condition.disabled(track))
         {
             let mut brakes = Drive::default();
             brakes.set_flags(BRAKE);
@@ -676,6 +684,9 @@ impl Tank {
         if self.condition.disabled(wot_shared_kernel::Device::Gun) {
             return Err("gun_disabled");
         }
+        if self.siege.switching() {
+            return Err("siege_switch_in_progress");
+        }
         if self.gun_lock_active() {
             return Err("vehicle_overturned");
         }
@@ -848,6 +859,30 @@ impl Tank {
                 u64::from(self.parameters.spotting_threat_search_ticks) * 100,
             ));
         }
+    }
+
+    pub(crate) fn update_spotting_motion(
+        &self,
+        anchor: &mut Option<(Vec3, Vec3)>,
+        pose: (Vec3, Vec3),
+    ) -> bool {
+        let previous = *anchor.get_or_insert(pose);
+        let travel = pose.0 - previous.0;
+        let tolerance = self.parameters.spotting_rest_distance_metres;
+        let yaw = angle(pose.1.z - previous.1.z).abs();
+        let angle_tolerance = self.parameters.spotting_rest_angle_degrees.to_radians();
+        let turning = yaw > angle_tolerance || (self.drive.has_steering() && yaw > 0.0);
+        let rotation_is_still = self.rotation_is_still();
+        let driven =
+            self.drive.throttle() != 0.0 && self.drive.speed != 0.0 && travel.xz() != Vec2::ZERO;
+        let moving = travel.length_squared() > tolerance * tolerance
+            || driven
+            || (turning && !rotation_is_still);
+        // Keep a rest reference across small successive displacements so an external push or slow coast still releases the equipment.
+        if moving || (rotation_is_still && turning) {
+            *anchor = Some(pose);
+        }
+        moving
     }
 
     pub(crate) fn advance_spotting_effects(&mut self, moving: bool, now: Instant) {

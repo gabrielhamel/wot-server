@@ -118,6 +118,9 @@ physics adapter uses mounted track and wheel geometry to resolve grip and solid 
 A separate collider follows the equipped turret on the same rigid body.
 Destroyed combat vehicles retain the same dynamic bodies and can push other
 vehicles or fracture map scenery. When one tank supports another, both can take periodic pressure damage. The surviving tank can continue taking world-collision damage from the wreck. A shell stops on a wreck at its current pose.
+Battles times hydraulic siege switches and publishes each change to the driver
+and to seats that can see the vehicle. Mode-specific hull rotation determines
+whether a pivot preserves stationary concealment, binoculars and camouflage nets.
 Battles classifies shallow water, deep submersion, side support and roof support.
 It applies the mounted gun’s underwater firing check and the client’s side-position
 performance factors. For overturned vehicles the arena either tests clearance

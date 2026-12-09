@@ -106,17 +106,59 @@ fn native_spotting_ribbons_follow_the_credited_seat_and_its_attachment() {
         let enemy = battle.players.get_mut(&ParticipantId(2)).unwrap();
         enemy.tank.position.x = 145.0;
         enemy.vehicle.position = enemy.tank.position;
+        battle.parameters.spotting_retention_ticks = 10;
         battle.advance_spotting(&mut delivery, &wire, id, now + TICK * 2, &[]);
         battle.publish_spotting_assist(&mut delivery, 12, target, 23, avatar::SHOT_ATTACK_REASON);
+        battle.players.get_mut(&seat).unwrap().tank.health = 0;
+        battle.parameters.spotting_draw_metres = 1.0;
+        battle.advance_spotting(&mut delivery, &wire, id, now + TICK * 3, &[]);
+        let wreck = &battle.players[&seat];
+        assert!(!wreck.visible_vehicles.contains(&target));
+        if team == 1 {
+            assert_eq!(wreck.minimap_positions.contains_key(&target), credited);
+        }
+        battle.publish_spotting_assist(&mut delivery, 12, target, 29, avatar::SHOT_ATTACK_REASON);
+        if team == 1 {
+            assert_eq!(
+                battle.spectate(&mut delivery, &wire, seat, 12, "requested"),
+                "spectating"
+            );
+            battle.publish_spotting_assist(
+                &mut delivery,
+                12,
+                target,
+                31,
+                avatar::SHOT_ATTACK_REASON,
+            );
+            assert_eq!(
+                battle.spectate(&mut delivery, &wire, seat, 0, "requested"),
+                "spectating"
+            );
+        }
+        battle.advance_spotting(&mut delivery, &wire, id, now + TICK * 14, &[]);
+        if team == 1 {
+            assert!(
+                !battle.players[&seat]
+                    .minimap_positions
+                    .contains_key(&target)
+            );
+        }
+        battle.publish_spotting_assist(&mut delivery, 12, target, 37, avatar::SHOT_ATTACK_REASON);
         delivery.close_bot(seat);
         let observed = runtime.block_on(target_ribbons(&mut replacement, target));
         if credited {
             assert_eq!(
                 observed,
-                [BotCombatEvent::SpottingAssist {
-                    vehicle: target,
-                    damage: 23
-                }]
+                [
+                    BotCombatEvent::SpottingAssist {
+                        vehicle: target,
+                        damage: 23
+                    },
+                    BotCombatEvent::SpottingAssist {
+                        vehicle: target,
+                        damage: 29
+                    },
+                ]
             );
         } else {
             assert!(observed.is_empty());
@@ -132,7 +174,7 @@ fn native_spotting_ribbons_follow_the_credited_seat_and_its_attachment() {
                 })
         })
         .collect::<Vec<_>>();
-    assert_eq!(target_feedback.len(), 3);
+    assert_eq!(target_feedback.len(), 4);
     for delivery in target_feedback {
         let parent = spans
             .iter()

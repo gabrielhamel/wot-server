@@ -363,9 +363,8 @@ impl Battle {
             }
             let pose = (player.vehicle.position, player.vehicle.direction);
             let moving = player
-                .last_spotting_pose
-                .replace(pose)
-                .is_some_and(|previous| previous != pose);
+                .tank
+                .update_spotting_motion(&mut player.last_spotting_pose, pose);
             player.tank.advance_spotting_effects(moving, now);
             let fresh_shot = player.spotting_shot.is_some();
             if let Some(shot) = player.spotting_shot.take() {

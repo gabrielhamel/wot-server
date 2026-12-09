@@ -1009,6 +1009,12 @@ spectator’s final HUD update and automatic refocus share the death trace.
 `battles.remove_participant`
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
+`battles.siege_state` traces the driver's switch countdown and the public
+state of each visible vehicle. Both the start and the completion are children
+of the originating `battles.control` request for setting 3. The recipient
+count measures successful public Vehicle property updates. Delivery failures
+mark the state span as an error.
+
 `battles.spectator_focus` traces a manual selection under `battles.control`,
 initial observer focus under Avatar readiness, and replacement under the death
 or removal that displaced the target. It records the target, trigger and

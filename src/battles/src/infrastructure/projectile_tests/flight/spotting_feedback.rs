@@ -81,6 +81,36 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
         assert!(delivery.disconnected.is_empty());
         battle.publish_spotting_assist(&mut delivery, 12, 22, 10, avatar::SHOT_ATTACK_REASON);
         assert_eq!(delivery.disconnected, [SECOND_SCOUT]);
+
+        delivery.reject_hud = None;
+        battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank.health = 0;
+        battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(3), &[]);
+        let dead = &battle.players[&NEARBY_VICTIM];
+        assert!(!dead.visible_vehicles.contains(&22));
+        assert!(dead.minimap_positions.contains_key(&22));
+        for (focus, expected) in [(0, true), (12, false), (0, true)] {
+            if focus != 0 || battle.players[&NEARBY_VICTIM].spectating.is_some() {
+                assert_eq!(
+                    battle.spectate(&mut delivery, &wire, NEARBY_VICTIM, focus, "requested"),
+                    "spectating"
+                );
+            }
+            assert!(
+                battle.players[&NEARBY_VICTIM]
+                    .minimap_positions
+                    .contains_key(&22)
+            );
+            delivery.feedback_events.clear();
+            battle.publish_spotting_assist(&mut delivery, 12, 22, 10, avatar::SHOT_ATTACK_REASON);
+            let rows = events_for_victim(&delivery, 1);
+            assert_eq!(rows.contains(&(NEARBY_VICTIM.0, five_hp, 1)), expected);
+            assert!(rows.contains(&(SECOND_SCOUT.0, five_hp, 1)));
+            assert!(
+                !rows
+                    .iter()
+                    .any(|(peer, _, _)| *peer == SHOOTER.0 || *peer == VICTIM.0)
+            );
+        }
     });
     let shot = spans
         .iter()

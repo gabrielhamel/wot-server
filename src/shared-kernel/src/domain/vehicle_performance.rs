@@ -101,6 +101,8 @@ impl Default for SpottingModifiers {
 
 #[derive(Clone, Debug)]
 pub struct Mobility {
+    pub rotation_is_still: bool,
+    pub hydraulic_siege: Option<HydraulicSiege>,
     pub mass_kg: f32,
     pub power_per_kg: f32,
     /// Shot dispersion factor per metre/second of hull speed.
@@ -122,9 +124,20 @@ pub struct Mobility {
     pub max_climb_angle: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct HydraulicSiege {
+    pub enter_seconds: f32,
+    pub exit_seconds: f32,
+    pub damaged_engine_factor: f32,
+    /// Difference between siege and travel speed limits in metres per second.
+    pub speed_delta: [f32; 2],
+}
+
 impl Default for Mobility {
     fn default() -> Self {
         Self {
+            rotation_is_still: false,
+            hydraulic_siege: None,
             mass_kg: 30_000.0,
             power_per_kg: 14.0,
             dispersion_movement: 0.0,

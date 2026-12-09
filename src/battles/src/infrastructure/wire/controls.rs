@@ -16,6 +16,7 @@ use wot_platform::mercury::{
 use wot_shared_kernel::ShellEffects;
 
 mod parked;
+mod siege;
 pub(in crate::infrastructure) use parked::ParkedHud;
 
 #[derive(Clone, Copy)]
@@ -756,6 +757,9 @@ impl ArenaWire {
             .context("Missing OwnVehicle")?;
         let (now, arena_time) = clock;
         let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
+        if let Some(status) = tank.siege_status(now, arena_time) {
+            fields.insert("siegeStateStatus", siege::status_value(component, status)?);
+        }
         let damage = parked::device_states(tank);
         let (mut damaged, repairs) =
             self.device_hud_rows(component, tank, damage, DamageInfoSource::Shot(0), clock)?;

@@ -130,8 +130,16 @@ For example, 500 m view and 20%
 concealment yield a 410 m threshold, compared with 366 m for 445 m view.
 The default direct spotting limit is 445 m in both cases. [Wargaming Player Support][eu-spotting]
 
-Hull translation or rotation selects moving concealment. Turret traverse alone
-preserves stationary concealment. The gun's `invisibilityFactorAtShot` applies
+Hull translation and ordinary hull turns select moving concealment. Turret
+traverse preserves stationary concealment. Training's stationary reference
+allows 0.02 m of uncommanded displacement and 0.1° of yaw before detecting
+movement. Both tolerances are adjustable under Battle parameters. A powered
+advance or commanded hull turn can register below these thresholds. A slow
+coast accumulates against the rest position. A vehicle whose current resource
+marks rotation as stationary can pivot with small suspension displacements.
+[Strv replay measurements](battle-replays.md#strv-103b-siege-transitions)
+
+The gun's `invisibilityFactorAtShot` applies
 after each successful shot, which triggers a check on the next arena update.
 In the inspected EU build `2.4.2.0 #1007`, the three SU-152 guns retain
 14.3%, 19% and 20%. A burning tank loses its vehicle-specific
@@ -218,7 +226,10 @@ the server uses the lowest spotting vehicle entity ID to break the tie.
 When a shooter relies on a radio contact, the server divides the actual enemy
 HP lost among the spotters who supplied it. Remainder HP goes to spotters in
 entity-ID order. Self-spotted damage gives no radio assist. The live HUD
-shows the assist to eligible spotters with a visible vehicle or a live minimap contact. The EU replay
+shows the assist to eligible spotters with a visible vehicle or a live minimap contact.
+A scout viewing their own wreck keeps personal enemy reports until expiry and
+can receive assistance earned on that report. A dead player following a
+teammate suppresses those personal ribbons. The EU replay
 measures the owner's events. Simultaneous tie-breaking, award rounding and
 the production server's precise feedback delay remain unmeasured.
 [Nordskar and Glacier replay evidence](battle-replays.md#first-spotting-radio-assistance-and-artillery-draw-distance)
@@ -226,15 +237,15 @@ the production server's precise feedback delay remain unmeasured.
 ### Vehicle-specific spotting mechanics
 
 The March 2025 archive covers ordinary detection and stationary equipment.
-Three vehicle-specific behaviors fall outside Training's current implementation.
+Training also uses the vehicle’s mode-specific `isRotationStill` flag.
 The entry points below were checked against the installed EU `2.4.2.1 #1011`
 `scripts.pkg`, including its compiled input handler and entity and component definitions.
 
 | Vehicle | Retail behavior | Training coverage |
 | --- | --- | --- |
-| Strv S1 | Hull traverse in Siege Mode preserves an active Camouflage Net and Binocular Telescope. [Wargaming's Strv S1 guide](https://worldoftanks.eu/en/news/specials/strv-s1-october/) | The client sends `Avatar.vehicle_changeSetting(SIEGE_MODE_ENABLED, enabled)` with setting `3`. The server decodes the setting and reports `unimplemented`. Its tank model has no authoritative siege transition and therefore counts a hull turn as motion for both equipment timers. [Battle controls](../src/battles/src/infrastructure/controls.rs), [spotting update](../src/battles/src/infrastructure/spotting.rs) |
-| WZ-219 | The IRST scans a narrowing sector. Detected opponents and the operator first see each other's warning icons. Full mutual spotting can follow. [Wargaming's WZ-219 guide](https://worldoftanks.eu/en/news/general-news/2-4-new-tier-11-tanks/) | The client declares owner cell methods `SightPointerComponent.tryActivate` and `tryDeactivate`. Training has no handler for either, so there is no scan, paired warning or IRST spotting. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
-| leKpz Borkenkäfer | Activating the Laser Target Designator marks the next shot. A hit on a spotted enemy extends its spotted time and increases incoming shell damage. A blind hit displays a position marker. [Wargaming's leKpz Borkenkäfer guide](https://worldoftanks.eu/en/news/general-news/update-2-0-tier-11-tank-destroyers-light-tanks/) | The client's `TargetDesignatorController.tryActivate` owner cell method has no Training handler. Its special shot, duration and blind-hit marker are unsupported. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
+| Strv S1 and Strv 103B | Hull traverse in Siege Mode preserves an active Camouflage Net and Binocular Telescope. [Wargaming's Strv S1 guide](https://worldoftanks.eu/en/news/specials/strv-s1-october/) | The client sends `Avatar.vehicle_changeSetting(SIEGE_MODE_ENABLED, enabled)` with setting `3`. Manual hydraulic tank destroyers with a stationary-rotation siege profile use their fitted switch times. Entering and leaving brake the tracks. Once in siege, a pivot preserves the camouflage net, binoculars and stationary concealment. Translation resets the equipment timers. The owner sees the switch countdown and visible Vehicle entities carry the current mode. [EU replay](battle-replays.md#strv-103b-siege-transitions) [Battle controls](../src/battles/src/infrastructure/controls.rs), [spotting update](../src/battles/src/infrastructure/spotting.rs) |
+| WZ-219 | The IRST scans a narrowing sector. Detected opponents and the operator first see each other's warning icons. Full mutual spotting can follow. [Wargaming's WZ-219 guide](https://worldoftanks.eu/en/news/general-news/2-4-new-tier-11-tanks/) | EU owner replays show the incoming warning turning on and off, an anonymous in-sector indication, and a separate enemy-ID callback on detection. Training does not yet handle the component’s owner-only activate and deactivate calls. Their upstream encoding still needs a bidirectional capture. [Replay records and client definitions](battle-replays.md#wz-219-infrared-search-and-track) |
+| leKpz Borkenkäfer | Activating the Laser Target Designator marks the next shot. A hit on a spotted enemy extends its spotted time and increases incoming shell damage. A blind hit displays a position marker. [Wargaming's leKpz Borkenkäfer guide](https://worldoftanks.eu/en/news/general-news/update-2-0-tier-11-tank-destroyers-light-tanks/) | The client's `TargetDesignatorController.tryActivate` owner cell method has no Training handler. Its special shot and blind-hit marker require owner dynamic-component input. The [Karelia replay](battle-replays.md#borkenkäfer-laser-target-designator) records ability activation, cooldown and a 12.5 s mark. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
 
 ## Native battle feedback and postmortem view
 

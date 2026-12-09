@@ -212,6 +212,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.mobility.reverse_speed_mps`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Effective reverse powered speed limit as a positive magnitude in metres per second. |
 | [`output.mobility.hull_traverse_rad_per_second`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Loadout-adjusted nominal hull traverse before ground resistance and the chassis ceiling, in radians per second. |
 | [`input.ammunition.setting`](../src/battles/src/infrastructure/controls.rs) | Native ammunition setting code `0`, `1`, `17` or `18` on a decoded shell selection or reload command. |
+| [`input.siege.state`](../src/battles/src/infrastructure/siege.rs) | Native mode on a hydraulic siege state publication. Travel is 0, entering is 1, siege is 2 and leaving is 3. |
 | [`input.vehicle.setting`](../src/battles/src/infrastructure/controls.rs) | Unsigned native setting code on a decoded `vehicle_changeSetting` call, including unsupported codes. |
 | [`input.ammunition.shell`](../src/battles/src/infrastructure/controls.rs) | Requested signed shell compact descriptor on shell selection, or current shell compact descriptor on a [shot attempt](../src/battles/src/infrastructure/projectiles.rs). |
 | [`input.shell.kind`](../src/battles/src/infrastructure/projectiles.rs) | Client shell kind index of a fired shell. |

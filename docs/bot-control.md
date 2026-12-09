@@ -124,6 +124,9 @@ Both come from its native `Avatar.onBattleEvents` stream, types 0 and 1.
 The client’s detection ribbon lists the targets and its radio-assist ribbon
 shows the credited damage. Both events are delivered live. A new connection
 starts with the current contacts and receives subsequent ribbons.
+A destroyed scout at its own wreck can still receive a radio-assist ribbon
+from its retained personal sighting. The recipient gate suppresses that
+ribbon when an ordinary dead player follows a teammate.
 [Spotting replay evidence](battle-replays.md#first-spotting-radio-assistance-and-artillery-draw-distance) ·
 [Native ribbon implementations](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/shared/ribbons_aggregator.py)
 

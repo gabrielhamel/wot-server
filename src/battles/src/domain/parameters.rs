@@ -231,6 +231,8 @@ battle_parameters! {
         spotting_near_ticks: u32 = 3, 1, u32::MAX, true, "Near check interval (100 ms ticks)";
         spotting_middle_ticks: u32 = 5, 1, u32::MAX, true, "Middle check interval (100 ms ticks)";
         spotting_far_ticks: u32 = 7, 1, u32::MAX, true, "Far check interval (100 ms ticks)";
+        spotting_rest_distance_metres: f32 = 0.02, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Stationary hull position tolerance (metres)";
+        spotting_rest_angle_degrees: f32 = 0.1, 0.0, 180.0, false, "Stationary hull rotation tolerance (degrees)";
         spotting_port_ticks: u32 = 20, 1, u32::MAX, true, "View port alternation interval (100 ms ticks)";
         spotting_designated_target_angle_degrees: f32 = 10.0, 0.0, 180.0, false, "Designated Target maximum angle from gun (degrees)";
         spotting_retention_ticks: u32 = 100, 0, u32::MAX, true, "Spotted retention (100 ms ticks)";

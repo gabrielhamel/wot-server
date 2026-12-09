@@ -94,6 +94,18 @@ fn unsupported_hull_falls_under_gravity_and_suspension_settles_at_ground_level()
     assert!(fixture.body().translation().y.abs() < 0.05);
     assert!(fixture.body().linvel().length() < 0.05);
     assert!(game_direction(fixture.body()).length() < 0.01);
+    let mut spotting_anchor = None;
+    for _ in 0..35 {
+        for _ in 0..6 {
+            fixture.step();
+        }
+        let pose = (fixture.tank.position, game_direction(fixture.body()));
+        assert!(
+            !fixture
+                .tank
+                .update_spotting_motion(&mut spotting_anchor, pose)
+        );
+    }
     let parked = *fixture.body().position();
     for _ in 0..20 {
         for _ in 0..6 {
