@@ -40,6 +40,7 @@ pub(crate) struct Tank {
     dispersion_factor: f64,
     pub(crate) side_factors: super::recovery::SideFactors,
     stun_traverse: Option<f32>,
+    stun_vision: std::collections::BTreeMap<u32, f32>,
     impact_crew_traverse: Option<f32>,
     last_shot: Option<Instant>,
     threat_search_until: Option<Instant>,
@@ -149,6 +150,7 @@ impl Tank {
             dispersion_factor: 0.0,
             side_factors: super::recovery::SideFactors::UPRIGHT,
             stun_traverse: None,
+            stun_vision: Default::default(),
             impact_crew_traverse: None,
             last_shot: None,
             threat_search_until: None,
@@ -205,6 +207,7 @@ impl Tank {
                 self.impact_crew_traverse = None;
                 if active.stunned {
                     self.stun_traverse = None;
+                    self.stun_vision.clear();
                 } else if restored.is_empty() {
                     return Err(ConsumableRejection::NoEffect);
                 }
@@ -509,8 +512,39 @@ impl Tank {
         }
     }
 
+    pub fn apply_stun_vision(&mut self, until_tick: u32, factor: f32) {
+        if self
+            .stun_vision
+            .range(until_tick..)
+            .next()
+            .is_some_and(|(_, &existing)| existing <= factor)
+        {
+            return;
+        }
+        // Only keep effects that can become strongest before they expire.
+        self.stun_vision
+            .retain(|&tick, existing| tick > until_tick || *existing < factor);
+        self.stun_vision.insert(until_tick, factor);
+    }
+
+    pub fn expire_stun_vision(&mut self, tick: u32) -> bool {
+        let mut expired = false;
+        while self
+            .stun_vision
+            .first_key_value()
+            .is_some_and(|(&until, _)| until <= tick)
+        {
+            self.stun_vision.pop_first();
+            expired = true;
+        }
+        expired
+    }
+
     pub fn set_stun_traverse(&mut self, factor: Option<f32>) {
         self.stun_traverse = factor;
+        if factor.is_none() {
+            self.stun_vision.clear();
+        }
     }
 
     pub fn advance_gun(&mut self, seconds: f32) -> bool {
@@ -901,6 +935,10 @@ impl Tank {
                 * threat_search
                 * f64::from(self.posture_factors().vision)
                 * f64::from(optics)
+                * self
+                    .stun_vision
+                    .first_key_value()
+                    .map_or(1.0, |(_, &factor)| f64::from(factor))
                 * commander)
                 .min(f64::from(f32::MAX)) as f32
         })

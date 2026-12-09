@@ -7,6 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
 };
+use wot_shared_kernel::ShellStun;
 
 #[derive(Clone, Copy)]
 pub enum ArtefactFamily {
@@ -26,7 +27,7 @@ pub struct ArmorDefinitions {
     pub module_groups: BTreeMap<String, Vec<String>>,
     pub projectile_speed_factor: f32,
     pub explosion_factors: [f32; 4],
-    pub stun_defaults: [f32; 5],
+    pub stun_defaults: ShellStun,
 }
 
 pub(super) const COMMON: &str = "scripts/item_defs/vehicles/common";
@@ -160,25 +161,31 @@ impl ResourceBundle {
             .has_file(&path)
             .then(|| self.read_xml(&path))
             .transpose()?;
-        let stun_defaults = [
-            ("baseStunDuration", 30.0),
-            ("guaranteedStunDuration", 0.45),
-            ("damageDurationCoeff", 0.55),
-            ("minStunDuration", 5.0),
-            ("stunFactorTurretTraverse", 0.6),
-        ]
-        .map(|(key, fallback)| {
-            stun.as_ref()
-                .and_then(|xml| xml.get_child_float(key))
-                .filter(|value| (0.0..=120.0).contains(value))
-                .unwrap_or(fallback)
-        });
         Ok(Some(ArmorDefinitions {
             materials,
             module_groups,
             projectile_speed_factor,
             explosion_factors,
-            stun_defaults,
+            stun_defaults: stun_defaults(stun.as_deref()),
         }))
+    }
+}
+
+pub(super) fn stun_defaults(xml: Option<&Element>) -> ShellStun {
+    let factor = |key, fallback, max| {
+        xml.and_then(|xml| xml.get_child_float(key))
+            .filter(|value| (0.0..=max).contains(value))
+            .unwrap_or(fallback)
+    };
+    ShellStun {
+        radius: 0.0,
+        duration: factor("baseStunDuration", 30.0, 120.0),
+        guaranteed: factor("guaranteedStunDuration", 0.45, 1.0),
+        damage_coefficient: factor("damageDurationCoeff", 0.55, 1.0),
+        minimum: factor("minStunDuration", 5.0, 120.0),
+        turret_traverse: factor("stunFactorTurretTraverse", 0.6, 1.0),
+        view_range: factor("stunFactorViewDistance", 0.75, 1.0),
+        guaranteed_effect: factor("guaranteedStunEffect", 0.75, 1.0),
+        damage_effect_coefficient: factor("damageEffectCoeff", 0.25, 1.0),
     }
 }

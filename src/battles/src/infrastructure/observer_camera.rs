@@ -228,7 +228,7 @@ impl Battle {
             delivery.disconnect(peer);
             return "delivery_failed";
         }
-        player.camera_spotting_parent = Some(tracing::Span::current());
+        player.spotting_parent = Some(tracing::Span::current());
         player.detached_camera = None;
         player.remote_camera = None;
         "accepted"
@@ -298,7 +298,7 @@ impl Battle {
         }
         if let Some(viewer) = self.players.get_mut(&peer) {
             if viewer.detached_camera != Some(location) {
-                viewer.camera_spotting_parent = Some(tracing::Span::current());
+                viewer.spotting_parent = Some(tracing::Span::current());
             }
             viewer.detached_camera = Some(location);
         }
@@ -418,7 +418,7 @@ impl Battle {
         let previous = driver.draw_origin(driver);
         driver.remote_camera = Some(sample);
         if driver.draw_origin(driver) != previous {
-            driver.camera_spotting_parent = Some(tracing::Span::current());
+            driver.spotting_parent = Some(tracing::Span::current());
         }
         let target = driver.vehicle.entity_id;
         let mut delivered = 0;

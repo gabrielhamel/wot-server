@@ -378,6 +378,9 @@ pub struct ShellStun {
     pub damage_coefficient: f32,
     pub minimum: f32,
     pub turret_traverse: f32,
+    pub view_range: f32,
+    pub guaranteed_effect: f32,
+    pub damage_effect_coefficient: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]

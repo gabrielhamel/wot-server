@@ -787,7 +787,7 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | Attribute | Meaning |
 | --- | --- |
 | [`input.vehicles.count`](../src/battles/src/infrastructure/spotting.rs) | Number of living combat vehicles in the arena's current spotting pass. |
-| [`input.spotting.fresh_shooters`](../src/battles/src/infrastructure/spotting.rs) | Count of living vehicles whose newly accepted shots trigger a concealment check in this pass. Zero when firing penalties are disabled. |
+| [`input.spotting.fresh_shooters`](../src/battles/src/infrastructure/spotting.rs) | Count of living vehicles with fitted spotting data whose newly accepted shots trigger a visibility check in this pass. |
 | [`output.pairs.count`](../src/battles/src/infrastructure/spotting.rs) | Number of directed vehicle pairs checked for sight during the tick. Includes independent visual checks for allied vehicles. |
 | [`output.rays.count`](../src/battles/src/infrastructure/spotting.rs) | Number of sight segments queried during those checks. Proximity detections contribute zero. |
 | [`output.radio_links.count`](../src/battles/src/infrastructure/spotting.rs) | Number of distinct directly connected pairs of living allied vehicles for this spotting tick. Excludes self-links. |

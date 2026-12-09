@@ -98,3 +98,21 @@ fn wrecked_optics_damaged_radio_and_commander_affect_the_same_spotting_state_as_
     assert!(restored.sixth_sense_available);
     assert_eq!((restored.view_range, restored.radio_range), (440.0, 600.0));
 }
+
+#[test]
+fn strongest_active_stun_sets_view_range_until_its_own_expiry() {
+    for hits in [[(150, 0.8), (90, 0.75)], [(90, 0.75), (150, 0.8)]] {
+        let mut tank = fitted_tank();
+        for (tick, factor) in hits {
+            tank.apply_stun_vision(tick, factor);
+        }
+        tank.apply_stun_vision(45, 0.9);
+        tank.apply_stun_vision(90, 0.9);
+        assert_eq!(tank.view_range(), 330.0);
+        assert!(!tank.expire_stun_vision(89));
+        assert!(tank.expire_stun_vision(90));
+        assert_eq!(tank.view_range(), 352.0);
+        assert!(tank.expire_stun_vision(150));
+        assert_eq!(tank.view_range(), 440.0);
+    }
+}

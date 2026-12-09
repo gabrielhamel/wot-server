@@ -87,6 +87,7 @@ pub(super) fn load_perks(fs: &ResourceBundle) -> anyhow::Result<SpottingPerks> {
     let [
         recon,
         damaged_optics,
+        mentor,
         awareness,
         jamming,
         interception,
@@ -96,6 +97,7 @@ pub(super) fn load_perks(fs: &ResourceBundle) -> anyhow::Result<SpottingPerks> {
         .crew_skill_parameters([
             ("commander_eagleEye", "circularVisionRadius"),
             ("commander_eagleEye", "penaltyToDamagedSurveyingDevice"),
+            ("commander_tutor", "woundedCrewEfficiency"),
             ("radioman_finder", "vehicleCircularVisionRadius"),
             ("radioman_interference", "vehicleOwnSpottingTime"),
             ("radioman_signalInterception", "commanderLampDelay"),
@@ -106,6 +108,7 @@ pub(super) fn load_perks(fs: &ResourceBundle) -> anyhow::Result<SpottingPerks> {
     Ok(SpottingPerks {
         recon,
         damaged_optics: -damaged_optics,
+        mentor,
         awareness,
         jamming,
         interception,
@@ -224,6 +227,7 @@ impl BattleMobility {
                     camouflage: trained.map_or(0.0, |m| perk(m, 8, m.role)),
                     training: SpottingPerks {
                         recon: qualification(1, 17),
+                        mentor: qualification(1, 16),
                         awareness: qualification(2, 54),
                         jamming: qualification(2, 57),
                         interception: qualification(2, 58),

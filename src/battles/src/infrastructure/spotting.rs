@@ -352,7 +352,7 @@ impl Battle {
         let mut combatants = Vec::new();
         let mut causes: Vec<_> = movement.iter().map(|(_, span)| span.clone()).collect();
         for player in self.players.values_mut() {
-            if let Some(parent) = player.camera_spotting_parent.take() {
+            if let Some(parent) = player.spotting_parent.take() {
                 causes.push(parent);
             }
             if player.observer
@@ -366,9 +366,6 @@ impl Battle {
                 .last_spotting_pose
                 .replace(pose)
                 .is_some_and(|previous| previous != pose);
-            player
-                .last_view_range
-                .get_or_insert(player.tank.view_range() as u16);
             player.tank.advance_spotting_effects(moving, now);
             let fresh_shot = player.spotting_shot.is_some();
             if let Some(shot) = player.spotting_shot.take() {
@@ -448,14 +445,18 @@ impl Battle {
                 if changes.alerts.contains(&player.vehicle.entity_id) {
                     player.tank.receive_sixth_sense(now);
                 }
-                if player.tank.health <= 0 || !player.entered || player.observer { continue }
+                if player.tank.health <= 0 || !player.entered || player.observer {
+                    continue;
+                }
                 let range = player.tank.view_range() as u16;
                 if player.last_view_range.replace(range) != Some(range) {
                     if let Err(error) = wire.publish_view_range(delivery, peer, &player.tank, true) {
-                        span.record("otel.status_code","ERROR");
+                        span.record("otel.status_code", "ERROR");
                         error!(%error, "Could not publish changed view range");
                         delivery.disconnect(peer);
-                    } else { range_updates += 1; }
+                    } else {
+                        range_updates += 1;
+                    }
                 }
             }
             span.record("output.view_range_updates.count", range_updates);

@@ -569,7 +569,10 @@ span parents one shooter callback containing the direct result and all visible
 external blast results for that detonation. The explosion span counts those
 targets and parents each victim’s blast direction, damage and stun updates.
 An extended stun deadline keeps the explosion span as its parent through
-the stun property update and expiry. Explosion resolution and
+the stun property update and expiry. A stun that changes vision also feeds
+the next `battles.spotting` update. The update counts successful HUD range
+changes when stun begins, weakens, expires or is cleared by a first aid kit.
+Explosion resolution and
 vehicle fire and track repair ticks retain the shot parent. The impact records
 ignition, the source module and successful replication enqueues. Each fire
 tick records the attacker, remaining ticks, HP lost and whether the fire

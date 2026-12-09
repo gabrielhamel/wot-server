@@ -1,5 +1,6 @@
 //! Stock client vehicle collision models, materials and ammunition definitions.
 
+use super::items::stun_defaults;
 use crate::ResourceBundle;
 use crate::pxml::{Element, Value};
 use anyhow::{Context, Result};
@@ -35,7 +36,7 @@ pub struct CombatModels {
     module_groups: BTreeMap<String, Vec<String>>,
     projectile_speed_factor: f32,
     explosion_factors: [f32; 4],
-    stun_defaults: [f32; 5],
+    stun_defaults: ShellStun,
 }
 
 impl CombatModels {
@@ -46,7 +47,7 @@ impl CombatModels {
                 module_groups: BTreeMap::new(),
                 projectile_speed_factor: 1.0,
                 explosion_factors: [0.5, 1.1, 0.05, 1.1],
-                stun_defaults: [30.0, 0.45, 0.55, 5.0, 0.6],
+                stun_defaults: stun_defaults(None),
             });
         };
         Ok(Self {
@@ -388,20 +389,25 @@ impl CombatModels {
                 .clamp(0.0, 100.0);
             let [splash, absorption, edge, fragments] = self.explosion_factors;
             let factor = |key, fallback| float(&[key]).filter(|v| *v > 0.0).unwrap_or(fallback);
-            let [duration, guaranteed, coefficient, minimum, turret_traverse] = self.stun_defaults;
+            let defaults = self.stun_defaults;
             let stun = (artillery
                 && property(&["hasStun"]).and_then(Value::as_boolean) == Some(true))
             .then(|| ShellStun {
                 radius: factor("stunRadius", radius).clamp(0.0, 100.0),
-                duration: factor("stunDuration", duration).clamp(0.0, 120.0),
+                duration: factor("stunDuration", defaults.duration).clamp(0.0, 120.0),
                 guaranteed: float(&["guaranteedStunDuration"])
-                    .unwrap_or(guaranteed)
+                    .unwrap_or(defaults.guaranteed)
                     .clamp(0.0, 1.0),
                 damage_coefficient: float(&["damageDurationCoeff"])
-                    .unwrap_or(coefficient)
+                    .unwrap_or(defaults.damage_coefficient)
                     .clamp(0.0, 1.0),
-                minimum,
-                turret_traverse: turret_traverse.clamp(0.0, 1.0),
+                guaranteed_effect: float(&["guaranteedStunEffect"])
+                    .unwrap_or(defaults.guaranteed_effect)
+                    .clamp(0.0, 1.0),
+                damage_effect_coefficient: float(&["damageEffectCoeff"])
+                    .unwrap_or(defaults.damage_effect_coefficient)
+                    .clamp(0.0, 1.0),
+                ..defaults
             });
             ExplosiveShell {
                 explosion_radius: radius,
@@ -565,7 +571,7 @@ mod tests {
             .into(),
             projectile_speed_factor: 1.0,
             explosion_factors: [0.0; 4],
-            stun_defaults: [0.0; 5],
+            stun_defaults: stun_defaults(None),
         };
         let protection = models
             .protected_materials(Some(&Value::String("tankmen wheel".to_owned())))
@@ -688,6 +694,16 @@ mod tests {
             assert_eq!(he.artillery_radius, radius);
             assert_eq!(he.explosion_radius, radius);
             assert_eq!(he.stun.is_some(), stuns);
+            if let Some(stun) = he.stun {
+                assert_eq!(
+                    (
+                        stun.view_range,
+                        stun.guaranteed_effect,
+                        stun.damage_effect_coefficient
+                    ),
+                    (0.75, 0.75, 0.25),
+                );
+            }
             assert_eq!(shell.device_protection.indirect.contains(driver), stuns);
             assert!(!shell.device_protection.direct.contains(driver));
         }
@@ -701,7 +717,7 @@ mod tests {
             module_groups: BTreeMap::new(),
             projectile_speed_factor: 0.5,
             explosion_factors: [0.0; 4],
-            stun_defaults: [0.0; 5],
+            stun_defaults: stun_defaults(None),
         };
         let mut shell = Element::new();
         shell.add_children("kind", Value::String("ARMOR_PIERCING".into()));

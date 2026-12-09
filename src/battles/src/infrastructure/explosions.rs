@@ -203,25 +203,25 @@ impl Battle {
                 }
             }
             let hp = strongest.round() as u16;
-            let duration = profile
+            let stun = profile
                 .stun
                 .filter(|stun| closest <= stun.radius)
-                .map_or(0.0, |stun| {
+                .and_then(|stun| {
                     let direct_damage = direct.map_or(0, |hit| hit.damage);
                     let damage_fraction =
                         (f32::from(hp.max(direct_damage)) / damage.max(1.0)).min(1.0);
                     let seconds = stun.duration
                         * (stun.guaranteed + stun.damage_coefficient * damage_fraction)
                         * (1.0 - closest / stun.radius);
-                    if seconds >= stun.minimum {
-                        seconds
-                    } else {
-                        0.0
-                    }
+                    let severity = (stun.guaranteed_effect
+                        + stun.damage_effect_coefficient * damage_fraction)
+                        .clamp(0.0, 1.0);
+                    let vision = 1.0 - (1.0 - stun.view_range) * severity;
+                    (seconds >= stun.minimum && seconds > 0.0).then_some((seconds, vision))
                 });
             let strikes = blast_devices.strikes(blast.shot, &self.parameters);
-            if hp != 0 || duration > 0.0 || strikes.iter().any(Option::is_some) {
-                hits.push((victim, hp, duration, strikes));
+            if hp != 0 || stun.is_some() || strikes.iter().any(Option::is_some) {
+                hits.push((victim, hp, stun, strikes));
             }
         }
         let applied = &mut outcome.hits;
@@ -246,14 +246,24 @@ impl Battle {
                 });
             }
             let fire_stopped = health == 0 && target.active_fire.is_some();
-            let stunned = (health > 0 && stun > 0.0)
-                .then(|| now + Duration::from_secs_f32(stun))
-                .filter(|end| {
-                    target
-                        .pending_stun
-                        .as_ref()
-                        .is_none_or(|(current, _)| end > current)
-                });
+            let stun_end = stun.filter(|_| health > 0).map(|(seconds, vision)| {
+                let end = now + Duration::from_secs_f32(seconds);
+                let until = end
+                    .saturating_duration_since(self.started_at)
+                    .as_nanos()
+                    .div_ceil(TICK.as_nanos());
+                target
+                    .tank
+                    .apply_stun_vision(u32::try_from(until).unwrap_or(u32::MAX), vision);
+                target.spotting_parent = Some(span.clone());
+                end
+            });
+            let stunned = stun_end.filter(|end| {
+                target
+                    .pending_stun
+                    .as_ref()
+                    .is_none_or(|(current, _)| end > current)
+            });
             if let Some(end) = stunned {
                 target.pending_stun = Some((end, span.clone()));
                 target.track_targeting_change(Some(span), |tank| {
@@ -535,14 +545,21 @@ impl Battle {
         wire: &ArenaWire,
         now: Instant,
     ) {
+        let tick = self.ticks(now);
         let mut expired = Vec::new();
         for participant in self.players.values_mut() {
+            if participant.tank.expire_stun_vision(tick)
+                && let Some((_, parent)) = &participant.pending_stun
+            {
+                participant.spotting_parent = Some(parent.clone());
+            }
             if participant
                 .pending_stun
                 .as_ref()
                 .is_some_and(|(end, _)| *end <= now || participant.tank.health <= 0)
                 && let Some((_, span)) = participant.pending_stun.take()
             {
+                participant.spotting_parent = Some(span.clone());
                 participant
                     .track_targeting_change(Some(&span), |tank| tank.set_stun_traverse(None));
                 expired.push((participant.vehicle.entity_id, span));

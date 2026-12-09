@@ -68,10 +68,11 @@ fn sixth_sense_starts_threat_search_for_its_trained_owner_and_expires_on_time() 
     battle.parameters.spotting_far_ticks = 1;
     prepare_spotting_vehicle(battle.players.get_mut(&SHOOTER).unwrap(), 0.0, 300.0, 0.02);
     prepare_spotting_vehicle(battle.players.get_mut(&VICTIM).unwrap(), 303.0, 400.0, 0.0);
+    battle.players.get_mut(&SHOOTER).unwrap().last_view_range = None;
     let enemy = battle.players[&VICTIM].vehicle.entity_id;
     let now = battle.started_at;
     for (tick, expected_range, sees_enemy, hud_update) in [
-        (0, 300, false, false),
+        (0, 300, false, true),
         (29, 300, false, false),
         (30, 306, false, true),
         (31, 306, true, false),

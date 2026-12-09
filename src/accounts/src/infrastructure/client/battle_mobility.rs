@@ -765,6 +765,30 @@ mod tests {
             fitted.modifiers.seasonal_camouflage,
             [0.0, vehicle.modules.camouflage_bonus, 0.0]
         );
+        let mut dual_radio = (**crew).clone();
+        let second_radio = dual_radio
+            .seats
+            .iter_mut()
+            .find(|seat| !seat.commander)
+            .unwrap();
+        second_radio.radio_operator = true;
+        let second_material = second_radio.material.unwrap();
+        let shared_role = dual_radio.effective_profile(|_| false, false);
+        assert_eq!(
+            shared_role.modifiers.threat_search_view_bonus,
+            fitted.modifiers.threat_search_view_bonus / 2.0
+        );
+        let without_mentor = dual_radio.effective_profile(|id| id == second_material, false);
+        dual_radio
+            .seats
+            .iter_mut()
+            .find(|seat| seat.commander)
+            .unwrap()
+            .training
+            .mentor = 1.0;
+        let with_mentor = dual_radio.effective_profile(|id| id == second_material, false);
+        assert!(with_mentor.radio_range > without_mentor.radio_range);
+        assert!(with_mentor.radio_range < shared_role.radio_range);
         let transferred = snapshot
             .crew
             .as_mut()
@@ -794,6 +818,102 @@ mod tests {
             project(&snapshot).modifiers.seasonal_camouflage,
             [vehicle.modules.camouflage_bonus; 3]
         );
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with an extracted client bundle"]
+    fn archive_reconnaissance_loadout_uses_current_eu_factors() {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let catalog =
+            super::super::GarageCatalog::load(ResourceBundle::open(Path::new(&root)).unwrap(), &[])
+                .unwrap();
+        let key = "germany:G125_Spz_57_Rh";
+        let mut snapshot = AccountSnapshot {
+            id: 2,
+            display_name: "Scout".into(),
+            revision: 1,
+            balances: Default::default(),
+            crew: None,
+            vehicles: vec![OwnedVehicle {
+                inventory_id: 1,
+                catalog_key: key.into(),
+                ammunition: None,
+                has_crew: true,
+            }],
+            depot_shells: Default::default(),
+            progression: Default::default(),
+            settings: Default::default(),
+        };
+        let mobility = &catalog.battle_mobility;
+        let item = |items: &BTreeMap<u16, Item>, name: &str, item_type| {
+            let (&id, _) = items.iter().find(|(_, item)| item.name == name).unwrap();
+            IntCompactDescr {
+                id,
+                item_type,
+                nation: 15,
+            }
+            .to_int() as i32
+        };
+        use super::super::items::item_type::{EQUIPMENT, OPTIONAL_DEVICE};
+        let mut layout = [0; crate::MAX_EQUIPMENT_SLOTS];
+        layout[..3].copy_from_slice(
+            &[
+                "stereoscope_tier1",
+                "deluxImprovedVentilation",
+                "deluxCoatedOptics",
+            ]
+            .map(|name| item(&mobility.devices, name, OPTIONAL_DEVICE)),
+        );
+        snapshot.progression.equipment.insert(1, layout);
+        let mut consumables = crate::VehicleConsumables::default();
+        consumables.layout[0] = item(&mobility.supplies, "chocolate", EQUIPMENT);
+        snapshot.progression.set_vehicle_consumables(1, consumables);
+        snapshot.progression.set_directive_slot(
+            1,
+            crate::DirectiveSlot {
+                installed: Some(item(
+                    &mobility.supplies,
+                    "coatedOpticsBattleBooster",
+                    EQUIPMENT,
+                )),
+                auto_resupply: false,
+            },
+        );
+        let mut crew = catalog.crew_roster(&snapshot).unwrap();
+        let vehicle = catalog.vehicle(key).unwrap();
+        for (index, id) in crew
+            .seats(1, vehicle.crew_roles.len())
+            .into_iter()
+            .enumerate()
+        {
+            let m = crew.members.get_mut(&id.unwrap()).unwrap();
+            m.training.perks = vec![9];
+            if m.role == 1 {
+                m.training.perks.push(17);
+            }
+            if vehicle.crew_roles[index].contains(&2) {
+                if m.role == 2 {
+                    m.training.perks.push(54);
+                } else {
+                    m.training.bonus_perks = vec![54];
+                }
+            }
+            m.training.last_perk_level = 100;
+        }
+        snapshot.crew = Some(crew);
+        let spotting = catalog
+            .battle_vehicle(&snapshot, 1)
+            .unwrap()
+            .unwrap()
+            .performance
+            .spotting
+            .unwrap();
+        let qualification = 1.0 + 0.43 * (0.05 + 0.085 + 0.10);
+        let crew_vision = 1.0 + (0.02 + 0.03) * 1.24;
+        let view = 420.0 * qualification * crew_vision * 1.023;
+        assert!((spotting.view_range - view * 1.135).abs() < 0.01);
+        assert!((spotting.modifiers.stationary_view_range - view * 1.275).abs() < 0.01);
+        assert!((spotting.radio_range - 750.0 * qualification).abs() < 0.01);
     }
 
     #[test]

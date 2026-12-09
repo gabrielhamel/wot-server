@@ -42,7 +42,10 @@ and moving base values. Concealment training then multiplies those values
 by `0.57 + 0.43 × effective training`, with training measured as a fraction.
 Crew contributions include partial training, secondary roles, Brothers in
 Arms, equipment and food. Injuring a crew member removes their contribution.
-Injuring the commander also removes the bonus they give the other seats.
+Specialists sharing a qualification average its perk across the assigned
+seats. Mentor lets an active commander cover part of a wounded radio
+operator's qualification, divided among all incapacitated crew. Injuring
+the commander removes the bonus they give the other seats.
 A first aid kit restores the recovered crew's contributions. A burning
 vehicle loses the crew contributions and incurs its own resource-defined
 `firePenalty`.
@@ -90,6 +93,20 @@ The corresponding `scripts.pkg` contains the following Python bytecode.
 | `items/utils.pyc::getInvisibility` | Offsets 22–71 accumulate additive equipment and vehicle terms. `getClientInvisibility` evaluates the moving and stationary cases separately. |
 | `items/artefacts.pyc::CamouflageNet.transformFactors` and `Stereoscope.transformFactors` | The net takes the excess over the static exhaust bonus. The binocular calculation compensates for the installed static optics factor. |
 | `gui/shared/items_parameters/params.pyc::VehicleParams.__getInvisibilityValues` | Offsets 77–100 multiply each final vehicle concealment value by the gun's firing multiplier. This establishes how the current garage calculates firing concealment. Replay records expose resulting entity transitions and cannot isolate a particular equipment bonus. |
+
+The archived article's Rhm. Panzerwagen example gives 653.79 m for client
+1.22. The equivalent current loadout has a 420 m turret, scouting-slot
+binoculars (1.275), Experimental Optics (1.135), Optical Calibration
+(script factor 1.023), bond ventilation (8.5%), food (10%), Brothers in
+Arms (5%), Recon and Situational Awareness. The normal Accounts battle
+projection produces 640.57 m stationary view, 570.23 m moving view and
+825.79 m signal range. The commander doubles as radio operator in these
+resources. The radio-range section of the archive specifies the mounted
+radio, its operators' qualification and the combined ranges of directly
+communicating allies. Duty Comes First and Increased Focus were converted
+to Practicality and Sound Detection directives in the crew rework.
+[Archived View Range and Radio Range](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics)
+and [Wargaming crew perks update](https://worldoftanks.com/en/news/general-news/new-crew-perks-1-26/).
 
 The resource-backed RU 251 launch test fits equipment and crew, compares
 hull and turret exterior placements between seasons, resolves a style hull,

@@ -223,6 +223,19 @@ measures the owner's events. Simultaneous tie-breaking, award rounding and
 the production server's precise feedback delay remain unmeasured.
 [Nordskar and Glacier replay evidence](battle-replays.md#first-spotting-radio-assistance-and-artillery-draw-distance)
 
+### Vehicle-specific spotting mechanics
+
+The March 2025 archive covers ordinary detection and stationary equipment.
+Three vehicle-specific behaviors fall outside Training's current implementation.
+The entry points below were checked against the installed EU `2.4.2.1 #1011`
+`scripts.pkg`, including its compiled input handler and entity and component definitions.
+
+| Vehicle | Retail behavior | Training coverage |
+| --- | --- | --- |
+| Strv S1 | Hull traverse in Siege Mode preserves an active Camouflage Net and Binocular Telescope. [Wargaming's Strv S1 guide](https://worldoftanks.eu/en/news/specials/strv-s1-october/) | The client sends `Avatar.vehicle_changeSetting(SIEGE_MODE_ENABLED, enabled)` with setting `3`. The server decodes the setting and reports `unimplemented`. Its tank model has no authoritative siege transition and therefore counts a hull turn as motion for both equipment timers. [Battle controls](../src/battles/src/infrastructure/controls.rs), [spotting update](../src/battles/src/infrastructure/spotting.rs) |
+| WZ-219 | The IRST scans a narrowing sector. Detected opponents and the operator first see each other's warning icons. Full mutual spotting can follow. [Wargaming's WZ-219 guide](https://worldoftanks.eu/en/news/general-news/2-4-new-tier-11-tanks/) | The client declares owner cell methods `SightPointerComponent.tryActivate` and `tryDeactivate`. Training has no handler for either, so there is no scan, paired warning or IRST spotting. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
+| leKpz Borkenkäfer | Activating the Laser Target Designator marks the next shot. A hit on a spotted enemy extends its spotted time and increases incoming shell damage. A blind hit displays a position marker. [Wargaming's leKpz Borkenkäfer guide](https://worldoftanks.eu/en/news/general-news/update-2-0-tier-11-tank-destroyers-light-tanks/) | The client's `TargetDesignatorController.tryActivate` owner cell method has no Training handler. Its special shot, duration and blind-hit marker are unsupported. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
+
 ## Native battle feedback and postmortem view
 
 Arcade hides shot results, critical feedback and damage logs from the shooter
@@ -1253,7 +1266,14 @@ vehicle impact. For a terrain hit, it precedes the scene explosion and visible
 vehicle damage effects. Both sequences occur in the M12 replay.
 Nearby vehicles use their own blast exposure, distance and team damage rules. The shooter can
 take splash damage from a nearby impact, including a shell fired into a wall. Training
-uses the vehicle's stun property and reduces gun traverse while stunned.
+publishes the vehicle's stun timer and reduces gun traverse and view range.
+The effective view range used for detection and the owner's HUD uses the
+shell's maximum view penalty from `common/stun.xml`. For a 400 m observer the
+current EU defaults give 325 m on a zero-damage stun and 300 m at full damage.
+The shell's guaranteed and damage-dependent coefficients set the penalty between
+those endpoints. Overlapping stuns apply the strongest active view penalty.
+When it expires, any weaker remaining effect takes over. A first aid kit
+removes all active stun penalties. [Wargaming’s artillery guide](https://wargaming.net/support/en/products/wot/article/19514/)
 The server approximates blast exposure and stun falloff. It still needs a
 native comparison for timers and the full stun effects on vehicle stats.
 

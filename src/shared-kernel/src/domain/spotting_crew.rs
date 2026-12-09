@@ -4,6 +4,7 @@ use super::vehicle_performance::VehicleSpotting;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpottingPerks {
     pub recon: f32,
+    pub mentor: f32,
     pub damaged_optics: f32,
     pub awareness: f32,
     pub designated_target: f32,
@@ -65,11 +66,8 @@ impl SpottingCrew {
                 0.0
             }
         };
-        let skill = |get: fn(&SpottingSeat) -> f32| {
-            members
-                .clone()
-                .map(|m| trained(m, get(m)))
-                .fold(0.0_f32, f32::max)
+        let skill = |get: fn(&SpottingSeat) -> f32, seats: f32| {
+            members.clone().map(|m| trained(m, get(m))).sum::<f32>() / seats
         };
         let average = members.clone().map(|m| m.camouflage).sum::<f32>() / crew_count;
         let mut camouflage_level = members
@@ -93,21 +91,33 @@ impl SpottingCrew {
             .filter(|m| m.radio_operator)
             .count()
             .max(1) as f32;
-        let radio_level = members
+        let gunner_count = self.seats.iter().filter(|m| m.gunner).count().max(1) as f32;
+        let unavailable = self.seats.len() - members.clone().count();
+        let radio_unavailable =
+            radio_count - members.clone().filter(|m| m.radio_operator).count() as f32;
+        let mentor = if unavailable > 0 {
+            self.coefficients.mentor * skill(|m| m.training.mentor, 1.0) * radio_unavailable
+                / unavailable as f32
+        } else {
+            0.0
+        };
+        let radio_level = (members
             .clone()
             .filter(|m| m.radio_operator)
             .map(|m| 1.0 + bonus(m))
             .sum::<f32>()
+            + mentor)
             / radio_count;
         profile.radio_range *= 0.57 + 0.43 * radio_level;
         let commander_level = if commander { 1.0 + common_bonus } else { 0.0 };
-        let recon = skill(|m| m.training.recon);
-        let awareness = skill(|m| m.training.awareness);
+        let whole_percent = |level: f32| (level * 100.0).round() / 100.0;
+        let recon = whole_percent(skill(|m| m.training.recon, 1.0));
+        let awareness = whole_percent(skill(|m| m.training.awareness, radio_count));
         let view = (0.57 + 0.43 * commander_level)
             * (1.0 + self.coefficients.recon * recon + self.coefficients.awareness * awareness);
         profile.view_range *= view;
         profile.modifiers.stationary_view_range *= view;
-        let target = skill(|m| m.training.designated_target);
+        let target = skill(|m| m.training.designated_target, gunner_count);
         let target = self
             .designated_directive
             .filter(|_| members.clone().any(|m| m.gunner))
@@ -121,11 +131,11 @@ impl SpottingCrew {
         profile.modifiers.designated_target_seconds = self.coefficients.designated_target * target;
         profile.modifiers.recon_damage_mitigation = self.coefficients.damaged_optics * recon;
         profile.modifiers.own_spotted_seconds +=
-            self.coefficients.jamming * skill(|m| m.training.jamming);
+            self.coefficients.jamming * skill(|m| m.training.jamming, radio_count);
         profile.modifiers.sixth_sense_seconds +=
-            self.coefficients.interception * skill(|m| m.training.interception);
+            self.coefficients.interception * skill(|m| m.training.interception, radio_count);
         profile.modifiers.threat_search_view_bonus =
-            self.coefficients.threat_search * skill(|m| m.training.threat_search);
+            self.coefficients.threat_search * skill(|m| m.training.threat_search, radio_count);
         profile
     }
 }
