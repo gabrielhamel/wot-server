@@ -92,6 +92,7 @@ pub struct Peer {
     pub geometry: Option<client::arena::GeometryMapping>,
     pub arena_entities: Vec<client::arena::CreateArenaEntity>,
     pub arena_roster: Option<Vec<u8>>,
+    pub vehicles_info: Option<Vec<u8>>,
     pub resets: usize,
     pub positions: BTreeMap<u32, glam::Vec3>,
     pub vehicle_position_frames: BTreeMap<u32, usize>,
@@ -160,6 +161,7 @@ impl Peer {
             geometry: None,
             arena_entities: Vec::new(),
             arena_roster: None,
+            vehicles_info: None,
             resets: 0,
             positions: BTreeMap::new(),
             vehicle_position_frames: BTreeMap::new(),
@@ -703,6 +705,7 @@ impl Peer {
                             self.geometry = None;
                             self.arena_entities.clear();
                             self.arena_roster = None;
+                            self.vehicles_info = None;
                             self.resets += 1;
                             self.engine_gear = None;
                         }
@@ -751,13 +754,23 @@ impl Peer {
                             );
                         }
                         client::arena::NrlCreateNode::ID => {
-                            self.arena_roster = Some(
-                                element
-                                    .read_simple::<client::arena::NrlCreateNode>()
-                                    .unwrap()
-                                    .element
-                                    .0,
-                            );
+                            let node = element
+                                .read_simple::<client::arena::NrlCreateNode>()
+                                .unwrap()
+                                .element
+                                .0;
+                            let roster_type = dispatch
+                                .entity_from_name("AvatarVehiclesInfo")
+                                .and_then(|(id, _)| dispatch.component_nrl_id(id))
+                                .unwrap();
+                            // Compound create instruction with an entity node followed by a component node.
+                            if node.get(4) == Some(&1)
+                                && node.get(14) == Some(&2)
+                                && node.get(15..17) == Some(&roster_type.to_le_bytes())
+                            {
+                                self.vehicles_info = Some(node.clone());
+                            }
+                            self.arena_roster = Some(node);
                         }
                         client::arena::SpaceProperty::ID => {
                             element

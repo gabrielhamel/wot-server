@@ -91,12 +91,45 @@ async fn exercise_match(with_opponent: bool) {
     let worker = tokio::task::spawn_blocking(move || gateway.run(stopping));
     let result = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
-        let _controller = with_opponent.then(|| {
-            super::admin_battle_flow::connect_bot(&runtime, address, "Fixture Controller", None)
+        let controller = with_opponent.then(|| {
+            let (outbox, mut stream, _) = super::admin_battle_flow::connect_bot(
+                &runtime,
+                address,
+                "Fixture Controller",
+                None,
+            );
+            let seats = runtime.spawn(async move {
+                let mut bots = BTreeSet::new();
+                while bots.len() < 28 {
+                    let event = stream
+                        .message()
+                        .await
+                        .unwrap()
+                        .expect("registered controller stream");
+                    if matches!(
+                        event.message,
+                        Some(wot_bot_protocol::server_message::Message::BattleStarted(_))
+                    ) {
+                        let seat = event.seat.unwrap();
+                        assert!(bots.insert((seat.battle_id, seat.bot_id)));
+                    }
+                }
+                (bots, stream)
+            });
+            (outbox, seats)
         });
         let peer = garage_peer(&script, login, &login_name);
         let opponent = opponent_login.map(|login_name| garage_peer(&script, login, &login_name));
-        exercise_queue(&script, peer, opponent, driver);
+        let arena = exercise_queue(&script, peer, opponent, driver);
+        if let Some((_outbox, seats)) = controller {
+            let (bots, _stream) = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), seats)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            });
+            assert!(bots.iter().all(|(battle, _)| u64::from(*battle) == arena));
+        }
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -139,7 +172,7 @@ fn exercise_queue(
     mut peer: Peer,
     mut opponent: Option<Peer>,
     driver: &str,
-) {
+) -> u64 {
     enqueue(&mut peer, script, 9999);
     peer.until(script, |p| callback(p, 0, "onEnqueueFailure"));
     enqueue(&mut peer, script, 1);
@@ -193,30 +226,40 @@ fn exercise_queue(
     );
     assert!(start.elapsed() >= Duration::from_secs(30));
     peer.enable_entities();
-    peer.until(script, |p| p.arena_roster.is_some());
+    peer.until(script, |p| p.vehicles_info.is_some());
     assert_eq!(peer.global_chat_enabled, Some(false));
     assert!(peer.geometry.is_some());
     assert_roster(script, &peer, driver, opponent.is_some());
     if let Some(other) = &mut opponent {
         other.until(script, |p| p.resets == 1);
         other.enable_entities();
-        other.until(script, |p| p.arena_roster.is_some());
+        other.until(script, |p| p.vehicles_info.is_some());
         assert_eq!(other.entered_arena, peer.entered_arena);
         other.command(script, "setClientReady", vec![]);
     }
     peer.command(script, "setClientReady", vec![]);
-    peer.until(script, |p| p.methods.iter().any(|(name, args)| {
-        let [Value::UInt8(3), Value::String(StringValue::Raw(data))] = &args[..] else {return false;};
-        name == "updateArena" && matches!(wot_platform::client_formats::pickle::from_reader(
-            flate2::read::ZlibDecoder::new(data.as_slice())),
-            Ok(Pickle::Tuple(fields)) if fields.first() == Some(&Pickle::I64(2)) && fields.get(2) == Some(&Pickle::I64(30)))
-    }));
+    peer.until(script, |p| {
+        p.methods.iter().any(|(name, args)| {
+            if name != "updateArena" {
+                return false;
+            }
+            let [Value::UInt8(3), Value::String(StringValue::Raw(data))] = &args[..] else {
+                return false;
+            };
+            let period = wot_platform::client_formats::pickle::from_reader(
+                flate2::read::ZlibDecoder::new(data.as_slice()),
+            );
+            matches!(period, Ok(Pickle::Tuple(fields)) if fields.first() == Some(&Pickle::I64(2))
+                && fields.get(2) == Some(&Pickle::I64(30)))
+        })
+    });
+    peer.entered_arena.unwrap().0
 }
 
 fn assert_roster(script: &ScriptDispatch, peer: &Peer, driver: &str, with_opponent: bool) {
     let schema = script.entity_from_name("AvatarVehiclesInfo").unwrap().1;
     let children = schema.properties.len() + schema.client_methods.len() + 1;
-    let node = peer.arena_roster.as_ref().unwrap();
+    let node = peer.vehicles_info.as_ref().unwrap();
     let mut properties = &node[19 + children + children.div_ceil(8)..];
     let ty = &schema
         .properties
@@ -330,7 +373,9 @@ fn assert_queue_trace(account: i64, with_opponent: bool) {
         spans
             .iter()
             .filter(in_match)
-            .any(|s| s.name == "battles.prepare")
+            .any(|s| s.name == "battles.prepare"
+                && has(s, "input.battle.spotting_system", "arcade")
+                && has(s, "input.battle.global_chat_enabled", "false"))
     );
     assert!(
         spans
