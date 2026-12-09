@@ -67,7 +67,12 @@ observed target's moving and foliage concealment. Improved Radio Set,
 Jamming, Signal Interception, Designated Target and Threat Search carry their
 trained or equipped modifiers to the arena's contact and warning timers.
 Optical Calibration, Natural Cover and the corresponding crew directives
-use their installed equipment or perk prerequisites. The native driver's
+use their installed equipment or perk prerequisites. Natural Cover and Focus
+on Target can strengthen a learned perk in a full layout. Granting a missing
+perk requires a free slot in that seat's corresponding major or bonus role.
+[Wargaming directives guide](https://worldoftanks.eu/en/content/guide/game-mechanics-and-achievements/directives/).
+
+The native driver's
 and following player's view-range circles receive the updated
 `OwnVehicle.syncVehicleAttrs.circularVisionRadius`.
 

@@ -225,6 +225,10 @@ impl BattleMobility {
                     }),
                     brothers_in_arms: trained.map_or(0.0, |m| perk(m, 9, m.role)),
                     camouflage: trained.map_or(0.0, |m| perk(m, 8, m.role)),
+                    can_use_camouflage_directive: member
+                        .is_some_and(|m| m.training.can_use_perk_directive(8, m.role, roles)),
+                    can_use_designated_directive: member
+                        .is_some_and(|m| m.training.can_use_perk_directive(40, m.role, roles)),
                     training: SpottingPerks {
                         recon: qualification(1, 17),
                         mentor: qualification(1, 16),

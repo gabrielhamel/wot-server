@@ -23,6 +23,8 @@ pub struct SpottingSeat {
     pub efficiency: f32,
     pub brothers_in_arms: f32,
     pub camouflage: f32,
+    pub can_use_camouflage_directive: bool,
+    pub can_use_designated_directive: bool,
     pub training: SpottingPerks,
 }
 
@@ -75,12 +77,17 @@ impl SpottingCrew {
             .map(|m| trained(m, m.camouflage))
             .sum::<f32>()
             / crew_count;
-        if self.camouflage_directive > 0.0 && members.clone().next().is_some() {
-            camouflage_level = if average < 1.0 {
-                1.0 + camouflage_level - average
+        if self.camouflage_directive > 0.0 {
+            if average < 1.0 {
+                camouflage_level += members
+                    .clone()
+                    .filter(|m| m.can_use_camouflage_directive)
+                    .map(|m| 1.0 - m.camouflage)
+                    .sum::<f32>()
+                    / crew_count;
             } else {
-                camouflage_level * self.camouflage_directive
-            };
+                camouflage_level *= self.camouflage_directive;
+            }
         }
         let camouflage = 0.57 + 0.43 * camouflage_level;
         profile.still_concealment *= camouflage;
@@ -118,16 +125,22 @@ impl SpottingCrew {
         profile.view_range *= view;
         profile.modifiers.stationary_view_range *= view;
         let target = skill(|m| m.training.designated_target, gunner_count);
-        let target = self
-            .designated_directive
-            .filter(|_| members.clone().any(|m| m.gunner))
-            .map_or(target, |multiplier| {
-                if target >= 1.0 {
-                    target * multiplier
-                } else {
-                    1.0
-                }
-            });
+        let target = self.designated_directive.map_or(target, |multiplier| {
+            let gunners = members.clone().filter(|m| m.can_use_designated_directive);
+            let learned = gunners
+                .clone()
+                .map(|m| m.training.designated_target)
+                .sum::<f32>();
+            if learned >= gunner_count {
+                target * multiplier
+            } else {
+                target
+                    + gunners
+                        .map(|m| (1.0 - trained(m, m.training.designated_target)).max(0.0))
+                        .sum::<f32>()
+                        / gunner_count
+            }
+        });
         profile.modifiers.designated_target_seconds = self.coefficients.designated_target * target;
         profile.modifiers.recon_damage_mitigation = self.coefficients.damaged_optics * recon;
         profile.modifiers.own_spotted_seconds +=

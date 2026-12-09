@@ -818,6 +818,75 @@ mod tests {
             project(&snapshot).modifiers.seasonal_camouflage,
             [vehicle.modules.camouflage_bonus; 3]
         );
+        let directive = |name| {
+            let (&id, _) = catalog
+                .battle_mobility
+                .supplies
+                .iter()
+                .find(|(_, item)| item.name == name)
+                .unwrap();
+            crate::DirectiveSlot {
+                installed: Some(
+                    IntCompactDescr {
+                        id,
+                        item_type: super::super::items::item_type::EQUIPMENT,
+                        nation: 15,
+                    }
+                    .to_int() as i32,
+                ),
+                auto_resupply: false,
+            }
+        };
+        for member in snapshot.crew.as_mut().unwrap().members.values_mut() {
+            member.specialization = vehicle.template.descr.type_id;
+            member.training.perks = (0..64)
+                .filter(|&p| {
+                    p != 8
+                        && p != 40
+                        && perk_role(p)
+                            .is_some_and(|role| role.is_none_or(|role| role == member.role))
+                })
+                .take(crate::MAX_MAJOR_PERKS)
+                .collect();
+            member.training.bonus_perks.clear();
+        }
+        let full = project(&snapshot);
+        snapshot
+            .progression
+            .set_directive_slot(1, directive("camouflageBattleBooster"));
+        assert_eq!(project(&snapshot).still_concealment, full.still_concealment);
+        snapshot
+            .progression
+            .set_directive_slot(1, directive("rancorousBattleBooster"));
+        assert_eq!(project(&snapshot).modifiers.designated_target_seconds, 0.0);
+        let gunner = snapshot
+            .crew
+            .as_mut()
+            .unwrap()
+            .members
+            .values_mut()
+            .find(|member| member.role == GUNNER)
+            .unwrap();
+        gunner.training.perks.pop();
+        assert!(project(&snapshot).modifiers.designated_target_seconds > 0.0);
+        snapshot
+            .progression
+            .set_directive_slot(1, directive("camouflageBattleBooster"));
+        assert!(project(&snapshot).still_concealment > full.still_concealment);
+        let gunner = snapshot
+            .crew
+            .as_mut()
+            .unwrap()
+            .members
+            .values_mut()
+            .find(|member| member.role == GUNNER)
+            .unwrap();
+        gunner.training.perks.push(40);
+        let learned = project(&snapshot).modifiers.designated_target_seconds;
+        snapshot
+            .progression
+            .set_directive_slot(1, directive("rancorousBattleBooster"));
+        assert!(project(&snapshot).modifiers.designated_target_seconds > learned);
     }
 
     #[test]
