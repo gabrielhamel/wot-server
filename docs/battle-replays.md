@@ -13,6 +13,54 @@ Toolkit's [capture player](references/wg-toolkit-rs/wg-toolkit-wot/src/replay.rs
 and [drive comparison](references/wg-toolkit-rs/wg-toolkit-wot/src/base/physics/drive_replay.rs)
 read the Toolkit's own proxy format.
 
+## Random Battle entry on 9 December 2026
+
+The local EU client on `v.2.4.2.1 #1011` logged a Random Battle on
+`105_germany` at 17:00. The executable SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The space loaded in 7.438 s. At 17:00:39.544, the dog-tag marker callback
+raised an exception looking up a component during `Avatar.setClientReady`.
+The stack passes through `Avatar.__startVehicleVisual` and
+`DogTagsController.__addDogTagMarker`. The same exception occurred on
+Siegfried Line and Ensk.
+
+The client's `replays/replay_last_battle.wotreplay` had SHA-256
+`babc4c98a5d98ea285938986ea834ea0b4b2a5e5cd1564f80ee9e57ba011eb35`.
+It had zero metadata blocks. For offline inspection with `cargo wot-replay`,
+a working copy supplied one empty JSON object in the header and preserved
+the encrypted playback stream. All 32,912 type `0x0A` position records had
+45-byte payloads and a playback clock of 0.000 s. The wall-clock timings
+above come from `game.log`.
+
+| Inflated offset | Recorded pose |
+| --- | --- |
+| 8280 | Avatar 1810354523 rides Vehicle 1810354524 at local (0, 0, 0). All 2,057 Avatar poses have that parent and local offset. |
+| 8964 | Vehicle 1810354524 is unparented at world (−401.024, 0, 176.662) m. The stream also contains positions for 14 other vehicles. |
+
+The [EU3 Prokhorovka sample](#strv-103b-siege-transitions) shows the same
+coordinate convention at offsets 14451 and 14508. The Avatar is within
+0.000004 m of its parent's local origin and the Vehicle is at world
+(1.652, 7.257, −471.675) m.
+
+The client sets its ready flag before iterating the visible vehicles. It
+starts each visual and raises the vehicle-entered event before updating the
+matrix providers. The marker callback reads both the background and engraving
+from `Vehicle.dogTag`. An exception there interrupts the loop before the
+ready RPC, minimap position refresh and Avatar-ready event. This accounts
+for an on-screen tank at spawn while the minimap and camera still use the
+origin. The minimap follows the own-vehicle matrix and sniper aiming uses
+the stabilised vehicle matrix. [Avatar startup](references/wot-src/sources/res/scripts/client/Avatar.py),
+[dog-tag marker lookup](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/dog_tags_ctrl.py),
+[minimap matrices](references/wot-src/sources/res/scripts/client/gui/battle_control/matrix_factory.py)
+and [gun aiming matrices](references/wot-src/sources/res/scripts/client/AvatarInputHandler/AimingSystems/__init__.py).
+
+The installed dog-tag catalog selects background 66 and engraving 300 for a
+starting tag. The Toolkit capture also supplies these components in both
+the selected and default tags. Its engraving has grade 9. The catalog grades
+that engraving by account age. The server sends starter progress and grade
+zero for all seats. [Toolkit Vehicle creation](references/wg-toolkit-rs/wg-toolkit-wot/src/base/battle/vehicle.rs)
+and [client catalog](references/wot-src/sources/res/scripts/item_defs/dog_tags/dog_tags.xml).
+
 ## Inspect a capture
 
 The repository includes raw Random Battle samples under

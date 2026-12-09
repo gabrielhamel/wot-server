@@ -533,6 +533,7 @@ impl BattleRuntime {
         input.battle.suspension.frequency.hz = launch.parameters.suspension_frequency_hz,
         input.battle.suspension.damping_ratio = launch.parameters.suspension_damping_ratio,
         input.outfits.count = tracing::field::Empty,
+        input.dog_tag.background_id = tracing::field::Empty, input.dog_tag.engraving_id = tracing::field::Empty,
         output.battle.id = tracing::field::Empty, output.players.count = tracing::field::Empty,
         output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ), err)]
@@ -552,6 +553,9 @@ impl BattleRuntime {
             span.record("output.outcome", reason.outcome());
             return Ok(BattlePreparation::Rejected(reason));
         };
+        let [background, engraving] = wire.starting_dog_tag;
+        span.record("input.dog_tag.background_id", background);
+        span.record("input.dog_tag.engraving_id", engraving);
         // A messenger sender equal to arenaUniqueID denotes a map-authored waypoint.
         let battle_id = (self.next_id..u32::MAX)
             .map(|previous| previous + 1)

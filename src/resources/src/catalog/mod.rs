@@ -5,6 +5,7 @@ mod combat_models;
 mod cover;
 mod crew;
 mod customization;
+mod dog_tags;
 mod effects;
 mod gun_geometry;
 mod items;

@@ -41,6 +41,9 @@ server. Older manifests without the field remain supported.
   keeps `space.settings` and `terrain2/heights` under the bundled `spaces/`
   tree. Re-extract a bundle without terrain before launching training battles.
   Bundles without arena definitions still serve the garage.
+- **Battles** reads the starting background and engraving for vehicle dog tags
+  from `scripts/item_defs/dog_tags/dog_tags.xml`. Re-extract the bundle when
+  upgrading from a bundle that lacks this file.
 - **Battles** reads countdown waypoint names, positions, team assignments and
   gameplay visibility from `spaces/<map>/prebattle_markers.xml`. The extractor
   selects `PrebattleMarker` objects from the compiled space's Packed XML

@@ -32,6 +32,9 @@ codecs are also available to offline tools that work on the original game data.
 
 ## Catalog lookup
 
+The catalog resolves the starting dog tag's background and engraving from the
+bundle. Battles sends those component IDs when a vehicle enters a player's view.
+
 Vehicle lookup checks the base nation catalog first, then enabled extensions in
 alphabetical order. An extension participates when its nation catalog exists
 and its packed definition sets `IsEnabled` to true. Stock loadouts resolve

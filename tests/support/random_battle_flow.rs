@@ -2,6 +2,7 @@ use super::{
     Peer, Pickle, ScriptDispatch, Value, ammunition_flow::pickle_value, equipment_flow::full_cache,
     player_fixture, telemetry_capture,
 };
+use opentelemetry_sdk::trace::SpanData;
 use std::{
     collections::BTreeSet,
     path::Path,
@@ -27,6 +28,7 @@ async fn exercise_match(with_opponent: bool) {
     let resources =
         wot_resources::ResourceBundle::open(Path::new(&std::env::var("WOT_RESOURCE_DIR").unwrap()))
             .unwrap();
+    let starting_tag = resources.starting_dog_tag().unwrap();
     let repository = PostgresAccounts::new(
         wot_server_runtime::test_support::connect_database(
             &std::env::var("WOT_TEST_DATABASE_URL").unwrap(),
@@ -49,14 +51,20 @@ async fn exercise_match(with_opponent: bool) {
         player_fixture::insert_player(&repository, &login_name, driver, "password", &tank)
             .await
             .unwrap();
-    let opponent_login = if with_opponent {
+    let (opponent_login, opponent_account) = if with_opponent {
         let login = format!("guest_{login_name}");
-        player_fixture::insert_player(&repository, &login, "Matched Opponent", "password", &tank)
-            .await
-            .unwrap();
-        Some(login)
+        let account = player_fixture::insert_player(
+            &repository,
+            &login,
+            "Matched Opponent",
+            "password",
+            &tank,
+        )
+        .await
+        .unwrap();
+        (Some(login), Some(account))
     } else {
-        None
+        (None, None)
     };
     let catalog = Arc::new(GarageCatalog::load(resources.clone(), &tank).unwrap());
     let gateway = Gateway::bind(
@@ -128,7 +136,7 @@ async fn exercise_match(with_opponent: bool) {
         });
         let peer = garage_peer(&script, login, &login_name);
         let opponent = opponent_login.map(|login_name| garage_peer(&script, login, &login_name));
-        let arena = exercise_queue(&script, peer, opponent, driver);
+        let arena = exercise_queue(&script, peer, opponent, driver, starting_tag);
         if let Some((_outbox, seats)) = controller {
             let (bots, _stream) = runtime.block_on(async {
                 tokio::time::timeout(Duration::from_secs(10), seats)
@@ -145,7 +153,7 @@ async fn exercise_match(with_opponent: bool) {
     shutdown.send(true).unwrap();
     controller_server.await.unwrap().unwrap();
     result.unwrap();
-    assert_queue_trace(account, with_opponent);
+    assert_queue_trace(account, opponent_account, starting_tag);
 }
 
 fn garage_peer(script: &ScriptDispatch, login: std::net::SocketAddr, login_name: &str) -> Peer {
@@ -180,6 +188,7 @@ fn exercise_queue(
     mut peer: Peer,
     mut opponent: Option<Peer>,
     driver: &str,
+    starting_tag: [i32; 2],
 ) -> u64 {
     enqueue(&mut peer, script, 9999);
     peer.until(script, |p| callback(p, 0, "onEnqueueFailure"));
@@ -237,7 +246,8 @@ fn exercise_queue(
     peer.until(script, |p| p.vehicles_info.is_some());
     assert_eq!(peer.global_chat_enabled, Some(false));
     assert!(peer.geometry.is_some());
-    assert_roster(script, &peer, driver, opponent.is_some());
+    let allied_vehicles = assert_roster(script, &peer, driver, opponent.is_some());
+    assert_allied_vehicle_creation(script, &mut peer, &allied_vehicles, starting_tag);
     if let Some(other) = &mut opponent {
         other.until(script, |p| p.resets == 1);
         other.enable_entities();
@@ -246,7 +256,7 @@ fn exercise_queue(
         other.command(script, "setClientReady", vec![]);
     }
     peer.command(script, "setClientReady", vec![]);
-    peer.until(script, |p| {
+    let countdown = |p: &Peer| {
         p.methods.iter().any(|(name, args)| {
             if name != "updateArena" {
                 return false;
@@ -260,11 +270,51 @@ fn exercise_queue(
             matches!(period, Ok(Pickle::Tuple(fields)) if fields.first() == Some(&Pickle::I64(2))
                 && fields.get(2) == Some(&Pickle::I64(30)))
         })
-    });
+    };
+    peer.until(script, countdown);
+    assert_driver_spawn(script, &mut peer);
+    if let Some(other) = &mut opponent {
+        other.until(script, countdown);
+        assert_driver_spawn(script, other);
+    }
     peer.entered_arena.unwrap().0
 }
 
-fn assert_roster(script: &ScriptDispatch, peer: &Peer, driver: &str, with_opponent: bool) {
+fn assert_driver_spawn(script: &ScriptDispatch, peer: &mut Peer) {
+    let cell = peer.cell.as_ref().unwrap();
+    let parent = cell.vehicle_id;
+    let avatar = script.entity_from_name("Avatar").unwrap().1;
+    let Value::Dict(properties) =
+        Value::read(&mut cell.properties.as_slice(), &avatar.cell_data_ty).unwrap()
+    else {
+        panic!("expected Avatar cell properties");
+    };
+    assert_eq!(
+        properties["playerVehicleID"].as_i64(),
+        Some(i64::from(parent))
+    );
+    let vehicle_type = script.entity_from_name("Vehicle").unwrap().0;
+    let vehicle = peer
+        .arena_entities
+        .iter()
+        .find(|e| e.entity_id == parent)
+        .unwrap();
+    assert_eq!(vehicle.type_id, vehicle_type);
+    let spawn = vehicle.position;
+
+    peer.until(script, |p| {
+        p.avatar_position_frames > 0 && p.positions.contains_key(&parent)
+    });
+    assert!(peer.spectator_bindings.is_empty());
+    assert_eq!(peer.positions[&parent], spawn);
+}
+
+fn assert_roster(
+    script: &ScriptDispatch,
+    peer: &Peer,
+    driver: &str,
+    with_opponent: bool,
+) -> BTreeSet<u32> {
     let schema = script.entity_from_name("AvatarVehiclesInfo").unwrap().1;
     let children = schema.properties.len() + schema.client_methods.len() + 1;
     let node = peer.vehicles_info.as_ref().unwrap();
@@ -279,7 +329,7 @@ fn assert_roster(script: &ScriptDispatch, peer: &Peer, driver: &str, with_oppone
         panic!("expected roster rows")
     };
     let mut names = BTreeSet::new();
-    let mut teams = [0; 2];
+    let mut teams = [BTreeSet::new(), BTreeSet::new()];
     let mut human_teams = BTreeSet::new();
     for row in rows {
         let Value::Dict(row) = row else {
@@ -292,13 +342,14 @@ fn assert_roster(script: &ScriptDispatch, peer: &Peer, driver: &str, with_oppone
         if name == driver || name == "Matched Opponent" {
             assert!(human_teams.insert(row["team"].as_i64().unwrap()));
         }
-        match row["team"].as_i64() {
-            Some(1) => teams[0] += 1,
-            Some(2) => teams[1] += 1,
+        let team = match row["team"].as_i64() {
+            Some(1) => &mut teams[0],
+            Some(2) => &mut teams[1],
             team => panic!("unexpected team {team:?}"),
-        }
+        };
+        assert!(team.insert(u32::try_from(row["vehicleID"].as_i64().unwrap()).unwrap()));
     }
-    assert_eq!(teams, [15, 15]);
+    assert!(teams.iter().all(|team| team.len() == 15));
     let mut expected = BTreeSet::from([driver.to_owned()]);
     let controller = if with_opponent {
         expected.insert("Matched Opponent".to_owned());
@@ -308,15 +359,71 @@ fn assert_roster(script: &ScriptDispatch, peer: &Peer, driver: &str, with_oppone
     };
     expected.extend((1..=30 - expected.len()).map(|id| format!("{controller} {id}")));
     assert_eq!(names, expected);
+    let own = peer.cell.as_ref().unwrap().vehicle_id;
+    teams.into_iter().find(|team| team.contains(&own)).unwrap()
 }
 
-fn assert_queue_trace(account: i64, with_opponent: bool) {
+fn assert_allied_vehicle_creation(
+    script: &ScriptDispatch,
+    peer: &mut Peer,
+    allies: &BTreeSet<u32>,
+    starting_tag: [i32; 2],
+) {
+    let (vehicle_type, schema) = script.entity_from_name("Vehicle").unwrap();
+    peer.until(script, |p| {
+        allies.iter().all(|id| {
+            p.arena_entities
+                .iter()
+                .any(|e| e.entity_id == *id && e.type_id == vehicle_type)
+        })
+    });
+    for vehicle in peer
+        .arena_entities
+        .iter()
+        .filter(|e| allies.contains(&e.entity_id))
+    {
+        let mut properties = vehicle.properties.as_slice();
+        let count = u8::read(&mut properties, &()).unwrap();
+        let mut tag = None;
+        for _ in 0..count {
+            let id = u8::read(&mut properties, &()).unwrap();
+            let property = &schema.properties[usize::from(id)];
+            let value = Value::read(&mut properties, &property.ty).unwrap();
+            if property.name.as_ref() == "dogTag" {
+                tag = Some(value);
+            }
+        }
+        let Some(Value::Dict(tag)) = tag else {
+            panic!("Missing public vehicle dog tag")
+        };
+        assert_eq!(tag["defaultDogTag"], tag["dogTag"]);
+        let Value::Dict(selected) = &tag["dogTag"] else {
+            panic!("Invalid dog tag")
+        };
+        let Value::Seq(components) = &selected["components"] else {
+            panic!("Invalid dog tag components")
+        };
+        assert_eq!(components.len(), starting_tag.len());
+        for (component, id) in components.iter().zip(starting_tag) {
+            let Value::Dict(component) = component else {
+                panic!("Invalid dog tag component")
+            };
+            assert_eq!(component["id"], Value::Int32(id));
+            assert_eq!(component["progress"], Value::Float32(0.));
+            assert_eq!(component["grade"], Value::Int8(0));
+        }
+    }
+}
+
+fn has(span: &SpanData, key: &str, value: &str) -> bool {
+    span.attributes
+        .iter()
+        .any(|a| a.key.as_str() == key && a.value.to_string() == value)
+}
+
+fn assert_queue_trace(account: i64, opponent: Option<i64>, starting_tag: [i32; 2]) {
+    let with_opponent = opponent.is_some();
     let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
-    let has = |span: &opentelemetry_sdk::trace::SpanData, key: &str, value: &str| {
-        span.attributes
-            .iter()
-            .any(|a| a.key.as_str() == key && a.value.to_string() == value)
-    };
     let matched = spans
         .iter()
         .find(|s| {
@@ -329,9 +436,7 @@ fn assert_queue_trace(account: i64, with_opponent: bool) {
                 })
         })
         .expect("match retained the native queue entry trace");
-    let in_match = |s: &&opentelemetry_sdk::trace::SpanData| {
-        s.span_context.trace_id() == matched.span_context.trace_id()
-    };
+    let in_match = |s: &&SpanData| s.span_context.trace_id() == matched.span_context.trace_id();
     let enqueue = spans
         .iter()
         .filter(in_match)
@@ -382,6 +487,16 @@ fn assert_queue_trace(account: i64, with_opponent: bool) {
             .iter()
             .filter(in_match)
             .any(|s| s.name == "battles.prepare"
+                && has(
+                    s,
+                    "input.dog_tag.background_id",
+                    &starting_tag[0].to_string()
+                )
+                && has(
+                    s,
+                    "input.dog_tag.engraving_id",
+                    &starting_tag[1].to_string()
+                )
                 && has(s, "input.battle.spotting_system", "arcade")
                 && has(s, "input.battle.global_chat_enabled", "false"))
     );
@@ -399,5 +514,45 @@ fn assert_queue_trace(account: i64, with_opponent: bool) {
             .any(|s| s.name == "mercury.response"
                 && has(s, "rpc.method", "onEnqueued")
                 && has(s, "output.delivery", "sent"))
+    );
+    assert_ready_trace(&spans, account, opponent);
+}
+
+fn assert_ready_trace(spans: &[SpanData], account: i64, opponent: Option<i64>) {
+    let child_of = |child: &SpanData, parent: &SpanData| {
+        child.parent_span_id == parent.span_context.span_id()
+            && child.span_context.trace_id() == parent.span_context.trace_id()
+    };
+    let mut readiness = Vec::new();
+    for player in std::iter::once(account).chain(opponent) {
+        let command = spans
+            .iter()
+            .find(|s| {
+                s.name == "game.command"
+                    && has(s, "rpc.method", "setClientReady")
+                    && has(s, "user.id", &player.to_string())
+                    && has(s, "output.outcome", "ready")
+            })
+            .expect("native player readiness");
+        readiness.push(command);
+    }
+    let countdown = spans
+        .iter()
+        .find(|s| {
+            s.name == "battles.period"
+                && has(s, "output.phase", "countdown")
+                && has(s, "input.players.count", "30")
+                && readiness.iter().any(|ready| child_of(s, ready))
+        })
+        .expect("last ready player started the countdown before the loading timeout");
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|s| s.name == "mercury.response"
+                && child_of(s, countdown)
+                && has(s, "rpc.method", "updateArena")
+                && has(s, "output.delivery", "sent"))
+            .count(),
+        readiness.len()
     );
 }
