@@ -96,6 +96,18 @@ impl CrewBookTraining {
 }
 
 impl CrewVehicle {
+    pub(crate) fn perks_active_for(
+        &self,
+        member: &CrewMember,
+        catalog: &impl CrewBookVehicles,
+    ) -> Result<bool, ProgressionError> {
+        Ok(member.specialization == self.specialization
+            || self.no_transfer_penalty
+            || (self.premium
+                && self.class_tag.is_some()
+                && self.class_tag == catalog.specialization_class(member)?))
+    }
+
     fn crew_book_recipients(
         &self,
         inventory_id: i64,
@@ -107,11 +119,7 @@ impl CrewVehicle {
         for seat in crew.seats(inventory_id, self.roles.len()) {
             let id = seat.ok_or(ProgressionError::InvalidRequest)?;
             let member = crew.active(id)?;
-            let trained = member.specialization == self.specialization
-                || self.no_transfer_penalty
-                || (self.premium
-                    && self.class_tag.is_some()
-                    && self.class_tag == catalog.specialization_class(member)?);
+            let trained = self.perks_active_for(member, catalog)?;
             if !trained || member.training.efficiency_xp < MAX_EFFICIENCY_XP {
                 return Err(ProgressionError::InvalidRequest);
             }

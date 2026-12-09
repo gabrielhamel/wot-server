@@ -18,6 +18,7 @@ pub struct VehiclePerformance {
     /// Hitbox material IDs of crew seats performing the gunner role.
     pub gunner_materials: Vec<u32>,
     pub spotting: Option<VehicleSpotting>,
+    pub spotting_crew: Option<Arc<super::spotting_crew::SpottingCrew>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +42,7 @@ impl Default for RammingModifiers {
 
 #[derive(Clone, Copy, Debug)]
 pub struct VehicleSpotting {
+    pub modifiers: SpottingModifiers,
     pub view_range: f32,
     pub radio_range: f32,
     pub still_concealment: f32,
@@ -51,6 +53,50 @@ pub struct VehicleSpotting {
     pub turret_offset: Vec3,
     pub turret_top: f32,
     pub gun_mount: Vec3,
+}
+
+/// Resource and loadout contributions used by the battle visibility calculation.
+#[derive(Clone, Copy, Debug)]
+pub struct SpottingModifiers {
+    pub moving_target_factor: f32,
+    pub foliage_factor: f32,
+    pub enemy_spotted_seconds: f32,
+    pub threat_search_view_bonus: f32,
+    pub designated_target_seconds: f32,
+    pub own_spotted_seconds: f32,
+    pub sixth_sense_seconds: f32,
+    pub fire_penalty: f32,
+    pub commander_material: Option<u32>,
+    pub recon_damage_mitigation: f32,
+    pub stationary_view_range: f32,
+    pub binocular_delay_seconds: f32,
+    pub camouflage_net_bonus: f32,
+    pub net_delay_seconds: f32,
+    pub static_concealment_bonus: f32,
+    pub seasonal_camouflage: [f32; 3],
+}
+
+impl Default for SpottingModifiers {
+    fn default() -> Self {
+        Self {
+            moving_target_factor: 1.0,
+            foliage_factor: 1.0,
+            enemy_spotted_seconds: 0.0,
+            threat_search_view_bonus: 0.0,
+            designated_target_seconds: 0.0,
+            own_spotted_seconds: 0.0,
+            sixth_sense_seconds: 0.0,
+            fire_penalty: 0.0,
+            commander_material: None,
+            recon_damage_mitigation: 0.0,
+            stationary_view_range: 0.0,
+            binocular_delay_seconds: 0.0,
+            camouflage_net_bonus: 0.0,
+            net_delay_seconds: 0.0,
+            static_concealment_bonus: 0.0,
+            seasonal_camouflage: [0.0; 3],
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

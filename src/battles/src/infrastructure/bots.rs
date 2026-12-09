@@ -325,24 +325,36 @@ impl BotPeer {
             input.feedback.other_vehicle = tracing::field::Empty,
             input.feedback.received = tracing::field::Empty,
             input.feedback.criticals = tracing::field::Empty,
+            input.feedback.spotting = tracing::field::Empty,
+            input.feedback.assisted_damage_hp = tracing::field::Empty,
             output.outcome = tracing::field::Empty,
             output.coalesced = tracing::field::Empty,
             otel.status_code = tracing::field::Empty
         );
-        if let BotEvent::Combat {
-            event:
-                crate::application::bots::BotCombatEvent::CriticalHit {
+        if let BotEvent::Combat { event, .. } = &event {
+            use crate::application::bots::BotCombatEvent;
+            match event {
+                BotCombatEvent::CriticalHit {
                     vehicle,
                     received,
                     criticals,
                     ..
-                },
-            ..
-        } = &event
-        {
-            span.record("input.feedback.other_vehicle", vehicle);
-            span.record("input.feedback.received", received);
-            span.record("input.feedback.criticals", criticals);
+                } => {
+                    span.record("input.feedback.other_vehicle", vehicle);
+                    span.record("input.feedback.received", received);
+                    span.record("input.feedback.criticals", criticals);
+                }
+                BotCombatEvent::FirstSpot { vehicle } => {
+                    span.record("input.feedback.spotting", "first_spot");
+                    span.record("input.feedback.other_vehicle", vehicle);
+                }
+                BotCombatEvent::SpottingAssist { vehicle, damage } => {
+                    span.record("input.feedback.spotting", "spotting_assist");
+                    span.record("input.feedback.other_vehicle", vehicle);
+                    span.record("input.feedback.assisted_damage_hp", damage);
+                }
+                _ => {}
+            }
         }
         self.sequence = self.sequence.saturating_add(1);
         let message = BotDelivery {
@@ -564,6 +576,7 @@ impl Battle {
             return;
         };
         player.entered = entered;
+        player.last_view_range = None;
         player.visible_vehicles.clear();
         player.minimap_positions.clear();
         player.reset_bot_input();

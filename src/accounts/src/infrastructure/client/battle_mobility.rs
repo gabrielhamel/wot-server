@@ -1,6 +1,8 @@
+mod spotting;
 use super::{CatalogVehicle, account::Vehicle, equipment::words, items::IntCompactDescr};
 use crate::{CrewMember, CrewRoster, MAX_EFFICIENCY_XP, ModuleLoadout, perk_role};
 use anyhow::Result;
+pub(super) use spotting::level_values;
 use std::collections::{BTreeMap, BTreeSet};
 use wot_resources::ResourceBundle;
 use wot_resources::catalog::ArtefactFamily;
@@ -19,11 +21,17 @@ const CONTROLLED_IMPACT: u8 = 31;
 const ENGINEER: u8 = 33;
 const SNAP_SHOT: u8 = 39;
 
+pub(super) struct BattleCrew<'a> {
+    pub roster: &'a CrewRoster,
+    pub trained: BTreeSet<i64>,
+}
+
 pub(super) struct BattleMobility {
     devices: BTreeMap<u16, Item>,
     supplies: BTreeMap<u16, Item>,
     mobility_categories: BTreeSet<String>,
     crew_skills: CrewSkillMultipliers,
+    vision_skills: wot_shared_kernel::SpottingPerks,
 }
 
 struct CrewSkillMultipliers {
@@ -69,6 +77,7 @@ impl CrewSkillMultipliers {
 
 struct Item {
     name: String,
+    vision: spotting::VisionEquipment,
     categories: BTreeSet<String>,
     weight: f32,
     base: Modifiers,
@@ -154,6 +163,7 @@ impl BattleMobility {
             supplies: read_items(&supplies),
             mobility_categories,
             crew_skills: CrewSkillMultipliers::load(fs)?,
+            vision_skills: spotting::load_perks(fs)?,
         })
     }
 
@@ -220,7 +230,7 @@ impl BattleMobility {
         performance: &mut VehiclePerformance,
         vehicle: &Vehicle,
         catalog: &CatalogVehicle,
-        crew: Option<&CrewRoster>,
+        crew: Option<&BattleCrew<'_>>,
         inventory_id: i64,
         loadout: &ModuleLoadout,
     ) -> f32 {
@@ -261,6 +271,16 @@ impl BattleMobility {
                 _ => {}
             }
         }
+        if let Some(spotting) = &mut performance.spotting {
+            performance.spotting_crew = self.apply_vision(
+                spotting,
+                vehicle,
+                catalog,
+                crew,
+                inventory_id,
+                modifiers.crew_bonus,
+            );
+        }
         let mass_factor = catalog
             .modules
             .rules
@@ -291,7 +311,7 @@ impl BattleMobility {
         let mut repair_speed = modifiers.repair_speed * modifiers.chassis_repair_speed;
         performance.ramming.armor_protection_factor = modifiers.armor_protection;
         performance.crew_hit_chance_factor = modifiers.crew_hit_chance_factor;
-        if let Some(roster) = crew {
+        if let Some(roster) = crew.map(|crew| crew.roster) {
             let seats = roster.seats(inventory_id, catalog.crew_roles.len());
             let members = seats.iter().map(|id| {
                 id.and_then(|id| roster.members.get(&id))
@@ -471,6 +491,7 @@ fn read_items(definitions: &Element) -> BTreeMap<u16, Item> {
                 id,
                 Item {
                     name: name.to_owned(),
+                    vision: spotting::VisionEquipment::read(item),
                     categories: words(item, "categories"),
                     weight,
                     base: read_modifiers(item, false),
@@ -593,6 +614,186 @@ mod tests {
         }
         multipliers.sort_by(f32::total_cmp);
         assert_eq!(multipliers, [0.143, 0.19, 0.2]);
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with an extracted client bundle"]
+    fn launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage() {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let catalog =
+            super::super::GarageCatalog::load(ResourceBundle::open(Path::new(&root)).unwrap(), &[])
+                .unwrap();
+        let key = "germany:G103_RU_251";
+        let vehicle = catalog.vehicle(key).unwrap();
+        let mut snapshot = AccountSnapshot {
+            id: 2,
+            display_name: "Scout".into(),
+            revision: 1,
+            balances: Default::default(),
+            crew: None,
+            vehicles: vec![OwnedVehicle {
+                inventory_id: 1,
+                catalog_key: key.to_owned(),
+                ammunition: None,
+                has_crew: true,
+            }],
+            depot_shells: Default::default(),
+            progression: Default::default(),
+            settings: Default::default(),
+        };
+        let project = |snapshot: &AccountSnapshot| {
+            catalog
+                .battle_vehicle(snapshot, 1)
+                .unwrap()
+                .unwrap()
+                .performance
+                .spotting
+                .unwrap()
+        };
+        let stock = project(&snapshot);
+        let definition = vehicle
+            .modules
+            .battle_performance(&vehicle.modules.rules.stock)
+            .unwrap()
+            .spotting
+            .unwrap();
+        assert!((stock.still_concealment - 0.57 * definition.still_concealment).abs() < 1e-5);
+        let descriptor = |name| {
+            let (&id, _) = catalog
+                .battle_mobility
+                .devices
+                .iter()
+                .find(|(_, d)| d.name == name)
+                .unwrap();
+            IntCompactDescr {
+                id,
+                item_type: super::super::items::item_type::OPTIONAL_DEVICE,
+                nation: 15,
+            }
+            .to_int() as i32
+        };
+        let mut layout = [0; crate::MAX_EQUIPMENT_SLOTS];
+        layout[..3].copy_from_slice(
+            &[
+                "coatedOptics_tier1",
+                "stereoscope_tier1",
+                "camouflageNet_tier2",
+            ]
+            .map(descriptor),
+        );
+        snapshot.progression.equipment.insert(1, layout);
+        let optics = project(&snapshot);
+        assert!(optics.view_range >= stock.view_range * 1.099);
+        assert!((optics.modifiers.stationary_view_range - stock.view_range * 1.25).abs() < 1e-3);
+        assert!((optics.modifiers.camouflage_net_bonus - 0.1).abs() < 1e-5);
+        assert_eq!(
+            (
+                optics.modifiers.binocular_delay_seconds,
+                optics.modifiers.net_delay_seconds
+            ),
+            (3.0, 3.0)
+        );
+        layout.swap(1, 2);
+        snapshot.progression.equipment.insert(1, layout);
+        let reordered = project(&snapshot);
+        assert_eq!(
+            reordered.modifiers.camouflage_net_bonus,
+            optics.modifiers.camouflage_net_bonus
+        );
+        layout[..3].copy_from_slice(
+            &[
+                "commandersView",
+                "improvedRadioCommunication",
+                "additionalInvisibilityDevice_tier1",
+            ]
+            .map(descriptor),
+        );
+        snapshot.progression.equipment.insert(1, layout);
+        let mut crew = catalog.crew_roster(&snapshot).unwrap();
+        for member in crew.members.values_mut() {
+            member.training.perks = vec![8];
+            if member.role == 1 {
+                member.training.perks.extend([17, 9]);
+                member.training.bonus_perks = vec![62];
+            }
+            if member.role == 2 {
+                member.training.perks.extend([54, 57, 58]);
+            }
+            member.training.last_perk_level = 100;
+        }
+        snapshot.crew = Some(crew);
+        let camo = crate::Camouflage {
+            id: 518,
+            pattern_size: 1,
+            palette: 0,
+        };
+        let seasons = snapshot.progression.cosmetics.outfits.entry(1).or_default();
+        seasons
+            .entry(crate::OutfitSeason::Summer)
+            .or_default()
+            .camouflage
+            .insert(crate::VehicleSurface::Hull, camo);
+        seasons
+            .entry(crate::OutfitSeason::Winter)
+            .or_default()
+            .camouflage
+            .insert(crate::VehicleSurface::Turret, camo);
+        let fitted = project(&snapshot);
+        assert!(fitted.view_range > stock.view_range);
+        assert!(fitted.still_concealment > stock.still_concealment);
+        assert!(
+            fitted.modifiers.moving_target_factor < 1.0 && fitted.modifiers.foliage_factor < 1.0
+        );
+        assert!(
+            fitted.modifiers.enemy_spotted_seconds >= 1.5
+                && fitted.modifiers.own_spotted_seconds <= -1.5
+        );
+        assert!(fitted.modifiers.static_concealment_bonus > 0.0);
+        assert!(fitted.modifiers.threat_search_view_bonus > 0.0);
+        let prepared = catalog
+            .battle_vehicle(&snapshot, 1)
+            .unwrap()
+            .unwrap()
+            .performance;
+        let crew = prepared.spotting_crew.as_ref().unwrap();
+        let commander = fitted.modifiers.commander_material.unwrap();
+        let injured = crew.effective_profile(|id| id == commander, false);
+        assert!(injured.view_range < fitted.view_range && injured.radio_range < fitted.radio_range);
+        assert!(injured.still_concealment < fitted.still_concealment);
+        assert_eq!(injured.modifiers.threat_search_view_bonus, 0.0);
+        assert_eq!(
+            fitted.modifiers.seasonal_camouflage,
+            [0.0, vehicle.modules.camouflage_bonus, 0.0]
+        );
+        let transferred = snapshot
+            .crew
+            .as_mut()
+            .unwrap()
+            .members
+            .values_mut()
+            .find(|member| member.role == 1)
+            .unwrap();
+        transferred.specialization = catalog
+            .vehicle("germany:G54_E-50")
+            .unwrap()
+            .template
+            .descr
+            .type_id;
+        assert_eq!(project(&snapshot).modifiers.threat_search_view_bonus, 0.0);
+        snapshot.progression.cosmetics.outfits.clear();
+        snapshot
+            .progression
+            .cosmetics
+            .outfits
+            .entry(1)
+            .or_default()
+            .entry(crate::OutfitSeason::Common)
+            .or_default()
+            .style = Some(111);
+        assert_eq!(
+            project(&snapshot).modifiers.seasonal_camouflage,
+            [vehicle.modules.camouflage_bonus; 3]
+        );
     }
 
     #[test]

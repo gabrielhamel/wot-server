@@ -16,3 +16,5 @@ impl AccountId {
 }
 
 pub(super) mod vehicle_performance;
+
+pub(super) mod spotting_crew;

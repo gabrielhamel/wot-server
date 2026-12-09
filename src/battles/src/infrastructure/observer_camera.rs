@@ -170,6 +170,27 @@ impl ArenaWire {
 }
 
 impl Participant {
+    pub(super) fn draw_origin(&self, viewpoint: &Participant) -> Vec3 {
+        if self.observer
+            && let Some(position) = self.detached_camera
+        {
+            return position;
+        }
+        if (self.spectating.is_none() || self.observer_fpv) && viewpoint.is_live_artillery_driver()
+        {
+            if let Some(position) = viewpoint.detached_camera {
+                return position;
+            }
+            if let Some(camera) = viewpoint
+                .remote_camera
+                .filter(|sample| matches!(sample.mode, 1 | 2))
+            {
+                return camera.shot_point;
+            }
+        }
+        viewpoint.tank.position
+    }
+
     pub(super) fn is_live_artillery_driver(&self) -> bool {
         self.entered
             && self.ready
@@ -207,6 +228,7 @@ impl Battle {
             delivery.disconnect(peer);
             return "delivery_failed";
         }
+        player.camera_spotting_parent = Some(tracing::Span::current());
         player.detached_camera = None;
         player.remote_camera = None;
         "accepted"
@@ -275,6 +297,9 @@ impl Battle {
             return "delivery_failed";
         }
         if let Some(viewer) = self.players.get_mut(&peer) {
+            if viewer.detached_camera != Some(location) {
+                viewer.camera_spotting_parent = Some(tracing::Span::current());
+            }
             viewer.detached_camera = Some(location);
         }
         "accepted"
@@ -390,7 +415,11 @@ impl Battle {
         let Some(driver) = self.players.get_mut(&peer) else {
             return "vehicle_unavailable";
         };
+        let previous = driver.draw_origin(driver);
         driver.remote_camera = Some(sample);
+        if driver.draw_origin(driver) != previous {
+            driver.camera_spotting_parent = Some(tracing::Span::current());
+        }
         let target = driver.vehicle.entity_id;
         let mut delivered = 0;
         let mut outcome = "accepted";

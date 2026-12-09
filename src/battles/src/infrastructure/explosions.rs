@@ -341,6 +341,15 @@ impl Battle {
         if !breakages.is_empty() {
             self.publish_breakages(delivery, wire, &breakages);
         }
+        for hit in &applied {
+            self.publish_spotting_assist(
+                delivery,
+                blast.attacker,
+                hit.entity,
+                (hit.previous - hit.health) as u16,
+                avatar::SHOT_ATTACK_REASON,
+            );
+        }
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
             for hit in &applied {
                 if !player.visible_vehicles.contains(&hit.entity) && peer != hit.victim {

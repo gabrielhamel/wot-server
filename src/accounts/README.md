@@ -24,7 +24,9 @@ mounted gun's dispersion, aim time, turret traverse, recoil and damage factors.
 Aim drives, sights and stabilizers use their equipped slot's resource values.
 Smooth Ride and Snap Shot apply to hull movement and turret traverse
 respectively, scaled by the trained perk's level and efficiency. When multiple
-seats serve as gunner, Snap Shot uses their average training level.
+seats serve as gunner, Snap Shot uses their average training level. Accounts
+also resolves each seasonal hull camouflage bonus, the equipped view-range and
+concealment devices, and the per-seat vision perks used when crew are wounded.
 [Equipped battle profile](src/infrastructure/client/battle_performance.rs) ·
 [Stock combat catalog](../resources/src/catalog/combat_models.rs)
 

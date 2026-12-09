@@ -172,7 +172,7 @@ identify the native object and part. [Bot control](../../docs/bot-control.md#map
 | Engine compartment | A module collision region from authored geometry or a volume estimated from the mounted hull’s exhaust hardpoints. |
 | Vehicle fire | Attributed damage over time after eligible engine damage or fuel tank destruction. The arena replicates ignition, HP loss and cleanup. |
 | Direct spot | One living observer’s detection of an enemy through proximity or an unblocked sight ray. |
-| Radio group | Living allies connected by a chain of overlapping signal ranges. |
+| Radio link | A direct pair of living allies with working radios who are separated by at most their combined signal range. Each shares its own sightings with the other. |
 | Damage sticker | A persistent penetration mark replicated on the struck vehicle when the shell defines one. |
 | Scene impact | The first projectile contact with terrain or a placed obstacle, reported with its effect material and any native references to fragments broken on impact. |
 | Scenery controller | A native `AreaDestructibles` entity that publishes broken objects and tree falls for one map chunk. Its state belongs to one arena. |

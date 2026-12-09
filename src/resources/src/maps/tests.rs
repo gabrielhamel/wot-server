@@ -36,6 +36,21 @@ fn flat_map() -> Result<tempfile::TempDir> {
 }
 
 #[test]
+fn long_sightlines_test_only_loaded_terrain_and_preserve_cover() -> Result<()> {
+    let directory = flat_map()?;
+    let bundle = ResourceBundle::open(directory.path())?;
+    let ground = terrain::Terrain::load(&bundle, "spaces/test")?;
+    let from = Vec3::new(-2000.0, 20.0, 20.0);
+    assert!(!ground.blocks_sight(from, Vec3::X, 1.0e18));
+    let end = Vec3::new(2000.0, -21.0, 20.0);
+    let ray = end - from;
+    assert!(ground.blocks_sight(from, ray.normalize(), ray.length()));
+    assert!(ground.blocks_sight(Vec3::new(20.0, 1000.0, 20.0), -Vec3::Y, 1.0e18));
+    assert!(!ground.blocks_sight(Vec3::new(20.0, 1000.0, 20.0), Vec3::Y, 1.0e18));
+    Ok(())
+}
+
+#[test]
 fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Result<()> {
     let directory = flat_map()?;
     let map = directory.path().join("res/spaces/test");

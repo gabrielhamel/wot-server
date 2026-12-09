@@ -410,7 +410,9 @@ impl CollisionIndex {
             let (meshes, destroyed, kind) = geometry;
             for triangle in &meshes[instance.mesh].triangles {
                 let pass_mask = kind.pass_mask();
-                if triangle.pass_flags & pass_mask == pass_mask {
+                if triangle.pass_flags & pass_mask == pass_mask
+                    || (kind == RayKind::Sight && triangle.pass_flags & RETAIN_VEHICLE_WALL != 0)
+                {
                     continue;
                 }
                 let Some(distance) = triangle
@@ -421,7 +423,7 @@ impl CollisionIndex {
                 };
                 let mut fragment = triangle.fragment(instance);
                 if triangle.pass_flags & DESTROYED_PROJECTILE_COLLISION != 0 {
-                    if kind != RayKind::Projectile || !fragment.is_some_and(destroyed) {
+                    if kind == RayKind::Vehicle || !fragment.is_some_and(destroyed) {
                         continue;
                     }
                     fragment = None;
@@ -518,6 +520,15 @@ impl Bounds {
     }
 
     pub fn intersects(self, origin: Vec3, direction: Vec3, range: f32) -> bool {
+        self.ray_interval(origin, direction, range).is_some()
+    }
+
+    pub(super) fn ray_interval(
+        self,
+        origin: Vec3,
+        direction: Vec3,
+        range: f32,
+    ) -> Option<(f32, f32)> {
         let mut lo = 0.0f32;
         let mut hi = range;
         for axis in 0..3 {
@@ -527,7 +538,7 @@ impl Bounds {
             let high = self.max[axis];
             if direction == 0.0 {
                 if !(low..=high).contains(&start) {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -536,10 +547,10 @@ impl Bounds {
             lo = lo.max(a.min(b));
             hi = hi.min(a.max(b));
             if lo > hi {
-                return false;
+                return None;
             }
         }
-        true
+        Some((lo, hi))
     }
 }
 

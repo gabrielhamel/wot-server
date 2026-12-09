@@ -786,6 +786,26 @@ impl ArenaWire {
         component_tree(component, self.own_vehicle_nrl_type, vehicle, node, fields)
     }
 
+    pub(in super::super) fn publish_view_range(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        tank: &Tank,
+        driver_entered: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        self.publish_vehicle_hud_properties(
+            delivery,
+            client,
+            component,
+            Fields::from([("syncVehicleAttrs", synced_attributes(component, tank)?)]),
+            driver_entered,
+        )
+    }
+
     pub(in super::super) fn publish_targeting_info(
         &self,
         delivery: &mut impl ArenaDelivery,

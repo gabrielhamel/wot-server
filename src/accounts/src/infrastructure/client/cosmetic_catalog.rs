@@ -26,6 +26,8 @@ pub(super) const CAMOUFLAGE_TYPE: u8 = 2;
 pub(super) struct CosmeticCatalog {
     definitions: BTreeMap<CosmeticItem, CosmeticDefinition>,
     prohibited_numbers: BTreeSet<String>,
+    camouflage_factors: BTreeMap<u16, f32>,
+    style_camouflages: BTreeMap<u16, [Option<u16>; 3]>,
     grant_names: BTreeMap<CosmeticItem, String>,
     store_styles: Vec<super::StoreOffer>,
     locked_styles: Vec<LockedStyle>,
@@ -259,6 +261,15 @@ impl CosmeticCatalog {
             let list = fs.customization().items(table)?;
             for (id, item, group) in list.entries() {
                 let id = id?;
+                if kind == CosmeticKind::Camouflage {
+                    let factor = item
+                        .get_child_float("invisibilityFactor")
+                        .or_else(|| group.get_child_float("invisibilityFactor"))
+                        .unwrap_or(1.0);
+                    if factor.is_finite() && factor >= 0.0 {
+                        catalog.camouflage_factors.insert(id, factor);
+                    }
+                }
                 let descriptor = cosmetic_descriptor(cosmetic_subtype(kind), id);
                 let is_static_inscription = item
                     .get_child_string("type")
@@ -315,6 +326,45 @@ impl CosmeticCatalog {
             styles::load(&mut catalog, &styles, prices, &names)?;
         }
         Ok(catalog)
+    }
+
+    pub(super) fn seasonal_camouflage(
+        &self,
+        state: &crate::CosmeticState,
+        inventory_id: i64,
+        locked_style: Option<u16>,
+        vehicle_bonus: f32,
+        custom_default_camouflage: bool,
+    ) -> [f32; 3] {
+        let outfits = state.outfits.get(&inventory_id);
+        let style = locked_style.or_else(|| outfits?.get(&OutfitSeason::Common)?.style);
+        let styled = style.and_then(|id| self.style_camouflages.get(&id));
+        let mut bonuses = [0.0; 3];
+        for (index, season) in [
+            OutfitSeason::Winter,
+            OutfitSeason::Summer,
+            OutfitSeason::Desert,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let layout = outfits.and_then(|seasons| seasons.get(&season));
+            let custom = layout
+                .and_then(|layout| layout.camouflage.get(&VehicleSurface::Hull))
+                .map(|camo| camo.id);
+            let default =
+                (custom_default_camouflage && style.is_none() && layout.is_none()).then_some(1);
+            let camo = custom
+                .filter(|_| locked_style.is_none())
+                .or_else(|| styled.and_then(|ids| ids[index]))
+                .or(default);
+            bonuses[index] = camo
+                .and_then(|id| self.camouflage_factors.get(&id))
+                .copied()
+                .unwrap_or_default()
+                * vehicle_bonus;
+        }
+        bonuses
     }
 
     pub(super) fn grantable_cosmetics(

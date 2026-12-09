@@ -53,7 +53,7 @@ battle. Commands can address only seats assigned to the current stream.
 | Server → Connector | `StateChanged` | Replaces the prior roster, phase, own vehicle status, visible contacts and minimap contacts. |
 | Server → Connector | `Poses` | Player-visible own and contact poses, plus the enabled server gun marker. Intermediate poses may be coalesced. |
 | Server → Connector | `SceneryChanged` | Adds native object/part pairs whose destruction this seat can observe. |
-| Server → Connector | `Combat` | Recipient-visible shots, tracers, enemy artillery minimap impacts, hit direction, damage, own device changes and Sixth Sense. |
+| Server → Connector | `Combat` | Recipient-visible shots, tracers, enemy artillery minimap impacts, hit direction, damage, own device changes, Sixth Sense, first-spot credit and spotting-assisted damage. |
 | Server → Connector | `BattleEnded` | Includes the winner and reason. If the last human departs early, connected bots receive a technical draw. The connector can continue serving its other seats. |
 | Server → Connector | `SeatClosed` | A seat ended independently, for example after a successful leave command. |
 
@@ -117,6 +117,15 @@ horizontal impact coordinates rounded to metres. It occurs at impact even
 outside the tracer’s visibility range. Its native source is the ten-second
 minimap dot delivered by `Avatar.enemySPGHit`. Reattaching starts with
 subsequent impacts. [Recorded minimap markers](battle-replays.md#artillery-tracer-recipients-and-camera-position)
+
+The `FirstSpot` ribbon identifies the vehicle the seat first detected for its
+team. `SpottingAssist` includes the target and the HP credited to the seat.
+Both come from its native `Avatar.onBattleEvents` stream, types 0 and 1.
+The client’s detection ribbon lists the targets and its radio-assist ribbon
+shows the credited damage. Both events are delivered live. A new connection
+starts with the current contacts and receives subsequent ribbons.
+[Spotting replay evidence](battle-replays.md#first-spotting-radio-assistance-and-artillery-draw-distance) ·
+[Native ribbon implementations](references/wot-src/sources/res/scripts/client/gui/Scaleform/daapi/view/battle/shared/ribbons_aggregator.py)
 
 A visible contact adds HP, fire status, broken
 tracks and an optional `VehicleAppearance`. Its five identifiers select the nation,

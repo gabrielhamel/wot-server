@@ -129,6 +129,7 @@ impl Entrant {
             self.vehicle.ammunition.clone(),
             self.vehicle.performance.clone(),
         );
+        tank.season = self.season;
         tank.health = self.initial_health();
         tank
     }
@@ -218,6 +219,7 @@ struct Participant {
     visible_vehicles: HashSet<u32>,
     minimap_positions: HashMap<u32, spotting::MinimapContact>,
     last_spotting_pose: Option<(Vec3, Vec3)>,
+    last_view_range: Option<u16>,
     avatar_id: u32,
     account_id: i64,
     name: String,
@@ -262,6 +264,7 @@ struct Participant {
     pending_marker: Option<tracing::Span>,
     pending_drive: Option<tracing::Span>,
     spotting_shot: Option<tracing::Span>,
+    camera_spotting_parent: Option<tracing::Span>,
     held_drive: Option<tracing::Span>,
     pending_aim: Option<tracing::Span>,
     pending_reload: Option<tracing::Span>,
@@ -661,6 +664,7 @@ impl BattleRuntime {
                         visible_vehicles: HashSet::new(),
                         minimap_positions: HashMap::new(),
                         last_spotting_pose: None,
+                        last_view_range: None,
                         avatar_id: player.avatar_id,
                         account_id: player.account_id,
                         tactical_unit: player.tactical_unit,
@@ -715,6 +719,7 @@ impl BattleRuntime {
                         pending_marker: None,
                         pending_drive: None,
                         spotting_shot: None,
+                        camera_spotting_parent: None,
                         held_drive: None,
                         pending_aim: None,
                         pending_reload: None,
@@ -1081,6 +1086,7 @@ impl BattleSimulation {
                 if let Some(player) = battle.players.get_mut(&client) {
                     player.entry_pending = false;
                     player.entered = true;
+                    player.last_view_range = None;
                     player.last_overturn_status = player.tank.recovery.status;
                     player.last_gun_locked = !player.observer && player.tank.gun_lock_active();
                     player.last_fixed_aim = player.tank.fixed_aim().filter(|_| !player.observer);

@@ -1,12 +1,22 @@
 use super::parameters::{BattleParameters, SpottingSystem};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
-use wot_shared_kernel::VehicleSpotting;
+use std::sync::Arc;
+use wot_shared_kernel::{SpottingModifiers, VehicleSpotting};
 
 #[derive(Clone, Copy)]
 pub(crate) struct SightGeometry {
     pub checkpoints: [Vec3; 6],
     pub ports: [Vec3; 2],
+}
+
+impl SightGeometry {
+    fn target_points(self) -> impl Iterator<Item = Vec3> {
+        let mantlet = self.ports[1];
+        self.checkpoints
+            .into_iter()
+            .chain((mantlet != self.checkpoints[1]).then_some(mantlet))
+    }
 }
 
 pub(crate) fn local_checkpoints(profile: &VehicleSpotting) -> [Vec3; 6] {
@@ -32,14 +42,21 @@ pub(crate) struct Combatant {
     pub view_range: f32,
     pub radio_range: f32,
     pub concealment: f32,
-    pub firing: bool,
+    pub modifiers: SpottingModifiers,
+    pub gun_direction: Option<Vec3>,
+    pub moving: bool,
+    pub sixth_sense_available: bool,
+    pub fresh_shot: bool,
+    pub foliage_after_shot: Option<f32>,
 }
+
+type RadioLinks = HashMap<u32, Arc<HashSet<u32>>>;
 
 #[derive(Default)]
 pub(crate) struct Spotting {
     checks: HashMap<(u32, u32), Check>,
     contacts: HashMap<u32, Contact>,
-    radio_groups: HashMap<u32, u32>,
+    radio_links: RadioLinks,
 }
 
 #[derive(Default)]
@@ -50,21 +67,107 @@ struct Check {
 
 #[derive(Default)]
 struct Contact {
-    reporters: Vec<u32>,
-    retention_until: Option<u32>,
-    active: bool,
+    reports: HashMap<u32, Report>,
+    previously_spotted: bool,
     visible_since: Option<u32>,
     alerted: bool,
+}
+
+impl Contact {
+    fn observe(
+        &mut self,
+        observer: &Combatant,
+        target: &Combatant,
+        recipients: &Arc<HashSet<u32>>,
+        parameters: &BattleParameters,
+    ) -> bool {
+        let enemy = observer.team != target.team;
+        let retention_ticks = if enemy {
+            let mut seconds =
+                observer.modifiers.enemy_spotted_seconds + target.modifiers.own_spotted_seconds;
+            if let Some(direction) = observer.gun_direction
+                && let Some(to_target) = (target.position - observer.position).try_normalize()
+                && direction.dot(to_target)
+                    >= parameters
+                        .spotting_designated_target_angle_degrees
+                        .to_radians()
+                        .cos()
+            {
+                seconds += observer.modifiers.designated_target_seconds;
+            }
+            adjusted_ticks(parameters.spotting_retention_ticks, seconds)
+        } else {
+            parameters.spotting_retention_ticks
+        };
+        let previous = self.reports.insert(
+            observer.entity,
+            Report {
+                recipients: Arc::clone(recipients),
+                retention_ticks,
+                lost_at: None,
+                enemy,
+            },
+        );
+        enemy && previous.is_none()
+    }
+
+    fn advance_alert(
+        &mut self,
+        target: &Combatant,
+        base_delay: u32,
+        tick: u32,
+        changes: &mut SpottingChanges,
+    ) {
+        if !self.reports.values().any(|report| report.enemy) {
+            if self.visible_since.take().is_some() {
+                changes.went_dark.push(target.entity);
+            }
+            self.alerted = false;
+        } else {
+            if self.visible_since.is_none() {
+                changes.newly_spotted.push(target.entity);
+            }
+            let since = *self.visible_since.get_or_insert(tick);
+            if !self.alerted
+                && tick.saturating_sub(since)
+                    >= adjusted_ticks(base_delay, target.modifiers.sixth_sense_seconds)
+            {
+                self.alerted = true;
+                if target.sixth_sense_available {
+                    changes.alerts.push(target.entity);
+                } else {
+                    changes.suppressed_alerts.push(target.entity);
+                }
+            }
+        }
+    }
+}
+
+struct Report {
+    recipients: Arc<HashSet<u32>>,
+    retention_ticks: u32,
+    lost_at: Option<u32>,
+    enemy: bool,
+}
+
+impl Report {
+    fn expired(&self, tick: u32) -> bool {
+        self.lost_at
+            .is_some_and(|lost| tick.saturating_sub(lost) >= self.retention_ticks)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct SpottingChanges {
     pub alerts: Vec<u32>,
+    pub suppressed_alerts: Vec<u32>,
+    pub first_detections: Vec<(u32, u32)>,
+    pub detections: Vec<(u32, u32)>,
     pub newly_spotted: Vec<u32>,
     pub went_dark: Vec<u32>,
     pub checked_pairs: usize,
     pub vision_rays: usize,
-    pub radio_groups: usize,
+    pub radio_links: usize,
 }
 
 impl Spotting {
@@ -79,20 +182,21 @@ impl Spotting {
         if parameters.spotting_system == SpottingSystem::EveryoneVisible {
             return changes;
         }
-        let (groups, count) = radio_groups(vehicles);
-        self.radio_groups = groups;
-        changes.radio_groups = count;
+        let (links, count) = radio_links(vehicles);
+        self.radio_links = links;
+        changes.radio_links = count;
         self.checks.retain(|(observer, target), _| {
-            self.radio_groups.contains_key(observer) && self.radio_groups.contains_key(target)
+            self.radio_links.contains_key(observer) && self.radio_links.contains_key(target)
         });
         self.contacts
-            .retain(|target, _| self.radio_groups.contains_key(target));
+            .retain(|target, _| self.radio_links.contains_key(target));
         let port = usize::from(!(tick / parameters.spotting_port_ticks).is_multiple_of(2));
         for target in vehicles {
-            let mut reporters = Vec::new();
+            let contact = self.contacts.entry(target.entity).or_default();
+            contact.reports.retain(|_, report| !report.expired(tick));
             for observer in vehicles
                 .iter()
-                .filter(|observer| observer.team != target.team)
+                .filter(|observer| observer.entity != target.entity)
             {
                 let distance = observer.position.distance_squared(target.position);
                 let pair = (observer.entity, target.entity);
@@ -102,109 +206,137 @@ impl Spotting {
                 }
                 let check = self.checks.entry(pair).or_default();
                 let interval = check_interval(parameters, distance);
-                if check
-                    .last_tick
-                    .is_none_or(|last| tick.saturating_sub(last) >= interval)
+                if target.fresh_shot
+                    || check
+                        .last_tick
+                        .is_none_or(|last| tick.saturating_sub(last) >= interval)
                 {
                     check.last_tick = Some(tick);
                     changes.checked_pairs += 1;
-                    check.detected = distance <= parameters.spotting_proximity_metres.powi(2)
-                        || observer.geometry.zip(target.geometry).is_some_and(
-                            |(source, target_geometry)| {
-                                let origin = source.ports[port];
-                                let view = observer.view_range.clamp(
-                                    parameters.spotting_proximity_metres,
-                                    parameters.spotting_max_metres,
-                                );
-                                if distance
-                                    > spotting_range(
-                                        view,
-                                        parameters.spotting_proximity_metres,
-                                        target.concealment,
-                                    )
-                                    .powi(2)
-                                {
-                                    return false;
-                                }
-                                target_geometry.checkpoints.into_iter().any(|checkpoint| {
-                                    changes.vision_rays += 1;
-                                    sight(observer, target, origin, checkpoint).is_some_and(
-                                        |foliage| {
-                                            let concealment =
-                                                (target.concealment + foliage).clamp(0.0, 1.0);
-                                            distance
-                                                <= spotting_range(
-                                                    view,
-                                                    parameters.spotting_proximity_metres,
-                                                    concealment,
-                                                )
-                                                .powi(2)
-                                        },
-                                    )
-                                })
-                            },
-                        );
+                    check.detected = detects_vehicle(
+                        observer,
+                        target,
+                        parameters,
+                        distance,
+                        port,
+                        &mut changes.vision_rays,
+                        &mut sight,
+                    );
                 }
-                if check.detected {
-                    reporters.push(observer.entity);
-                }
-            }
-            let contact = self.contacts.entry(target.entity).or_default();
-            if !reporters.is_empty() {
-                contact.reporters = reporters;
-                contact.active = true;
-                contact.retention_until = None;
-            } else if contact.active {
-                contact.active = false;
-                contact.retention_until =
-                    Some(tick.saturating_add(parameters.spotting_retention_ticks));
-            }
-            if contact.retention_until.is_some_and(|until| tick >= until) {
-                contact.reporters.clear();
-                contact.retention_until = None;
-            }
-            contact
-                .reporters
-                .retain(|source| self.radio_groups.contains_key(source));
-            if contact.reporters.is_empty() {
-                if contact.visible_since.take().is_some() {
-                    changes.went_dark.push(target.entity);
-                }
-                contact.alerted = false;
-            } else {
-                if contact.visible_since.is_none() {
-                    changes.newly_spotted.push(target.entity);
-                }
-                let since = *contact.visible_since.get_or_insert(tick);
-                if !contact.alerted
-                    && tick.saturating_sub(since) >= parameters.spotting_sixth_sense_ticks
+                if check.detected
+                    && check.last_tick == Some(tick)
+                    && let Some(recipients) = self.radio_links.get(&observer.entity)
+                    && contact.observe(observer, target, recipients, parameters)
                 {
-                    contact.alerted = true;
-                    changes.alerts.push(target.entity);
+                    changes.detections.push(pair);
                 }
             }
+            if !contact.previously_spotted
+                && let Some(source) = contact
+                    .reports
+                    .iter()
+                    .filter_map(|(&source, report)| report.enemy.then_some(source))
+                    .min()
+            {
+                changes.first_detections.push((source, target.entity));
+                contact.previously_spotted = true;
+            }
+            contact.reports.retain(|source, report| {
+                if self
+                    .checks
+                    .get(&(*source, target.entity))
+                    .is_none_or(|check| !check.detected)
+                {
+                    report.lost_at.get_or_insert(tick);
+                }
+                if let Some(recipients) = self.radio_links.get(source) {
+                    report.recipients.clone_from(recipients);
+                }
+                !report.expired(tick)
+            });
+            contact.advance_alert(
+                target,
+                parameters.spotting_sixth_sense_ticks,
+                tick,
+                &mut changes,
+            );
         }
         changes
     }
 
     pub fn linked(&self, a: u32, b: u32) -> bool {
-        self.radio_groups
+        self.radio_links
             .get(&a)
-            .is_some_and(|group| self.radio_groups.get(&b) == Some(group))
+            .is_some_and(|peers| peers.contains(&b))
     }
 
-    pub fn knows_enemy(&self, viewer: u32, target: u32) -> bool {
-        self.contacts.get(&target).is_some_and(|contact| {
-            contact
-                .reporters
-                .iter()
-                .any(|&source| self.linked(viewer, source))
-        })
+    fn reports(&self, viewer: u32, target: u32) -> impl Iterator<Item = (u32, &Report)> + '_ {
+        self.contacts
+            .get(&target)
+            .into_iter()
+            .flat_map(move |contact| {
+                contact.reports.iter().filter_map(move |(&source, report)| {
+                    (self.radio_links.contains_key(&viewer) && report.recipients.contains(&viewer))
+                        .then_some((source, report))
+                })
+            })
+    }
+
+    pub fn enemy_reporters(&self, viewer: u32, target: u32) -> impl Iterator<Item = u32> + '_ {
+        self.reports(viewer, target)
+            .filter_map(|(source, report)| report.enemy.then_some(source))
+    }
+
+    pub fn knows_vehicle(&self, viewer: u32, target: u32) -> bool {
+        self.reports(viewer, target).next().is_some()
     }
 }
 
-fn spotting_range(view: f32, proximity: f32, concealment: f32) -> f32 {
-    view - (view - proximity) * concealment
+fn adjusted_ticks(base_ticks: u32, adjustment_seconds: f32) -> u32 {
+    (f64::from(base_ticks) + f64::from(adjustment_seconds) * 10.0).ceil() as u32
+}
+
+fn detects_vehicle(
+    observer: &Combatant,
+    target: &Combatant,
+    parameters: &BattleParameters,
+    distance_squared: f32,
+    port: usize,
+    vision_rays: &mut usize,
+    sight: &mut impl FnMut(&Combatant, &Combatant, Vec3, Vec3) -> Option<f32>,
+) -> bool {
+    let proximity = parameters.spotting_proximity_metres;
+    if distance_squared <= proximity.powi(2) {
+        return true;
+    }
+    let Some((source, geometry)) = observer.geometry.zip(target.geometry) else {
+        return false;
+    };
+    let enemy = observer.team != target.team;
+    let vehicle_concealment = if enemy && target.moving {
+        target.concealment * observer.modifiers.moving_target_factor
+    } else {
+        target.concealment
+    };
+    let view = observer.view_range.max(proximity);
+    let in_range = |concealment: f32| {
+        let visible_fraction = 1.0 - concealment.clamp(0.0, 1.0);
+        let range = proximity + (view - proximity) * visible_fraction;
+        distance_squared <= range.min(parameters.spotting_max_metres).powi(2)
+    };
+    if !in_range(vehicle_concealment) {
+        return false;
+    }
+    let foliage_factor = if enemy {
+        observer.modifiers.foliage_factor
+    } else {
+        1.0
+    };
+    geometry.target_points().any(|checkpoint| {
+        *vision_rays += 1;
+        sight(observer, target, source.ports[port], checkpoint)
+            .is_some_and(|foliage| in_range(vehicle_concealment + foliage * foliage_factor))
+    })
 }
 
 fn check_interval(parameters: &BattleParameters, distance_squared: f32) -> u32 {
@@ -219,33 +351,26 @@ fn check_interval(parameters: &BattleParameters, distance_squared: f32) -> u32 {
     }
 }
 
-fn radio_groups(vehicles: &[Combatant]) -> (HashMap<u32, u32>, usize) {
-    let mut groups = HashMap::with_capacity(vehicles.len());
-    let mut assigned = HashSet::with_capacity(vehicles.len());
+fn radio_links(vehicles: &[Combatant]) -> (RadioLinks, usize) {
+    let mut links = HashMap::with_capacity(vehicles.len());
     let mut count = 0;
-    for seed in vehicles {
-        if !assigned.insert(seed.entity) {
-            continue;
-        }
-        count += 1;
-        let mut frontier = vec![seed];
-        while let Some(neighbor) = frontier.pop() {
-            groups.insert(neighbor.entity, seed.entity);
-            for candidate in vehicles
-                .iter()
-                .filter(|vehicle| vehicle.team == neighbor.team)
-            {
-                if !assigned.contains(&candidate.entity)
-                    && candidate.position.distance_squared(neighbor.position)
-                        <= (candidate.radio_range + neighbor.radio_range).powi(2)
-                {
-                    assigned.insert(candidate.entity);
-                    frontier.push(candidate);
-                }
-            }
-        }
+    for vehicle in vehicles {
+        let peers: HashSet<_> = vehicles
+            .iter()
+            .filter(|ally| {
+                ally.entity == vehicle.entity
+                    || (ally.team == vehicle.team
+                        && ally.radio_range > 0.0
+                        && vehicle.radio_range > 0.0
+                        && vehicle.position.distance_squared(ally.position)
+                            <= (vehicle.radio_range + ally.radio_range).powi(2))
+            })
+            .map(|ally| ally.entity)
+            .collect();
+        count += peers.len().saturating_sub(1);
+        links.insert(vehicle.entity, Arc::new(peers));
     }
-    (groups, count)
+    (links, count / 2)
 }
 
 #[cfg(test)]
@@ -264,7 +389,12 @@ mod tests {
             view_range: 400.0,
             radio_range: 80.0,
             concealment: 0.1,
-            firing: false,
+            modifiers: SpottingModifiers::default(),
+            gun_direction: None,
+            moving: false,
+            sixth_sense_available: true,
+            fresh_shot: false,
+            foliage_after_shot: None,
         }
     }
 
@@ -275,14 +405,14 @@ mod tests {
         let observer = vehicle(1, 1, Vec3::ZERO);
         let mut targets = [observer, vehicle(2, 2, Vec3::new(0.0, 30.0, 45.0))];
         let results = state.update(&parameters, 0, &targets, |_, _, _, _| None);
-        assert_eq!(results.vision_rays, 12);
-        assert!(!state.knows_enemy(1, 2));
+        assert_eq!(results.vision_rays, 14);
+        assert!(!state.knows_vehicle(1, 2));
         targets[1].position.y = 0.0;
         let results = state.update(&parameters, 1, &targets, |_, _, _, _| {
             panic!("proximity uses no ray")
         });
         assert_eq!(results.vision_rays, 0);
-        assert!(state.knows_enemy(1, 2));
+        assert!(state.knows_vehicle(1, 2));
     }
 
     #[test]
@@ -295,27 +425,29 @@ mod tests {
         vehicles[1].concealment = still;
         let uncovered = |_: &Combatant, _: &Combatant, _, _| Some(0.0);
         state.update(&parameters, 0, &vehicles, uncovered);
-        assert!(!state.knows_enemy(1, 2));
+        assert!(!state.knows_vehicle(1, 2));
 
         vehicles[1].concealment = still * 0.25;
-        state.update(&parameters, 20, &vehicles, uncovered);
-        assert!(state.knows_enemy(1, 2));
+        vehicles[1].fresh_shot = true;
+        state.update(&parameters, 1, &vehicles, uncovered);
+        assert!(state.knows_vehicle(1, 2));
 
+        vehicles[1].fresh_shot = false;
         vehicles[1].concealment = still;
         state.update(&parameters, 70, &vehicles, uncovered);
         state.update(&parameters, 169, &vehicles, uncovered);
-        assert!(state.knows_enemy(1, 2));
+        assert!(state.knows_vehicle(1, 2));
         assert_eq!(
             state
                 .update(&parameters, 170, &vehicles, uncovered)
                 .went_dark,
             [2]
         );
-        assert!(!state.knows_enemy(1, 2));
+        assert!(!state.knows_vehicle(1, 2));
     }
 
     #[test]
-    fn radio_chain_can_split_and_rejoin_during_target_retention() {
+    fn radio_reports_require_a_direct_link_to_the_spotter() {
         let mut state = Spotting::default();
         let parameters = BattleParameters::default();
         let mut vehicles = [
@@ -324,41 +456,230 @@ mod tests {
             vehicle(3, 1, Vec3::X * 300.0),
             vehicle(4, 2, Vec3::X * 400.0),
         ];
-        let visible = |observer: &Combatant, _: &Combatant, _: Vec3, _: Vec3| {
-            (observer.entity == 3).then_some(0.0)
+        let visible = |observer: &Combatant, target: &Combatant, _: Vec3, _: Vec3| {
+            (observer.entity == 3 && target.entity == 4).then_some(0.0)
         };
-        state.update(&parameters, 0, &vehicles, visible);
-        assert!(state.knows_enemy(1, 4));
-        state.update(&parameters, 5, &vehicles, |_, _, _, _| None);
-        vehicles[1].position.z = 200.0;
-        state.update(&parameters, 8, &vehicles, |_, _, _, _| None);
-        assert!(!state.knows_enemy(1, 4));
-        assert!(state.knows_enemy(3, 4));
-        vehicles[1].position.z = 0.0;
+        let acquired = state.update(&parameters, 0, &vehicles, visible);
+        assert_eq!(acquired.radio_links, 2);
+        assert_eq!(acquired.first_detections, [(3, 4)]);
+        assert_eq!(acquired.detections, [(3, 4)]);
+        assert!(!state.knows_vehicle(1, 4));
+        assert!(state.knows_vehicle(2, 4));
+        assert!(state.knows_vehicle(3, 4));
+        vehicles[1].radio_range = 0.0;
+        state.update(&parameters, 1, &vehicles, visible);
+        assert!(!state.knows_vehicle(2, 4));
+        assert!(state.knows_vehicle(3, 4));
+        vehicles[1].radio_range = 80.0;
+        vehicles[0].position.x = 140.0;
+        state.update(&parameters, 2, &vehicles, visible);
+        assert!(state.knows_vehicle(1, 4));
+        vehicles[0].position.x = 139.0;
+        state.update(&parameters, 3, &vehicles, visible);
+        assert!(!state.knows_vehicle(1, 4));
+    }
+
+    #[test]
+    fn reports_expire_per_spotter_and_survive_the_spotters_destruction() {
+        let mut state = Spotting::default();
+        let parameters = BattleParameters {
+            spotting_near_ticks: 1,
+            spotting_middle_ticks: 1,
+            spotting_far_ticks: 1,
+            ..BattleParameters::default()
+        };
+        let mut vehicles = vec![
+            vehicle(1, 1, Vec3::ZERO),
+            vehicle(2, 1, Vec3::X * 150.0),
+            vehicle(3, 1, Vec3::X * 300.0),
+            vehicle(4, 2, Vec3::X * 180.0 + Vec3::Z * 100.0),
+            vehicle(5, 1, Vec3::X * 450.0),
+        ];
+        vehicles[0].modifiers.enemy_spotted_seconds = 1.5;
+        vehicles[3].modifiers.own_spotted_seconds = -0.5;
+        let observe = |observers: &'static [u32]| {
+            move |observer: &Combatant, target: &Combatant, _: Vec3, _: Vec3| {
+                (observers.contains(&observer.entity) && target.entity == 4).then_some(0.0)
+            }
+        };
+        let acquired = state.update(&parameters, 0, &vehicles, observe(&[1, 3]));
+        assert_eq!(acquired.first_detections, [(1, 4)]);
         assert_eq!(
-            state
-                .update(&parameters, 55, &vehicles, |_, _, _, _| None)
-                .alerts,
-            [4]
+            state.enemy_reporters(2, 4).collect::<HashSet<_>>(),
+            HashSet::from([1, 3])
         );
-        assert!(state.knows_enemy(1, 4));
+        state.update(&parameters, 1, &vehicles, observe(&[1]));
+        vehicles.remove(0);
+        state.update(&parameters, 10, &vehicles, observe(&[]));
+        assert!(state.knows_vehicle(2, 4));
+        assert!(state.knows_vehicle(5, 4));
+        vehicles.last_mut().unwrap().position = Vec3::ZERO;
+        state.update(&parameters, 11, &vehicles, observe(&[]));
+        assert!(!state.knows_vehicle(5, 4));
+        state.update(&parameters, 96, &vehicles, observe(&[]));
+        assert_eq!(state.enemy_reporters(2, 4).collect::<Vec<_>>(), [1]);
+        let expired = state.update(&parameters, 120, &vehicles, observe(&[]));
+        assert_eq!(expired.went_dark, [4]);
+        assert!(!state.knows_vehicle(2, 4));
+        let reacquired = state.update(&parameters, 121, &vehicles, observe(&[3]));
+        assert!(reacquired.first_detections.is_empty());
+        assert_eq!(reacquired.detections, [(3, 4)]);
+    }
+
+    #[test]
+    fn designated_target_uses_gun_direction_at_the_last_successful_check() {
+        let parameters = BattleParameters {
+            spotting_near_ticks: 2,
+            spotting_retention_ticks: 10,
+            ..BattleParameters::default()
+        };
+        let mut state = Spotting::default();
+        let mut vehicles = [
+            vehicle(1, 1, Vec3::ZERO),
+            vehicle(2, 2, Vec3::Z * 100.0),
+            vehicle(3, 2, Vec3::X * 100.0),
+        ];
+        vehicles[0].modifiers.designated_target_seconds = 2.0;
+        vehicles[0].gun_direction = Some(Vec3::Z);
+        let clear = |_: &Combatant, _: &Combatant, _, _| Some(0.0);
+        let blocked = |_: &Combatant, _: &Combatant, _, _| None;
+        state.update(&parameters, 0, &vehicles, clear);
+        vehicles[0].gun_direction = Some(Vec3::X);
+        state.update(&parameters, 1, &vehicles, clear);
+        state.update(&parameters, 2, &vehicles, blocked);
+        state.update(&parameters, 12, &vehicles, blocked);
+        assert!(state.knows_vehicle(1, 2));
+        assert!(!state.knows_vehicle(1, 3));
+        state.update(&parameters, 32, &vehicles, blocked);
+        assert!(!state.knows_vehicle(1, 2));
+    }
+
+    #[test]
+    fn visual_contact_with_a_friendly_vehicle_never_triggers_enemy_feedback() {
+        let mut state = Spotting::default();
+        let mut vehicles = [
+            vehicle(1, 1, Vec3::ZERO),
+            vehicle(2, 1, Vec3::X * 150.0),
+            vehicle(3, 1, Vec3::X * 200.0),
+        ];
+        vehicles[2].radio_range = 0.0;
+        let changes = state.update(&BattleParameters::default(), 0, &vehicles, |_, _, _, _| {
+            None
+        });
+        assert!(!state.linked(1, 3));
+        assert!(state.knows_vehicle(1, 3));
+        assert!(changes.detections.is_empty());
+        assert!(changes.newly_spotted.is_empty());
+    }
+
+    #[test]
+    fn sixth_sense_uses_the_targets_delay_and_commander_at_the_due_tick() {
+        let mut state = Spotting::default();
+        let parameters = BattleParameters {
+            spotting_retention_ticks: 0,
+            ..BattleParameters::default()
+        };
+        let mut vehicles = [vehicle(1, 1, Vec3::ZERO), vehicle(2, 2, Vec3::Z * 20.0)];
+        vehicles[1].modifiers.sixth_sense_seconds = -0.75;
+        let sight = |_: &Combatant, _: &Combatant, _, _| None;
+        state.update(&parameters, 0, &vehicles, sight);
         assert!(
             state
-                .update(&parameters, 104, &vehicles, |_, _, _, _| None)
+                .update(&parameters, 22, &vehicles, sight)
                 .alerts
                 .is_empty()
         );
-        assert!(state.knows_enemy(1, 4));
-        state.update(&parameters, 105, &vehicles, |_, _, _, _| None);
-        assert!(!state.knows_enemy(1, 4));
-        state.update(&parameters, 115, &vehicles, visible);
-        assert_eq!(
-            state.update(&parameters, 145, &vehicles, visible).alerts,
-            [4]
+        assert_eq!(state.update(&parameters, 23, &vehicles, sight).alerts, [2]);
+        vehicles[0].sixth_sense_available = false;
+        assert!(
+            state
+                .update(&parameters, 30, &vehicles, sight)
+                .alerts
+                .is_empty()
         );
-        let [a, b, _, target] = vehicles;
-        state.update(&parameters, 146, &[a, b, target], |_, _, _, _| None);
-        assert!(!state.knows_enemy(1, 4));
+        vehicles[0].sixth_sense_available = true;
+        assert!(
+            state
+                .update(&parameters, 31, &vehicles, sight)
+                .alerts
+                .is_empty()
+        );
+        vehicles[1].position.z = 1000.0;
+        state.update(&parameters, 32, &vehicles, sight);
+        vehicles[1].position.z = 20.0;
+        state.update(&parameters, 33, &vehicles, sight);
+        assert_eq!(
+            state.update(&parameters, 63, &vehicles, sight).alerts,
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn excess_view_range_offsets_camouflage_within_the_direct_spotting_cap() {
+        let parameters = BattleParameters::default();
+        for (view, distance, expected) in [
+            (445.0, 390.0, false),
+            (500.0, 390.0, true),
+            (600.0, 445.0, true),
+            (600.0, 445.1, false),
+        ] {
+            let mut observer = vehicle(1, 1, Vec3::ZERO);
+            observer.view_range = view;
+            let mut target = vehicle(2, 2, Vec3::X * distance);
+            target.concealment = 0.2;
+            let mut state = Spotting::default();
+            state.update(&parameters, 0, &[observer, target], |_, _, _, _| Some(0.0));
+            assert_eq!(
+                state.knows_vehicle(1, 2),
+                expected,
+                "{view} m view at {distance} m"
+            );
+        }
+    }
+
+    #[test]
+    fn vision_system_reduces_moving_vehicle_and_foliage_contributions_independently() {
+        let parameters = BattleParameters::default();
+        for (moving, foliage, distance, expected) in [
+            (false, 0.0, 340.0, false),
+            (true, 0.0, 338.0, false),
+            (true, 0.0, 337.0, true),
+            (false, 0.8, 92.0, true),
+            (false, 0.8, 93.0, false),
+            (true, 0.8, 99.0, true),
+            (true, 0.8, 100.0, false),
+        ] {
+            let mut observer = vehicle(1, 1, Vec3::ZERO);
+            observer.modifiers.moving_target_factor = 0.9;
+            observer.modifiers.foliage_factor = 0.85;
+            let mut target = vehicle(2, 2, Vec3::X * distance);
+            target.concealment = 0.2;
+            target.moving = moving;
+            let mut state = Spotting::default();
+            state.update(&parameters, 0, &[observer, target], |_, _, _, _| {
+                Some(foliage)
+            });
+            assert_eq!(
+                state.knows_vehicle(1, 2),
+                expected,
+                "moving {moving}, foliage {foliage}, distance {distance}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rotated_mantlet_can_be_the_only_exposed_target_point() {
+        let parameters = BattleParameters::default();
+        let observer = vehicle(1, 1, Vec3::ZERO);
+        let mut target = vehicle(2, 2, Vec3::X * 100.0);
+        let mantlet = target.position + Vec3::Z * 2.0;
+        target.geometry.as_mut().unwrap().ports[1] = mantlet;
+        let mut state = Spotting::default();
+        state.update(&parameters, 0, &[observer, target], |_, _, _, end| {
+            (end == mantlet).then_some(0.0)
+        });
+        assert!(state.knows_vehicle(1, 2));
+        assert!(!state.knows_vehicle(2, 1));
     }
 
     #[test]
@@ -371,8 +692,8 @@ mod tests {
         state.update(&parameters, 0, &vehicles, |_, _, _, end| {
             Some(if end.z == 5.0 { 0.0 } else { 0.8 })
         });
-        assert!(state.knows_enemy(1, 2));
-        let changes = state.update(&parameters, 19, &vehicles, |_, _, _, _| {
+        assert!(state.knows_vehicle(1, 2));
+        let changes = state.update(&parameters, 6, &vehicles, |_, _, _, _| {
             panic!("pair is not due")
         });
         assert_eq!(changes.checked_pairs, 0);
@@ -380,6 +701,6 @@ mod tests {
             assert_eq!(start, observer.position + Vec3::Y * 2.0);
             None
         });
-        assert!(state.knows_enemy(1, 2));
+        assert!(state.knows_vehicle(1, 2));
     }
 }

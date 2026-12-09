@@ -193,7 +193,7 @@ impl GarageCatalog {
             .locked_style(self.offers.get(self.keys.get(key)?)?)
     }
 
-    #[tracing::instrument(name = "accounts.battle_vehicle", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = (snapshot.id > 0).then_some(snapshot.id), input.inventory_id = inventory_id, output.bytes = tracing::field::Empty, output.crew.count = tracing::field::Empty, output.outfit.bytes = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
+    #[tracing::instrument(name = "accounts.battle_vehicle", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = (snapshot.id > 0).then_some(snapshot.id), input.inventory_id = inventory_id, output.view_range_metres = tracing::field::Empty, output.moving_concealment = tracing::field::Empty, output.still_concealment = tracing::field::Empty, output.bytes = tracing::field::Empty, output.crew.count = tracing::field::Empty, output.outfit.bytes = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub(crate) fn battle_vehicle(
         &self,
         snapshot: &AccountSnapshot,
@@ -232,11 +232,30 @@ impl GarageCatalog {
         } else {
             None
         };
+        let roster = snapshot.crew.as_ref().or(legacy_crew.as_ref());
+        let crew = if let Some(roster) = roster {
+            let crew_vehicle = self.crew_vehicle(catalog.modules.rules.vehicle)?;
+            let mut trained = BTreeSet::new();
+            for id in roster
+                .seats(inventory_id, catalog.crew_roles.len())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(member) = roster.members.get(&id)
+                    && crew_vehicle.perks_active_for(member, self)?
+                {
+                    trained.insert(id);
+                }
+            }
+            Some(battle_mobility::BattleCrew { roster, trained })
+        } else {
+            None
+        };
         let health_factor = self.battle_mobility.apply(
             &mut performance,
             &projected,
             &catalog,
-            snapshot.crew.as_ref().or(legacy_crew.as_ref()),
+            crew.as_ref(),
             inventory_id,
             &loadout,
         );
@@ -246,6 +265,18 @@ impl GarageCatalog {
             let scaled = f32::from(health) * health_factor;
             ((scaled.round() / 10.0).ceil() * 10.0) as i16
         };
+        if let Some(spotting) = &mut performance.spotting {
+            span.record("output.view_range_metres", spotting.view_range);
+            span.record("output.moving_concealment", spotting.moving_concealment);
+            span.record("output.still_concealment", spotting.still_concealment);
+            spotting.modifiers.seasonal_camouflage = self.cosmetics.seasonal_camouflage(
+                &snapshot.progression.cosmetics,
+                inventory_id,
+                projected.locked_style,
+                catalog.modules.camouflage_bonus,
+                catalog.modules.custom_default_camouflage,
+            );
+        }
         let outfits = outfit::battle_outfits(
             &snapshot.progression.cosmetics,
             inventory_id,

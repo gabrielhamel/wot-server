@@ -11,6 +11,7 @@ mod lifecycle;
 mod observer_camera;
 mod overturn;
 mod pressure;
+mod radio_visibility;
 mod ramming;
 mod ramming_feedback;
 mod simultaneous_ramming;
@@ -1081,6 +1082,35 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
     );
 }
 
+pub(super) fn prepare_spotting_vehicle(
+    player: &mut Participant,
+    x: f32,
+    view_range: f32,
+    threat_search: f32,
+) {
+    player.tank.position = Vec3::X * x;
+    player.vehicle.position = player.tank.position;
+    player.tank.performance.as_mut().unwrap().spotting = Some(wot_shared_kernel::VehicleSpotting {
+        view_range,
+        radio_range: 80.0,
+        still_concealment: 0.0,
+        moving_concealment: 0.0,
+        firing_multiplier: 1.0,
+        hull_bounds: [-Vec3::ONE, Vec3::ONE],
+        hull_offset: Vec3::ZERO,
+        turret_offset: Vec3::Y,
+        turret_top: 1.0,
+        gun_mount: Vec3::ZERO,
+        modifiers: wot_shared_kernel::SpottingModifiers {
+            threat_search_view_bonus: threat_search,
+            ..Default::default()
+        },
+    });
+    player.last_view_range = Some(view_range as u16);
+    player.visible_vehicles = HashSet::from([player.vehicle.entity_id]);
+    player.minimap_positions.clear();
+}
+
 pub(super) fn profile() -> VehiclePerformance {
     let plate = ArmorPlate {
         uses_spall_liner: true,
@@ -1130,6 +1160,7 @@ pub(super) fn profile() -> VehiclePerformance {
             None,
         ],
         spotting: None,
+        spotting_crew: None,
         device_health: Default::default(),
         crew_hit_chance_factor: 1.0,
         gunner_materials: vec![],
@@ -2079,6 +2110,25 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
     use wot_shared_kernel::Device;
 
     let (id, mut battle, wire) = engine_fire_battle();
+    let tank = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+    tank.performance.as_mut().unwrap().spotting = Some(wot_shared_kernel::VehicleSpotting {
+        modifiers: wot_shared_kernel::SpottingModifiers {
+            fire_penalty: 0.2,
+            ..Default::default()
+        },
+        view_range: 400.0,
+        radio_range: 500.0,
+        still_concealment: 0.3,
+        moving_concealment: 0.2,
+        firing_multiplier: 0.25,
+        hull_bounds: [-Vec3::ONE, Vec3::ONE],
+        hull_offset: Vec3::ZERO,
+        turret_offset: Vec3::ZERO,
+        turret_top: 1.0,
+        gun_mount: Vec3::Z,
+    });
+    let concealment = |tank: &Tank, at| tank.spotting_state(0, 2, false, false, at).concealment;
+    assert!((concealment(tank, battle.started_at) - 0.3).abs() < 0.0001);
     let mut delivery = ImpactDelivery::default();
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
@@ -2111,6 +2161,7 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
         assert_eq!(target.tank.health, 90);
         assert!(!target.tank.condition.disabled(Device::Engine));
         assert!(target.tank.condition.burning());
+        assert!((concealment(&target.tank, impact) - 0.1).abs() < 0.0001);
         assert_ne!(delivery.shot_results[0].1.hitFlags & 4, 0);
 
         let mut created: Vec<_> = delivery
@@ -2188,6 +2239,14 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
             assert_eq!(stopped, if tick == 3 { 3 } else { 0 });
         }
         assert!(!battle.players[&VICTIM].tank.condition.burning());
+        assert!(
+            (concealment(
+                &battle.players[&VICTIM].tank,
+                impact + Duration::from_secs(2)
+            ) - 0.3)
+                .abs()
+                < 0.0001
+        );
         assert!(battle.players[&VICTIM].active_fire.is_none());
         assert_eq!(delivery.fire_damage.len(), 9);
         for (broadcast, (previous, health)) in
@@ -2671,8 +2730,10 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
         })
         .unwrap();
     for key in [
+        "input.spotting.fresh_shooters",
         "output.pairs.count",
         "output.rays.count",
+        "output.radio_links.count",
         "output.alerts.count",
     ] {
         assert!(

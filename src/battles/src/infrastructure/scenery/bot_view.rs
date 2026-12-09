@@ -71,16 +71,19 @@ impl Battle {
         }
         let Some(geometry) = viewer
             .tank
-            .spotting_state(viewer.vehicle.entity_id, viewer.team, false, Instant::now())
+            .spotting_state(
+                viewer.vehicle.entity_id,
+                viewer.team,
+                false,
+                false,
+                Instant::now(),
+            )
             .geometry
         else {
             return Vec::new();
         };
         let origin = geometry.ports[0];
-        let draw_range = self
-            .parameters
-            .spotting_draw_metres
-            .min(spotting::MAX_SIGHT_RAY_METRES);
+        let draw_range = self.parameters.spotting_draw_metres;
         view.discover(&self.areas.rendered, first_new, |point| {
             let ray = point - origin;
             let distance = ray.length();
@@ -91,9 +94,7 @@ impl Battle {
                 return true;
             }
             let direction = ray / distance;
-            self.ground
-                .shot_intersection(origin, direction, distance)
-                .is_none()
+            !self.ground.blocks_sight(origin, direction, distance)
                 && !self.obstacles.blocks_sight(origin, direction, distance)
                 && self.obstacles.foliage_cover(
                     &self.parameters,

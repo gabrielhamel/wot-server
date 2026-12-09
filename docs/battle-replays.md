@@ -1647,6 +1647,51 @@ notifications. Replay records establish visible state and damage cadence.
 A bidirectional capture would be needed to establish client extinguisher
 commands and production wire ordering.
 
+## First spotting, radio assistance and artillery draw distance
+
+The [Nordskar EU3 download](https://wotlytics.com/api/v1/replays/1995/download/)
+records a Panhard EBR 105 on 2026-12-08. The 184,958 playback records and
+post-battle results are retained in the [replay](replay-samples/wotlytics-1995.wotreplay),
+SHA-256 `c0d44de13b60ff83caf94d75d309a30116ffdf717b28e7c034a1431f9f2aafa9`.
+The registered client and the replay share XML label `v.2.4.2.1 #1011`.
+The registered executable SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+On 2026-12-09 the EU production catalog and the installation's
+`game_info.xml` both reported distribution version `2.4.2.5544`.
+
+| Clock | Inflated offset | Observation from the scout's seat |
+| --- | ---: | --- |
+| 51.805 s | 718011 | First spotting (event 0) and detection (22) both name vehicle 19516327 with details 0 and count 1. Its Vehicle entity is created in the same frame at 718255. |
+| 66.705 / 74.105 / 74.205 s | 917553 / 1019043 / 1020679 | That entity leaves, returns and generates detection (22) again. The recording contains one first-spot event for that vehicle. |
+| 77.605 s | 1075295 | Radio assistance (1) for the same target has packed details `0x0007f8003600fe10`, count 1 and 27 HP. The recorder's results for this target also give 27 radio-assisted HP. |
+| 88.405 s | 1233625 | A radio-assist event gives 795 HP for 19516332. Its Vehicle entity had left at 88.105 s, illustrating that the HUD notification and entity lifetime can have different timing. |
+
+The first result block credits 15 first spots, 6,547 HP by radio and 86 HP
+by tracking. The type-`0x37` stream has 15 distinct type-0 target IDs and
+39 type-22 detections. In these records the battle event contains a one-byte
+type, four-byte target, eight-byte details and two-byte count. The client
+uses `SPOTTED` for the ribbon and `DETECTED` for radio equipment feedback.
+A single replay observes one seat. The sharing and recipient exclusions are
+exercised with separate spotters, shooter and victim in the server regression.
+[Feedback definitions](references/wot-src/sources/res/scripts/common/BattleFeedbackCommon.py) ·
+[Client handlers](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/feedback_adaptor.py) ·
+[Server reproductions](../src/battles/src/infrastructure/projectile_tests/flight/spotting_feedback.rs)
+
+The [Glacier M12 download](https://wotlytics.com/api/v1/replays/1684/download/)
+also distinguishes draw distance from spotting distance. At 84.625 s the
+M12 receives a type-`0x0a` position for a live enemy, entity 560188871. Its
+last hull sample is 845.9 m away and its detached Avatar is 367.0 m away.
+The enemy was created at offset 1163377. The test reuses all three positions,
+has an allied spotter supply the contact and checks that panning onto a
+second hidden enemy reveals nothing. Returning the camera to the hull
+restores the first enemy to a minimap contact. The replay's SHA-256 is
+`dce4903efedf270dde1c4363ee6c6ac1c2fdcb1fe27647925175352cb052311e`. [Retained Glacier recording](replay-samples/wotlytics-1684.wotreplay)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1995.wotreplay 718011 718255 917553 1019043 1020679 1075295 1233625
+cargo wot-replay records docs/replay-samples/wotlytics-1684.wotreplay 1163377 1164541 1164884 1165585
+```
+
 ## Mines visibility lifecycle from 2026-11-27
 
 The [Mines replay](replay-samples/mines-2026-11-27.wotreplay) is the

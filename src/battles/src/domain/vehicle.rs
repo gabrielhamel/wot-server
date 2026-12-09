@@ -42,6 +42,10 @@ pub(crate) struct Tank {
     stun_traverse: Option<f32>,
     impact_crew_traverse: Option<f32>,
     last_shot: Option<Instant>,
+    threat_search_until: Option<Instant>,
+    stationary_seconds: f32,
+    stationary_since: Option<Instant>,
+    pub(crate) season: wot_shared_kernel::ArenaSeason,
     pub(crate) condition: Condition,
     pub(crate) parameters: BattleParameters,
 }
@@ -147,6 +151,10 @@ impl Tank {
             stun_traverse: None,
             impact_crew_traverse: None,
             last_shot: None,
+            threat_search_until: None,
+            stationary_seconds: 0.0,
+            stationary_since: None,
+            season: Default::default(),
             condition: Condition::default(),
             parameters,
         };
@@ -702,17 +710,22 @@ impl Tank {
         })
     }
 
-    pub fn spotting_state(&self, entity: u32, team: u8, moving: bool, now: Instant) -> Combatant {
-        let profile = self
-            .performance
-            .as_ref()
-            .and_then(|vehicle| vehicle.spotting);
-        let firing = self.last_shot.is_some_and(|shot| {
-            now.saturating_duration_since(shot)
-                < std::time::Duration::from_millis(
-                    u64::from(self.parameters.spotting_shot_ticks) * 100,
-                )
-        });
+    pub fn spotting_state(
+        &self,
+        entity: u32,
+        team: u8,
+        moving: bool,
+        fresh_shot: bool,
+        now: Instant,
+    ) -> Combatant {
+        let profile = self.effective_spotting();
+        let firing = fresh_shot
+            || self.last_shot.is_some_and(|shot| {
+                now.saturating_duration_since(shot)
+                    < std::time::Duration::from_millis(
+                        u64::from(self.parameters.spotting_shot_ticks) * 100,
+                    )
+            });
         let geometry = profile.map(|profile| {
             let hull = self.hull_rotation();
             let checkpoints = local_checkpoints(&profile).map(|point| self.position + hull * point);
@@ -729,12 +742,30 @@ impl Tank {
             } else {
                 profile.still_concealment
             };
-            base * 0.5
-                * if firing {
-                    profile.firing_multiplier
+            let mods = profile.modifiers;
+            let season = match self.season {
+                wot_shared_kernel::ArenaSeason::Winter => 0,
+                wot_shared_kernel::ArenaSeason::Summer => 1,
+                wot_shared_kernel::ArenaSeason::Desert => 2,
+            };
+            let equipment = if !moving && self.stationary_seconds >= mods.net_delay_seconds {
+                mods.camouflage_net_bonus.max(mods.static_concealment_bonus)
+            } else {
+                mods.static_concealment_bonus
+            };
+            let concealed = base + mods.seasonal_camouflage[season] + equipment;
+            let after_shot = if firing {
+                concealed * profile.firing_multiplier
+            } else {
+                concealed
+            };
+            (after_shot
+                - if self.condition.burning() {
+                    mods.fire_penalty
                 } else {
-                    1.0
-                }
+                    0.0
+                })
+            .max(0.0)
         });
         Combatant {
             entity,
@@ -742,9 +773,16 @@ impl Tank {
             position: self.position,
             geometry,
             view_range: self.view_range(),
-            radio_range: profile.map_or(0.0, |profile| profile.radio_range),
+            radio_range: profile.map_or(0.0, |profile| self.radio_range(profile)),
             concealment,
-            firing,
+            gun_direction: profile
+                .filter(|p| p.modifiers.designated_target_seconds > 0.0)
+                .map(|_| self.gun_ray().direction),
+            modifiers: profile.map(|p| p.modifiers).unwrap_or_default(),
+            moving,
+            sixth_sense_available: !self.commander_injured(),
+            fresh_shot,
+            foliage_after_shot: profile.filter(|_| firing).map(|p| p.firing_multiplier),
         }
     }
 
@@ -764,14 +802,108 @@ impl Tank {
         self.health > 0 && (self.gun_locked_by_overturn() || !self.posture_factors().firing_allowed)
     }
 
-    pub(crate) fn view_range(&self) -> f32 {
+    pub(crate) fn receive_sixth_sense(&mut self, now: Instant) {
+        if self.parameters.spotting_threat_search_ticks > 0
+            && self
+                .performance
+                .as_ref()
+                .and_then(|profile| profile.spotting)
+                .is_some_and(|spotting| spotting.modifiers.threat_search_view_bonus > 0.0)
+        {
+            self.threat_search_until = now.checked_add(Duration::from_millis(
+                u64::from(self.parameters.spotting_threat_search_ticks) * 100,
+            ));
+        }
+    }
+
+    pub(crate) fn advance_spotting_effects(&mut self, moving: bool, now: Instant) {
+        if self.threat_search_until.is_some_and(|until| now >= until) {
+            self.threat_search_until = None;
+        }
+        if moving {
+            self.stationary_since = None;
+            self.stationary_seconds = 0.0;
+        } else {
+            let start = *self.stationary_since.get_or_insert(now);
+            self.stationary_seconds = now.saturating_duration_since(start).as_secs_f32();
+        }
+    }
+
+    fn effective_spotting(&self) -> Option<wot_shared_kernel::VehicleSpotting> {
+        let vehicle = self.performance.as_ref()?;
+        let fitted = vehicle.spotting?;
+        let Some(crew) = &vehicle.spotting_crew else {
+            return Some(fitted);
+        };
+        let burning = self.condition.burning();
+        if !burning && self.condition.injured_crew().next().is_none() {
+            return Some(fitted);
+        }
+        let mut effective = crew.effective_profile(
+            |id| self.condition.disabled(wot_shared_kernel::Device::Crew(id)),
+            burning,
+        );
+        effective.modifiers.seasonal_camouflage = fitted.modifiers.seasonal_camouflage;
+        Some(effective)
+    }
+
+    fn commander_injured(&self) -> bool {
         self.performance
             .as_ref()
-            .and_then(|profile| profile.spotting)
-            .map_or(0.0, |spotting| {
-                (f64::from(spotting.view_range) * f64::from(self.posture_factors().vision))
-                    .min(f64::from(f32::MAX)) as f32
-            })
+            .and_then(|vehicle| vehicle.spotting?.modifiers.commander_material)
+            .is_some_and(|id| self.condition.disabled(wot_shared_kernel::Device::Crew(id)))
+    }
+
+    fn radio_range(&self, profile: wot_shared_kernel::VehicleSpotting) -> f32 {
+        use super::devices::DeviceDamage;
+        match self
+            .condition
+            .damage_state(wot_shared_kernel::Device::Radio)
+        {
+            Some(DeviceDamage::Destroyed) => 0.0,
+            Some(DeviceDamage::Critical) => {
+                profile.radio_range * self.parameters.spotting_damaged_radio_factor
+            }
+            _ => profile.radio_range,
+        }
+    }
+
+    pub(crate) fn view_range(&self) -> f32 {
+        self.effective_spotting().map_or(0.0, |spotting| {
+            let mods = spotting.modifiers;
+            let range = if self.stationary_seconds >= mods.binocular_delay_seconds {
+                spotting.view_range.max(mods.stationary_view_range)
+            } else {
+                spotting.view_range
+            };
+            let commander = if self
+                .performance
+                .as_ref()
+                .is_some_and(|p| p.spotting_crew.is_none())
+                && self.commander_injured()
+            {
+                0.57
+            } else {
+                1.0
+            };
+            let optics = if self.condition.disabled(wot_shared_kernel::Device::Optics) {
+                1.0 - (1.0 - self.parameters.spotting_destroyed_optics_factor)
+                    * (1.0 - mods.recon_damage_mitigation.clamp(0.0, 1.0))
+            } else {
+                1.0
+            };
+            let threat_search = if self.threat_search_until.is_some() {
+                1.0 + f64::from(mods.threat_search_view_bonus)
+            } else {
+                1.0
+            };
+            (f64::from(range)
+                * threat_search
+                * f64::from(self.posture_factors().vision)
+                * f64::from(optics)
+                * commander)
+                .min(f64::from(f32::MAX)) as f32
+        })
     }
 
     pub(crate) fn barrel_tip(&self) -> Vec3 {
@@ -1029,6 +1161,7 @@ fn pitch_at(points: &[(f32, f32)], yaw: f32) -> f32 {
 mod tests {
     mod consumables;
     mod dispersion;
+    mod spotting;
 
     use super::*;
     use crate::domain::ballistics::Flight;
@@ -1063,6 +1196,7 @@ mod tests {
                 turret_pivot: None,
                 armor: Default::default(),
                 spotting: None,
+                spotting_crew: None,
                 device_health: Default::default(),
                 crew_hit_chance_factor: 1.0,
                 gunner_materials: vec![],

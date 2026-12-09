@@ -247,6 +247,13 @@ pub enum BotDeviceChange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BotCombatEvent {
     SixthSense,
+    FirstSpot {
+        vehicle: u32,
+    },
+    SpottingAssist {
+        vehicle: u32,
+        damage: u16,
+    },
     ShotFired {
         vehicle: u32,
     },

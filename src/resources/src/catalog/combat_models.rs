@@ -58,21 +58,26 @@ impl CombatModels {
         })
     }
 
-    pub fn gunner_materials(&self, crew_roles: &[Vec<u8>]) -> Vec<u32> {
+    pub fn crew_materials(&self, crew_roles: &[Vec<u8>], role: u8) -> Vec<u32> {
+        crew_roles
+            .iter()
+            .zip(self.crew_seat_materials(crew_roles))
+            .filter_map(|(roles, material)| material.filter(|_| roles.contains(&role)))
+            .collect()
+    }
+
+    pub fn crew_seat_materials(&self, crew_roles: &[Vec<u8>]) -> Vec<Option<u32>> {
         let mut seat_counts = BTreeMap::new();
         crew_roles
             .iter()
-            .filter_map(|roles| {
+            .map(|roles| {
                 let primary = roles.first()?;
                 let seat = seat_counts.entry(*primary).or_insert(0_u32);
                 *seat += 1;
-                let primary_name = super::CREW_ROLES.iter().find(|(_, id)| id == primary)?.0;
-                if !roles.contains(&4) {
-                    return None;
-                }
-                let material = match primary_name {
-                    "commander" | "driver" => primary_name.to_owned(),
-                    _ => format!("{primary_name}_{seat}"),
+                let name = super::CREW_ROLES.iter().find(|(_, id)| id == primary)?.0;
+                let material = match name {
+                    "commander" | "driver" => name.to_owned(),
+                    _ => format!("{name}_{seat}"),
                 };
                 self.materials.get(&material).map(|(id, _)| *id)
             })

@@ -139,6 +139,33 @@ impl ResourceBundle {
         self.read_xml(&format!("scripts/item_defs/tankmen/{nation}.xml"))
     }
 
+    pub fn crew_skill_parameters<const N: usize>(
+        &self,
+        attributes: [(&str, &str); N],
+    ) -> Result<[f32; N]> {
+        let path = "scripts/item_defs/tankmen/tankmen.xml";
+        let mut result = [0.0; N];
+        if !self.has_file(path) {
+            return Ok(result);
+        }
+        let doc = self.read_xml(path)?;
+        for (result, (skill, name)) in result.iter_mut().zip(attributes) {
+            *result = ["skills", skill, "UISettings", "descr"]
+                .into_iter()
+                .try_fold(doc.as_ref(), |e, key| e.get_child_element(key))
+                .and_then(|args| {
+                    args.iter_child_elements().find_map(|(_, arg)| {
+                        (arg.get_child_string("paramName")? == name)
+                            .then(|| arg.get_child_float("value"))
+                            .flatten()
+                    })
+                })
+                .filter(|v| v.is_finite())
+                .with_context(|| format!("Missing {skill} parameter {name}"))?;
+        }
+        Ok(result)
+    }
+
     pub fn crew_skill_multipliers<const N: usize>(
         &self,
         attributes: [(&str, &str); N],

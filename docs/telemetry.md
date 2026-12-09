@@ -963,9 +963,26 @@ source preservation.
 
 ### Spotting
 
-`battles.spotting` covers one arena tick's detection checks, radio groups,
+The Accounts loadout span records the moving and stationary concealment fractions
+and fitted view range before the arena applies seasonal hull camouflage and stationary
+equipment. The spotting tick counts initial and changed view-range HUD updates.
+
+A camera movement that changes the vehicle draw origin carries its trace
+into the next visibility update and the resulting entity delivery.
+First spots and personal acquisitions are counted separately.
+`battles.spotting_assist` joins the damage operation to each eligible HUD
+enqueue. It records the actual HP loss, number of source spotters and
+successful recipients. A failed enqueue marks the span as an error and
+disconnects the affected seat.
+
+A connector's live first-spot and spotting-assist ribbons use
+`battles.bot.delivery` under the originating spotting tick or assist. The
+delivery records the credited vehicle and, for an assist, the credited HP.
+
+`battles.spotting` covers one arena tick's detection checks, direct allied radio links,
 visibility transitions and Sixth Sense scheduling. Movement and successful
-shot spans are carried into the tick. The first causal input parents the
+shot spans are carried into the tick. The pass counts newly firing vehicles whose
+concealment is checked immediately. The first causal input parents the
 operation and additional inputs are linked. Ordered visibility messages
 capture the operation span through Mercury delivery. Pure timer ticks have
 their own trace. Sixth Sense holds the detection span until its delay ends

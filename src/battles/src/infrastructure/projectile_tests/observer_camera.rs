@@ -121,6 +121,14 @@ fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
                     (SHOOTER, cam, encoded_camera(next)),
                 ]
             );
+            battle.advance_spotting(&mut delivery, &wire, id, battle.started_at, &[]);
+            battle.advance_spotting(
+                &mut delivery,
+                &wire,
+                id,
+                battle.started_at + Duration::from_secs(4),
+                &[],
+            );
         });
     });
     let spans = exporter.get_finished_spans().unwrap();
@@ -349,6 +357,8 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
     assert_eq!(delivery.avatar_properties[0].2, encoded_camera(expected));
     assert_eq!(delivery.avatar_properties[1].2, encoded_camera(expected));
     assert_eq!(delivery.avatar_properties[2].2, [1]);
+    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+    battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(4), &[]);
     let spans = exporter.get_finished_spans().unwrap();
     let parent = spans
         .iter()
