@@ -205,6 +205,42 @@ impl Terrain {
         let (tile, local) = self.tile_at(point)?;
         self.surfaces.get(&tile)?.sample(local)
     }
+    pub fn blocks_sight(&self, origin: Vec3, direction: Vec3, range: f32) -> bool {
+        if self.tiles.is_empty() {
+            return false;
+        }
+        if range <= 1024.0 {
+            return self.shot_intersection(origin, direction, range).is_some();
+        }
+        // Long sightlines can span empty space outside the map. Only sample their
+        // horizontal footprint inside each intersected height tile.
+        self.tiles.iter().any(|(&(x, z), tile)| {
+            let corner = Vec2::new(f32::from(x), f32::from(z)) * self.metres;
+            let bounds = super::collision::Bounds {
+                min: Vec3::new(corner.x, f32::NEG_INFINITY, corner.y),
+                max: Vec3::new(
+                    corner.x + self.metres,
+                    f32::INFINITY,
+                    corner.y + self.metres,
+                ),
+            };
+            let Some((near, far)) = bounds.ray_interval(origin, direction, range) else {
+                return false;
+            };
+            let horizontal = direction.xz().length() * (far - near);
+            let steps = horizontal
+                .ceil()
+                .clamp(1.0, (self.metres * std::f32::consts::SQRT_2).ceil())
+                as u32;
+            (0..=steps).any(|step| {
+                let t = near + (far - near) * (step as f32 / steps as f32);
+                let point = origin + direction * t;
+                let local = (point.xz() - corner) / self.metres;
+                tile.sample(local).is_some_and(|height| point.y <= height)
+            })
+        })
+    }
+
     pub fn shot_intersection(&self, origin: Vec3, direction: Vec3, range: f32) -> Option<f32> {
         let below = |distance: f32| {
             let point = origin + direction * distance;

@@ -198,6 +198,9 @@ fn artillery_stun() -> ShellStun {
         damage_coefficient: 0.5,
         minimum: 1.0,
         turret_traverse: 0.6,
+        view_range: 0.75,
+        guaranteed_effect: 0.75,
+        damage_effect_coefficient: 0.25,
     }
 }
 

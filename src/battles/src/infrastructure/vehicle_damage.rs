@@ -661,6 +661,13 @@ impl Battle {
             span.record("output.damage", previous - health);
             span.record("output.fire.ended", ended);
             span.in_scope(|| {
+                self.publish_spotting_assist(
+                    delivery,
+                    attacker,
+                    id,
+                    (previous - health) as u16,
+                    FIRE_ATTACK_REASON,
+                );
                 let mut recipients = 0;
                 for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {
                     let result = (|| -> Result<()> {

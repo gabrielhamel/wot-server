@@ -617,6 +617,7 @@ fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_the
     performance.gun.loading.reload_time = 8.0;
     performance.gun.base_dispersion_angle = Some(0.005);
     performance.spotting = Some(wot_shared_kernel::VehicleSpotting {
+        modifiers: Default::default(),
         view_range: 400.0,
         radio_range: 500.0,
         still_concealment: 0.0,
@@ -648,7 +649,8 @@ fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_the
         [base[0] * 2.0, base[1] * 2.0, base[2] * 0.5, base[3] * 0.5]
     );
     assert_eq!(
-        tank.spotting_state(12, 1, false, tipped_at).view_range,
+        tank.spotting_state(12, 1, false, false, tipped_at)
+            .view_range,
         200.0
     );
     wire.publish_targeting_info(&mut delivery, SHOOTER, tank, true)
@@ -663,7 +665,10 @@ fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_the
     assert!(tank.advance_ammunition(righted));
     assert_eq!(tank.reload_timers()[0].unwrap().remaining(righted), 4.0);
     assert_eq!(tank.targeting_modifiers(), base);
-    assert_eq!(tank.spotting_state(12, 1, false, righted).view_range, 400.0);
+    assert_eq!(
+        tank.spotting_state(12, 1, false, false, righted).view_range,
+        400.0
+    );
 
     let filled = righted + Duration::from_secs(4);
     assert!(tank.advance_ammunition(filled));

@@ -18,6 +18,7 @@ pub struct VehiclePerformance {
     /// Hitbox material IDs of crew seats performing the gunner role.
     pub gunner_materials: Vec<u32>,
     pub spotting: Option<VehicleSpotting>,
+    pub spotting_crew: Option<Arc<super::spotting_crew::SpottingCrew>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +42,7 @@ impl Default for RammingModifiers {
 
 #[derive(Clone, Copy, Debug)]
 pub struct VehicleSpotting {
+    pub modifiers: SpottingModifiers,
     pub view_range: f32,
     pub radio_range: f32,
     pub still_concealment: f32,
@@ -53,8 +55,54 @@ pub struct VehicleSpotting {
     pub gun_mount: Vec3,
 }
 
+/// Resource and loadout contributions used by the battle visibility calculation.
+#[derive(Clone, Copy, Debug)]
+pub struct SpottingModifiers {
+    pub moving_target_factor: f32,
+    pub foliage_factor: f32,
+    pub enemy_spotted_seconds: f32,
+    pub threat_search_view_bonus: f32,
+    pub designated_target_seconds: f32,
+    pub own_spotted_seconds: f32,
+    pub sixth_sense_seconds: f32,
+    pub fire_penalty: f32,
+    pub commander_material: Option<u32>,
+    pub recon_damage_mitigation: f32,
+    pub stationary_view_range: f32,
+    pub binocular_delay_seconds: f32,
+    pub camouflage_net_bonus: f32,
+    pub net_delay_seconds: f32,
+    pub static_concealment_bonus: f32,
+    pub seasonal_camouflage: [f32; 3],
+}
+
+impl Default for SpottingModifiers {
+    fn default() -> Self {
+        Self {
+            moving_target_factor: 1.0,
+            foliage_factor: 1.0,
+            enemy_spotted_seconds: 0.0,
+            threat_search_view_bonus: 0.0,
+            designated_target_seconds: 0.0,
+            own_spotted_seconds: 0.0,
+            sixth_sense_seconds: 0.0,
+            fire_penalty: 0.0,
+            commander_material: None,
+            recon_damage_mitigation: 0.0,
+            stationary_view_range: 0.0,
+            binocular_delay_seconds: 0.0,
+            camouflage_net_bonus: 0.0,
+            net_delay_seconds: 0.0,
+            static_concealment_bonus: 0.0,
+            seasonal_camouflage: [0.0; 3],
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Mobility {
+    pub rotation_is_still: bool,
+    pub hydraulic_siege: Option<HydraulicSiege>,
     pub mass_kg: f32,
     pub power_per_kg: f32,
     /// Shot dispersion factor per metre/second of hull speed.
@@ -76,9 +124,20 @@ pub struct Mobility {
     pub max_climb_angle: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct HydraulicSiege {
+    pub enter_seconds: f32,
+    pub exit_seconds: f32,
+    pub damaged_engine_factor: f32,
+    /// Difference between siege and travel speed limits in metres per second.
+    pub speed_delta: [f32; 2],
+}
+
 impl Default for Mobility {
     fn default() -> Self {
         Self {
+            rotation_is_still: false,
+            hydraulic_siege: None,
             mass_kg: 30_000.0,
             power_per_kg: 14.0,
             dispersion_movement: 0.0,
@@ -332,6 +391,9 @@ pub struct ShellStun {
     pub damage_coefficient: f32,
     pub minimum: f32,
     pub turret_traverse: f32,
+    pub view_range: f32,
+    pub guaranteed_effect: f32,
+    pub damage_effect_coefficient: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]

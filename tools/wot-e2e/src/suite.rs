@@ -42,6 +42,8 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
             "wot-accounts",
             "--",
             "--ignored",
+            "launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage",
+            "archive_reconnaissance_loadout_uses_current_eu_factors",
             "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
             "reads_equipped_battle_performance_from_the_client_bundle",
         ],

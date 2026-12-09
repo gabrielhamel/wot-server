@@ -11,6 +11,7 @@ mod lifecycle;
 mod observer_camera;
 mod overturn;
 mod pressure;
+mod radio_visibility;
 mod ramming;
 mod ramming_feedback;
 mod simultaneous_ramming;
@@ -974,6 +975,7 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
     let shooter = SHOOTER;
     let victim = VICTIM;
+    set_spotting_profile(battle.players.get_mut(&victim).unwrap(), 400.0, 0.0);
     let shot_profile = |artillery: bool| ShellBallistics {
         kind: ShellKind::HighExplosive {
             shield_penetration: false,
@@ -1001,6 +1003,9 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
                 damage_coefficient: 0.0,
                 minimum: 1.0,
                 turret_traverse: 0.6,
+                view_range: 0.75,
+                guaranteed_effect: 0.75,
+                damage_effect_coefficient: 0.25,
             }),
             ..ExplosiveShell::default()
         }),
@@ -1045,9 +1050,23 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
             let target = &battle.players[&victim];
             assert_eq!(target.tank.health < 100, artillery);
             assert_eq!(target.pending_stun.is_some(), artillery);
+            let damage_fraction = f32::from(100 - target.tank.health) / 100.0;
+            let expected = if artillery {
+                400.0 * (1.0 - 0.25 * (0.75 + 0.25 * damage_fraction))
+            } else {
+                400.0
+            };
+            assert!((target.tank.view_range() - expected).abs() < 0.0001);
+            battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(1), &[]);
+            assert_eq!(
+                battle.players[&victim].last_view_range,
+                Some(expected as u16)
+            );
         }
         battle.expire_stuns(&mut delivery, &wire, now + Duration::from_secs(20));
         assert!(battle.players[&victim].pending_stun.is_none());
+        battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(20), &[]);
+        assert_eq!(battle.players[&victim].last_view_range, Some(400));
         battle.players.get_mut(&shooter).unwrap().pending_reload = None;
     });
     let delivered = std::iter::from_fn(|| receiver.try_recv().ok())
@@ -1065,6 +1084,11 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
                 })
         })
         .unwrap();
+    assert!(spans.iter().any(|span| span.name == "battles.spotting"
+        && span.parent_span_id == splash.span_context.span_id()
+        && span.attributes.iter().any(|field| field.key.as_str()
+            == "output.view_range_updates.count"
+            && field.value.to_string() == "1")));
     let shot = spans
         .iter()
         .find(|span| {
@@ -1079,6 +1103,39 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
             .any(|field| field.key.as_str() == "input.shell.gravity_mps2"
                 && field.value.to_string() == "20")
     );
+}
+
+pub(super) fn prepare_spotting_vehicle(
+    player: &mut Participant,
+    x: f32,
+    view_range: f32,
+    threat_search: f32,
+) {
+    player.tank.position = Vec3::X * x;
+    player.vehicle.position = player.tank.position;
+    set_spotting_profile(player, view_range, threat_search);
+    player.visible_vehicles = HashSet::from([player.vehicle.entity_id]);
+    player.minimap_positions.clear();
+}
+
+fn set_spotting_profile(player: &mut Participant, view_range: f32, threat_search: f32) {
+    player.tank.performance.as_mut().unwrap().spotting = Some(wot_shared_kernel::VehicleSpotting {
+        view_range,
+        radio_range: 80.0,
+        still_concealment: 0.0,
+        moving_concealment: 0.0,
+        firing_multiplier: 1.0,
+        hull_bounds: [-Vec3::ONE, Vec3::ONE],
+        hull_offset: Vec3::ZERO,
+        turret_offset: Vec3::Y,
+        turret_top: 1.0,
+        gun_mount: Vec3::ZERO,
+        modifiers: wot_shared_kernel::SpottingModifiers {
+            threat_search_view_bonus: threat_search,
+            ..Default::default()
+        },
+    });
+    player.last_view_range = Some(view_range as u16);
 }
 
 pub(super) fn profile() -> VehiclePerformance {
@@ -1130,6 +1187,7 @@ pub(super) fn profile() -> VehiclePerformance {
             None,
         ],
         spotting: None,
+        spotting_crew: None,
         device_health: Default::default(),
         crew_hit_chance_factor: 1.0,
         gunner_materials: vec![],
@@ -2079,6 +2137,25 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
     use wot_shared_kernel::Device;
 
     let (id, mut battle, wire) = engine_fire_battle();
+    let tank = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
+    tank.performance.as_mut().unwrap().spotting = Some(wot_shared_kernel::VehicleSpotting {
+        modifiers: wot_shared_kernel::SpottingModifiers {
+            fire_penalty: 0.2,
+            ..Default::default()
+        },
+        view_range: 400.0,
+        radio_range: 500.0,
+        still_concealment: 0.3,
+        moving_concealment: 0.2,
+        firing_multiplier: 0.25,
+        hull_bounds: [-Vec3::ONE, Vec3::ONE],
+        hull_offset: Vec3::ZERO,
+        turret_offset: Vec3::ZERO,
+        turret_top: 1.0,
+        gun_mount: Vec3::Z,
+    });
+    let concealment = |tank: &Tank, at| tank.spotting_state(0, 2, false, false, at).concealment;
+    assert!((concealment(tank, battle.started_at) - 0.3).abs() < 0.0001);
     let mut delivery = ImpactDelivery::default();
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
@@ -2111,6 +2188,7 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
         assert_eq!(target.tank.health, 90);
         assert!(!target.tank.condition.disabled(Device::Engine));
         assert!(target.tank.condition.burning());
+        assert!((concealment(&target.tank, impact) - 0.1).abs() < 0.0001);
         assert_ne!(delivery.shot_results[0].1.hitFlags & 4, 0);
 
         let mut created: Vec<_> = delivery
@@ -2188,6 +2266,14 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
             assert_eq!(stopped, if tick == 3 { 3 } else { 0 });
         }
         assert!(!battle.players[&VICTIM].tank.condition.burning());
+        assert!(
+            (concealment(
+                &battle.players[&VICTIM].tank,
+                impact + Duration::from_secs(2)
+            ) - 0.3)
+                .abs()
+                < 0.0001
+        );
         assert!(battle.players[&VICTIM].active_fire.is_none());
         assert_eq!(delivery.fire_damage.len(), 9);
         for (broadcast, (previous, health)) in
@@ -2671,8 +2757,10 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
         })
         .unwrap();
     for key in [
+        "input.spotting.fresh_shooters",
         "output.pairs.count",
         "output.rays.count",
+        "output.radio_links.count",
         "output.alerts.count",
     ] {
         assert!(

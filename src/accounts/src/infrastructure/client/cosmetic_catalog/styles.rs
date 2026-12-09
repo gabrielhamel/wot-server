@@ -72,6 +72,35 @@ pub(super) fn load(
         .collect();
     for (id, style, group) in styles.entries() {
         let id = id?;
+        let mut camouflages = [None; 3];
+        let outfits = style
+            .get_child_element("outfits")
+            .or_else(|| group.get_child_element("outfits"));
+        for (_, outfit) in outfits
+            .into_iter()
+            .flat_map(|outfits| outfits.iter_child_elements())
+        {
+            let hull = outfit.get_child_element("camouflages").and_then(|items| {
+                items.iter_child_elements().find_map(|(_, item)| {
+                    let area = item.get_child_integer("appliedTo").unwrap_or(4368);
+                    (area & (1 << 4) != 0)
+                        .then(|| u16::try_from(item.get_child_integer("id")?).ok())
+                        .flatten()
+                })
+            });
+            if hull.is_some() {
+                let seasons = outfit.get_child_string("season").unwrap_or("ALL");
+                for (index, key) in ["WINTER", "SUMMER", "DESERT"].into_iter().enumerate() {
+                    if seasons
+                        .split_whitespace()
+                        .any(|s| s.eq_ignore_ascii_case(key) || s.eq_ignore_ascii_case("ALL"))
+                    {
+                        camouflages[index] = hull;
+                    }
+                }
+            }
+        }
+        catalog.style_camouflages.insert(id, camouflages);
         let tags: BTreeSet<_> = style
             .get_child_string("tags")
             .or_else(|| group.get_child_string("tags"))

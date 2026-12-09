@@ -107,60 +107,145 @@ a waypoint and the server clears it when the countdown ends.
 
 | Mechanic | Game mechanic | Server coverage |
 | --- | --- | --- |
-| Draw distance and tracers | Local rendering, the server's vehicle draw radius, minimap knowledge and tracer visibility are separate. [Wargaming Player Support][eu-spotting] gives a 565 m vehicle draw circle. The archive lists 564 m and describes historical camera-dependent rules for tracers from hidden vehicles. | **Implemented in Training.** Vehicle entities and live poses follow per-player visibility and the draw radius. Tracer delivery uses that visibility and remembers recipients for tracer stops. Artillery tracer delivery follows the shell into the recipient’s 565 m view, including the detached artillery camera. See [vehicle replication](../src/battles/src/infrastructure/controls.rs) and [shot delivery](../src/battles/src/infrastructure/projectiles.rs). |
-| View and spotting range | View range is an input to detection. A vehicle can spot an enemy itself up to 445 m, with proximity detection within 50 m even through cover. Extra view range helps detect concealed targets within the cap. See [Wargaming Player Support][eu-spotting]. | **Implemented in Training.** Pairwise detection uses fitted base view range, three-dimensional distance and scheduled checks. |
+| Draw distance and tracers | Local rendering, the server's vehicle draw radius, minimap knowledge and tracer visibility are separate. [Wargaming Player Support][eu-spotting] gives a 565 m vehicle draw circle. The archive lists 564 m and describes historical camera-dependent rules for tracers from hidden vehicles. | **Implemented in Training.** Vehicle entities and live poses follow per-player visibility and the draw radius. Tracer delivery uses that visibility and remembers recipients for tracer stops. The detached artillery camera moves the vehicle draw circle and tracer viewpoint. Direct detection still originates at the hull and turret. See [vehicle replication](../src/battles/src/infrastructure/controls.rs) and [shot delivery](../src/battles/src/infrastructure/projectiles.rs). |
+| View and spotting range | View range is an input to detection. A vehicle can spot an enemy itself up to 445 m, with proximity detection within 50 m even through cover. Extra view range helps detect concealed targets within the cap. See [Wargaming Player Support][eu-spotting]. | **Implemented in Training.** Pairwise detection uses effective view range, three-dimensional distance and scheduled checks. |
 | Visibility checks and camouflage | Beyond proximity range, detection depends on line of sight and concealment. The archive describes view ports and target checkpoints, changes to concealment from movement, firing and vegetation, and how long a vehicle stays spotted. Its check intervals are explicitly flagged as outdated after 9.16. See [Wargaming's visibility system changes][eu-cadence]. | **Implemented in Training.** Each ray tests terrain, solid scenery and estimated foliage volumes. Fitted camouflage coefficients and hull movement determine the vehicle contribution. See [garage camouflage](camouflage.md) and [scene impacts](battle-replays.md#scene-impacts-and-gun-audio). |
-| Radio range | Allies within signal range share spotted positions, which can appear on the minimap beyond the recipient's vehicle draw range. See [Wargaming Player Support][eu-spotting]. The combined-range formula and relay behavior in the archive need current-client verification. | **Implemented in Training.** Living allies share contacts throughout each connected radio group. Losing a link freezes the last reported allied positions and removes enemy contacts supplied only across the split. |
+| Radio range | A pair of allied vehicles can exchange their own observations within the sum of their signal ranges. Reports can supply minimap position and health beyond draw range. [Wargaming’s Tank Coach](https://worldoftanks.eu/en/content/guide/tank-coach-video-guides/tank-coach-spotting/) and [Player Support][eu-spotting]. | **Implemented in Training.** Both radios must work. Each source shares its own sightings directly with its radio peers. A third vehicle can hear the same report when it has its own link to the source. |
 
 ### Detection, concealment and delivery
 
-Battles derives the static and turret-relative observer ports and six fixed
-target checkpoints from collision bounds and mount positions. The side
-checkpoints use hull width at gun-mount height. The observer alternates ports
-on the arena clock. Proximity detection uses three-dimensional distance and
-bypasses ray tests. Outside proximity range a single unblocked ray within
-`view - (view - proximity) × concealment` qualifies for detection. View is
-capped at the configured maximum. The loadout uses base ranges and base
-stationary or moving concealment, multiplied by 0.5 for zero crew skill. Hull
-translation or turning selects moving concealment.
+The observer alternates between its roof and rotating gun-mount ports. Six
+target points are fixed to the hull, including the neutral gun mount. The
+rotating mantlet supplies a seventh point when the turret turns. The supplied
+client's `items/vehicles.py` constructs the six fixed points from collision
+bounds and separately defines the moving port. Wargaming demonstrates both
+mantlet points at 2:24–2:58. [PC vehicle spotting video](https://www.youtube.com/watch?v=P7WBstbZJt8&t=144s)
 
-A successful shot applies the fitted gun's `invisibilityFactorAtShot` for five
-seconds from the latest shot. In the inspected EU build `2.4.2.0 #1007`, the
-three SU-152 loadouts use multipliers of 0.143, 0.19 and 0.20. Wargaming's
-[PC concealment video][eu-concealment-video] compares three SU-152 guns,
-including the two 122 mm configurations with different muzzle brakes. The
-PC firing duration is a configurable default. The [Blitz spotting
-guide][blitz-spotting] describes five seconds for Blitz.
-Along each sight ray, foliage near the observer
-is transparent. Foliage near a firing target contributes the strongest nearby
-bonus at 30%, and farther foliage keeps its full contribution. The vegetation
-total is capped at 80% and total concealment at 100%. Foliage weights and
-crown geometry currently use approximations described in the resource guide.
+Proximity detection uses three-dimensional distance and bypasses sight rays.
+Beyond that distance, one clear checkpoint within
+`view − (view − proximity) × concealment` is sufficient. The maximum
+spotting distance limits the result. Long sightlines test loaded terrain tiles and
+foliage placements, which bounds work even when Admin increases the range.
+For example, 500 m view and 20%
+concealment yield a 410 m threshold, compared with 366 m for 445 m view.
+The default direct spotting limit is 445 m in both cases. [Wargaming Player Support][eu-spotting]
 
-A living target starts one ten-second retention timer when its last direct
-detection is lost. Live spotters can share a retained contact. Splitting or
-rejoining a radio group affects access immediately and leaves its retention
-clock running. Direct detection works with a group of one. In-range
-contacts get a client Vehicle entity, and contacts outside the draw radius
-can get minimap positions and health. Losing an allied link preserves its
-last reported marker. Sixth Sense schedules one owner alert three seconds
-into a continuous spotted period. The alert rearms after the vehicle goes
-fully dark. Commander incapacitation is a later mechanic.
+Hull translation and ordinary hull turns select moving concealment. Turret
+traverse preserves stationary concealment. Training's stationary reference
+allows 0.02 m of uncommanded displacement and 0.1° of yaw before detecting
+movement. Both tolerances are adjustable under Battle parameters. A powered
+advance or commanded hull turn can register below these thresholds. A slow
+coast accumulates against the rest position. A vehicle whose current resource
+marks rotation as stationary can pivot with small suspension displacements.
+[Strv replay measurements](battle-replays.md#strv-103b-siege-transitions)
+
+The gun's `invisibilityFactorAtShot` applies
+after each successful shot, which triggers a check on the next arena update.
+In the inspected EU build `2.4.2.0 #1007`, the three SU-152 guns retain
+14.3%, 19% and 20%. A burning tank loses its vehicle-specific
+`invisibility/firePenalty` until the fire ends. Cover continues to apply.
+The firing penalty defaults to five seconds. The older PC written guide
+describes several seconds, and the later video describes a brief reduction.
+The exact EU server duration remains unmeasured.
+[Wargaming PC written guide](https://worldoftanks.com/en/content/player-guide/written-guide/survival-guide-crew-skills/),
+[PC vehicle concealment video][eu-concealment-video],
+[PC foliage concealment video](https://www.youtube.com/watch?v=pZVWmHQVuVI&t=325s)
+
+Foliage within 15 m of the observer is transparent. Along each sight ray,
+vegetation farther from the observer adds up to 80% cover. When the target
+fires, only its strongest nearby plant contributes, scaled by the fitted
+gun's firing multiplier. More distant plants retain their full value.
+Commander's Vision System scales the resulting foliage cover and the moving
+enemy's vehicle concealment independently. Total concealment is capped at
+100%. A broken railway carriage continues to block sight where its damaged
+metal body remains. The invisible hull collision helper is excluded from sight
+rays. Crown shapes and vegetation density classifications are estimated from
+client assets. [Resource extraction](resources.md),
+[Commander’s Vision System](https://wargaming.net/support/en/products/wot/article/33291/)
+
+A published August 2026 PC test placed a stationary ELC behind three 25%
+trees, all within 15 m. The scout had 431 m view and a boosted Commander's
+Vision System. The ELC's 31.12% concealment dropped to 7.78% after firing.
+The strongest tree then contributes `0.25 × 0.25 × 0.80 = 0.05`.
+The resulting 382.31 m threshold reproduces detection at 382 m and concealment
+at 384 m. The archived wiki's constant 30% would yield 378.50 m in the same
+case. The regression runs the foliage query and direct detection together.
+[Recorded PC experiment](https://gall.dcinside.com/board/view/?id=worldoftanks&no=4332522&page=1),
+[regression](../src/battles/src/infrastructure/obstacles/foliage.rs)
+
+Each observer retains its own sighting for ten seconds after losing detection.
+An observer’s spotting-duration bonus and the target’s visibility-duration
+modifier adjust that report independently. Designated Target extends a report
+only if the observer aimed at the target on its last successful check. The
+Training default uses a 10° maximum angle from the gun, adjustable from 0 to
+180° in Battle parameters. Wargaming describes the gun sector at 8:41 in
+[Explaining Mechanics: Concealment](https://www.youtube.com/watch?v=rgEE7L7jXvI).
+The exact current server treatment of elevation is unmeasured.
+
+While the observer lives, a direct
+radio link gives its allies access to the report. When the observer dies,
+allies who received its last transmission retain the contact for the remaining
+duration. A later listener cannot receive the dead vehicle’s report. The
+[archived PC mechanics guide](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics#Spotting_Duration)
+documents retention after a spotter’s destruction. The choice to preserve its
+last recipients is inferred from that rule and direct radio sharing.
+
+Friendly vehicles can also be seen visually when a radio is out of range or
+destroyed. Losing both visual and radio contact freezes the last reported
+allied marker. The same seat projection supplies native Vehicle creation,
+minimap position and health beyond draw range, and connector snapshots.
+
+Sixth Sense alerts the target three seconds into a continuous spotted period
+by default. A trained alert-delay modifier changes the deadline. The server
+checks the commander when the alert falls due and rearms when the target goes
+dark. A new spotter can acquire the same target without resetting its alert.
+A delivered alert activates the trained Threat Search view-range bonus. The
+five-second window defaults to 50 ticks and is adjustable in Battle parameters.
+[Wargaming’s Tank Coach](https://worldoftanks.eu/en/content/guide/tank-coach-video-guides/tank-coach-spotting/)
 
 Under **Admin → Battles → Battle parameters → Spotting**, the default
-distance bands end at 50, 150, 270 and 445 m. The supported ranges are
-0–100, 1–300, 1–444 and 1–445 m, respectively, and the bands must increase.
-The default check intervals are 1, 5, 10 and 20 simulation ticks (100 ms
-each). The first three support 1–20 ticks and the far interval 1–50 ticks.
-Port alternation defaults to 20 ticks and accepts 1–100. Retention defaults
-to 100 ticks and accepts 0–600. Sixth Sense and the firing penalty default
-to 30 and 50 ticks respectively and both accept 0–300. The draw radius
-defaults to 565 m and accepts 0–1500. Nearby foliage distance defaults to
-15 m and accepts 0–100. Foliage coefficients and the crown base fraction
-accept values from 0 to 1. Their defaults are 0.5 leafy, 0.25 leafless,
-0.8 cap, 0.3 retained after firing and 0.4 crown base. Check intervals and
-shot duration are agreed implementation defaults. Measurements for the
-current official PC battle server are open.
+distance bands end at 50, 150, 270 and 445 m and must increase. Checks
+run every 1, 3, 5 and 7 arena ticks respectively, with 100 ms per tick.
+These are configurable approximations to Wargaming's post-9.16 behavior,
+which doubled short-range check frequency and added simplified distant
+checks. Battles runs complete checkpoint tests at each interval. Production
+intervals and the distant shortcut are unpublished. The default observer
+port alternation, retention, Sixth Sense delay and firing penalty are 20,
+100, 30 and 50 ticks. Draw radius defaults to 565 m. Nearby foliage distance
+defaults to 15 m, with 0.5 leafy cover, 0.25 leafless cover, 0.8 maximum
+foliage cover and 0.4 crown base. Nearby cover retained after firing accepts
+−1 to 1. Negative values select the gun resource (default −1), while 0–1
+specifies a fixed fraction. All parameter definitions publish their bounds.
+[Visibility system update][eu-cadence],
+[battle parameter definitions](../src/battles/src/domain/parameters.rs)
+
+The player who first spots an enemy receives the first-spot ribbon once per
+battle. A new personal detection also feeds the Improved Radio Set sound.
+If multiple observers first detect the same vehicle on one simulation tick,
+the server uses the lowest spotting vehicle entity ID to break the tie.
+When a shooter relies on a radio contact, the server divides the actual enemy
+HP lost among the spotters who supplied it. Remainder HP goes to spotters in
+entity-ID order. Self-spotted damage gives no radio assist. The live HUD
+shows the assist to eligible spotters with a visible vehicle or a live minimap contact.
+A scout viewing their own wreck keeps personal enemy reports until expiry and
+can receive assistance earned on that report. A dead player following a
+teammate suppresses those personal ribbons. The EU replay
+measures the owner's events. Simultaneous tie-breaking, award rounding and
+the production server's precise feedback delay remain unmeasured.
+[Nordskar and Glacier replay evidence](battle-replays.md#first-spotting-radio-assistance-and-artillery-draw-distance)
+
+### Vehicle-specific spotting mechanics
+
+The March 2025 archive covers ordinary detection and stationary equipment.
+Training also uses the vehicle’s mode-specific `isRotationStill` flag.
+The entry points below were checked against the installed EU `2.4.2.1 #1011`
+`scripts.pkg`, including its compiled input handler and entity and component definitions.
+
+| Vehicle | Retail behavior | Training coverage |
+| --- | --- | --- |
+| Strv S1 and Strv 103B | Hull traverse in Siege Mode preserves an active Camouflage Net and Binocular Telescope. [Wargaming's Strv S1 guide](https://worldoftanks.eu/en/news/specials/strv-s1-october/) | The client sends `Avatar.vehicle_changeSetting(SIEGE_MODE_ENABLED, enabled)` with setting `3`. Manual hydraulic tank destroyers with a stationary-rotation siege profile use their fitted switch times. Entering and leaving brake the tracks. Once in siege, a pivot preserves the camouflage net, binoculars and stationary concealment. Translation resets the equipment timers. The owner sees the switch countdown and visible Vehicle entities carry the current mode. [EU replay](battle-replays.md#strv-103b-siege-transitions) [Battle controls](../src/battles/src/infrastructure/controls.rs), [spotting update](../src/battles/src/infrastructure/spotting.rs) |
+| WZ-219 | The IRST scans a narrowing sector. Detected opponents and the operator first see each other's warning icons. Full mutual spotting can follow. [Wargaming's WZ-219 guide](https://worldoftanks.eu/en/news/general-news/2-4-new-tier-11-tanks/) | EU owner replays show the incoming warning turning on and off, an anonymous in-sector indication, and a separate enemy-ID callback on detection. Training does not yet handle the component’s owner-only activate and deactivate calls. Their upstream encoding still needs a bidirectional capture. [Replay records and client definitions](battle-replays.md#wz-219-infrared-search-and-track) |
+| leKpz Borkenkäfer | Activating the Laser Target Designator marks the next shot. A hit on a spotted enemy extends its spotted time and increases incoming shell damage. A blind hit displays a position marker. [Wargaming's leKpz Borkenkäfer guide](https://worldoftanks.eu/en/news/general-news/update-2-0-tier-11-tank-destroyers-light-tanks/) | The client's `TargetDesignatorController.tryActivate` owner cell method has no Training handler. Its special shot and blind-hit marker require owner dynamic-component input. The [Karelia replay](battle-replays.md#borkenkäfer-laser-target-designator) records ability activation, cooldown and a 12.5 s mark. [Registered battle controls](../src/battles/src/infrastructure/mercury/cell.rs) |
 
 ## Native battle feedback and postmortem view
 
@@ -1192,7 +1277,14 @@ vehicle impact. For a terrain hit, it precedes the scene explosion and visible
 vehicle damage effects. Both sequences occur in the M12 replay.
 Nearby vehicles use their own blast exposure, distance and team damage rules. The shooter can
 take splash damage from a nearby impact, including a shell fired into a wall. Training
-uses the vehicle's stun property and reduces gun traverse while stunned.
+publishes the vehicle's stun timer and reduces gun traverse and view range.
+The effective view range used for detection and the owner's HUD uses the
+shell's maximum view penalty from `common/stun.xml`. For a 400 m observer the
+current EU defaults give 325 m on a zero-damage stun and 300 m at full damage.
+The shell's guaranteed and damage-dependent coefficients set the penalty between
+those endpoints. Overlapping stuns apply the strongest active view penalty.
+When it expires, any weaker remaining effect takes over. A first aid kit
+removes all active stun penalties. [Wargaming’s artillery guide](https://wargaming.net/support/en/products/wot/article/19514/)
 The server approximates blast exposure and stun falloff. It still needs a
 native comparison for timers and the full stun effects on vehicle stats.
 
@@ -1465,8 +1557,7 @@ reason in the private attacker and victim logs. Component removal stops the
 effect after burnout, destruction or round end. See the
 [replay evidence](battle-replays.md#vehicle-fire).
 
-Secondary module and crew damage from burning, concealment penalties,
-firefighting perks, extinguishers, and the production treatment of some
+Secondary module and crew damage from burning, firefighting perks, extinguishers, and the production treatment of some
 front-mounted transmissions remain open.
 
 #### Tracks and automatic repair

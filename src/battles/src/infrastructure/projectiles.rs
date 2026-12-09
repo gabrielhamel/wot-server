@@ -957,6 +957,15 @@ impl Battle {
                 delivery.disconnect(peer);
             }
         }
+        if let Some(hit) = &vehicle_hit {
+            self.publish_spotting_assist(
+                delivery,
+                attacker,
+                hit.entity_id,
+                (hit.previous_health - hit.health) as u16,
+                SHOT_ATTACK_REASON,
+            );
+        }
         if artillery_impact {
             span.record("output.artillery_marker.recipients", marker_recipients);
         }
@@ -1066,8 +1075,8 @@ impl Battle {
         }
         if artillery {
             return (visible || self.viewpoint(recipient).team == team || shot.ricocheted)
-                && self
-                    .artillery_view_position(recipient)
+                && recipient
+                    .draw_origin(self.viewpoint(recipient))
                     .distance_squared(shot.origin)
                     <= self.parameters.tracer_draw_distance_metres.powi(2);
         }

@@ -41,6 +41,24 @@ impl DamageSource {
 }
 
 impl BattleEvent {
+    const SPOTTED: u8 = 0;
+    const RADIO_ASSIST: u8 = 1;
+    const DETECTED: u8 = 22;
+    const DAMAGE_AMOUNT_SHIFT: u32 = 25;
+
+    pub(super) fn detection(target: u32, first: bool) -> Self {
+        Self {
+            eventType: if first { Self::SPOTTED } else { Self::DETECTED },
+            targetID: EntityId(target),
+            details: 0,
+            count: 1,
+        }
+    }
+
+    pub(super) fn spotting_assist(target: u32, amount: u16, reason: u8) -> Self {
+        Self::damage_event(Self::RADIO_ASSIST, target, amount, reason, None)
+    }
+
     pub(super) fn critical_hit(
         other_vehicle: u32,
         criticals: u8,
@@ -89,7 +107,7 @@ impl BattleEvent {
         Self {
             eventType: event_type,
             targetID: EntityId(other_vehicle),
-            details: (u64::from(amount) << 25)
+            details: (u64::from(amount) << Self::DAMAGE_AMOUNT_SHIFT)
                 | (u64::from(reason) << 17)
                 | (u64::from(shell_type.unwrap_or(UNKNOWN_SHELL_TYPE)) << 9)
                 | (u64::from(shell_type.is_some() && premium) << 8)
@@ -338,6 +356,19 @@ impl AvatarUpdate {
                 let [x_metres, z_metres] = super::spotting::minimap_position(endpoint);
                 send(BotCombatEvent::EnemyArtilleryImpact { x_metres, z_metres });
             }
+            Self::BattleEvents(events) => {
+                for event in events {
+                    let vehicle = event.targetID.0;
+                    match event.eventType {
+                        BattleEvent::SPOTTED => send(BotCombatEvent::FirstSpot { vehicle }),
+                        BattleEvent::RADIO_ASSIST => send(BotCombatEvent::SpottingAssist {
+                            vehicle,
+                            damage: (event.details >> BattleEvent::DAMAGE_AMOUNT_SHIFT) as u16,
+                        }),
+                        _ => {}
+                    }
+                }
+            }
             Self::ShotResults(results) => {
                 for result in results {
                     send(BotCombatEvent::ShotResult {
@@ -353,7 +384,6 @@ impl AvatarUpdate {
             | Self::StopTracer { .. }
             | Self::RoundFinished { .. }
             | Self::ContactHealth { .. }
-            | Self::BattleEvents(_)
             | Self::AutoAimLost { .. }
             | Self::Viewpoint { .. } => {}
         }

@@ -189,6 +189,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.ramming.energy_kj`](../src/battles/src/domain/ramming.rs) | Modeled combined impact energy in kilojoules, before mass sharing, armor and modifiers. |
 | [`input.feedback.other_vehicle`](../src/battles/src/infrastructure/ramming/feedback.rs), `input.feedback.received` | On a ramming HUD group, the arena entity ID of the contact partner and the direction relative to the recipient's feedback vehicle. `input.participant.id` identifies the recipient seat. |
 | [`input.feedback.criticals`](../src/battles/src/infrastructure/bots.rs), `input.feedback.other_vehicle`, `input.feedback.received` | On a bot delivery for an immediate ramming critical hit, the native critical count, contact partner entity ID (zero for an unidentified attacker), and whether the seat received the hit. |
+| [`input.feedback.spotting`, `input.feedback.assisted_damage_hp`](../src/battles/src/infrastructure/bots.rs) | On a bot delivery for a spotting ribbon, the native award (`first_spot` or `spotting_assist`) and its target in `input.feedback.other_vehicle`. Assisted-damage HP is present for the radio-assist award. |
 | [`output.feedback.damage_hp`](../src/battles/src/infrastructure/ramming/feedback.rs), `output.feedback.count` | Summed vehicle HP and number of damaging contacts for one attempted native damage-log delivery or matching bot event. Both fit unsigned 16-bit fields. |
 | [`output.ramming.first_damage_hp`](../src/battles/src/infrastructure/ramming.rs), `output.ramming.second_damage_hp` | HP lost by each side of a ramming contact after armor, loadout modifiers and remaining health. |
 | [`output.world.displacement_metres`](../src/battles/src/infrastructure/motion.rs) | Horizontal distance after contact resolution, in metres, on a world-motion event. |
@@ -211,6 +212,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.mobility.reverse_speed_mps`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Effective reverse powered speed limit as a positive magnitude in metres per second. |
 | [`output.mobility.hull_traverse_rad_per_second`](../src/accounts/src/infrastructure/client/battle_mobility.rs) | Loadout-adjusted nominal hull traverse before ground resistance and the chassis ceiling, in radians per second. |
 | [`input.ammunition.setting`](../src/battles/src/infrastructure/controls.rs) | Native ammunition setting code `0`, `1`, `17` or `18` on a decoded shell selection or reload command. |
+| [`input.siege.state`](../src/battles/src/infrastructure/siege.rs) | Native mode on a hydraulic siege state publication. Travel is 0, entering is 1, siege is 2 and leaving is 3. |
 | [`input.vehicle.setting`](../src/battles/src/infrastructure/controls.rs) | Unsigned native setting code on a decoded `vehicle_changeSetting` call, including unsupported codes. |
 | [`input.ammunition.shell`](../src/battles/src/infrastructure/controls.rs) | Requested signed shell compact descriptor on shell selection, or current shell compact descriptor on a [shot attempt](../src/battles/src/infrastructure/projectiles.rs). |
 | [`input.shell.kind`](../src/battles/src/infrastructure/projectiles.rs) | Client shell kind index of a fired shell. |
@@ -455,6 +457,8 @@ meanings on different operations; those differences are listed explicitly.
 | [`output.battle.winner_team`](../src/battles/src/infrastructure/mod.rs) | Team 1 or 2, or 0 for a draw, when publishing the finished phase. |
 | [`output.battle.finish_reason`](../src/battles/src/infrastructure/mod.rs) | Client finish reason at the finished phase. Training emits 1 for elimination, 3 for time limit or 5 for technical end. |
 | [`output.phase`](../src/battles/src/infrastructure/mod.rs) | New round phase when publishing a transition. Values are `countdown`, `battle` and `finished`. |
+| [`output.view_range_metres`](../src/accounts/src/infrastructure/client/mod.rs), `output.still_concealment`, `output.moving_concealment` | Accounts records view range in metres with permanent equipment and crew skills, plus the two crew-adjusted base concealment fractions, when preparing a vehicle with spotting resources. |
+| [`output.view_range_updates.count`](../src/battles/src/infrastructure/spotting.rs) | Number of initial and changed view ranges published to living drivers on the spotting tick. Following clients receive the same HUD update. |
 | [`output.crew.count`](../src/accounts/src/infrastructure/client/mod.rs) | Number of crew seats in the catalog vehicle prepared for the arena. |
 | [`output.outcome`](../src/battles/src/infrastructure/motion.rs) | World motion records `contact`, `scenery_destroyed`, `supported`, `airborne`, or `recovered` on the hull world-motion span. |
 | [`output.outcome`](../src/battles/src/infrastructure/wire/controls.rs) | Overturn notices report `started`, `cancelled`, `blocked`, `recovered`, `synchronized`, or `delivery_failed` on the driver update. |
@@ -784,9 +788,13 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | Attribute | Meaning |
 | --- | --- |
 | [`input.vehicles.count`](../src/battles/src/infrastructure/spotting.rs) | Number of living combat vehicles in the arena's current spotting pass. |
-| [`output.pairs.count`](../src/battles/src/infrastructure/spotting.rs) | Number of directed enemy pairs due for a direct detection check in the tick. |
+| [`input.spotting.fresh_shooters`](../src/battles/src/infrastructure/spotting.rs) | Count of living vehicles with fitted spotting data whose newly accepted shots trigger a visibility check in this pass. |
+| [`output.pairs.count`](../src/battles/src/infrastructure/spotting.rs) | Number of directed vehicle pairs checked for sight during the tick. Includes independent visual checks for allied vehicles. |
 | [`output.rays.count`](../src/battles/src/infrastructure/spotting.rs) | Number of sight segments queried during those checks. Proximity detections contribute zero. |
-| [`output.radio_groups.count`](../src/battles/src/infrastructure/spotting.rs) | Number of connected living allied radio groups, including isolated vehicles. |
+| [`output.radio_links.count`](../src/battles/src/infrastructure/spotting.rs) | Number of distinct directly connected pairs of living allied vehicles for this spotting tick. Excludes self-links. |
+| [`output.first_detections.count`, `output.detections.count`](../src/battles/src/infrastructure/spotting.rs) | Per spotting tick, newly credited first spots and newly acquired personal enemy reports. Reacquisitions can increase the second count. |
+| [`input.entity_id`, `input.target.entity_id`, `input.damage_hp`, `input.damage.reason`](../src/battles/src/infrastructure/spotting/feedback.rs) | On radio-assisted enemy damage, the attacking and damaged vehicle IDs, actual hull HP lost and native attack-reason index. |
+| [`output.spotters.count`, `output.recipients`](../src/battles/src/infrastructure/spotting/feedback.rs) | Number of spotters sharing this hit and number of successful private HUD enqueues, including eligible first-person observers. |
 | [`output.vehicles.entered`](../src/battles/src/infrastructure/spotting.rs) | Number of viewer-specific Vehicle creations enqueued during the tick. |
 | [`output.vehicles.left`](../src/battles/src/infrastructure/spotting.rs) | Number of viewer-specific Vehicle removals enqueued during the tick. |
 | [`output.alerts.count`](../src/battles/src/infrastructure/spotting.rs) | Number of successful Sixth Sense deliveries to drivers and spectators following their vehicles during the tick. The alert span identifies the vehicle that was spotted. |

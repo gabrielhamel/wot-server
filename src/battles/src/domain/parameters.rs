@@ -228,19 +228,25 @@ battle_parameters! {
         spotting_middle_metres: f32 = 270.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Middle spotting check range (metres)";
         spotting_max_metres: f32 = 445.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Maximum direct spotting range (metres)";
         spotting_proximity_ticks: u32 = 1, 1, u32::MAX, true, "Proximity check interval (100 ms ticks)";
-        spotting_near_ticks: u32 = 5, 1, u32::MAX, true, "Near check interval (100 ms ticks)";
-        spotting_middle_ticks: u32 = 10, 1, u32::MAX, true, "Middle check interval (100 ms ticks)";
-        spotting_far_ticks: u32 = 20, 1, u32::MAX, true, "Far check interval (100 ms ticks)";
+        spotting_near_ticks: u32 = 3, 1, u32::MAX, true, "Near check interval (100 ms ticks)";
+        spotting_middle_ticks: u32 = 5, 1, u32::MAX, true, "Middle check interval (100 ms ticks)";
+        spotting_far_ticks: u32 = 7, 1, u32::MAX, true, "Far check interval (100 ms ticks)";
+        spotting_rest_distance_metres: f32 = 0.02, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Stationary hull position tolerance (metres)";
+        spotting_rest_angle_degrees: f32 = 0.1, 0.0, 180.0, false, "Stationary hull rotation tolerance (degrees)";
         spotting_port_ticks: u32 = 20, 1, u32::MAX, true, "View port alternation interval (100 ms ticks)";
+        spotting_designated_target_angle_degrees: f32 = 10.0, 0.0, 180.0, false, "Designated Target maximum angle from gun (degrees)";
         spotting_retention_ticks: u32 = 100, 0, u32::MAX, true, "Spotted retention (100 ms ticks)";
+        spotting_threat_search_ticks: u32 = 50, 0, u32::MAX, true, "Threat Search view bonus duration (100 ms ticks)";
         spotting_sixth_sense_ticks: u32 = 30, 0, u32::MAX, true, "Sixth Sense delay (100 ms ticks)";
         spotting_shot_ticks: u32 = 50, 0, u32::MAX, true, "Firing concealment penalty duration (100 ms ticks)";
         spotting_foliage_near_metres: f32 = 15.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Nearby foliage distance (metres)";
         spotting_leafy_cover: f32 = 0.5, 0.0, 1.0, false, "Leafy vegetation concealment";
         spotting_leafless_cover: f32 = 0.25, 0.0, 1.0, false, "Leafless vegetation concealment";
         spotting_foliage_cap: f32 = 0.8, 0.0, 1.0, false, "Maximum vegetation concealment";
-        spotting_foliage_shot_fraction: f32 = 0.3, 0.0, 1.0, false, "Nearby foliage concealment retained after firing";
+        spotting_foliage_shot_fraction: f32 = -1.0, -1.0, 1.0, false, "Nearby foliage retained after firing (negative uses fitted gun)";
         spotting_crown_base_fraction: f32 = 0.4, 0.0, 1.0, false, "High tree crown base (fraction of height)";
+        spotting_destroyed_optics_factor: f32 = 0.15, 0.0, 1.0, false, "View range retained with destroyed observation devices";
+        spotting_damaged_radio_factor: f32 = 0.5, 0.0, 1.0, false, "Signal range retained with a damaged radio";
         spotting_draw_metres: f32 = 565.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Vehicle draw range (metres)";
     }
     "Vehicle movement" {

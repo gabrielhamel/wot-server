@@ -6,7 +6,11 @@ Shared Kernel owns the account identifier rule used by Player Administration,
 Player Sessions and Social. Accounts owns the lifecycle of player accounts
 and assigns their identifiers. Shared Kernel also defines the equipped vehicle
 fittings, performance and seasonal outfits that Accounts projects and Player Sessions
-passes to Battles at launch.
+passes to Battles at launch. The equipped spotting profile carries conditional
+stationary equipment and crew contributions so Battles can recalculate view
+range, radio range and concealment after movement, injuries and repairs.
+The mobility profile includes hydraulic siege switch times and whether the
+vehicle treats a hull pivot as stationary in the selected mode.
 Battles and QuickyBaby share the game’s trajectory solver, ray intersections with vehicle collision geometry and angle-dependent plate thickness calculation. QuickyBaby uses those operations on stock client models and the poses its seat can see.
 
 | Layer | Responsibility |

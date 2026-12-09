@@ -1,5 +1,5 @@
 use super::{
-    battle_performance,
+    battle_mobility, battle_performance,
     item_defs::{self, VehicleDef},
     item_prices::ItemPrices,
     items::{IntCompactDescr, VehicleDescr},
@@ -51,6 +51,8 @@ pub(super) struct VehicleModules {
     chassis_exteriors: BTreeMap<i32, ChassisExterior>,
     artillery: bool,
     speed_limits: Option<[f32; 2]>,
+    rotation_is_still: bool,
+    hydraulic_siege: Option<wot_shared_kernel::HydraulicSiege>,
     hull_traverse: BTreeMap<i32, f32>,
     chassis_mobility: BTreeMap<i32, Mobility>,
     engine_power_hp: BTreeMap<i32, f32>,
@@ -67,7 +69,13 @@ pub(super) struct VehicleModules {
     pub(super) training_health: BTreeMap<i32, i16>,
     hull_bounds: Option<[Vec3; 2]>,
     concealment: Option<[f32; 2]>,
-    turret_vision: BTreeMap<i32, (f32, f32, Vec3)>,
+    pub(super) camouflage_bonus: f32,
+    pub(super) custom_default_camouflage: bool,
+    fire_penalty: f32,
+    commander_material: Option<u32>,
+    pub(super) seat_materials: Vec<Option<u32>>,
+    pub(super) concealment_device_overrides: BTreeMap<String, [f32; 2]>,
+    turret_vision: BTreeMap<i32, (f32, f32, Vec3, f32)>,
     radio_ranges: BTreeMap<i32, f32>,
     firing_concealment: BTreeMap<(i32, i32), f32>,
 }
@@ -120,6 +128,8 @@ impl VehicleModules {
             mobility.mass_kg = mass;
             mobility.power_per_kg = (power * METRIC_HORSEPOWER_TO_WATTS / mass).clamp(1.0, 100.0);
         }
+        mobility.rotation_is_still = self.rotation_is_still;
+        mobility.hydraulic_siege = self.hydraulic_siege;
         let stock_mass = self.rules.loadout_weight(&self.rules.stock);
         let installed_mass = self.rules.loadout_weight(modules);
         let stock_power = self
@@ -170,6 +180,7 @@ impl VehicleModules {
             crew_hit_chance_factor: 1.0,
             gunner_materials: self.gunner_materials.clone(),
             spotting: self.spotting(modules),
+            spotting_crew: None,
         })
     }
 
@@ -177,12 +188,18 @@ impl VehicleModules {
         let [still_concealment, moving_concealment] = self.concealment?;
         let turret = *modules.get(&ModuleKind::Turret)?;
         let gun = *modules.get(&ModuleKind::Gun)?;
-        let &(view_range, turret_top, gun_mount) = self.turret_vision.get(&turret)?;
+        let &(view_range, turret_top, gun_mount, turret_concealment) =
+            self.turret_vision.get(&turret)?;
         Some(VehicleSpotting {
             view_range,
             radio_range: *self.radio_ranges.get(modules.get(&ModuleKind::Radio)?)?,
-            still_concealment,
-            moving_concealment,
+            still_concealment: still_concealment * turret_concealment,
+            moving_concealment: moving_concealment * turret_concealment,
+            modifiers: wot_shared_kernel::SpottingModifiers {
+                fire_penalty: self.fire_penalty,
+                commander_material: self.commander_material,
+                ..Default::default()
+            },
             firing_multiplier: *self.firing_concealment.get(&(turret, gun))?,
             hull_bounds: self.hull_bounds?,
             hull_offset: *self
@@ -276,6 +293,17 @@ impl VehicleModules {
             .and_then(|hull| hull.get_child_integer("maxHealth"));
         let speed_limits = battle_performance::speed_limits(&vehicle);
         let tags = modules.vehicle_tags(name);
+        let rotation_is_still = battle_performance::rotation_is_still(&vehicle);
+        let hydraulic_siege = if tags.split_whitespace().any(|tag| tag == "hydraulicChassis")
+            && tags.split_whitespace().any(|tag| tag == "AT-SPG")
+            && !tags.split_whitespace().any(|tag| tag == "autoSiege")
+            && let Some(siege) = vehicle.get_child_element("siege_mode")
+        {
+            let mode = source.vehicle(&format!("{name}_siege_mode"))?;
+            battle_performance::hydraulic_siege(siege, &mode, speed_limits)
+        } else {
+            None
+        };
         let artillery = tags.split_whitespace().any(|tag| tag == "SPG");
         let wheeled = tags.split_whitespace().any(|tag| tag == "wheeledVehicle");
         let track_lock = !wheeled
@@ -328,6 +356,24 @@ impl VehicleModules {
         let mut turret_vision = BTreeMap::new();
         let mut radio_ranges = BTreeMap::new();
         let mut firing_concealment = BTreeMap::new();
+        let visibility_delta = |field| {
+            vehicle
+                .get_child_element("invisibility")
+                .and_then(|v| v.get_child_float(field))
+                .filter(|v| (0.0..=1.0).contains(v))
+                .unwrap_or_default()
+        };
+        let concealment_device_overrides = vehicle
+            .get_child_element("optDevsOverrides")
+            .into_iter()
+            .flat_map(Element::iter_child_elements)
+            .filter_map(|(name, entry)| {
+                Some((
+                    name.to_owned(),
+                    battle_mobility::level_values(entry, "invisibilityBonus")?,
+                ))
+            })
+            .collect();
         let concealment = vehicle
             .get_child_element("invisibility")
             .and_then(|values| {
@@ -457,7 +503,10 @@ impl VehicleModules {
                         bounds,
                         gun_position,
                     ) {
-                        turret_vision.insert(id, (range, top.y, mount));
+                        let concealment_factor = number("invisibilityFactor")
+                            .filter(|v| v.is_finite() && *v >= 0.0)
+                            .unwrap_or(1.0);
+                        turret_vision.insert(id, (range, top.y, mount, concealment_factor));
                     }
                     if let Some(health) = hull_health
                         .zip(number("maxHealth"))
@@ -750,16 +799,26 @@ impl VehicleModules {
             gun_armor,
             artillery,
             speed_limits,
+            rotation_is_still,
+            hydraulic_siege,
             hull_traverse,
             chassis_mobility,
             engine_power_hp,
             devices,
-            gunner_materials: armor.gunner_materials(&stock.crew_roles),
+            gunner_materials: armor.crew_materials(&stock.crew_roles, 4),
+            commander_material: armor.crew_materials(&stock.crew_roles, 1).first().copied(),
+            seat_materials: armor.crew_seat_materials(&stock.crew_roles),
             hull_positions,
             turret_position,
             gun_performance,
             hull_bounds,
             concealment,
+            camouflage_bonus: visibility_delta("camouflageBonus"),
+            custom_default_camouflage: vehicle
+                .get_child_boolean("customDefaultCamouflage")
+                .unwrap_or(false),
+            fire_penalty: visibility_delta("firePenalty"),
+            concealment_device_overrides,
             turret_vision,
             radio_ranges,
             firing_concealment,

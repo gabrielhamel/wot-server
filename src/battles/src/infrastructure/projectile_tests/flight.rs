@@ -3,6 +3,8 @@ mod artillery_tracers;
 mod blast;
 mod hit_feedback;
 mod replay_shots;
+mod siege;
+mod spotting_feedback;
 
 use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
@@ -1480,6 +1482,7 @@ fn ensk_carriage_stops_shells_and_sends_metal_impacts_before_and_after_breaking(
 
         let mut delivery = ImpactDelivery::default();
         for delay in [0, 3] {
+            assert!(battle.obstacles.blocks_sight(origin, direction, 16.0));
             let at = battle.started_at + Duration::from_secs(delay);
             let request = tracing::info_span!("test.ensk_shot");
             request.in_scope(|| {

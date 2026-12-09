@@ -9,7 +9,7 @@ extensions, decodes files, and exposes immutable game data.
 | --- | --- |
 | Manifest | Source game version, format validation and the manifest writer used by the offline extractor. |
 | `maps` | Arena variants, bounds and spawns, terrain, water and static collision geometry including referenced meshes, trees and foliage. QuickyBaby uses height, path and shot queries. Battles uses the same geometry to build its simulation. |
-| `catalog` | Vehicle and module definitions, collision bounds and armor faces, items, crew, customization, prices and translations. Accounts maps client definitions to its garage, eligibility and purchase rules. |
+| `catalog` | Vehicle and module definitions, collision bounds and armor faces, items, crew roles and perk parameters, customization, prices and translations. Accounts maps client definitions to its garage, eligibility and purchase rules. |
 | `script` | Ordered alias, interface, entity and component definitions, manifest component-class presence and extension-aware entity-parent lookup. Mercury uses these to build wire IDs and dispatch tables. |
 
 The three reader families are Cargo features. Opening a bundle reads the manifest.

@@ -332,6 +332,8 @@ mod scenery_tests;
 
 #[cfg(test)]
 mod ramming_tests;
+#[cfg(test)]
+mod spotting_tests;
 
 #[cfg(test)]
 mod state_tests {

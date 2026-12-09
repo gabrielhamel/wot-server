@@ -863,6 +863,9 @@ fn first_aid_clears_a_pending_stun_until_the_expiry_tick_runs() {
     let now = battle.started_at;
     let mut delivery = ImpactDelivery::default();
     let player = battle.players.get_mut(&SHOOTER).unwrap();
+    set_spotting_profile(player, 400.0, 0.0);
+    player.tank.apply_stun_vision(100, 0.75);
+    assert_eq!(player.tank.view_range(), 300.0);
     player.tank.consumables = wire.installed_consumables(&fitted);
     player.pending_stun = Some((now, tracing::Span::none()));
     assert_eq!(
@@ -871,6 +874,7 @@ fn first_aid_clears_a_pending_stun_until_the_expiry_tick_runs() {
     );
     let player = battle.players.get_mut(&SHOOTER).unwrap();
     assert!(player.pending_stun.is_none());
+    assert_eq!(player.tank.view_range(), 400.0);
     player.tank.consumables = wire.installed_consumables(&fitted);
     player.pending_stun = Some((now, tracing::Span::none()));
     player.tank.set_stun_traverse(Some(0.5));

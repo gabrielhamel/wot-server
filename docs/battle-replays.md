@@ -1647,6 +1647,208 @@ notifications. Replay records establish visible state and damage cadence.
 A bidirectional capture would be needed to establish client extinguisher
 commands and production wire ordering.
 
+## WZ-219 infrared search and track
+
+The WZ-219 is a released Chinese Tier XI light tank. Its Infrared Search and
+Track (IRST) scans a narrowing sector and can reveal the operator to its target.
+Two EU Random Battle recordings show the scanner from the driver's seat.
+[Wargaming's vehicle guide](https://worldoftanks.eu/en/news/general-news/2-4-new-tier-11-tanks/)
+
+| Download and retained sample | Client and recording | SHA-256 |
+| --- | --- | --- |
+| [Steppes 1743](https://wotlytics.com/api/v1/replays/1743/download/) · [sample](replay-samples/wotlytics-1743.wotreplay) | EU2, 2026-12-02, `v.2.4.2.1 #1011` | `5ed53660bd678cdda3361955ba995214976e731837bf415d4a6598bce16fb0be` |
+| [Fisherman's Bay 750](https://wotlytics.com/api/v1/replays/750/download/) · [sample](replay-samples/wotlytics-750.wotreplay) | EU, 2026-09-11, `v.2.4.0.0 #944` | `14f7dd86ff6c279ced97328f74ad9b5130dafb0d731154cbfbdebd53a6a62acf` |
+
+On Steppes, the type `0x32` record at offset 8599 registers the driver's
+vehicle entity 540256517 and its `SightPointerComponent`. The current EU
+definitions resolve the component type to `0x9a`. Node `0x020e` is its
+status property. In type `0x37` the payload starts with a little-endian byte
+count. Each whole-property update contains a big-endian node ID, update kind
+zero, packed byte length, then the value. Status uses one byte each for the current and next state,
+followed by two little-endian floats for the base and end times. At 32.710 s the server schedules 37 s disabled, then 3 s preparing
+at 69.610 s, then marks the scanner ready at 72.610 s. These values match
+the stock 40 s deployment and the three-second preparation animation.
+The registered executable shares the Steppes XML label and has SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+On Fisherman's Bay two WZ-219s fought on each team. The recording distinguishes
+three observations that a bot or native HUD can receive in the driver's seat.
+
+| Time | Type `0x37` offsets | Driver's observation |
+| --- | --- | --- |
+| 258.605–258.905 s | 3834273, 3839132 | `OwnVehicle.onSightPointerInSectorChanged` sets the incoming scan warning and clears it 0.3 s later. Its only argument is a boolean. |
+| 796.100–801.100 s | 9633988, 9649191, 9650258, 9682699 | The driver's scanner activates for five seconds. At 797.800 s its `abilityInfo` reports a target in the sector. At 797.900 s the flag clears. Both updates give the same 12.4° angle, 445 m scan limit and stage 1. The ten-byte value contains the flag, two little-endian floats and one stage byte. When cooldown begins, all four values reset to zero. |
+| 799.400 s | 9663987 | `OwnVehicle.onSightPointerVehicleDetected()` and `onSightPointerEnemySpotted(8285493)` arrive together. Only the latter identifies a vehicle. |
+
+Reproduce the records with `cargo wot-replay records FILE OFFSETS...`, using
+437074, 958422 and 996138 for the three Steppes status updates. The current
+client tags `abilityInfo` with detail level `MY_VEHICLE`. Sector warnings
+supply neither the other tank's ID nor its position. Both recordings are
+single-seat Random Battles. They establish the observable payloads, while
+delivery to a simultaneous spectator or team-mate requires another viewpoint.
+[Component definition](references/wot-src/sources/res/scripts/component_defs/SightPointerComponent.def) · [HUD callbacks](references/wot-src/sources/res/scripts/client_common/OwnVehicleBase.py)
+
+On the installed client the special-ability control calls `alternateOnState`.
+The component calls its owner-only cell method `tryActivate()` from ready or
+`tryDeactivate()` from active after the minimum activation time. The replay
+contains the resulting server state. Neither it nor the available proxy
+fixtures identifies the upstream NRL selector and method payload sent on
+each keypress. The generic `NRL_MSG_TO_CELL` framing is documented by the
+Toolkit. Training currently skips that element. Capturing both presses in a
+Training battle would establish their encoding and confirm Training-mode
+behavior. [Client input handler](references/wot-src/sources/res/scripts/client/SightPointerComponent.py) · [NRL transport](references/wg-toolkit-rs/wg-toolkit/src/app/base/element.rs) · [Server ingress](../src/shared-infrastructure/src/mercury/app/base/mod.rs)
+
+## Strv 103B siege transitions
+
+[Prokhorovka replay 1976](https://wotlytics.com/api/v1/replays/1976/download/)
+records a Strv 103B on EU3 on 7 December 2026. Its XML label is
+`v.2.4.2.1 #1011`. The [sample](replay-samples/wotlytics-1976.wotreplay)
+contains 146,021 records and its SHA-256 is
+`c92bef5c44cf16d9dc30271d6e7e16bbbca466e4a0a209bc9932c1354616cb5c`.
+
+| Replay time | Owner component offset | Vehicle property offset | Mode | Owner end time / switch duration (s) |
+| --- | ---: | ---: | --- | --- |
+| 87.920 | 1118979 | 1119066 | Switching on (1) | 223151.5 / 2.0 |
+| 89.815 | 1133340 | 1133427 | Siege (2) | −1.3 / 1.3 |
+| 725.125 | 5677036 | 5677123 | Switching off (3) | 223787.59375 / 1.3 |
+| 726.415 | 5687493 | 5687580 | Travel (0) | −2.0 / 2.0 |
+
+All ten transitions pair a type-`0x37` owner component update and type-`0x07`
+Vehicle property 4 for entity 554057278. The owner payload contains a present
+optional dictionary followed by `status:UINT8`, `endTime:FLOAT32` and
+`timeLeft:FLOAT32`. In a persistent mode, `timeLeft` is the duration of the
+next switch and `endTime` is its negative. The public property carries one
+state byte. The replay measures mode transitions. The equipment exception is
+documented in [Wargaming’s Strv S1 guide](https://worldoftanks.eu/en/news/specials/strv-s1-october/).
+
+From 191.470 to 191.965 s the Strv pivots in siege. Five consecutive
+100 ms pose intervals change yaw by 0.017–0.062 radians and displace the
+reported origin by 1.1–3.9 mm per interval. Requiring identical XYZ coordinates
+would treat each pivot sample as translation. The
+[stationary equipment regression](../src/battles/src/domain/vehicle/tests/spotting.rs)
+exercises those poses. The replay does not disclose the production movement
+threshold.
+
+The matching installed EU client executable SHA-256 is
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+In its `scripts.pkg`, `siege_mode_control.pyc` sends
+`vehicle_changeSetting(SIEGE_MODE_ENABLED, enabled)`. The client constants assign
+setting 3. The Strv 103B package defines the two switch times and its siege
+vehicle resource enables `isRotationStill`. Training reads this flag for
+stationary concealment and equipment. Bidirectional capture of the input
+and graphical verification of suspension articulation remain open.
+[Battle controls](../src/battles/src/infrastructure/controls.rs) ·
+[Seat and wire regression](../src/battles/src/infrastructure/projectile_tests/flight/siege.rs)
+
+## First spotting, radio assistance and artillery draw distance
+
+The [Nordskar EU3 download](https://wotlytics.com/api/v1/replays/1995/download/)
+records a Panhard EBR 105 on 2026-12-08. The 184,958 playback records and
+post-battle results are retained in the [replay](replay-samples/wotlytics-1995.wotreplay),
+SHA-256 `c0d44de13b60ff83caf94d75d309a30116ffdf717b28e7c034a1431f9f2aafa9`.
+The registered client and the replay share XML label `v.2.4.2.1 #1011`.
+The registered executable SHA-256 was
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+On 2026-12-09 the EU production catalog and the installation's
+`game_info.xml` both reported distribution version `2.4.2.5544`.
+
+| Clock | Inflated offset | Observation from the scout's seat |
+| --- | ---: | --- |
+| 51.805 s | 718011 | First spotting (event 0) and detection (22) both name vehicle 19516327 with details 0 and count 1. Its Vehicle entity is created in the same frame at 718255. |
+| 66.705 / 74.105 / 74.205 s | 917553 / 1019043 / 1020679 | That entity leaves, returns and generates detection (22) again. The recording contains one first-spot event for that vehicle. |
+| 77.605 s | 1075295 | Radio assistance (1) for the same target has packed details `0x0007f8003600fe10`, count 1 and 27 HP. The recorder's results for this target also give 27 radio-assisted HP. |
+| 88.405 s | 1233625 | A radio-assist event gives 795 HP for 19516332. Its Vehicle entity had left at 88.105 s, illustrating that the HUD notification and entity lifetime can have different timing. |
+
+The first result block credits 15 first spots, 6,547 HP by radio and 86 HP
+by tracking. The type-`0x37` stream has 15 distinct type-0 target IDs and
+39 type-22 detections. In these records the battle event contains a one-byte
+type, four-byte target, eight-byte details and two-byte count. The client
+uses `SPOTTED` for the ribbon and `DETECTED` for radio equipment feedback.
+A single replay observes one seat. The sharing and recipient exclusions are
+exercised with separate spotters, shooter and victim in the server regression.
+[Feedback definitions](references/wot-src/sources/res/scripts/common/BattleFeedbackCommon.py) ·
+[Client handlers](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/feedback_adaptor.py) ·
+[Server reproductions](../src/battles/src/infrastructure/projectile_tests/flight/spotting_feedback.rs)
+
+Two EU recordings show radio-assisted damage credited to the recorder after
+their vehicle's roster death, while their Avatar is parented to their own
+wreck. In both, the assisted enemy was still a replicated Vehicle when the
+HUD event arrived. The records use the same event type and damage encoding
+as the Nordskar example.
+
+| EU recording | Roster death and viewpoint | Radio assistance |
+| --- | --- | --- |
+| [1819 download](https://wotlytics.com/api/v1/replays/1819/download/) · [sample](replay-samples/wotlytics-1819.wotreplay), `v.2.4.2.1 #1011`, SHA-256 `14013f5338e6c88414b7048feb54805df5b5064d2e55e1f434506a88ea05b5c9` | Owner 2109627 reaches zero HP at 562.110 s (7419552). The roster names killer 2109624 at 562.210 s (7420600). After a brief teammate switch, Avatar 2109674 returns to its wreck at 565.610 s (7445409). | At 568.610 s (7467072) event 1 names 2109624 with details `0x0007f8024400fe10` and 290 HP. Its Vehicle entity leaves at 571.110 s (7484926). The two radio assists sum to the owner's 411 HP in the results. |
+| [1701 download](https://wotlytics.com/api/v1/replays/1701/download/) · [sample](replay-samples/wotlytics-1701.wotreplay), `v.2.4.2.0 #1007`, SHA-256 `9b6b405e70f2f8253a6be601b659cb94c2947f74007a549cd5552dcc5e0efe0c` | Owner 560965880 reaches −29 HP at 839.115 s (7685336). The roster names killer 560965878 at 839.215 s (7687176). Avatar 560965922 remains parented to the wreck. | At 841.615 s (7710223) event 1 names 560965878 with details `0x0007f8024a00fe10` and 293 HP. Nine events sum to the result's 6,489 radio-assisted HP. |
+
+Vehicle method 4 carries new and preceding HP. In each following type-`0x37`
+roster update, the `deathInfo` fields name the owner followed by the killer.
+The scout's wreck can continue to consume its own pre-death contact until
+that report expires. A dead player following a teammate has the teammate's
+viewpoint. The native Avatar handles private battle events only for a
+dedicated observer or a player controlling their own vehicle. These samples
+measure the delivered event and target entity. The precise production
+server retention start and any effects of other scouts are unobserved.
+[Native battle-event handler](references/wot-src/sources/res/scripts/client/Avatar.py)
+
+The [Glacier M12 download](https://wotlytics.com/api/v1/replays/1684/download/)
+also distinguishes draw distance from spotting distance. At 84.625 s the
+M12 receives a type-`0x0a` position for a live enemy, entity 560188871. Its
+last hull sample is 845.9 m away and its detached Avatar is 367.0 m away.
+The enemy was created at offset 1163377. The test reuses all three positions,
+has an allied spotter supply the contact and checks that panning onto a
+second hidden enemy reveals nothing. Returning the camera to the hull
+restores the first enemy to a minimap contact. The replay's SHA-256 is
+`dce4903efedf270dde1c4363ee6c6ac1c2fdcb1fe27647925175352cb052311e`. [Retained Glacier recording](replay-samples/wotlytics-1684.wotreplay)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1995.wotreplay 718011 718255 917553 1019043 1020679 1075295 1233625
+cargo wot-replay records docs/replay-samples/wotlytics-1684.wotreplay 1163377 1164541 1164884 1165585
+```
+
+### Borkenkäfer Laser Target Designator
+
+The [EU2 Karelia replay](https://wotlytics.com/api/v1/replays/1506/download/)
+records a leKpz Borkenkäfer on 2026-11-26, with client label
+`v.2.4.2.0 #1000`. The [retained replay](replay-samples/wotlytics-1506.wotreplay)
+has SHA-256 `f3eadfef8968f3b0683f7ba769f2995ffcbd254133fcac2a3bd54cfaa8e28f50`.
+At offset 9631 its type-`0x32` component tree associates vehicle 545366203
+with entity node `0x0c05`. The designator controller is node `0x0c32`, with
+its `abilityState` property on `0x0c33`. The type-`0x37` updates encode
+presence, one byte of state and two little-endian float32 server timestamps.
+The remote clock origin differs from the playback clock.
+
+| Playback | Offset | Driver observation |
+| --- | ---: | --- |
+| 32.235 s | 424646 | Initial cooldown (2) with a 30.0 s interval. |
+| 62.135 s | 833785 | Ready (0), with both timestamps cleared. |
+| 68.735 s | 915649 | Active (1). |
+| 71.235 s | 955011 | Cooldown (2) with a 20.0 s interval. |
+| 71.435 s | 959056 | Target marker node `0x0d48` names the recording tank as creator and carries a 12.5 s interval. |
+| 91.135 s | 1233314 | Ready (0) again. |
+
+The file contains eight marker updates of this layout with the same creator
+and 12.5 s interval. A second [EU1 Prokhorovka replay](https://wotlytics.com/api/v1/replays/1572/download/)
+shows the same 30 s deployment and 20 s cooldown. The installed EU vehicle
+definition gives base values of 60, 25 and 10 s for deployment, cooldown and
+mark duration. The vehicle's progression definitions include adjustments of
+−30, −5 and +2.5 s respectively. The observed timings agree with those
+adjustments. [Vehicle progression definitions](references/wot-src/sources/res/scripts/item_defs/vehicles/common/post_progression/veh_skill_configs/G188_LeKpz_Borkenkafer_modifications.xml)
+
+The client calls its component's owner-only `tryActivate()` from the Ready
+state. Training currently skips the inbound NRL component stream. The
+playback records establish what the driver received. A bidirectional
+capture including activation is still needed to bind that input to the
+correct component instance. The marker on a spotted enemy and the team's
+position-only blind-hit indicator use separate component definitions.
+[Client input](references/wot-src/sources/res/scripts/client/TargetDesignatorController.py) ·
+[Training ingress](../src/shared-infrastructure/src/mercury/app/base/mod.rs) ·
+[Team marker](references/wot-src/sources/res/scripts/client/TargetDesignatorTeamController.py)
+
+```sh
+cargo wot-replay records docs/replay-samples/wotlytics-1506.wotreplay 9631 424646 833785 915649 955011 959056 1233314
+```
+
 ## Mines visibility lifecycle from 2026-11-27
 
 The [Mines replay](replay-samples/mines-2026-11-27.wotreplay) is the

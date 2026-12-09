@@ -196,10 +196,14 @@ message Combat {
     ShotResult shot_result = 9;
     Damage damage = 10;
     CriticalHit critical_hit = 11;
+    FirstSpot first_spot = 12;
+    SpottingAssist spotting_assist = 13;
   }
 }
 enum Device { LEFT_TRACK = 0; RIGHT_TRACK = 1; ENGINE = 2; FUEL_TANK = 3; }
 enum DeviceChange { DAMAGED = 0; BROKEN = 1; REPAIRED_CRITICAL = 3; REPAIRED = 4; }
+message FirstSpot { uint32 vehicle = 1; }
+message SpottingAssist { uint32 vehicle = 1; uint32 damage = 2; }
 message ShotFired { uint32 vehicle = 1; }
 message HealthChanged { uint32 vehicle = 1; sint32 previous = 2; sint32 health = 3; optional uint32 attacker = 4; uint32 reason = 5; }
 message DeviceChanged { Device device = 1; DeviceChange change = 2; optional uint32 attacker = 3; }

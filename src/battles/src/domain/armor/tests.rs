@@ -576,6 +576,7 @@ fn a_ray_can_strike_an_off_center_part_or_pass_through_empty_space() {
             turret_pivot: Some(Vec3::ZERO),
             armor,
             spotting: None,
+            spotting_crew: None,
             device_health: Default::default(),
             crew_hit_chance_factor: 1.0,
             gunner_materials: vec![],

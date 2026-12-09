@@ -114,29 +114,6 @@ fn sphere_entry(start: Vec3, end: Vec3, center: Vec3, radius: f32) -> Option<f64
 }
 
 impl Battle {
-    pub(super) fn artillery_view_position(&self, recipient: &Participant) -> Vec3 {
-        let viewpoint = self.viewpoint(recipient);
-        if recipient.observer
-            && let Some(position) = recipient.detached_camera
-        {
-            return position;
-        }
-        if (recipient.spectating.is_none() || recipient.observer_fpv)
-            && viewpoint.is_live_artillery_driver()
-        {
-            if let Some(position) = viewpoint.detached_camera {
-                return position;
-            }
-            if let Some(camera) = viewpoint
-                .remote_camera
-                .filter(|sample| matches!(sample.mode, 1 | 2))
-            {
-                return camera.shot_point;
-            }
-        }
-        viewpoint.tank.position
-    }
-
     pub(super) fn publish_artillery_step(
         &self,
         delivery: &mut impl ArenaDelivery,
@@ -175,7 +152,7 @@ impl Battle {
             let concealed = !visible && viewpoint.team != context.team && !step.shot.ricocheted;
             let Some(sample) = tracer.visible_sample(
                 &path,
-                self.artillery_view_position(player),
+                player.draw_origin(self.viewpoint(player)),
                 self.parameters.tracer_draw_distance_metres,
                 concealed,
             ) else {

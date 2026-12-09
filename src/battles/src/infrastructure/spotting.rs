@@ -1,7 +1,7 @@
+mod feedback;
+
 use super::*;
 use crate::domain::parameters::SpottingSystem;
-
-pub(super) const MAX_SIGHT_RAY_METRES: f32 = 500.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct MinimapContact {
@@ -46,7 +46,15 @@ impl Battle {
             span.record("output.outcome", "spectator_target_unavailable");
             return "spectator_target_unavailable";
         };
-        let (visible, minimap) = self.project_viewpoint(viewer, player);
+        let (visible, minimap) = self.project_viewpoint(
+            viewer,
+            player,
+            if viewer.spectating == Some(target) {
+                viewer.draw_origin(player)
+            } else {
+                player.tank.position
+            },
+        );
         let next = (target != own).then_some(target);
         let target_changed = next != viewer.spectating;
         let mut fire_roots = viewer.fire_roots.clone();
@@ -165,13 +173,15 @@ impl Battle {
         &self,
         viewer: &Participant,
     ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
-        self.project_viewpoint(viewer, self.viewpoint(viewer))
+        let viewpoint = self.viewpoint(viewer);
+        self.project_viewpoint(viewer, viewpoint, viewer.draw_origin(viewpoint))
     }
 
     fn project_viewpoint(
         &self,
         viewer: &Participant,
         viewpoint: &Participant,
+        draw_origin: Vec3,
     ) -> (HashSet<u32>, HashMap<u32, MinimapContact>) {
         let everyone_visible = self.parameters.spotting_system == SpottingSystem::EveryoneVisible;
         let own = viewer.vehicle.entity_id;
@@ -187,14 +197,11 @@ impl Battle {
                 if everyone_visible {
                     return target.entered || target.entry.is_none() || target.departed;
                 }
-                viewpoint
-                    .tank
-                    .position
-                    .distance_squared(target.tank.position)
+                draw_origin.distance_squared(target.tank.position)
                     <= self.parameters.spotting_draw_metres.powi(2)
                     && (viewpoint.observer
                         || (target.team == viewpoint.team && self.spotting.linked(origin, id))
-                        || (target.team != viewpoint.team && self.spotting.knows_enemy(origin, id))
+                        || self.spotting.knows_vehicle(origin, id)
                         || (target.tank.health <= 0 && target.has_combat_vehicle()))
             })
             .map(|target| target.vehicle.entity_id)
@@ -214,11 +221,12 @@ impl Battle {
             let id = target.vehicle.entity_id;
             let allied = target.team == viewpoint.team;
             let linked = self.spotting.linked(origin, id);
-            if allied && !linked && !viewpoint.observer {
+            let spotted = self.spotting.knows_vehicle(origin, id);
+            if allied && !linked && !spotted && !viewpoint.observer {
                 if let Some(&last_position) = viewpoint.minimap_positions.get(&id) {
                     minimap.insert(id, last_position);
                 }
-            } else if viewpoint.observer || linked || self.spotting.knows_enemy(origin, id) {
+            } else if viewpoint.observer || linked || spotted {
                 minimap.insert(
                     id,
                     MinimapContact {
@@ -344,6 +352,9 @@ impl Battle {
         let mut combatants = Vec::new();
         let mut causes: Vec<_> = movement.iter().map(|(_, span)| span.clone()).collect();
         for player in self.players.values_mut() {
+            if let Some(parent) = player.spotting_parent.take() {
+                causes.push(parent);
+            }
             if player.observer
                 || player.tank.health <= 0
                 || (!player.entered && player.entry.is_some() && !player.departed)
@@ -352,9 +363,10 @@ impl Battle {
             }
             let pose = (player.vehicle.position, player.vehicle.direction);
             let moving = player
-                .last_spotting_pose
-                .replace(pose)
-                .is_some_and(|previous| previous != pose);
+                .tank
+                .update_spotting_motion(&mut player.last_spotting_pose, pose);
+            player.tank.advance_spotting_effects(moving, now);
+            let fresh_shot = player.spotting_shot.is_some();
             if let Some(shot) = player.spotting_shot.take() {
                 causes.push(shot);
             }
@@ -362,6 +374,7 @@ impl Battle {
                 player.vehicle.entity_id,
                 player.team,
                 moving,
+                fresh_shot,
                 now,
             ));
         }
@@ -369,9 +382,11 @@ impl Battle {
             "battles.spotting", ddd.bounded_context.name = "battles",
             input.battle.id = battle_id, input.arena.tick = tick, input.vehicles.count = combatants.len(),
             input.battle.spotting_system = self.parameters.spotting_system.name(),
+            input.spotting.fresh_shooters = combatants.iter().filter(|vehicle| vehicle.fresh_shot).count(),
             output.pairs.count = tracing::field::Empty, output.rays.count = tracing::field::Empty,
-            output.radio_groups.count = tracing::field::Empty, output.vehicles.entered = tracing::field::Empty,
-            output.vehicles.left = tracing::field::Empty, output.alerts.count = tracing::field::Empty,
+            output.first_detections.count = tracing::field::Empty, output.detections.count = tracing::field::Empty,
+            output.radio_links.count = tracing::field::Empty, output.vehicles.entered = tracing::field::Empty,
+            output.vehicles.left = tracing::field::Empty, output.alerts.count = tracing::field::Empty, output.view_range_updates.count = tracing::field::Empty,
             otel.status_code = tracing::field::Empty);
         for cause in causes.iter().skip(1) {
             span.follows_from(cause.id());
@@ -384,7 +399,7 @@ impl Battle {
                 |observer, target, origin, end| {
                     let ray = end - origin;
                     let distance = ray.length();
-                    if !distance.is_finite() || distance > MAX_SIGHT_RAY_METRES {
+                    if !distance.is_finite() {
                         return None;
                     }
                     if distance <= f32::EPSILON {
@@ -393,8 +408,7 @@ impl Battle {
                     let direction = ray / distance;
                     if self
                         .ground
-                        .shot_intersection(origin, direction, distance)
-                        .is_some()
+                        .blocks_sight(origin, direction, distance)
                         || self.obstacles.blocks_sight(origin, direction, distance)
                     {
                         None
@@ -402,7 +416,7 @@ impl Battle {
                         Some(self.obstacles.foliage_cover(
                             &self.parameters,
                             observer.position,
-                            target.firing.then_some(target.position),
+                            target.foliage_after_shot.map(|factor| (target.position, factor)),
                             origin,
                             direction,
                             distance,
@@ -410,9 +424,11 @@ impl Battle {
                     }
                 },
             );
+            span.record("output.first_detections.count", changes.first_detections.len());
+            span.record("output.detections.count", changes.detections.len());
             span.record("output.pairs.count", changes.checked_pairs);
             span.record("output.rays.count", changes.vision_rays);
-            span.record("output.radio_groups.count", changes.radio_groups);
+            span.record("output.radio_links.count", changes.radio_links);
             self.pending_spotting_alerts.retain(|entity, _| {
                 combatants.iter().any(|combatant| combatant.entity == *entity)
                     && !changes.went_dark.contains(entity)
@@ -420,6 +436,29 @@ impl Battle {
             for entity in changes.newly_spotted {
                 self.pending_spotting_alerts.insert(entity, span.clone());
             }
+            for entity in changes.suppressed_alerts {
+                self.pending_spotting_alerts.remove(&entity);
+            }
+            let mut range_updates = 0;
+            for (&peer, player) in &mut self.players {
+                if changes.alerts.contains(&player.vehicle.entity_id) {
+                    player.tank.receive_sixth_sense(now);
+                }
+                if player.tank.health <= 0 || !player.entered || player.observer {
+                    continue;
+                }
+                let range = player.tank.view_range() as u16;
+                if player.last_view_range.replace(range) != Some(range) {
+                    if let Err(error) = wire.publish_view_range(delivery, peer, &player.tank, true) {
+                        span.record("otel.status_code", "ERROR");
+                        error!(%error, "Could not publish changed view range");
+                        delivery.disconnect(peer);
+                    } else {
+                        range_updates += 1;
+                    }
+                }
+            }
+            span.record("output.view_range_updates.count", range_updates);
             let alerts_due: HashMap<_, _> = changes.alerts.into_iter().filter_map(|entity| {
                 self.pending_spotting_alerts.remove(&entity).map(|parent| (entity, parent))
             }).collect();
@@ -430,7 +469,7 @@ impl Battle {
             for (&peer, viewer) in self.players.iter().filter(|(_, player)| player.entered) {
                 let own = viewer.vehicle.entity_id;
                 let viewpoint = self.viewpoint(viewer);
-                let (visible, minimap) = self.project_viewpoint(viewer, viewpoint);
+                let (visible, minimap) = self.project_viewpoint(viewer, viewpoint, viewer.draw_origin(viewpoint));
                 let mut fire_roots = viewer.fire_roots.clone();
                 let result = (|| -> Result<Option<wire::ParkedHud>> {
                     self.publish_minimap(delivery, wire, peer, viewer, &visible, &minimap)?;
@@ -438,6 +477,17 @@ impl Battle {
                     self.publish_entering_vehicles(delivery, wire, peer, viewer, &visible, &mut fire_roots)?;
                     entered += visible.difference(&viewer.visible_vehicles).count();
                     left += viewer.visible_vehicles.difference(&visible).count();
+                    let seat = viewer.feedback_vehicle();
+                    let events: Vec<_> = changes.first_detections.iter()
+                        .filter(|(source, _)| *source == seat)
+                        .map(|&(_, target)| avatar::BattleEvent::detection(target, true))
+                        .chain(changes.detections.iter()
+                            .filter(|(source, _)| *source == seat)
+                            .map(|&(_, target)| avatar::BattleEvent::detection(target, false)))
+                        .collect();
+                    if !events.is_empty() {
+                        delivery.send_avatar(peer, AvatarUpdate::BattleEvents(events))?;
+                    }
                     let subject = viewer.spectating.unwrap_or(own);
                     if let Some(parent) = alerts_due.get(&subject) {
                         let alert = tracing::info_span!(parent: parent, "battles.sixth_sense",

@@ -569,7 +569,10 @@ span parents one shooter callback containing the direct result and all visible
 external blast results for that detonation. The explosion span counts those
 targets and parents each victim’s blast direction, damage and stun updates.
 An extended stun deadline keeps the explosion span as its parent through
-the stun property update and expiry. Explosion resolution and
+the stun property update and expiry. A stun that changes vision also feeds
+the next `battles.spotting` update. The update counts successful HUD range
+changes when stun begins, weakens, expires or is cleared by a first aid kit.
+Explosion resolution and
 vehicle fire and track repair ticks retain the shot parent. The impact records
 ignition, the source module and successful replication enqueues. Each fire
 tick records the attacker, remaining ticks, HP lost and whether the fire
@@ -963,9 +966,26 @@ source preservation.
 
 ### Spotting
 
-`battles.spotting` covers one arena tick's detection checks, radio groups,
+The Accounts loadout span records the moving and stationary concealment fractions
+and fitted view range before the arena applies seasonal hull camouflage and stationary
+equipment. The spotting tick counts initial and changed view-range HUD updates.
+
+A camera movement that changes the vehicle draw origin carries its trace
+into the next visibility update and the resulting entity delivery.
+First spots and personal acquisitions are counted separately.
+`battles.spotting_assist` joins the damage operation to each eligible HUD
+enqueue. It records the actual HP loss, number of source spotters and
+successful recipients. A failed enqueue marks the span as an error and
+disconnects the affected seat.
+
+A connector's live first-spot and spotting-assist ribbons use
+`battles.bot.delivery` under the originating spotting tick or assist. The
+delivery records the credited vehicle and, for an assist, the credited HP.
+
+`battles.spotting` covers one arena tick's detection checks, direct allied radio links,
 visibility transitions and Sixth Sense scheduling. Movement and successful
-shot spans are carried into the tick. The first causal input parents the
+shot spans are carried into the tick. The pass counts newly firing vehicles whose
+concealment is checked immediately. The first causal input parents the
 operation and additional inputs are linked. Ordered visibility messages
 capture the operation span through Mercury delivery. Pure timer ticks have
 their own trace. Sixth Sense holds the detection span until its delay ends
@@ -989,6 +1009,12 @@ spectator’s final HUD update and automatic refocus share the death trace.
 `battles.remove_participant`
 keeps the active session count. When the last human combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
+`battles.siege_state` traces the driver's switch countdown and the public
+state of each visible vehicle. Both the start and the completion are children
+of the originating `battles.control` request for setting 3. The recipient
+count measures successful public Vehicle property updates. Delivery failures
+mark the state span as an error.
+
 `battles.spectator_focus` traces a manual selection under `battles.control`,
 initial observer focus under Avatar readiness, and replacement under the death
 or removal that displaced the target. It records the target, trigger and

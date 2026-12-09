@@ -26,6 +26,101 @@ camouflage and its garage layouts. Permanent styles from the [Store](store.md)
 are fitted through the common outfit. Cosmetic resale and rentals are outside
 the current implementation.
 
+## Concealment and view range in battle
+
+Accounts resolves the garage loadout and calculates the camouflage bonus for
+each arena season. A hull placement contributes the vehicle's
+`invisibility/camouflageBonus` multiplied by that item's
+`invisibilityFactor`. A gun or turret placement alone contributes zero. The
+same rule applies to the actual hull item in a style's seasonal outfit,
+including the transparent camouflage in several 3D styles. A vehicle with
+`customDefaultCamouflage` uses its hidden hull item when its seasonal outfit
+is empty. Viewer display preferences affect appearance only.
+
+The fitted turret's `invisibilityFactor` scales the vehicle's stationary
+and moving base values. Concealment training then multiplies those values
+by `0.57 + 0.43 × effective training`, with training measured as a fraction.
+Crew contributions include partial training, secondary roles, Brothers in
+Arms, equipment and food. Injuring a crew member removes their contribution.
+Specialists sharing a qualification average its perk across the assigned
+seats. Mentor lets an active commander cover part of a wounded radio
+operator's qualification, divided among all incapacitated crew. Injuring
+the commander removes the bonus they give the other seats.
+A first aid kit restores the recovered crew's contributions. A burning
+vehicle loses the crew contributions and incurs its own resource-defined
+`firePenalty`.
+
+The Low Noise Exhaust System provides a constant additive bonus. The
+Camouflage Net activates after the equipped item's stationary delay and
+uses the larger of the exhaust and net bonuses. The hull's rotation or
+translation restarts the delay. A turret turn or shot leaves the net
+deployed. Accounts resolves vehicle-specific equipment overrides and the
+effect of a matching category slot. The gun's firing multiplier applies
+to the resulting vehicle concealment, including exterior and active
+equipment bonuses. The sight ray then accounts for foliage along its path.
+
+Coated Optics increase the fitted turret's view range while moving and
+stationary. Once active, Binocular Telescope takes the stronger view-range
+bonus of the two devices. Crew qualification, Recon and Situational
+Awareness affect view range. The Commander's Vision System affects the
+observed target's moving and foliage concealment. Improved Radio Set,
+Jamming, Signal Interception, Designated Target and Threat Search carry their
+trained or equipped modifiers to the arena's contact and warning timers.
+Optical Calibration, Natural Cover and the corresponding crew directives
+use their installed equipment or perk prerequisites. Natural Cover and Focus
+on Target can strengthen a learned perk in a full layout. Granting a missing
+perk requires a free slot in that seat's corresponding major or bonus role.
+[Wargaming directives guide](https://worldoftanks.eu/en/content/guide/game-mechanics-and-achievements/directives/).
+
+The native driver's
+and following player's view-range circles receive the updated
+`OwnVehicle.syncVehicleAttrs.circularVisionRadius`.
+
+Destroying observation devices reduces effective view range. Recon mitigates
+this loss. A critically damaged radio loses part of its range, and a
+destroyed radio loses the link until repair. The **Spotting** battle
+parameters expose the retained fractions for destroyed optics (default
+0.15) and a damaged radio (default 0.5). These defaults are simulation
+values. The official support description establishes the radio and commander
+effects. [Wargaming module damage](https://wargaming.net/support/en/products/wot/article/15762/)
+and [Wargaming spotting and concealment](https://worldoftanks.eu/en/content/guide/newcomers-guide/how_to_survive/).
+
+### EU loadout validation
+
+On 2026-12-09 the registered EU executable had SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+The corresponding `scripts.pkg` contains the following Python bytecode.
+
+| Client routine | Finding |
+| --- | --- |
+| `items/VehicleDescrCrew.pyc::_processSkills` | Offsets 99–109 calculate the 0.57 intercept and 0.43 training slope. `_calcLeverIncreaseForNonCommander` omits the commander bonus when the commander is inactive. |
+| `items/vehicles.pyc::computeBaseInvisibility` | Offsets 18–48 read the vehicle's camouflage delta and the fitted hull item's factor. Offsets 82–96 add that result to the moving crew- and turret-adjusted base. |
+| `items/utils.pyc::getInvisibility` | Offsets 22–71 accumulate additive equipment and vehicle terms. `getClientInvisibility` evaluates the moving and stationary cases separately. |
+| `items/artefacts.pyc::CamouflageNet.transformFactors` and `Stereoscope.transformFactors` | The net takes the excess over the static exhaust bonus. The binocular calculation compensates for the installed static optics factor. |
+| `gui/shared/items_parameters/params.pyc::VehicleParams.__getInvisibilityValues` | Offsets 77–100 multiply each final vehicle concealment value by the gun's firing multiplier. This establishes how the current garage calculates firing concealment. Replay records expose resulting entity transitions and cannot isolate a particular equipment bonus. |
+
+The archived article's Rhm. Panzerwagen example gives 653.79 m for client
+1.22. The equivalent current loadout has a 420 m turret, scouting-slot
+binoculars (1.275), Experimental Optics (1.135), Optical Calibration
+(script factor 1.023), bond ventilation (8.5%), food (10%), Brothers in
+Arms (5%), Recon and Situational Awareness. The normal Accounts battle
+projection produces 640.57 m stationary view, 570.23 m moving view and
+825.79 m signal range. The commander doubles as radio operator in these
+resources. The radio-range section of the archive specifies the mounted
+radio, its operators' qualification and the combined ranges of directly
+communicating allies. Duty Comes First and Increased Focus were converted
+to Practicality and Sound Detection directives in the crew rework.
+[Archived View Range and Radio Range](https://web.archive.org/web/20250303052442/https://wiki.wargaming.net/en/Battle_Mechanics)
+and [Wargaming crew perks update](https://worldoftanks.com/en/news/general-news/new-crew-perks-1-26/).
+
+The resource-backed RU 251 launch test fits equipment and crew, compares
+hull and turret exterior placements between seasons, resolves a style hull,
+and incapacitates the commander who also serves as radio operator. The
+battle tests cover the activation boundary, movement, firing, module
+damage, injury and recovery.
+[Loadout regression](../src/accounts/src/infrastructure/client/battle_mobility.rs)
+and [battle regression](../src/battles/src/domain/vehicle/tests/spotting.rs).
+
 ## Paints
 
 The Paints tab uses the base `customization/paints/list.xml` and its price

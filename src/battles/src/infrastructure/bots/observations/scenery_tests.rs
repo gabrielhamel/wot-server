@@ -53,6 +53,7 @@ fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_a
     let viewer = battle.players.get_mut(&seat).unwrap();
     viewer.tank.position = Vec3::ZERO;
     viewer.tank.performance.as_mut().unwrap().spotting = Some(VehicleSpotting {
+        modifiers: Default::default(),
         view_range: 400.,
         radio_range: 400.,
         still_concealment: 0.,
@@ -176,7 +177,8 @@ fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_a
         panic!("missing newly visible break")
     };
     assert_eq!(fragments, [BotDestroyedFragment { native, part: 74 }]);
-    battle.players.get_mut(&seat).unwrap().tank.position.z = 390.0;
+    battle.parameters.spotting_draw_metres = 565.0;
+    battle.players.get_mut(&seat).unwrap().tank.position.z = 930.0;
     battle.publish_bot_observations(&mut delivery, Some(&wire), started + 2 * TICK, &[]);
     let BotEvent::SceneryChanged { fragments, .. } = late.reliable.try_recv().unwrap().event else {
         panic!("missing break inside draw range")

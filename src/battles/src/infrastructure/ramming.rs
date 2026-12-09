@@ -247,6 +247,15 @@ impl Battle {
             ),
         );
         for victim in &hits {
+            if victim.reason == RAMMING_ATTACK_REASON {
+                self.publish_spotting_assist(
+                    delivery,
+                    victim.attacker,
+                    victim.entity,
+                    victim.lost,
+                    victim.reason,
+                );
+            }
             self.publish_parked_collision_damage(
                 delivery,
                 wire,

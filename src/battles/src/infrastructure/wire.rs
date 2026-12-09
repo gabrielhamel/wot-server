@@ -44,6 +44,7 @@ pub(super) struct ArenaWire {
     gun_marker_type: u16,
     gun_marker_nrl_type: u16,
     gun_angles_element: u8,
+    siege_state_element: u8,
     engine_mode_element: u8,
     wheels_scroll_element: u8,
     wheels_steering_element: u8,
@@ -112,6 +113,13 @@ impl ArenaWire {
             gun_marker_nrl_type: dispatch
                 .component_nrl_id(gun_marker_type)
                 .context("GunMarkerComponent has no client replication type")?,
+            siege_state_element: Self::bind_fixed_property(
+                &dispatch,
+                vehicle_type,
+                "siegeState",
+                &WireValue::UInt8(0),
+                1,
+            )?,
             gun_angles_element: Self::bind_fixed_property(
                 &dispatch,
                 vehicle_type,

@@ -55,6 +55,9 @@ impl ArenaWire {
                 self.broken_tracks_state(&player.tank),
             ),
         ]);
+        if player.tank.siege_state() != 0 {
+            state.insert("siegeState", WireValue::UInt8(player.tank.siege_state()));
+        }
         for (name, values) in ["wheelsScroll", "steeringAngles"]
             .into_iter()
             .zip(&player.last_wheels)

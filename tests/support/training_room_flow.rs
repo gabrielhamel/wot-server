@@ -2825,7 +2825,19 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                     .is_some_and(|v| v.is_finite() && v > 0.0)
             })
             && traces.iter().any(|loadout| {
-                loadout.name == "accounts.battle_vehicle" && child_of(mobility, loadout)
+                loadout.name == "accounts.battle_vehicle"
+                    && child_of(mobility, loadout)
+                    && [
+                        "output.view_range_metres",
+                        "output.moving_concealment",
+                        "output.still_concealment",
+                    ]
+                    .into_iter()
+                    .all(|key| {
+                        attribute(loadout, key)
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .is_some_and(|v| v.is_finite() && v >= 0.0)
+                    })
             })
     }));
     assert!(traces.iter().any(|update| {

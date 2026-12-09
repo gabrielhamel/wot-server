@@ -16,6 +16,7 @@ use wot_platform::mercury::{
 use wot_shared_kernel::ShellEffects;
 
 mod parked;
+mod siege;
 pub(in crate::infrastructure) use parked::ParkedHud;
 
 #[derive(Clone, Copy)]
@@ -756,6 +757,9 @@ impl ArenaWire {
             .context("Missing OwnVehicle")?;
         let (now, arena_time) = clock;
         let mut fields = own_state(component, vehicle, tank, now, arena_time)?;
+        if let Some(status) = tank.siege_status(now, arena_time) {
+            fields.insert("siegeStateStatus", siege::status_value(component, status)?);
+        }
         let damage = parked::device_states(tank);
         let (mut damaged, repairs) =
             self.device_hud_rows(component, tank, damage, DamageInfoSource::Shot(0), clock)?;
@@ -784,6 +788,26 @@ impl ArenaWire {
         fields.insert("syncVehicleAttrs", synced_attributes(component, tank)?);
         fields.insert("targetingInfo", targeting_info(component, tank)?);
         component_tree(component, self.own_vehicle_nrl_type, vehicle, node, fields)
+    }
+
+    pub(in super::super) fn publish_view_range(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        tank: &Tank,
+        driver_entered: bool,
+    ) -> Result<()> {
+        let component = self
+            .dispatch
+            .entity_from_id(self.own_vehicle_type)
+            .context("Missing OwnVehicle")?;
+        self.publish_vehicle_hud_properties(
+            delivery,
+            client,
+            component,
+            Fields::from([("syncVehicleAttrs", synced_attributes(component, tank)?)]),
+            driver_entered,
+        )
     }
 
     pub(in super::super) fn publish_targeting_info(

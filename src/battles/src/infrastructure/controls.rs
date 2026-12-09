@@ -134,6 +134,31 @@ impl Battle {
             "vehicle_unavailable"
         } else {
             match event.command {
+                VehicleCommand::ChangeSetting { setting: 3, value } if avatar_target => {
+                    if self.round.phase != RoundPhase::Battle || now >= self.round.deadline {
+                        "round_inactive"
+                    } else if !matches!(value, 0 | 1) {
+                        "invalid_setting_value"
+                    } else {
+                        let outcome = player.tank.switch_siege(value != 0, now);
+                        if outcome == "accepted" {
+                            player.siege_parent = Some(operation.clone());
+                            if self.publish_siege(
+                                delivery,
+                                wire,
+                                event.participant,
+                                now,
+                                &operation,
+                            ) {
+                                "accepted"
+                            } else {
+                                "delivery_failed"
+                            }
+                        } else {
+                            outcome
+                        }
+                    }
+                }
                 VehicleCommand::Drive(flags) if avatar_target => {
                     operation.record("input.drive.flags", flags);
                     if !matches!(self.round.phase, RoundPhase::Battle) {
@@ -293,6 +318,7 @@ impl Battle {
         battle_id: u32,
         now: Instant,
     ) -> Vec<(u32, tracing::Span)> {
+        self.advance_siege(delivery, wire, now);
         self.refresh_auto_aim(delivery, battle_id, now);
         let mut viewers = HashMap::<u32, Vec<ParticipantId>>::new();
         for (&peer, player) in self.players.iter().filter(|(_, player)| player.entered) {

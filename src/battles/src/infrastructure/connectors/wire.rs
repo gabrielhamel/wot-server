@@ -266,6 +266,13 @@ fn combat(value: bot::BotCombatEvent) -> api::combat::Event {
     use api::combat::Event;
     match value {
         bot::BotCombatEvent::SixthSense => Event::SixthSense(api::Empty {}),
+        bot::BotCombatEvent::FirstSpot { vehicle } => Event::FirstSpot(api::FirstSpot { vehicle }),
+        bot::BotCombatEvent::SpottingAssist { vehicle, damage } => {
+            Event::SpottingAssist(api::SpottingAssist {
+                vehicle,
+                damage: u32::from(damage),
+            })
+        }
         bot::BotCombatEvent::ShotFired { vehicle } => Event::ShotFired(api::ShotFired { vehicle }),
         bot::BotCombatEvent::HealthChanged {
             vehicle,
@@ -455,6 +462,29 @@ mod tests {
                         .any(|contact| contact.vehicle == entity && contact.health == 320)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn connector_spotting_ribbons_expose_the_target_and_awarded_hp() {
+        let cases = [
+            (
+                bot::BotCombatEvent::FirstSpot { vehicle: 22 },
+                api::combat::Event::FirstSpot(api::FirstSpot { vehicle: 22 }),
+            ),
+            (
+                bot::BotCombatEvent::SpottingAssist {
+                    vehicle: 22,
+                    damage: 317,
+                },
+                api::combat::Event::SpottingAssist(api::SpottingAssist {
+                    vehicle: 22,
+                    damage: 317,
+                }),
+            ),
+        ];
+        for (ribbon, expected) in cases {
+            assert_eq!(combat(ribbon), expected);
         }
     }
 

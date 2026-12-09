@@ -199,7 +199,10 @@ impl Battle {
             ConsumableEffect::ModulesRepaired(_) => player.device_repair_parent = None,
             ConsumableEffect::CrewTreated {
                 stun_removed: true, ..
-            } => player.pending_stun = None,
+            } => {
+                player.pending_stun = None;
+                player.spotting_parent = Some(tracing::Span::current());
+            }
             ConsumableEffect::CrewTreated {
                 stun_removed: false,
                 ..

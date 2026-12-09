@@ -12,6 +12,7 @@ pub const BERTH_PACK_GOLD: i64 = 300;
 pub const FREE_XP_RATE: u32 = 5;
 pub const MAX_EFFICIENCY_XP: u32 = 100_000;
 pub const MAX_MAJOR_PERKS: usize = 6;
+const MAX_BONUS_PERKS_PER_ROLE: usize = 3;
 pub const CREW_RESTORE_LIMIT: usize = 100;
 pub const CREW_RESTORE_DURATION: u64 = 2_764_800;
 pub const CREW_FREE_RESTORE_DURATION: u64 = 172_800;
@@ -747,7 +748,7 @@ impl CrewTraining {
                 let skill_role = skill_role
                     .filter(|&skill_role| secondary_roles.contains(&skill_role))
                     .ok_or(ProgressionError::InvalidRequest)?;
-                let available = (self.full_perks() / 2 + 1).min(3);
+                let available = (self.full_perks() / 2 + 1).min(MAX_BONUS_PERKS_PER_ROLE);
                 let selected = self
                     .bonus_perks
                     .iter()
@@ -780,6 +781,23 @@ impl CrewTraining {
             .map(|index| Self::level_cost(100, index))
             .sum::<u32>()
             + Self::level_cost(self.last_perk_level, count)
+    }
+
+    pub(crate) fn can_use_perk_directive(&self, perk: u8, primary: u8, roles: &[u8]) -> bool {
+        match perk_role(perk) {
+            Some(Some(role)) if !roles.contains(&role) => false,
+            Some(Some(role)) if role != primary => {
+                self.bonus_perks.contains(&perk)
+                    || self
+                        .bonus_perks
+                        .iter()
+                        .filter(|&&other| perk_role(other) == Some(Some(role)))
+                        .count()
+                        < MAX_BONUS_PERKS_PER_ROLE
+            }
+            Some(_) => self.perks.contains(&perk) || self.perks.len() < MAX_MAJOR_PERKS,
+            None => false,
+        }
     }
 
     pub fn change_role(&mut self, role: u8) {
@@ -820,6 +838,24 @@ impl CrewTraining {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directives_use_the_capacity_of_the_assigned_perk_role() {
+        let mut training = CrewTraining {
+            perks: vec![6, 9, 16, 17, 21, 22],
+            bonus_perks: vec![38, 39, 41],
+            ..Default::default()
+        };
+        assert!(!training.can_use_perk_directive(8, 1, &[1, 4]));
+        assert!(!training.can_use_perk_directive(40, 1, &[1, 4]));
+        training.bonus_perks.pop();
+        assert!(training.can_use_perk_directive(40, 1, &[1, 4]));
+        training.perks[0] = 8;
+        training.bonus_perks.push(40);
+        assert!(training.can_use_perk_directive(8, 1, &[1, 4]));
+        assert!(training.can_use_perk_directive(40, 1, &[1, 4]));
+        assert!(!training.can_use_perk_directive(40, 1, &[1, 2]));
+    }
 
     #[test]
     fn accelerated_training_requires_elite_status_only_when_enabling() {
