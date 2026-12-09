@@ -76,7 +76,7 @@ Run the following checks from the repository root without a resource bundle or d
 ```sh
 cargo test --locked -p wot-training-rooms --lib application::tests
 cargo test --locked -p wot-battles --lib chat::
-cargo test --locked -p wot-accounts --lib application::store::tests
+cargo test --locked -p wot-accounts --lib offer_fulfillment::application::tests
 cargo test --locked -p wot-accounts --lib previous_crew
 cargo test --locked -p wot-player-sessions --lib domain::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests

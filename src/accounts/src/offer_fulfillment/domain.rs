@@ -1,4 +1,4 @@
-use super::{AccountSnapshot, EquipmentPrice, ProgressionError};
+use crate::{AccountSnapshot, EquipmentPrice, ProgressionError};
 
 /// Store-supplied terms for a vehicle identified by its resource catalog key.
 pub struct BondVehicleOffer {
@@ -119,7 +119,7 @@ pub(crate) enum StoreItemFacts<'a> {
 }
 
 impl StoreOffer {
-    pub(crate) fn check_eligibility(
+    pub(super) fn check_eligibility(
         &self,
         account: &AccountSnapshot,
         facts: StoreItemFacts<'_>,

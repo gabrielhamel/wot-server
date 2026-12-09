@@ -2,10 +2,11 @@
 
 pub use crate::application::bots::BotBehavior;
 pub use crate::application::{
-    AvatarCommand, BattleChatRequest, BattleEntityIds, BattleLaunch, BattleLaunchRejection,
-    BattleMode, BattleParticipant, BattlePreparationId, ParticipantId, RemoteCamera,
-    VehicleCommand, VehicleControl, VehicleLoadout,
+    AvatarCommand, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
+    BattleParticipant, BattlePreparationId, ParticipantId, RemoteCamera, VehicleCommand,
+    VehicleControl, VehicleLoadout,
 };
+pub use crate::chat::application::BattleChatRequest;
 pub use crate::domain::parameters::{
     BattleParameterDefinition, BattleParameters, InvalidBattleParameters,
 };

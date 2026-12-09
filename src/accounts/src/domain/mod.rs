@@ -21,10 +21,6 @@ mod players;
 mod special_recruits;
 pub use players::*;
 pub(crate) use special_recruits::SpecialRecruitProfile;
-pub(crate) mod store;
-pub use store::{
-    BondVehicleOffer, StoreCategory, StoreOffer, StoreOrderError, StorePrice, StoreRestriction,
-};
 pub(crate) mod vehicle_sales;
 pub use vehicle_sales::{MAX_DEPOT_SALE_LINES, VehicleSaleRequest};
 mod vehicles;

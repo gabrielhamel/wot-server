@@ -8,7 +8,11 @@ import { adminHandlers } from "../../../../server-runtime/src/infrastructure/web
 import { captureTraces } from "../../../../server-runtime/src/infrastructure/web/test/traces";
 import type { AdminSession, Garage, Grant, PlayerRecord } from "../../application/admin-contracts";
 import type { StoreOffer } from "../../../../store/src/web";
-import { battleEntries, lastBattleKey, storeEntry } from "./last-battle";
+import {
+  battleEntries,
+  lastBattleKey,
+  storeEntry,
+} from "../../battle_setup/infrastructure/last-battle";
 import Admin from "./admin-page";
 
 const origin = "http://localhost:8080/api/admin";

@@ -170,6 +170,30 @@ pub(super) fn offers(
 }
 
 impl GarageCatalog {
+    #[tracing::instrument(name = "accounts.tech_tree.economics", skip_all, fields(ddd.bounded_context.name = "accounts", output.unlocked_vehicle_count = tracing::field::Empty))]
+    pub(super) fn tech_tree_economics(&self) -> wot_platform::client_formats::pickle::Value {
+        use wot_platform::client_formats::pickle::Value;
+        let unlocks: std::collections::BTreeSet<_> = self
+            .offers
+            .iter()
+            .filter(|(_, vehicle)| {
+                vehicle.grantable() && vehicle.price.is_some_and(|price| price.gold > 0)
+            })
+            .map(|(&item, _)| Value::from(item))
+            .collect();
+        tracing::Span::current().record("output.unlocked_vehicle_count", unlocks.len());
+        wot_platform::pickle!({"unlocks": (Value::Set(unlocks))})
+    }
+
+    pub(crate) fn researched_tier_for_vehicle(
+        &self,
+        account: &AccountSnapshot,
+        item: i32,
+    ) -> Option<i64> {
+        let nation = IntCompactDescr::from_int(i64::from(item)).nation;
+        self.max_researched_tiers(account).get(&nation).copied()
+    }
+
     pub(crate) fn max_researched_tiers(&self, account: &AccountSnapshot) -> BTreeMap<u8, i64> {
         let mut tiers = BTreeMap::new();
         for id in account.progression.unlocks.iter().copied().chain(

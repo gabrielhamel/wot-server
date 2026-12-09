@@ -22,6 +22,7 @@ mod grants;
 mod item_defs;
 mod item_prices;
 mod items;
+pub(crate) use items::IntCompactDescr;
 mod localization;
 mod module_defs;
 mod progression;
@@ -29,8 +30,7 @@ mod shop;
 mod special_recruits;
 pub use special_recruits::{SpecialRecruitCountry, SpecialRecruitGrantEntry};
 mod starter_garage;
-mod store;
-pub use store::{StoreAvailability, StoreListing};
+mod store_catalog;
 mod supply_slots;
 mod vehicle_defs;
 pub use grants::{CosmeticGrantEntry, VehicleCatalogEntry};
@@ -393,7 +393,7 @@ impl GarageCatalog {
             .label_style_grants(&catalog.offers, &catalog.filesystem);
         catalog.tech_tree =
             starter_garage::tech_tree(&catalog.filesystem, &catalog.keys, &catalog.offers)?;
-        catalog.store_offers = store::load(&catalog, bond_vehicles)?;
+        catalog.store_offers = store_catalog::load(&catalog, bond_vehicles)?;
         catalog
             .store_offers
             .extend_from_slice(catalog.cosmetics.store_styles());

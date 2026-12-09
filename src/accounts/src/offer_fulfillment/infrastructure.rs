@@ -1,12 +1,10 @@
-use super::{GarageCatalog, items::IntCompactDescr};
-use crate::{
-    AccountSnapshot, ProgressionError, StoreCategory, StoreOffer, StoreRestriction,
-    application::store::{StoreFulfillment, StorePurchaseCatalog},
-    domain::store::StoreItemFacts,
+use super::{
+    application::{StoreFulfillment, StorePurchaseCatalog},
+    domain::{StoreCategory, StoreItemFacts, StoreOffer, StoreRestriction},
 };
-
-mod catalog;
-pub(super) use catalog::{listing, load};
+use crate::{
+    AccountSnapshot, GarageCatalog, ProgressionError, infrastructure::client::IntCompactDescr,
+};
 
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,26 +15,7 @@ pub enum StoreAvailability {
 }
 
 impl GarageCatalog {
-    pub fn store_offers(&self) -> &[StoreOffer] {
-        &self.store_offers
-    }
-
-    #[tracing::instrument(name = "accounts.tech_tree.economics", skip_all, fields(ddd.bounded_context.name = "accounts", output.unlocked_vehicle_count = tracing::field::Empty))]
-    pub(super) fn tech_tree_economics(&self) -> wot_platform::client_formats::pickle::Value {
-        use wot_platform::client_formats::pickle::Value;
-        let unlocks: std::collections::BTreeSet<_> = self
-            .offers
-            .iter()
-            .filter(|(_, vehicle)| {
-                vehicle.grantable() && vehicle.price.is_some_and(|price| price.gold > 0)
-            })
-            .map(|(&item, _)| Value::from(item))
-            .collect();
-        tracing::Span::current().record("output.unlocked_vehicle_count", unlocks.len());
-        wot_platform::pickle!({"unlocks": (Value::Set(unlocks))})
-    }
-
-    pub(crate) fn store_depot_count(&self, account: &AccountSnapshot, offer: &StoreOffer) -> u32 {
+    fn store_depot_count(&self, account: &AccountSnapshot, offer: &StoreOffer) -> u32 {
         if offer.category.is_style() {
             account
                 .progression
@@ -52,7 +31,7 @@ impl GarageCatalog {
         }
     }
 
-    pub(crate) fn store_item_facts<'a>(
+    fn store_item_facts<'a>(
         &'a self,
         account: &AccountSnapshot,
         tiers: &std::collections::BTreeMap<u8, i64>,
@@ -60,10 +39,10 @@ impl GarageCatalog {
     ) -> StoreItemFacts<'a> {
         let descriptor = IntCompactDescr::from_int(i64::from(offer.item));
         if offer.category.is_vehicle()
-            && let Some(vehicle) = self.offers.get(&offer.item)
+            && let Some(key) = self.offer_vehicle_key(offer.item)
         {
             return StoreItemFacts::Vehicle {
-                key: &vehicle.key,
+                key,
                 researched_tier: tiers.get(&descriptor.nation).copied(),
             };
         }
@@ -76,10 +55,7 @@ impl GarageCatalog {
             };
         }
         if offer.category == StoreCategory::CrewSkins
-            && let Some(limit) = self
-                .crew_skins
-                .get(&descriptor.id)
-                .and_then(|skin| skin.max_owned)
+            && let Some(limit) = self.crew_skin_stock_limit(descriptor.id)
         {
             let owned = self
                 .crew_skin_counts(account)
@@ -89,20 +65,6 @@ impl GarageCatalog {
             return StoreItemFacts::LimitedStock { owned, limit };
         }
         StoreItemFacts::Unrestricted
-    }
-
-    pub(crate) fn store_style_rules(&self, item: i32) -> (u16, Option<u32>) {
-        let id = IntCompactDescr::from_int(i64::from(item)).id;
-        (id, self.cosmetics.store_style_limit(id))
-    }
-
-    pub(crate) fn researched_tier_for_vehicle(
-        &self,
-        account: &AccountSnapshot,
-        item: i32,
-    ) -> Option<i64> {
-        let nation = IntCompactDescr::from_int(i64::from(item)).nation;
-        self.max_researched_tiers(account).get(&nation).copied()
     }
 }
 
@@ -146,11 +108,11 @@ impl StorePurchaseCatalog for GarageCatalog {
             }
             StoreCategory::CrewSkins => StoreFulfillment::CrewSkin(self),
             StoreCategory::Equipment | StoreCategory::ImprovedEquipment => {
-                StoreFulfillment::Equipment(&self.equipment)
+                StoreFulfillment::Equipment(self.equipment_rules())
             }
-            StoreCategory::Consumables => StoreFulfillment::Consumable(&self.consumables),
+            StoreCategory::Consumables => StoreFulfillment::Consumable(self.consumable_rules()),
             StoreCategory::CrewDirectives | StoreCategory::EquipmentDirectives => {
-                StoreFulfillment::Directive(&self.directives)
+                StoreFulfillment::Directive(self.directive_rules())
             }
         })
     }

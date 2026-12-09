@@ -1,4 +1,4 @@
-import { maxRammingMultiplier, validRammingMultiplier } from "./last-battle";
+import { maxRammingMultiplier, validRammingMultiplier } from "../../application/battle-contracts";
 import {
   Alert,
   Autocomplete,
@@ -18,10 +18,10 @@ import type {
   BattleModuleKind,
   CustomBattleLoadout,
   CustomBattleLoadoutOptions,
-} from "../../application/admin-contracts";
+} from "../../application/battle-contracts";
 import { resolveBattleWeapon } from "../../application/battle-weapon-loadout";
-import { getBattleLoadout, getOwnedBattleLoadout } from "../../infrastructure/admin-api";
-import { errorMessage } from "../../../../shared-infrastructure/src/infrastructure/web/http";
+import { getBattleLoadout, getOwnedBattleLoadout } from "../../infrastructure/battle-api";
+import { errorMessage } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
 import { ChoiceSelect } from "./battle-select";
 
 function replaceSlot(items: number[], slot: number, item: number) {

@@ -1,5 +1,6 @@
 use super::super::avatar::MessengerArgs;
 use super::*;
+use crate::chat::infrastructure::decode_request;
 use wot_platform::mercury::app::entity::Bytes;
 
 fn recipients(delivery: &ImpactDelivery, action: i16) -> Vec<u64> {
@@ -63,7 +64,7 @@ fn base_pings_address_objectives_on_the_selected_ruinberg_variant() {
                     &mut delivery,
                     id,
                     SHOOTER,
-                    mercury::chat::decode(action, 123, args),
+                    decode_request(action, 123, args),
                 )
                 .unwrap();
             if result == 0 {
@@ -102,12 +103,7 @@ fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdra
         ..Default::default()
     };
     battle
-        .messenger(
-            &mut delivery,
-            id,
-            SHOOTER,
-            mercury::chat::decode(51, 101, ping),
-        )
+        .messenger(&mut delivery, id, SHOOTER, decode_request(51, 101, ping))
         .unwrap();
     assert_eq!(recipients(&delivery, 51), [1, 2, 3]);
     let first = &delivery
@@ -135,7 +131,7 @@ fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdra
                 &mut delivery,
                 id,
                 actor,
-                mercury::chat::decode(30, 102, reply(marker, "GOING_THERE")),
+                decode_request(30, 102, reply(marker, "GOING_THERE")),
             )
             .unwrap();
         if actor == ParticipantId(4) {
@@ -162,7 +158,7 @@ fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdra
             &mut delivery,
             id,
             ParticipantId(2),
-            mercury::chat::decode(31, 103, reply(marker, "GOING_THERE")),
+            decode_request(31, 103, reply(marker, "GOING_THERE")),
         )
         .unwrap();
     assert_eq!(recipients(&delivery, 31), [1, 2, 3]);
@@ -183,7 +179,7 @@ fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recove
             &mut delivery,
             id,
             SHOOTER,
-            mercury::chat::decode(44, 1, target(22)),
+            decode_request(44, 1, target(22)),
         )
         .unwrap();
     assert_eq!(recipients(&delivery, 44), [1, 2]);
@@ -199,7 +195,7 @@ fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recove
             &mut delivery,
             id,
             ParticipantId(2),
-            mercury::chat::decode(42, 2, target(42)),
+            decode_request(42, 2, target(42)),
         )
         .unwrap();
     assert!(matches!(delivery.messenger.as_slice(), [(_,1,2,args)] if args.int32Arg1 == 7));
@@ -215,7 +211,7 @@ fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recove
             &mut delivery,
             id,
             ParticipantId(2),
-            mercury::chat::decode(42, 3, target(42)),
+            decode_request(42, 3, target(42)),
         )
         .unwrap();
     assert_eq!(recipients(&delivery, 42), [1, 2, 3]);
@@ -232,7 +228,7 @@ fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recove
             &mut delivery,
             id,
             ParticipantId(2),
-            mercury::chat::decode(42, 4, target(42)),
+            decode_request(42, 4, target(42)),
         )
         .unwrap();
     assert_eq!(recipients(&delivery, 42), [1, 2, 3]);
@@ -288,7 +284,7 @@ fn countdown_waypoints_have_team_scoped_ids_and_expire_on_early_finish() {
                 &mut delivery,
                 id,
                 peer,
-                mercury::chat::decode(30, 101, reply(0, "PREBATTLE_WAYPOINT")),
+                decode_request(30, 101, reply(0, "PREBATTLE_WAYPOINT")),
             )
             .unwrap();
         assert!(
@@ -315,7 +311,7 @@ fn countdown_waypoints_have_team_scoped_ids_and_expire_on_early_finish() {
             &mut delivery,
             id,
             SHOOTER,
-            mercury::chat::decode(31, 102, reply(0, "PREBATTLE_WAYPOINT")),
+            decode_request(31, 102, reply(0, "PREBATTLE_WAYPOINT")),
         )
         .unwrap();
     assert!(matches!(delivery.messenger.as_slice(), [(_, 1, 102, args)] if args.int32Arg1 == 7));
@@ -346,12 +342,7 @@ fn quick_command_payloads_match_reload_and_affirmative_factories_and_protect_ser
             strArg2: Bytes(b"unexpected".to_vec()),
         };
         battle
-            .messenger(
-                &mut delivery,
-                id,
-                SHOOTER,
-                mercury::chat::decode(action, 1, args),
-            )
+            .messenger(&mut delivery, id, SHOOTER, decode_request(action, 1, args))
             .unwrap();
         assert_eq!(recipients(&delivery, action), audience);
         for (_, _, _, args) in delivery
@@ -391,12 +382,7 @@ fn quick_command_payloads_match_reload_and_affirmative_factories_and_protect_ser
     ] {
         delivery.messenger.clear();
         battle
-            .messenger(
-                &mut delivery,
-                id,
-                SHOOTER,
-                mercury::chat::decode(action, 2, args),
-            )
+            .messenger(&mut delivery, id, SHOOTER, decode_request(action, 2, args))
             .unwrap();
         assert!(matches!(delivery.messenger.as_slice(), [(_,1,2,args)] if args.int32Arg1 == code));
     }

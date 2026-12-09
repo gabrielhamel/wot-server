@@ -3,13 +3,14 @@ import {
   webOperation,
   WebFailure,
 } from "../../../../shared-infrastructure/src/infrastructure/web/telemetry";
+import { validRammingMultiplier } from "../application/battle-contracts";
 import type {
   AdminBattleSetup,
   BattleOptions,
   BotConnectorChoice,
   CustomBattleLoadout,
-} from "../../application/admin-contracts";
-import { getBattleLoadout } from "../../infrastructure/admin-api";
+} from "../application/battle-contracts";
+import { getBattleLoadout } from "./battle-api";
 
 export const lastBattleKey = "wot.admin.last-battle.v1";
 export type SavedPlayer = AdminBattleSetup["players"][number] & {
@@ -34,12 +35,6 @@ function integer(value: unknown): value is number {
 
 function numbers(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(integer);
-}
-
-export const maxRammingMultiplier = 3.4028234663852886e38;
-
-export function validRammingMultiplier(value: unknown): value is number {
-  return typeof value === "number" && value >= 0 && value <= maxRammingMultiplier;
 }
 
 function loadout(value: unknown): value is CustomBattleLoadout {

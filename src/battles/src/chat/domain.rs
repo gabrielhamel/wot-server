@@ -1,4 +1,4 @@
-use super::round::RoundPhase;
+use crate::domain::round::RoundPhase;
 use std::{
     collections::VecDeque,
     num::NonZeroU8,
@@ -8,7 +8,7 @@ use std::{
 
 const MESSAGE_COOLDOWN: Duration = Duration::from_millis(400);
 const ARENA_MAX_CHARS: usize = 140;
-pub(crate) const UNIT_MAX_CHARS: usize = 512;
+pub(super) const UNIT_MAX_CHARS: usize = 512;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ChatChannel {
@@ -57,7 +57,7 @@ impl ChatAudience {
         }
     }
 
-    pub(crate) fn includes(self, team: u8, unit: Option<NonZeroU8>) -> bool {
+    fn includes(self, team: u8, unit: Option<NonZeroU8>) -> bool {
         match self {
             Self::Team(sender_team) => team == sender_team,
             Self::Global => true,
@@ -155,11 +155,11 @@ impl ParticipantChat {
         presence == ChatPresence::Entered
     }
 
-    pub(crate) fn arena_history(&self) -> impl Iterator<Item = &ChatMessage> {
+    pub(super) fn arena_history(&self) -> impl Iterator<Item = &ChatMessage> {
         self.arena.iter().map(AsRef::as_ref)
     }
 
-    pub(crate) fn unit_history(&self) -> impl Iterator<Item = &ChatMessage> {
+    pub(super) fn unit_history(&self) -> impl Iterator<Item = &ChatMessage> {
         self.unit.iter().map(AsRef::as_ref)
     }
 }

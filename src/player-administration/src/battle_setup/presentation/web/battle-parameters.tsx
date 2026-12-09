@@ -12,7 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useId } from "react";
-import type { BattleParameterDefinition } from "../../application/admin-contracts";
+import type { BattleParameterDefinition } from "../../application/battle-contracts";
 
 export type BattleParameterField = BattleParameterDefinition & {
   value: string;

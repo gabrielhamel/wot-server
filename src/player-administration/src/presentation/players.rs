@@ -193,7 +193,7 @@ fn setup_closed() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, "First administrator setup is closed.")
 }
 
-pub(super) struct ApiError {
+pub(crate) struct ApiError {
     status: StatusCode,
     message: String,
     field: Option<&'static str>,
@@ -206,7 +206,7 @@ impl std::fmt::Display for ApiError {
 }
 
 impl ApiError {
-    pub(super) fn new(status: StatusCode, message: &str) -> Self {
+    pub(crate) fn new(status: StatusCode, message: &str) -> Self {
         Self {
             status,
             message: message.into(),

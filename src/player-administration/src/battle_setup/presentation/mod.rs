@@ -1,13 +1,15 @@
-use super::{AdminState, garage::VehicleRecord, players::ApiError};
+use crate::presentation::{ApiError, VehicleRecord};
 use axum::{
     Json,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::Semaphore;
 use wot_accounts::contract::{
     BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
+    garage::GarageQueries,
 };
 use wot_player_sessions::contract::{
     BattleLaunchReceipt, BattleOptions, BotBehavior, BotConnectorChoice, TrainingBattleBot,
@@ -15,8 +17,25 @@ use wot_player_sessions::contract::{
     TrainingBattleSetup,
 };
 
+#[derive(Clone)]
+pub(crate) struct BattleSetupState {
+    battles: Option<TrainingBattleLaunches>,
+    catalog: GarageQueries,
+    battle_loadout_slots: Arc<Semaphore>,
+}
+
+impl BattleSetupState {
+    pub(crate) fn new(battles: Option<TrainingBattleLaunches>, catalog: GarageQueries) -> Self {
+        Self {
+            battles,
+            catalog,
+            battle_loadout_slots: Arc::new(Semaphore::new(2)),
+        }
+    }
+}
+
 #[derive(Serialize)]
-pub(super) struct Options {
+pub(crate) struct Options {
     #[serde(flatten)]
     arena: BattleOptions,
     custom_vehicles: Vec<VehicleRecord>,
@@ -25,7 +44,7 @@ pub(super) struct Options {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AdminBattleSetup {
+pub(crate) struct AdminBattleSetup {
     arena_type: i32,
     duration_seconds: i32,
     players: Vec<PlayerSetup>,
@@ -104,7 +123,7 @@ impl TryFrom<AdminBattleSetup> for TrainingBattleSetup {
     }
 }
 
-fn service(state: &AdminState) -> Result<&TrainingBattleLaunches, ApiError> {
+fn service(state: &BattleSetupState) -> Result<&TrainingBattleLaunches, ApiError> {
     state
         .battles
         .as_ref()
@@ -141,7 +160,9 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
     output.vehicles.count = tracing::field::Empty, output.outcome = tracing::field::Empty,
     otel.status_code = tracing::field::Empty,
 ), err)]
-pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Options>, ApiError> {
+pub(crate) async fn options(
+    State(state): State<BattleSetupState>,
+) -> Result<Json<Options>, ApiError> {
     let battles = service(&state)?;
     let arena = battles.options().await.map_err(battle_error)?;
     let custom_vehicles: Vec<_> = state
@@ -165,8 +186,8 @@ pub(super) async fn options(State(state): State<AdminState>) -> Result<Json<Opti
     ddd.bounded_context.name = "player_administration", input.operation = "list_connectors",
     output.bots.connector_count = tracing::field::Empty, output.outcome = tracing::field::Empty,
 ), err)]
-pub(super) async fn connectors(
-    State(state): State<AdminState>,
+pub(crate) async fn connectors(
+    State(state): State<BattleSetupState>,
 ) -> Result<Json<Vec<BotConnectorChoice>>, ApiError> {
     let choices = service(&state)?.bot_connectors();
     let span = tracing::Span::current();
@@ -179,8 +200,8 @@ pub(super) async fn connectors(
     ddd.bounded_context.name = "player_administration", input.vehicle_type = vehicle,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
-pub(super) async fn loadout(
-    State(state): State<AdminState>,
+pub(crate) async fn loadout(
+    State(state): State<BattleSetupState>,
     Path(vehicle): Path<i32>,
 ) -> Result<Json<CustomBattleLoadoutOptions>, ApiError> {
     let span = tracing::Span::current();
@@ -208,8 +229,8 @@ pub(super) async fn loadout(
     ddd.bounded_context.name = "player_administration", user.id = account, input.inventory_id = inventory,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
-pub(super) async fn owned_loadout(
-    State(state): State<AdminState>,
+pub(crate) async fn owned_loadout(
+    State(state): State<BattleSetupState>,
     Path((account, inventory)): Path<(i64, i64)>,
 ) -> Result<Json<CustomBattleLoadoutOptions>, ApiError> {
     let options = service(&state)?
@@ -240,8 +261,8 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
     output.players.handoff_count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
-pub(super) async fn start(
-    State(state): State<AdminState>,
+pub(crate) async fn start(
+    State(state): State<BattleSetupState>,
     body: Result<Json<AdminBattleSetup>, JsonRejection>,
 ) -> Result<Json<BattleLaunchReceipt>, ApiError> {
     let span = tracing::Span::current();

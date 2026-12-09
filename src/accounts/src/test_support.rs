@@ -20,6 +20,9 @@ pub use super::infrastructure::{
     players::PostgresPlayers,
     postgres::PostgresAccounts,
 };
+pub use super::offer_fulfillment::{
+    BondVehicleOffer, StoreCategory, StoreOffer, StoreOrderError, StorePrice, StoreRestriction,
+};
 
 pub fn account_snapshot(account: &AccountView) -> &AccountSnapshot {
     &account.0
@@ -55,7 +58,7 @@ pub fn plan_store_fulfillment(
     offer: &StoreOffer,
 ) -> Result<ProgressionChange, StoreOrderError> {
     let revision = account.revision;
-    super::application::store::plan_store_purchase(catalog, account, revision, offer)
+    super::offer_fulfillment::plan_store_purchase(catalog, account, revision, offer)
 }
 
 impl GarageCatalog {

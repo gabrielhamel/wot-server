@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::infrastructure::decode_request;
 use flate2::read::ZlibDecoder;
 use std::io::Read;
 use wot_platform::mercury::app::entity::Bytes;
@@ -40,7 +41,7 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
                 &mut delivery,
                 battle_id,
                 sender,
-                mercury::chat::decode(action, 5, args),
+                decode_request(action, 5, args),
             )
             .unwrap();
     };
@@ -166,7 +167,7 @@ fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
                         &mut delivery,
                         id,
                         SHOOTER,
-                        mercury::chat::decode(action, request, args),
+                        decode_request(action, request, args),
                     )
                     .unwrap();
             }

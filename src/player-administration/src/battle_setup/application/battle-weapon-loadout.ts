@@ -1,4 +1,4 @@
-import type { CustomBattleLoadout, CustomBattleLoadoutOptions } from "./admin-contracts";
+import type { CustomBattleLoadout, CustomBattleLoadoutOptions } from "./battle-contracts";
 
 export function resolveBattleWeapon(
   catalog: CustomBattleLoadoutOptions | undefined,

@@ -1,5 +1,5 @@
 import { TextField } from "@mui/material";
-import type { BattleChoice } from "../../application/admin-contracts";
+import type { BattleChoice } from "../../application/battle-contracts";
 
 export function ChoiceSelect({
   label,

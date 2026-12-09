@@ -1,9 +1,9 @@
-use crate::{
+use crate::chat::{
     application::{BattleChatCommand, BattleChatRequest, TacticalPingInput},
-    domain::chat::{ChatChannel, UNIT_MAX_CHARS},
-    infrastructure::avatar::MessengerArgs,
+    domain::{ChatChannel, UNIT_MAX_CHARS},
 };
 use glam::Vec3;
+use wot_platform::mercury::app::messenger::MessengerArgs;
 
 const MAX_REQUEST_BYTES: usize = UNIT_MAX_CHARS * 4;
 
@@ -11,11 +11,7 @@ const REINIT_BATTLE_CHAT: i16 = 20;
 const BROADCAST_BATTLE_MESSAGE: i16 = 22;
 const BROADCAST_UNIT_MESSAGE: i16 = 129;
 
-pub(in crate::infrastructure) fn decode(
-    action: i16,
-    request: u16,
-    args: MessengerArgs,
-) -> BattleChatRequest {
+pub(crate) fn decode_request(action: i16, request: u16, args: MessengerArgs) -> BattleChatRequest {
     let command =
         if args.strArg1.0.len() > MAX_REQUEST_BYTES || args.strArg2.0.len() > MAX_REQUEST_BYTES {
             BattleChatCommand::PayloadTooLarge
@@ -75,7 +71,7 @@ mod tests {
             (129, 99, ChatChannel::TacticalUnit),
         ] {
             let raw = vec![0xff];
-            let message = decode(
+            let message = decode_request(
                 action,
                 17,
                 MessengerArgs {
@@ -94,7 +90,7 @@ mod tests {
 
     #[test]
     fn invalid_channels_and_oversized_envelopes_keep_distinct_rejections() {
-        let invalid = decode(
+        let invalid = decode_request(
             22,
             8,
             MessengerArgs {
@@ -116,7 +112,7 @@ mod tests {
             } else {
                 (Bytes::default(), oversized)
             };
-            let message = decode(
+            let message = decode_request(
                 20,
                 7,
                 MessengerArgs {
@@ -131,7 +127,7 @@ mod tests {
             ));
         }
         assert!(matches!(
-            decode(20, 7, Default::default()).command,
+            decode_request(20, 7, Default::default()).command,
             BattleChatCommand::Reinitialize
         ));
     }
@@ -145,7 +141,7 @@ mod tests {
             (vec![0; 11], None),
             (vec![0; 13], None),
         ] {
-            let message = decode(
+            let message = decode_request(
                 51,
                 12,
                 MessengerArgs {
