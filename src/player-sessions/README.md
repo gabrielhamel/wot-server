@@ -31,8 +31,14 @@ their current sessions and queues `showGUI` on each client's channel. The dashbo
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
 The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Native settings writes use the snapshot loaded in their write transaction. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
+The [Random Battle queue](../../docs/battle-mechanics.md#random-battles) holds a
+player’s admission and selected inventory vehicle until cancellation, disconnect
+or arena handoff. Player Sessions groups waiting humans, balances the teams,
+selects the map and requests bot seats from Battles. Accounts supplies vehicle
+tiers, classes and equipped or stock battle loadouts.
+
 Each admission has one session location. Garage creation moves through awaiting entities,
-encoding, loading and synchronization. Both launch paths recheck the admission
+encoding, loading and synchronization. All three launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They
 switch the player to the arena after Mercury queues the handoff. A failed
 delivery disconnects that transport. The roster handoff counts completed transfers
@@ -42,7 +48,7 @@ acknowledged and committed the round, so it activates even if every transfer
 fails. Battles then processes those departures and releases the arena.
 A garage return begins a fresh
 entity bootstrap for the same admission. Player Sessions associates the preparation
-IDs issued by Battles with pending Training Room and dashboard launches and
+IDs issued by Battles with pending Training Room, Random Battle and dashboard launches and
 routes each result to the corresponding workflow.
 Dashboard launch options publish the entrant cap and duration settings. The
 duration bounds and increment come from Training Rooms. Battles owns parsing
@@ -55,6 +61,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `domain/location.rs` | Garage bootstrap, synchronization and arena location for one admission. |
 | `domain/account_writes.rs` | Garage write reservations keyed by account. |
 | `infrastructure/gateway/` | UDP event loop, bounded async workers, ticket/session lifecycle and garage command translation. |
+| `domain/random_queue.rs`, `infrastructure/gateway/random_queue.rs`, `random_roster.rs` and `random_battle.rs` | Track queue deadlines, select teams and vehicles, prepare matches and recheck garage seats before handoff. |
 | `infrastructure/gateway/battles.rs` | Submit typed battle work, deliver queued outputs through the live BaseApp, and reset sessions for garage entry. |
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
 | `infrastructure/gateway/training.rs` | Adapt the Training Rooms contract to native commands, check maps through Battles, and deliver room settings and roster updates. |

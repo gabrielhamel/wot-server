@@ -16,7 +16,7 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
     let dispatch = Arc::new(ScriptDispatch::new(
         wot_platform::mercury::script::load(&resources).unwrap(),
     ));
-    let mut runtime = BattleRuntime::load(dispatch, &resources, true).unwrap();
+    let mut runtime = BattleRuntime::load(dispatch, &resources).unwrap();
     let arena = runtime
         .maps
         .iter()

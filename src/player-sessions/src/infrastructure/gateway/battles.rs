@@ -218,6 +218,8 @@ impl Gateway {
             };
             if self.pending_admin_battles.contains_key(&prepared.request) {
                 self.complete_admin_battle(prepared.request, prepared.result);
+            } else if self.pending_random_battles.contains_key(&prepared.request) {
+                self.complete_random_battle(prepared.request, prepared.result);
             } else {
                 self.complete_training_preparation(prepared.request, prepared.result);
             }
@@ -232,6 +234,9 @@ impl Gateway {
         if let Some(reason) = failed_task {
             while let Some(&id) = self.pending_admin_battles.keys().next() {
                 self.complete_admin_battle(id, Err(anyhow::anyhow!("{reason}")));
+            }
+            while let Some(&id) = self.pending_random_battles.keys().next() {
+                self.complete_random_battle(id, Err(anyhow::anyhow!("{reason}")));
             }
             while let Some(&id) = self.pending_battle_launches.keys().next() {
                 self.complete_training_preparation(id, Err(anyhow::anyhow!("{reason}")));

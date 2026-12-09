@@ -118,13 +118,16 @@ impl Gateway {
         }
     }
 
-    fn admin_battle_unavailable_reason(
+    pub(super) fn battle_unavailable_reason(
         &self,
         client: &ClientKey,
         session: &Session,
     ) -> Option<&'static str> {
         if session.location == SessionLocation::Arena {
             return Some("In battle");
+        }
+        if self.random_queue.get(client).is_some() {
+            return Some("In the Random Battle queue");
         }
         if self.training_rooms.room_for(client).is_some() {
             return Some("In a Training Room");
@@ -180,7 +183,7 @@ impl Gateway {
                 AvailablePlayer {
                     id: account.id(),
                     name: account.display_name().into(),
-                    unavailable_reason: self.admin_battle_unavailable_reason(client, session),
+                    unavailable_reason: self.battle_unavailable_reason(client, session),
                     vehicles,
                 }
             })
@@ -291,9 +294,7 @@ impl Gateway {
             .iter()
             .find(|(client, session)| {
                 session.account.snapshot.id() == account_id
-                    && self
-                        .admin_battle_unavailable_reason(client, session)
-                        .is_none()
+                    && self.battle_unavailable_reason(client, session).is_none()
             })
             .map(|(&client, session)| (client, session))
             .ok_or(TrainingBattleError::PlayerUnavailable)
@@ -402,7 +403,7 @@ impl Gateway {
             self.sessions.get(&player.client).is_some_and(|session| {
                 player.matches(session)
                     && self
-                        .admin_battle_unavailable_reason(&player.client, session)
+                        .battle_unavailable_reason(&player.client, session)
                         .is_none()
             })
         }) {

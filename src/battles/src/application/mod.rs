@@ -16,8 +16,11 @@ impl ParticipantId {
     }
 }
 
+pub const RANDOM_TEAM_SIZE: usize = 15;
+
 #[derive(Clone, Copy)]
 pub enum BattleMode {
+    Random { battle_level: u8 },
     Training,
 }
 
@@ -107,7 +110,21 @@ impl BattleLaunch {
                     .iter()
                     .any(|player| player.team == team && !player.observer)
             });
-        if valid {
+        let valid_mode = match self.mode {
+            BattleMode::Training => true,
+            BattleMode::Random { battle_level } => {
+                battle_level > 0
+                    && self.participants.len() == 2 * RANDOM_TEAM_SIZE
+                    && self.participants.iter().all(|player| !player.observer)
+                    && self
+                        .participants
+                        .iter()
+                        .filter(|player| player.team == 1)
+                        .count()
+                        == RANDOM_TEAM_SIZE
+            }
+        };
+        if valid && valid_mode {
             Ok(())
         } else {
             Err(BattleLaunchRejection::InvalidRoster)

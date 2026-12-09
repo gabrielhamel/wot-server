@@ -1044,3 +1044,25 @@ the vehicle surfaces, drowns, is otherwise destroyed or the round ends. The
 time whenever a driver or follower receives a transition. Entry synchronization
 uses the same operation under the entry trace. `battles.vehicle_death` carries
 the credited attacker and reason at expiry.
+
+## Random Battle matchmaking
+
+A native `game.command` for command 700 starts
+`player_sessions.enqueue_random_battle`. The admission checks the owned vehicle
+and enqueues `onEnqueued` or `onEnqueueFailure` on Mercury. Each admitted
+player has a `player_sessions.wait_for_random_battle` span covering their wait
+and any outstanding preparation. Queue statistics use a separate
+`player_sessions.random_queue_info` request trace. Native cancellation uses
+`player_sessions.dequeue_random_battle` with a link to the wait span.
+[Queue adapter](../src/player-sessions/src/infrastructure/gateway/random_queue.rs)
+
+At the deadline, `player_sessions.match_random_battle` is a child of the
+oldest selected player's wait and links the other selected players' waits.
+Its `player_sessions.start_random_battle` child covers preparation through
+handoff. `battles.reserve_random_bot` records each controller assignment
+decision. The bounded preparation worker carries the launch span into
+`player_sessions.form_random_battle` and `battles.prepare`. The gateway
+resumes the launch span for the handoff and outgoing arena creation delivery.
+A stale preparation or busy worker leaves the ticket available for a later
+attempt. A terminal preparation failure closes affected tickets and sends the
+native queue cancellation callback. [Launch](../src/player-sessions/src/infrastructure/gateway/random_battle.rs) · [Roster](../src/player-sessions/src/infrastructure/gateway/random_roster.rs) · [Preparation worker](../src/battles/src/infrastructure/preparation.rs)

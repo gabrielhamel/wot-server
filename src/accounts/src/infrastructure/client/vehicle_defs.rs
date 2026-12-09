@@ -40,6 +40,12 @@ pub(super) struct VehicleOffer {
 }
 
 impl VehicleOffer {
+    pub(super) fn class_tag(&self) -> Option<&'static str> {
+        ["lightTank", "mediumTank", "heavyTank", "SPG", "AT-SPG"]
+            .into_iter()
+            .find(|&tag| self.tags.contains(tag))
+    }
+
     fn is_private_or_test(&self) -> bool {
         self.tags.contains("private") || self.tags.contains("testTank")
     }

@@ -167,6 +167,30 @@ impl Gateway {
             return Ok(());
         }
         match request {
+            AccountBase::DoCmdIntArr {
+                cmd: random_queue::ENQUEUE,
+                args,
+                ..
+            } if args
+                .first()
+                .is_none_or(|&kind| kind == i32::from(random_queue::RANDOMS)) =>
+            {
+                self.enqueue_random_battle(client, entity, &args)?;
+            }
+            AccountBase::DoCmdInt {
+                cmd: random_queue::DEQUEUE,
+                arg,
+                ..
+            } if arg == i64::from(random_queue::RANDOMS) => {
+                self.dequeue_random_battle(client, entity)?;
+            }
+            AccountBase::DoCmdInt3 {
+                cmd: random_queue::QUEUE_INFO,
+                arg0,
+                ..
+            } if arg0 == i64::from(random_queue::RANDOMS) => {
+                self.send_random_queue_info(entity)?;
+            }
             AccountBase::AccountPrebattleCreateTraining {
                 arena_type_id,
                 round_length,

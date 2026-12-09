@@ -109,6 +109,11 @@ pub enum BattleOutput {
     },
 }
 
+struct AvailableMap {
+    name: String,
+    random_duration: Option<Duration>,
+}
+
 pub struct BattleWorker {
     commands: mpsc::Sender<TracedCommand>,
     bot_commands: mpsc::Sender<(Span, BotInput)>,
@@ -116,7 +121,7 @@ pub struct BattleWorker {
     outputs: mpsc::Receiver<BattleOutput>,
     preparation: PreparationWorker,
     active: Arc<AtomicUsize>,
-    maps: BTreeMap<i32, Option<String>>,
+    maps: BTreeMap<i32, Option<AvailableMap>>,
     task: JoinHandle<()>,
 }
 
@@ -131,7 +136,10 @@ impl BattleRuntime {
                     .as_ref()
                     .and(map.as_ref())
                     .filter(|map| self.resources.has_terrain(&map.geometry))
-                    .map(|map| map.name.clone());
+                    .map(|map| AvailableMap {
+                        name: map.name.clone(),
+                        random_duration: map.random_duration,
+                    });
                 (id, name)
             })
             .collect();
@@ -147,7 +155,7 @@ impl BattleWorker {
         runtime: &Handle,
         address: SocketAddrV4,
         wire: Option<Arc<ArenaWire>>,
-        maps: BTreeMap<i32, Option<String>>,
+        maps: BTreeMap<i32, Option<AvailableMap>>,
         preparation: PreparationWorker,
     ) -> Self {
         let (commands, inbox) = mpsc::channel(COMMAND_CAPACITY);
@@ -201,7 +209,21 @@ impl BattleWorker {
     pub fn maps(&self) -> impl Iterator<Item = (i32, &str)> {
         self.maps
             .iter()
-            .filter_map(|(&id, name)| Some((id, name.as_deref()?)))
+            .filter_map(|(&id, map)| Some((id, map.as_ref()?.name.as_str())))
+    }
+
+    fn random_maps(&self) -> impl Iterator<Item = (i32, Duration)> + '_ {
+        self.maps
+            .iter()
+            .filter_map(|(&id, map)| Some((id, map.as_ref()?.random_duration?)))
+    }
+
+    pub fn has_random_map(&self) -> bool {
+        self.random_maps().next().is_some()
+    }
+
+    pub fn random_map(&self) -> Option<(i32, Duration)> {
+        fastrand::choice(self.random_maps().collect::<Vec<_>>())
     }
 
     pub fn prepare(
@@ -209,10 +231,19 @@ impl BattleWorker {
         launch: BattleLaunch,
         entity_ids: Vec<BattleEntityIds>,
     ) -> Result<BattlePreparationId, BattleQueueError> {
+        self.prepare_with_roster(move || Ok(launch), entity_ids)
+    }
+
+    /// Project the roster on the bounded preparation worker before loading the arena.
+    pub fn prepare_with_roster(
+        &mut self,
+        roster: impl FnOnce() -> anyhow::Result<BattleLaunch> + Send + 'static,
+        entity_ids: Vec<BattleEntityIds>,
+    ) -> Result<BattlePreparationId, BattleQueueError> {
         if self.is_stopped() {
             return Err(BattleQueueError::Closed);
         }
-        self.preparation.submit(launch, entity_ids)
+        self.preparation.submit(roster, entity_ids)
     }
 
     pub fn try_prepared(&mut self) -> Option<BattlePrepared> {
@@ -564,6 +595,7 @@ mod tests {
                 map: ArenaMap {
                     season: Default::default(),
                     name: "Test Map".into(),
+                    random_duration: None,
                     geometry: String::new(),
                     spawns: [Vec2::ZERO; 2],
                     bounds: [Vec2::ZERO; 2],

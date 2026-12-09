@@ -295,6 +295,13 @@ impl Gateway {
         comment: &[u8],
     ) -> Result<()> {
         let span = tracing::Span::current();
+        if self.random_queue.get(&client).is_some() {
+            span.record("output.outcome", "in_random_queue");
+            self.base
+                .entity(entity)?
+                .onPrebattleJoinFailure(ACCOUNT_LOCK)?;
+            return Ok(());
+        }
         let Some(session) = self.sessions.get(&client) else {
             return Ok(());
         };
@@ -355,6 +362,13 @@ impl Gateway {
         invitation: bool,
     ) -> Result<()> {
         let span = tracing::Span::current();
+        if self.random_queue.get(&client).is_some() {
+            span.record("output.outcome", "in_random_queue");
+            self.base
+                .entity(entity)?
+                .onPrebattleJoinFailure(ACCOUNT_LOCK)?;
+            return Ok(());
+        }
         let Some(session) = self.sessions.get(&client) else {
             return Ok(());
         };

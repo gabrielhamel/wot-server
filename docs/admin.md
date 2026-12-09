@@ -127,7 +127,7 @@ Use **Tactical unit for …** to group players on the same team. Players in
 the same unit share a private squad channel. Choose **No tactical unit** for
 solo players. Changing a player's team clears their unit selection.
 
-Players already in battle or in a Training Room appear disabled. **Refresh
+Players in a battle, in a Training Room or queued for a Random Battle appear disabled. **Refresh
 players** updates availability after a crew change, login, disconnect or
 garage return. The server checks readiness again when starting the battle.
 

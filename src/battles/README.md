@@ -7,6 +7,11 @@ participant. It allocates battle IDs, loads arena geometry, spawns vehicles,
 advances rounds, resolves vehicle controls and hits, and replicates battle state
 to connected players. Active battles and simulation state live in memory.
 
+For Random Battles the launch carries the regular arena mode and battle tier.
+Battles admits stock bot vehicles and equipped player vehicles through the
+same arena path as Training. Its connector registry reserves each requested
+bot seat on a randomly selected controller with available capacity.
+
 [Game Resources](../resources/) loads arena variants, terrain, water and static
 collision records. Battles selects launchable variants, builds Rapier colliders
 and owns damage, fallen trees and all other per-arena changes. QuickyBaby uses

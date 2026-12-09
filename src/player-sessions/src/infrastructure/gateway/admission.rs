@@ -318,6 +318,9 @@ impl Gateway {
         if let Some(session) = self.sessions.get(&client) {
             let participant = ParticipantId(session.generation);
             self.xmpp.revoke(session.account.snapshot.id());
+            if let Some(player) = self.random_queue.leave(&client) {
+                player.wait.record("output.outcome", "disconnected");
+            }
             self.social_disconnect(client);
             self.remove_training_member(client);
             if self.battle_clients.remove(&participant).is_some() {

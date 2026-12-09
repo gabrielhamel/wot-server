@@ -175,6 +175,15 @@ macro_rules! battle_parameters {
 }
 
 impl BattleParameters {
+    pub fn random_battle() -> Self {
+        Self {
+            countdown_seconds: 30,
+            global_chat_enabled: false,
+            spotting_system: SpottingSystem::Arcade,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn shell_velocity_mps(&self, base: f32) -> f32 {
         // World-point aiming uses the fourth power of the launch speed.
         let max_speed = MAX_SQUARED_DISTANCE_METRES.sqrt() * 0.5;
@@ -380,6 +389,14 @@ battle_parameters! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_battle_enforces_its_countdown_spotting_and_chat_rules() {
+        let parameters = BattleParameters::random_battle();
+        assert_eq!(parameters.countdown_seconds, 30);
+        assert_eq!(parameters.spotting_system, SpottingSystem::Arcade);
+        assert!(!parameters.global_chat_enabled);
+    }
 
     #[test]
     fn definitions_advertise_valid_unique_defaults() {

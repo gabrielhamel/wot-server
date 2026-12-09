@@ -84,6 +84,7 @@ pub struct Peer {
     pub responses: Vec<(i16, i16)>,
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
+    pub expected_arena_type: u8,
     pub friendly_fire: Option<bool>,
     pub global_chat_enabled: Option<bool>,
     pub auto_flip: Option<bool>,
@@ -151,6 +152,7 @@ impl Peer {
             responses: Vec::new(),
             player_entity_id: 0,
             entered_arena: None,
+            expected_arena_type: 2,
             friendly_fire: None,
             global_chat_enabled: None,
             auto_flip: None,
@@ -419,10 +421,21 @@ impl Peer {
     pub fn until_with_diagnostics(
         &mut self,
         dispatch: &ScriptDispatch,
+        condition: impl FnMut(&Self) -> bool,
+        diagnostics: impl Fn(&Self) -> String,
+    ) {
+        self.until_with_timeout(dispatch, Duration::from_secs(15), condition, diagnostics);
+    }
+
+    #[track_caller]
+    pub fn until_with_timeout(
+        &mut self,
+        dispatch: &ScriptDispatch,
+        timeout: Duration,
         mut condition: impl FnMut(&Self) -> bool,
         diagnostics: impl Fn(&Self) -> String,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + timeout;
         while !condition(self) {
             assert!(
                 Instant::now() < deadline,
@@ -496,8 +509,9 @@ impl Peer {
                                 let Value::Int32(map) = properties["arenaTypeID"] else {
                                     panic!("arena type")
                                 };
-                                assert_eq!(properties["arenaBonusType"], Value::UInt8(2));
-                                assert_eq!(properties["arenaGuiType"], Value::UInt8(2));
+                                let mode = self.expected_arena_type;
+                                assert_eq!(properties["arenaBonusType"], Value::UInt8(mode));
+                                assert_eq!(properties["arenaGuiType"], Value::UInt8(mode));
                                 let Value::Python(
                                     wot_platform::mercury::script::PythonValue::Decoded(
                                         pickle::Value::Dict(extra),
@@ -506,12 +520,17 @@ impl Peer {
                                 else {
                                     panic!("Avatar arena extra data");
                                 };
+                                if mode == 1 {
+                                    assert_eq!(extra[&"queueType".into()], pickle::Value::I64(1));
+                                }
                                 let caps = &extra[&"bonusCapsOverrides".into()];
                                 let pickle::Value::Dict(by_mode) = caps else {
                                     panic!("expected arena capabilities");
                                 };
-                                let pickle::Value::Dict(overrides) = &by_mode[&2.into()] else {
-                                    panic!("expected Training capabilities");
+                                let pickle::Value::Dict(overrides) =
+                                    &by_mode[&i32::from(mode).into()]
+                                else {
+                                    panic!("expected arena mode capabilities");
                                 };
                                 let pickle::Value::Set(add) = &overrides[&"add".into()] else {
                                     panic!("expected added capabilities");

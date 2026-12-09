@@ -31,6 +31,8 @@ mod vehicles_flow;
 use garage_peer::Peer;
 #[path = "support/player_fixture.rs"]
 mod player_fixture;
+#[path = "support/random_battle_flow.rs"]
+mod random_battle_flow;
 #[path = "support/session_flow.rs"]
 mod session_flow;
 #[path = "support/social_flow.rs"]

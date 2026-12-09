@@ -5,6 +5,10 @@ and QuickyBaby. `ResourceBundle::open` validates the manifest. Callers then use
 the reader for the resource family they need. The crate resolves paths and
 extensions, decodes files, and exposes immutable game data.
 
+Arena definitions expose the Standard Battle team limit and round duration.
+Battles uses these resource values, the two teams’ spawn positions and installed
+terrain to select maps for Random Battle matchmaking.
+
 | Reader | What it provides |
 | --- | --- |
 | Manifest | Source game version, format validation and the manifest writer used by the offline extractor. |

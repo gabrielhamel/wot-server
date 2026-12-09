@@ -89,15 +89,28 @@ impl BotConnectors {
 
     pub fn reserve(&self, id: &BotConnectorId, bot: BotId) -> Option<BotAssignment> {
         let entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        let connector = entries.get(id)?;
-        let seat = connector.seats.clone().try_acquire_owned().ok()?;
-        let delivery = connector.assignments.clone().try_reserve_owned().ok()?;
-        Some(BotAssignment {
-            connector: id.clone(),
-            bot,
-            delivery,
-            seat,
-        })
+        entries.get(id)?.reserve(id, bot)
+    }
+
+    /// Choose uniformly among controllers which can accept this seat now.
+    #[tracing::instrument(name = "battles.reserve_random_bot", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.bot.id = bot.0,
+        output.bot.connector_id = tracing::field::Empty, output.outcome = tracing::field::Empty,
+    ))]
+    pub fn reserve_random(&self, bot: BotId) -> Option<(String, BotAssignment)> {
+        let entries = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let mut choices: Vec<_> = entries.iter().collect();
+        fastrand::shuffle(&mut choices);
+        let span = Span::current();
+        for (id, connector) in choices {
+            if let Some(assignment) = connector.reserve(id, bot) {
+                span.record("output.bot.connector_id", id.as_str());
+                span.record("output.outcome", "reserved");
+                return Some((connector.name.clone(), assignment));
+            }
+        }
+        span.record("output.outcome", "no_available_connector");
+        None
     }
 
     fn register(&self, name: &str) -> Option<(Registration, mpsc::Receiver<Assignment>)> {
@@ -153,5 +166,43 @@ impl Drop for Registration {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&self.id);
+    }
+}
+
+impl Connector {
+    fn reserve(&self, id: &BotConnectorId, bot: BotId) -> Option<BotAssignment> {
+        let seat = self.seats.clone().try_acquire_owned().ok()?;
+        let delivery = self.assignments.clone().try_reserve_owned().ok()?;
+        Some(BotAssignment {
+            connector: id.clone(),
+            bot,
+            delivery,
+            seat,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_reservations_try_every_available_controller_before_stationary_fallback() {
+        let registry = BotConnectors::default();
+        assert!(registry.reserve_random(BotId(1)).is_none());
+        let (_first, _first_inbox) = registry.register("Alpha").unwrap();
+        let (_second, _second_inbox) = registry.register("Bravo").unwrap();
+        let mut assignments = Vec::new();
+        let mut counts = BTreeMap::new();
+        for bot in 0..(2 * MAX_SEATS_PER_CONNECTOR) {
+            let (name, assignment) = registry.reserve_random(BotId(bot as u32)).unwrap();
+            *counts.entry(name).or_insert(0) += 1;
+            assignments.push(assignment);
+        }
+        assert_eq!(counts.get("Alpha"), Some(&MAX_SEATS_PER_CONNECTOR));
+        assert_eq!(counts.get("Bravo"), Some(&MAX_SEATS_PER_CONNECTOR));
+        assert!(registry.reserve_random(BotId(100)).is_none());
+        assignments.pop();
+        assert!(registry.reserve_random(BotId(100)).is_some());
     }
 }

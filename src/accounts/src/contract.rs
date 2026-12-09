@@ -1,8 +1,8 @@
 //! Operations, command inputs, and projections published to runtime contexts.
 
 pub use super::application::queries::{
-    BattleVehicle, BattleVehicleChoice, BattleVehicleUnavailable, PurchasableOffer,
-    PurchasableOfferRef,
+    BattleVehicle, BattleVehicleChoice, BattleVehicleUnavailable, MatchmakingVehicle,
+    PurchasableOffer, PurchasableOfferRef,
 };
 pub use super::application::{
     AccountNotFound, CreatePlayerError, DepotSaleRequest, GameAccounts, PlayerAccess,

@@ -2,6 +2,10 @@
 
 The `wot-accounts` library publishes its operations through `wot_accounts::contract`.
 
+The garage query contract publishes vehicle tiers and classes for Random Battle
+matchmaking. Player Sessions uses the researchable vehicle catalog to select
+bot tanks and requests a temporary stock loadout for each chosen model.
+
 Accounts owns durable player identity, password hashes, player roles, dashboard sessions, balances, vehicle ownership,
 integer preferences, tank/module research, vehicle purchases and sales, garage capacity, module installation, mounted equipment, consumables, directives, cosmetic ownership and outfits, loaded ammunition, shared depot stock and sales, crew and barracks, and account revisions. It publishes account views and garage projections to Player Sessions.
 
