@@ -86,10 +86,18 @@ async fn exercise_match(with_opponent: bool) {
     let address = listener.local_addr().unwrap();
     let controller_server = tokio::spawn(gateway.bot_connectors().serve(listener, shutdown_rx));
     let (login, _) = gateway.addresses().unwrap();
+    let training = gateway.training_battle_launches();
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(stopping));
     let result = tokio::task::spawn_blocking(move || {
+        assert!(
+            runtime
+                .block_on(training.options())
+                .unwrap()
+                .maps
+                .is_empty()
+        );
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let controller = with_opponent.then(|| {
             let (outbox, mut stream, _) = super::admin_battle_flow::connect_bot(

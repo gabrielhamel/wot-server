@@ -154,6 +154,12 @@ impl Gateway {
         None
     }
 
+    fn admin_training_maps(&self) -> impl Iterator<Item = (i32, &str)> {
+        self.battle_worker
+            .maps()
+            .filter(|_| self.config.training_room_visible)
+    }
+
     #[tracing::instrument(name = "player_sessions.admin_battle_options", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.sessions.count = self.sessions.len(),
         output.maps.count = tracing::field::Empty, output.players.count = tracing::field::Empty,
@@ -165,8 +171,7 @@ impl Gateway {
     ))]
     fn admin_battle_options(&self) -> BattleOptions {
         let mut maps: Vec<_> = self
-            .battle_worker
-            .maps()
+            .admin_training_maps()
             .map(|(id, name)| BattleChoice {
                 id,
                 name: name.into(),
@@ -209,8 +214,7 @@ impl Gateway {
         let parameters =
             BattleParameters::from_overrides(&setup.parameters).map_err(|_| InvalidParameters)?;
         if !self
-            .battle_worker
-            .maps()
+            .admin_training_maps()
             .any(|(id, _)| id == setup.arena_type)
             || !TrainingRoomSettings::accepts_duration(setup.duration_seconds)
             || !valid_roster(&setup)
