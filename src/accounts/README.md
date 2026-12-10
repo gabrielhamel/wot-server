@@ -73,7 +73,9 @@ every targeted seat against the book audience, vehicle restrictions,
 specialization and training capacity before applying XP and consuming stock.
 The crew roster checks elite status when enabling accelerated training and
 decides retraining eligibility, cost and skill efficiency from the seated and
-target vehicle facts. It also decides which members of a remembered crew can
+target vehicle facts. On a change of primary qualification, the roster checks the
+recruit's allowed roles and the vehicle facts before releasing the member's seat
+and updating training. It also decides which members of a remembered crew can
 return, using the target vehicle's seat roles and the crew locks on their
 current vehicles. General progression proposals identify the acquired or
 sold vehicle or the vehicle whose saved ammunition changed. PostgreSQL checks

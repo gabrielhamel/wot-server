@@ -136,11 +136,11 @@ impl GarageCatalog {
             .collect()
     }
 
-    pub(super) fn recruit_allows_role(&self, member: &CrewMember, role: u8) -> bool {
+    pub(super) fn recruit_roles(&self, member: &CrewMember) -> &[u8] {
         member
             .special_recruit
             .and_then(|group| self.special_recruits.get(&recruit_id(member.nation, group)))
-            .is_none_or(|recruit| recruit.roles.is_empty() || recruit.roles.contains(&role))
+            .map_or(&[], |recruit| recruit.roles.as_slice())
     }
 
     pub(super) fn recruit_passport_locked(&self, member: &CrewMember) -> bool {

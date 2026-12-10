@@ -188,7 +188,7 @@ pub enum CrewCommand {
 }
 
 impl CrewMember {
-    pub(crate) fn validate_specialization(
+    fn validate_specialization(
         &self,
         vehicle: &CrewVehicle,
         role: u8,
@@ -207,6 +207,39 @@ impl CrewMember {
 }
 
 impl CrewRoster {
+    #[tracing::instrument(name = "accounts.crew.change_role", skip_all, fields(
+        ddd.bounded_context.name = "accounts", input.member = member_id, input.role = role,
+        input.specialization = target.specialization, output.outcome = tracing::field::Empty
+    ), err)]
+    pub(crate) fn change_role(
+        &mut self,
+        member_id: i64,
+        role: u8,
+        target: &CrewVehicle,
+        seated_vehicle: Option<&CrewVehicle>,
+        recruit_roles: &[u8],
+    ) -> Result<(), ProgressionError> {
+        let span = tracing::Span::current();
+        span.record("output.outcome", "rejected");
+        let member = self.active_mut(member_id)?;
+        if seated_vehicle.is_some_and(|vehicle| vehicle.crew_locked)
+            || (!recruit_roles.is_empty() && !recruit_roles.contains(&role))
+        {
+            return Err(ProgressionError::InvalidRequest);
+        }
+        member.validate_specialization(target, role)?;
+        if member.role == role {
+            span.record("output.outcome", "unchanged");
+            return Ok(());
+        }
+        member.training.change_role(role);
+        member.role = role;
+        member.seat = None;
+        member.role_change_target = Some(target.specialization);
+        span.record("output.outcome", "changed");
+        Ok(())
+    }
+
     #[tracing::instrument(name = "accounts.crew.retrain", skip_all, fields(
         ddd.bounded_context.name = "accounts", user.id = account.id, user.name = %account.display_name,
         input.member = member_id, input.specialization = target.specialization, input.course = ?course,
@@ -800,7 +833,7 @@ impl CrewTraining {
         }
     }
 
-    pub fn change_role(&mut self, role: u8) {
+    fn change_role(&mut self, role: u8) {
         let xp = self.skill_xp();
         let last_stays = self
             .perks
@@ -1015,6 +1048,76 @@ mod tests {
             _: &CrewMember,
         ) -> Result<Option<&'static str>, ProgressionError> {
             Ok(Some("mediumTank"))
+        }
+    }
+
+    #[test]
+    fn change_role_preserves_skill_xp_and_a_repeat_preserves_the_new_seat() {
+        let mut roster = battle_account().crew.unwrap();
+        let seated = return_vehicle(7, vec![vec![5]]);
+        let target = CrewVehicle {
+            specialization: 222,
+            ..return_vehicle(8, vec![vec![3]])
+        };
+        roster.assign(&seated, Some(0), Some(1)).unwrap();
+        let member = roster.active_mut(1).unwrap();
+        member.training.perks = vec![6, 46];
+        member.training.bonus_perks = vec![39];
+        member.training.last_perk_level = 25;
+        let xp = member.training.skill_xp();
+
+        roster
+            .change_role(1, 3, &target, Some(&seated), &[3])
+            .unwrap();
+        let member = roster.active(1).unwrap();
+        assert_eq!(member.seat, None);
+        assert_eq!(member.role, 3);
+        assert_eq!(member.specialization, 111);
+        assert_eq!(member.role_change_target, Some(222));
+        assert_eq!(member.training.perks, vec![6]);
+        assert!(member.training.bonus_perks.is_empty());
+        assert_eq!(member.training.skill_xp(), xp);
+        assert!(member.training.unspent_xp > 0);
+
+        roster.assign(&target, Some(0), Some(1)).unwrap();
+        let before = roster.clone();
+        roster
+            .change_role(1, 3, &target, Some(&target), &[])
+            .unwrap();
+        assert_eq!(roster, before);
+    }
+
+    #[test]
+    fn change_role_rejects_locked_seats_and_incompatible_recruit_or_vehicle_facts() {
+        let mut roster = battle_account().crew.unwrap();
+        let seated = return_vehicle(7, vec![vec![5]]);
+        roster.assign(&seated, Some(0), Some(1)).unwrap();
+        let locked = CrewVehicle {
+            crew_locked: true,
+            ..seated.clone()
+        };
+        let target = return_vehicle(8, vec![vec![3, 5]]);
+        let locked_target = CrewVehicle {
+            crew_locked: true,
+            ..target.clone()
+        };
+        let foreign = CrewVehicle {
+            nation: 1,
+            ..target.clone()
+        };
+        let before = roster.clone();
+        for (seat, vehicle, role, allowed) in [
+            (&locked, &target, 3, &[][..]),
+            (&seated, &target, 3, &[5][..]),
+            (&seated, &locked_target, 3, &[][..]),
+            (&seated, &foreign, 3, &[][..]),
+            (&seated, &target, 5, &[][..]),
+        ] {
+            assert_eq!(
+                roster.change_role(1, role, vehicle, Some(seat), allowed),
+                Err(ProgressionError::InvalidRequest)
+            );
+            assert_eq!(roster, before);
         }
     }
 
