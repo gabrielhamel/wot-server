@@ -324,23 +324,21 @@ impl GarageCatalog {
                 vehicle,
                 role,
             } => {
-                let member = crew.active_mut(member)?;
+                let current = crew.active(member)?;
                 let vehicle = if vehicle == 0 {
-                    self.specialization_vehicle(member)?
+                    self.specialization_vehicle(current)?
                 } else {
                     self.crew_vehicle(vehicle)?
                 };
-                self.check_crew_seat(snapshot, member, false)?;
-                if !self.recruit_allows_role(member, role) {
-                    return Err(ProgressionError::InvalidRequest);
-                }
-                member.validate_specialization(&vehicle, role)?;
-                if member.role != role {
-                    member.training.change_role(role);
-                    member.role = role;
-                    member.seat = None;
-                    member.role_change_target = Some(vehicle.specialization);
-                }
+                let seated_vehicle = self.seated_vehicle(snapshot, current)?;
+                let recruit_roles = self.recruit_roles(current);
+                crew.change_role(
+                    member,
+                    role,
+                    &vehicle,
+                    seated_vehicle.as_ref(),
+                    recruit_roles,
+                )?;
             }
             CrewCommand::EquipSkin { member, skin } => {
                 self.equip_crew_skin(snapshot, crew, member, skin)?

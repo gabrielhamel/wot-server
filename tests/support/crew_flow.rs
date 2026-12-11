@@ -194,6 +194,27 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
         assert!(has(span, "input.course", course));
         assert!(has(span, "input.specialization", "12"));
     }
+    for (request, role, outcome, completion, result) in [
+        ("718", "4", "rejected", "rejected", "-1"),
+        ("705", "3", "changed", "committed", "0"),
+        ("719", "3", "unchanged", "unchanged", "0"),
+    ] {
+        let span = assert_decision(
+            request,
+            "158",
+            "accounts.crew.change_role",
+            outcome,
+            completion,
+            result,
+        );
+        assert!(has(span, "input.role", role));
+        assert!(has(span, "input.specialization", "12"));
+        let wrote = spans.iter().any(|operation| {
+            operation.name == "accounts.postgres.save_progression"
+                && operation.span_context.trace_id() == span.span_context.trace_id()
+        });
+        assert_eq!(wrote, completion == "committed");
+    }
     for (request, vehicle, outcome, completion, result) in [
         ("684", "1", "returned", "committed", "0"),
         ("716", "1", "unchanged", "unchanged", "0"),
@@ -367,6 +388,8 @@ pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pic
     int(peer, 704, 160, &[hired.into(), 107, 0]);
     wait(peer, 704, 0);
 
+    array(peer, 718, 158, &[1, hired, 4, 3089, 0, 1]);
+    wait(peer, 718, -1);
     array(peer, 705, 158, &[1, hired, 3, 3089, 24, 3]);
     array(peer, 714, 153, &[1, hired, 0, 3089, 24, 3]);
     array(peer, 706, 153, &[1, hired, 1, 3089, 24, 3]);
@@ -375,6 +398,8 @@ pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pic
         wait(peer, id, 0);
     }
     wait(peer, 714, -1);
+    array(peer, 719, 158, &[1, hired, 3, 0, 0, 1]);
+    wait(peer, 719, 0);
     array(peer, 715, 153, &[1, hired, 0, 3089, 0, 1]);
     wait(peer, 715, 0);
     int(peer, 708, 107, &[1, 512, 1, 0]);

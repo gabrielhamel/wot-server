@@ -24,9 +24,14 @@ member without a seat occupies one barracks berth. An empty seat is represented 
   worn skins return to stock. Up to 100 dismissed members are recoverable for 32
   days. The first two days are free, then restoration costs 60,000 credits.
 - Retrain for another vehicle of the same nation or change primary qualification.
-  A change of qualification preserves compatible perks and refunds the XP of
-  removed perks. Retraining uses the shop course, discounts based on full perks,
-  and the advertised skill-efficiency values.
+  The crew roster checks the current seat lock, the recruit's allowed roles,
+  and the target vehicle's nation, crew lock and primary roles. A change of
+  qualification releases the seat, preserves compatible major perks, refunds
+  XP from removed perks, clears bonus perks, and records the target vehicle
+  for retraining.
+  Repeating an eligible qualification preserves the current seat and training.
+  Retraining uses the shop course, discounts based on full perks, and the
+  advertised skill-efficiency values.
 - Convert free XP to crew XP at the advertised 1-to-5 rate. Choose major perks and
   eligible secondary-role bonus perks. Major perk selection can end with a perk
   at 0% when XP runs out. Each earlier major perk must reach 100% before the next
