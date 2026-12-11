@@ -701,7 +701,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         if training_battle_available {
             handoff_disconnects.disconnect_next(a.id);
             handoff_disconnects.disconnect_next(b.id);
-            training_room_flow::launch_with_disconnected_roster(
+            training_room_flow::request_training_battle(
                 &mut reconnect,
                 &mut module_reconnect,
                 &script,

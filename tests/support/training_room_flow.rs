@@ -1543,7 +1543,7 @@ fn join_battle_room(guest: &mut Peer, script: &ScriptDispatch, room_id: i64) {
     });
 }
 
-pub fn launch_with_disconnected_roster(
+pub fn request_training_battle(
     host: &mut Peer,
     guest: &mut Peer,
     script: &ScriptDispatch,
@@ -1577,6 +1577,26 @@ pub fn launch_with_disconnected_roster(
     training_command(host, script, 5904, 411, 1);
     host.until(script, |p| p.responses.contains(&(5904, 0)));
     training_command(host, script, 5905, 411, 2);
+}
+
+pub fn assert_worker_stop_releases_round(
+    host: &mut Peer,
+    guest: &mut Peer,
+    script: &ScriptDispatch,
+    stop: impl FnOnce(),
+) {
+    request_training_battle(host, guest, script, 1, 1);
+    training_command(host, script, 5906, 411, 2);
+    host.until(script, |p| p.responses.contains(&(5906, -1)));
+    assert!(!host.responses.iter().any(|(id, _)| *id == 5905));
+    stop();
+    host.until(script, |p| p.responses.contains(&(5905, -1)));
+    training_command(host, script, 5907, 411, 1);
+    host.until(script, |p| p.responses.contains(&(5907, 0)));
+    assert_eq!(
+        host.responses.iter().filter(|(id, _)| *id == 5905).count(),
+        1
+    );
 }
 
 #[allow(clippy::too_many_arguments)]

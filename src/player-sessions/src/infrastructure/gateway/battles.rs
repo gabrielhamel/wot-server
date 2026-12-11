@@ -16,6 +16,21 @@ pub(super) enum PendingBattle {
     Training(training::PendingTrainingBattle),
 }
 
+pub(super) fn take_preparation(
+    pending: &mut HashMap<BattlePreparationId, PendingBattle>,
+    request: BattlePreparationId,
+) -> Option<PendingBattle> {
+    let launch = pending.remove(&request);
+    if launch.is_none() {
+        tracing::warn!(
+            ddd.bounded_context.name = "player_sessions",
+            preparation_id = ?request,
+            "Received battle preparation result without a pending launch"
+        );
+    }
+    launch
+}
+
 pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     VehicleLoadout {
         vehicle_type_id: Some(vehicle.vehicle_type_id),
@@ -230,7 +245,7 @@ impl Gateway {
             let Some(prepared) = self.battle_worker.try_prepared() else {
                 break;
             };
-            if let Some(pending) = self.pending_battles.remove(&prepared.request) {
+            if let Some(pending) = take_preparation(&mut self.pending_battles, prepared.request) {
                 self.complete_preparation(pending, prepared.result);
             }
         }

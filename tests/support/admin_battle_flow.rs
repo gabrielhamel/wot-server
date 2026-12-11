@@ -1172,9 +1172,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         };
         let _traced = reconnect(&traced_login);
         let _interrupted = reconnect(&interrupted_login);
+        peer.disconnect();
+        let mut host = reconnect(&guest_login);
+        let mut guest = reconnect(&teammate_login);
         assert_stopped_worker_releases_launches(
             |method, body| request(method, "/battles", &cookie, body),
             [traced_player, interrupted_account], arena, bot,
+            |interrupt| super::training_room_flow::assert_worker_stop_releases_round(
+                &mut host, &mut guest, &script, || interrupt.send(()).unwrap()
+            ),
         );
 
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0), parameter_count)
@@ -1997,6 +2003,7 @@ fn assert_stopped_worker_releases_launches(
     players: [i64; 2],
     arena: i32,
     bot: i64,
+    stop_with_pending_room: impl FnOnce(std::sync::mpsc::SyncSender<()>),
 ) {
     use std::time::{Duration, Instant};
 
@@ -2036,7 +2043,7 @@ fn assert_stopped_worker_releases_launches(
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        interrupt.send(()).unwrap();
+        stop_with_pending_room(interrupt);
         for pending in [first, second] {
             let (status, failure) = pending.join().unwrap();
             assert_eq!(status, 500, "{failure}");
