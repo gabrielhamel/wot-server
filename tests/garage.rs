@@ -317,7 +317,11 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         .map(|(previous, snapshot)| (*previous, snapshot.revision()))
         .collect();
     assert_eq!(transitions, [(1, 2), (2, 3)]);
-    let setting_count = |view| wot_accounts::test_support::account_snapshot(view).settings.len();
+    let setting_count = |view| {
+        wot_accounts::test_support::account_snapshot(view)
+            .settings
+            .len()
+    };
     assert!(setting_count(&commits[0].1) < setting_count(&commits[1].1));
     assert!(matches!(unchanged.as_slice(), [2] | [3]));
     let stored = repository.snapshot(a.id).await.unwrap();

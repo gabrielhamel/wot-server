@@ -30,7 +30,10 @@ import {
   getOwnedBattleLoadout,
   startBattle,
 } from "../../infrastructure/battle-api";
-import { errorMessage, fieldError } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
+import {
+  errorMessage,
+  fieldError,
+} from "../../../../../shared-infrastructure/src/infrastructure/web/http";
 import {
   restoreLastBattle,
   battleEntries,

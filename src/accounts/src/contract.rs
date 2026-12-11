@@ -43,7 +43,9 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 /// Result of merging native integer preferences against the current account revision.
 pub enum SettingsOutcome {
-    Unchanged { revision: i64 },
+    Unchanged {
+        revision: i64,
+    },
     Committed {
         previous_revision: i64,
         snapshot: Box<AccountView>,

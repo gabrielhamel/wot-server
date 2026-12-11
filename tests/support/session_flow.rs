@@ -652,7 +652,11 @@ async fn check_settings_recovery(fault: SettingsFault) {
             .find(|span| span.name == "accounts.postgres.save_settings")
             .unwrap();
         assert!(has(write, "output.outcome", outcome));
-        assert!(has(write, "output.revision", &expected_revision.to_string()));
+        assert!(has(
+            write,
+            "output.revision",
+            &expected_revision.to_string()
+        ));
         assert_eq!(
             command_trace.iter().any(|span| {
                 span.name == "postgresql.query"

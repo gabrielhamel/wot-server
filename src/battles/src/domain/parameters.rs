@@ -531,8 +531,9 @@ mod tests {
                 ][..],
             ),
         ] {
-            let error = BattleParameters::from_overrides(&BTreeMap::from([(key.to_owned(), value)]))
-                .unwrap_err();
+            let error =
+                BattleParameters::from_overrides(&BTreeMap::from([(key.to_owned(), value)]))
+                    .unwrap_err();
             assert_eq!(error.fields, fields);
         }
         let valid = BTreeMap::from([

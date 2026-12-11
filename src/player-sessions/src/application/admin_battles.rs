@@ -4,8 +4,8 @@ use tokio::sync::{mpsc, oneshot};
 use wot_accounts::contract::{
     BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
-use wot_battles::contract::{BattleParameterDefinition, InvalidBattleParameters};
 use wot_battles::contract::bots::BotConnectors;
+use wot_battles::contract::{BattleParameterDefinition, InvalidBattleParameters};
 pub use wot_battles::contract::{BotBehavior, bots::BotConnectorChoice};
 use wot_training_rooms::contract::TrainingRoomSettings;
 
