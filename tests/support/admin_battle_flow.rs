@@ -1223,6 +1223,24 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
+    let failed_room = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_training_battle"
+                && get(span, "input.request_id").as_deref() == Some("5905")
+                && get(span, "output.outcome").as_deref() == Some("preparation_failed")
+        })
+        .expect("stopped worker failed the pending Training Room round");
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|span| {
+                span.name == "mercury.response"
+                    && span.parent_span_id == failed_room.span_context.span_id()
+            })
+            .count(),
+        1
+    );
     let chat_launch = spans
         .iter()
         .find(|span| {
