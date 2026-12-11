@@ -1,16 +1,16 @@
 use super::{Completion as GatewayCompletion, Gateway};
 use crate::{
-    GrantRequestError,
+    GrantDelivery, GrantRequestError,
     application::grants::{GrantRequest, GrantResult},
 };
 use tokio::sync::oneshot;
 use wot_accounts::contract::AccountNotFound;
-use wot_accounts::contract::garage::{CommittedGarageChange, GarageCommit};
+use wot_accounts::contract::garage::{GarageCommit, GrantCommit};
 
 pub(super) struct Completion {
     account_id: i64,
     reply: oneshot::Sender<GrantResult>,
-    result: Result<Box<CommittedGarageChange>, GrantRequestError>,
+    result: anyhow::Result<GrantCommit>,
 }
 
 impl Gateway {
@@ -18,6 +18,7 @@ impl Gateway {
         let GrantRequest {
             parent,
             account_id,
+            operation,
             grant,
             reply,
         } = request;
@@ -40,12 +41,16 @@ impl Gateway {
         let sender = self.sender.clone();
         self.runtime
             .spawn(tracing::Instrument::in_current_span(async move {
-                let result = match garage.grant(account_id, grant).await {
-                    Ok(GarageCommit::Committed(change)) => Ok(change),
-                    Ok(GarageCommit::Stale) => Err(GrantRequestError::Busy),
-                    Ok(GarageCommit::Rejected(error)) => Err(error.into()),
-                    Err(error) if error.is::<AccountNotFound>() => Err(GrantRequestError::NotFound),
-                    Err(error) => Err(error.into()),
+                let result = match operation {
+                    Some(operation) => garage.grant_once(account_id, operation, grant).await,
+                    None => garage
+                        .grant(account_id, grant)
+                        .await
+                        .map(|result| match result {
+                            GarageCommit::Committed(change) => GrantCommit::Committed(change),
+                            GarageCommit::Stale => GrantCommit::Stale,
+                            GarageCommit::Rejected(error) => GrantCommit::Rejected(error),
+                        }),
                 };
                 tokio::task::spawn_blocking(wot_platform::observability::in_current_span(
                     move || {
@@ -64,7 +69,7 @@ impl Gateway {
             }));
     }
 
-    #[tracing::instrument(name = "player_sessions.gateway.grant_response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, output.success = completion.result.is_ok()))]
+    #[tracing::instrument(name = "player_sessions.gateway.grant_response", skip_all, fields(ddd.bounded_context.name = "player_sessions", user.id = completion.account_id, output.success = tracing::field::Empty, output.outcome = tracing::field::Empty))]
     pub(super) fn complete_grant(&mut self, completion: Completion) {
         let Completion {
             account_id,
@@ -72,17 +77,42 @@ impl Gateway {
             result,
         } = completion;
         self.finish_account_write(account_id);
-        let result = result.map(|committed| {
-            let snapshot = committed.prepared.snapshot.clone();
-            let delivery = self.publish_account_change(*committed);
-            tracing::info!(
-                account_id,
-                revision = snapshot.revision(),
-                ?delivery,
-                "Committed admin grant"
-            );
-            (snapshot, delivery)
-        });
+        let (outcome, result) = match result {
+            Ok(GrantCommit::Committed(committed)) => {
+                let snapshot = committed.prepared.snapshot.clone();
+                let delivery = self.publish_account_change(*committed);
+                tracing::info!(
+                    account_id,
+                    revision = snapshot.revision(),
+                    ?delivery,
+                    "Committed admin grant"
+                );
+                ("committed", Ok((snapshot, delivery)))
+            }
+            Ok(GrantCommit::Replayed {
+                snapshot,
+                committed_revision,
+            }) => (
+                "replayed",
+                Ok((
+                    *snapshot,
+                    GrantDelivery::AlreadyApplied { committed_revision },
+                )),
+            ),
+            Ok(GrantCommit::OperationConflict) => (
+                "operation_conflict",
+                Err(GrantRequestError::OperationConflict),
+            ),
+            Ok(GrantCommit::Stale) => ("stale", Err(GrantRequestError::Busy)),
+            Ok(GrantCommit::Rejected(error)) => ("rejected", Err(error.into())),
+            Err(error) if error.is::<AccountNotFound>() => {
+                ("not_found", Err(GrantRequestError::NotFound))
+            }
+            Err(error) => ("error", Err(error.into())),
+        };
+        let span = tracing::Span::current();
+        span.record("output.success", result.is_ok());
+        span.record("output.outcome", outcome);
         let _ = reply.send(result);
     }
 }

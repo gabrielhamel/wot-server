@@ -24,6 +24,18 @@ pub trait AccountRepository: Send + Sync + 'static {
     async fn credentials(&self, username: &str) -> anyhow::Result<Option<(i64, String)>>;
     async fn snapshot(&self, id: i64) -> anyhow::Result<AccountSnapshot>;
     async fn save_progression(&self, change: &ProgressionChange) -> anyhow::Result<bool>;
+    async fn grant_receipt(
+        &self,
+        account_id: i64,
+        operation: &crate::GrantOperationId,
+        grant: crate::PlayerGrant,
+    ) -> anyhow::Result<Option<grants::GrantReceipt>>;
+    async fn save_grant(
+        &self,
+        change: &ProgressionChange,
+        operation: &crate::GrantOperationId,
+        grant: crate::PlayerGrant,
+    ) -> anyhow::Result<grants::GrantWrite>;
     async fn save_ammunition(&self, change: &AmmunitionChange) -> anyhow::Result<bool>;
     async fn save_settings(
         &self,

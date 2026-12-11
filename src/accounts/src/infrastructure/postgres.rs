@@ -1,11 +1,15 @@
+use crate::application::grants::{GrantReceipt, GrantWrite};
 use crate::application::{GarageMutation, OwnedVehicleChange};
 use crate::{
     AccountNotFound, AccountRepository, AccountSnapshot, AmmunitionChange, Balances, CrewRoster,
     OwnedVehicle, ProgressionChange, ProgressionState, ShellStock, VehicleAmmunition,
 };
+use crate::{GrantOperationId, PlayerGrant};
 use anyhow::{Context, Result};
 use sqlx::{PgPool, Row};
 use std::collections::BTreeMap;
+
+mod grant_receipts;
 
 #[derive(Clone)]
 pub struct PostgresAccounts {
@@ -227,6 +231,18 @@ async fn save_garage_progression(
     Ok(true)
 }
 
+async fn apply_progression(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &ProgressionChange,
+) -> Result<bool> {
+    match &change.mutation {
+        GarageMutation::Balance(currency) => save_granted_balance(tx, change, *currency).await,
+        GarageMutation::DepotStock(stock) => save_granted_depot_stock(tx, change, stock).await,
+        GarageMutation::PremiumAccount => save_premium_purchase(tx, change).await,
+        GarageMutation::Progression(vehicle) => save_garage_progression(tx, change, *vehicle).await,
+    }
+}
+
 async fn save_vehicle_ammunition(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     account_id: i64,
@@ -291,19 +307,26 @@ impl AccountRepository for PostgresAccounts {
     async fn save_progression(&self, change: &ProgressionChange) -> Result<bool> {
         let mut tx =
             wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
-        let updated = match &change.mutation {
-            GarageMutation::Balance(currency) => {
-                save_granted_balance(&mut tx, change, *currency).await
-            }
-            GarageMutation::DepotStock(stock) => {
-                save_granted_depot_stock(&mut tx, change, stock).await
-            }
-            GarageMutation::PremiumAccount => save_premium_purchase(&mut tx, change).await,
-            GarageMutation::Progression(vehicle_change) => {
-                save_garage_progression(&mut tx, change, *vehicle_change).await
-            }
-        };
+        let updated = apply_progression(&mut tx, change).await;
         finish_progression(tx, updated).await
+    }
+
+    async fn grant_receipt(
+        &self,
+        account_id: i64,
+        operation: &GrantOperationId,
+        grant: PlayerGrant,
+    ) -> Result<Option<GrantReceipt>> {
+        grant_receipts::find(&self.pool, account_id, operation, grant).await
+    }
+
+    async fn save_grant(
+        &self,
+        change: &ProgressionChange,
+        operation: &GrantOperationId,
+        grant: PlayerGrant,
+    ) -> Result<GrantWrite> {
+        grant_receipts::save(&self.pool, change, operation, grant).await
     }
 
     #[tracing::instrument(name = "accounts.postgres.save_ammunition", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision), err)]

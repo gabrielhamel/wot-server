@@ -1,5 +1,5 @@
 use super::*;
-use wot_accounts::contract::garage::CommittedGarageChange;
+use wot_accounts::contract::garage::{CommittedGarageChange, GarageDelta};
 
 pub(super) struct Completion {
     client: ClientKey,
@@ -33,11 +33,11 @@ fn project_settings(
     Ok(CommittedGarageChange {
         previous_revision,
         prepared: catalog.prepare(snapshot)?,
-        diff: wot_platform::pickle!({
+        delta: GarageDelta::Native(wot_platform::pickle!({
             "prevRev": previous_revision,
             "rev": revision,
             "intUserSettings": settings
-        }),
+        })),
     })
 }
 

@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
+use super::grants::{GrantReceipt, GrantWrite};
 use crate::{
     Accounts, AmmoError, AmmunitionChange, GarageCatalog, GrantError, PlayerGrant, PreparedAccount,
     ProgressionChange, ProgressionCommand, ProgressionError, ShellSelection, StoreOrderError,
 };
+use crate::{GrantOperationId, contract::AccountView};
 use wot_platform::{client_formats::pickle::Value, observability::in_current_span};
 
 #[derive(Clone)]
@@ -15,7 +17,31 @@ pub struct GarageCommands {
 pub struct CommittedGarageChange {
     pub previous_revision: i64,
     pub prepared: PreparedAccount,
-    pub diff: Value,
+    pub delta: GarageDelta,
+}
+
+pub enum GarageDelta {
+    Currency {
+        currency: crate::GrantCurrency,
+        balance: i64,
+    },
+    Native(Value),
+}
+
+impl GarageDelta {
+    fn for_grant(
+        catalog: &GarageCatalog,
+        previous: &crate::AccountSnapshot,
+        change: &ProgressionChange,
+    ) -> anyhow::Result<Self> {
+        match change.mutation {
+            super::GarageMutation::Balance(currency) => Ok(Self::Currency {
+                currency,
+                balance: currency.balance(&change.snapshot.balances),
+            }),
+            _ => catalog.progression_diff(previous, change).map(Self::Native),
+        }
+    }
 }
 
 /// Outcome of a Store purchase or player grant. Both require a new garage revision.
@@ -23,6 +49,33 @@ pub enum GarageCommit<E> {
     Committed(Box<CommittedGarageChange>),
     Stale,
     Rejected(E),
+}
+
+pub enum GrantCommit {
+    Committed(Box<CommittedGarageChange>),
+    Replayed {
+        snapshot: Box<AccountView>,
+        committed_revision: i64,
+    },
+    OperationConflict,
+    Stale,
+    Rejected(GrantError),
+}
+
+struct PlannedGrant {
+    change: ProgressionChange,
+    prepared: PreparedAccount,
+    delta: GarageDelta,
+}
+
+impl PlannedGrant {
+    fn committed(self) -> Box<CommittedGarageChange> {
+        Box::new(CommittedGarageChange {
+            previous_revision: self.change.previous_revision,
+            prepared: self.prepared,
+            delta: self.delta,
+        })
+    }
 }
 
 pub enum GarageWrite<E> {
@@ -76,23 +129,77 @@ impl GarageCommands {
         id: i64,
         grant: PlayerGrant,
     ) -> anyhow::Result<GarageCommit<GrantError>> {
+        let plan = match self.prepare_grant(id, grant).await? {
+            Ok(plan) => plan,
+            Err(error) => return Ok(GarageCommit::Rejected(error)),
+        };
+        if !self.commit_progression(&plan.change).await? {
+            return Ok(GarageCommit::Stale);
+        }
+        Ok(GarageCommit::Committed(plan.committed()))
+    }
+
+    pub async fn grant_once(
+        &self,
+        id: i64,
+        operation: GrantOperationId,
+        grant: PlayerGrant,
+    ) -> anyhow::Result<GrantCommit> {
+        let repository = &self.accounts.repository;
+        if let Some(receipt) = repository.grant_receipt(id, &operation, grant).await? {
+            return self.replay_grant(id, receipt).await;
+        }
+        let plan = match self.prepare_grant(id, grant).await? {
+            Ok(plan) => plan,
+            Err(error) => {
+                // A concurrent grant can make its own retry ineligible (for example, a vehicle is now owned).
+                if let Some(receipt) = repository.grant_receipt(id, &operation, grant).await? {
+                    return self.replay_grant(id, receipt).await;
+                }
+                return Ok(GrantCommit::Rejected(error));
+            }
+        };
+        match repository
+            .save_grant(&plan.change, &operation, grant)
+            .await?
+        {
+            GrantWrite::Committed => Ok(GrantCommit::Committed(plan.committed())),
+            GrantWrite::Existing(receipt) => self.replay_grant(id, receipt).await,
+            GrantWrite::Stale => Ok(GrantCommit::Stale),
+        }
+    }
+
+    async fn replay_grant(&self, id: i64, receipt: GrantReceipt) -> anyhow::Result<GrantCommit> {
+        match receipt {
+            GrantReceipt::OperationConflict => Ok(GrantCommit::OperationConflict),
+            GrantReceipt::Applied { revision } => Ok(GrantCommit::Replayed {
+                snapshot: Box::new(AccountView(self.accounts.snapshot(id).await?)),
+                committed_revision: revision,
+            }),
+        }
+    }
+
+    async fn prepare_grant(
+        &self,
+        id: i64,
+        grant: PlayerGrant,
+    ) -> anyhow::Result<Result<PlannedGrant, GrantError>> {
         let previous = self.accounts.snapshot(id).await?;
         let catalog = self.catalog.clone();
-        let projection = tokio::task::spawn_blocking(in_current_span(move || {
+        tokio::task::spawn_blocking(in_current_span(move || {
             let change = match super::grants::plan_grant(&catalog, previous.clone(), grant) {
                 Ok(change) => change,
                 Err(error) => return Ok(Err(error)),
             };
-            let diff = catalog.grant_diff(&previous, &change, grant)?;
+            let delta = GarageDelta::for_grant(&catalog, &previous, &change)?;
             let prepared = catalog.prepare(change.snapshot.clone())?;
-            Ok::<_, anyhow::Error>(Ok((change, prepared, diff)))
+            Ok(Ok(PlannedGrant {
+                change,
+                prepared,
+                delta,
+            }))
         }))
-        .await??;
-        let (change, prepared, diff) = match projection {
-            Ok(projection) => projection,
-            Err(error) => return Ok(GarageCommit::Rejected(error)),
-        };
-        self.commit_garage_change(change, prepared, diff).await
+        .await?
     }
 
     async fn commit_garage_change<E>(
@@ -107,7 +214,7 @@ impl GarageCommands {
         Ok(GarageCommit::Committed(Box::new(CommittedGarageChange {
             previous_revision: change.previous_revision,
             prepared,
-            diff,
+            delta: GarageDelta::Native(diff),
         })))
     }
 
@@ -152,7 +259,7 @@ impl GarageCommands {
             change: Box::new(CommittedGarageChange {
                 previous_revision: change.previous_revision,
                 prepared,
-                diff,
+                delta: GarageDelta::Native(diff),
             }),
             receipt,
         })
@@ -196,7 +303,7 @@ impl GarageCommands {
             change: Box::new(CommittedGarageChange {
                 previous_revision: change.previous_revision,
                 prepared,
-                diff,
+                delta: GarageDelta::Native(diff),
             }),
             receipt,
         })
