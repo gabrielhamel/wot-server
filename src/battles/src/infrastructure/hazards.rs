@@ -112,10 +112,13 @@ impl Battle {
                             .find(|m| m.client == peer)
                             .and_then(|m| m.parent.as_ref())
                     });
-                    let span = tracing::info_span!(parent: parent.unwrap_or(&tracing::Span::none()),
-                    "battles.overturn_destruction", ddd.bounded_context.name = "battles",
-                    input.battle.id = battle_id, input.entity_id = entity, input.attacker.entity_id = attacker,
-                    input.recovery.duration_seconds = duration_seconds, output.outcome = "destroyed");
+                    let span = tracing::info_span!(
+                        parent: parent.unwrap_or(&tracing::Span::none()),
+                        "battles.overturn_destruction", ddd.bounded_context.name = "battles",
+                        input.battle.id = battle_id, input.entity_id = entity,
+                        input.attacker.entity_id = attacker,
+                        input.recovery.duration_seconds = duration_seconds, output.outcome = "destroyed"
+                    );
                     (attacker, avatar::OVERTURN_ATTACK_REASON, span)
                 }
             };

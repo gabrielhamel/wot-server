@@ -127,6 +127,7 @@ that a stale revision rolls back the receipt so the caller can retry.
 
 | Garage test | What to verify |
 | --- | --- |
+| `social_flow::friendship_acknowledgement_uses_the_committed_roster` | Acceptance returns both names and committed states through a later directory failure. A repeated acceptance returns the same roster, and removal still succeeds by ID during a directory outage. |
 | `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
 | `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
 | `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |

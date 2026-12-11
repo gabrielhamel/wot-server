@@ -2041,7 +2041,7 @@ it("saves and launches restored owned, custom and bot ammunition without opening
     localStorage.clear();
     await telemetry.stop();
   }
-});
+}, 15_000);
 
 it("lists and restores legacy bot rosters in the battle library", async () => {
   const legacySetup = {

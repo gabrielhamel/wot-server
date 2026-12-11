@@ -51,6 +51,11 @@ pub fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch) -> Pickle {
     command(peer, 408, 100, 0, 0, 0);
     peer.until(dispatch, |p| p.has_resource(408));
     let upgraded = peer.resource(408);
+    let Pickle::I64(revision) = dict(&upgraded, "rev") else {
+        panic!("missing garage revision");
+    };
+    let diff = super::ammunition_flow::update(peer, revision);
+    assert_eq!(dict(&diff, "prevRev"), Pickle::I64(revision - 1));
     let prior_methods = peer.methods.len();
     send_equip(peer, 418, 1);
     peer.until(dispatch, |peer| peer.responses.contains(&(418, 0)));
