@@ -39,6 +39,10 @@ Player Sessions forwards a grant operation ID to
 Accounts when the caller supplies one. A matching committed receipt returns
 the current account view and original revision to the caller. Only a fresh
 commit triggers garage publication.
+If the original commit never reached the gateway, a retry refreshes an older
+handoff ticket or session cache. A player already synchronized to the older
+garage reconnects and loads the saved revision. A player in an arena receives
+the refreshed garage on return.
 
 The [Random Battle queue](../../docs/battle-mechanics.md#random-battles) holds a
 player’s admission and selected inventory vehicle until cancellation, disconnect

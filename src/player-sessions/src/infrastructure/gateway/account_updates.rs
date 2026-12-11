@@ -1,7 +1,7 @@
 use super::{Account, ClientKey, EntityKey, Gateway, Pickle, Session, base};
 use crate::GrantDelivery;
-use wot_accounts::contract::GrantCurrency;
 use wot_accounts::contract::garage::{CommittedGarageChange, GarageDelta};
+use wot_accounts::contract::{GrantCurrency, PreparedAccount};
 use wot_platform::client_formats::pickle::Value;
 
 fn native_garage_diff(delta: GarageDelta, previous_revision: i64, revision: i64) -> Value {
@@ -25,6 +25,30 @@ fn native_garage_diff(delta: GarageDelta, previous_revision: i64, revision: i64)
 }
 
 impl Gateway {
+    pub(super) fn recover_replayed_garage(&mut self, prepared: PreparedAccount) -> &'static str {
+        let account_id = prepared.snapshot.id();
+        let revision = prepared.snapshot.revision();
+        if let Some((client, session)) = self.sessions.iter_mut().find(|(_, session)| {
+            session.account.snapshot.id() == account_id
+                && session.account.snapshot.revision() < revision
+        }) {
+            session.account = prepared;
+            if session.location.synchronized_entity().is_some() {
+                self.base.disconnect_client(*client);
+                return "reconnect";
+            }
+            return "session_refreshed";
+        }
+        if let Some(ticket) = self.tickets.values_mut().find(|ticket| {
+            ticket.account.snapshot.id() == account_id
+                && ticket.account.snapshot.revision() < revision
+        }) {
+            ticket.account = prepared;
+            return "ticket_refreshed";
+        }
+        "unneeded"
+    }
+
     pub(super) fn finish_account_write(&mut self, account_id: i64) {
         if self.account_writes.release(account_id) {
             self.admissions.account_write_completed(account_id);

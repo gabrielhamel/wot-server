@@ -8,7 +8,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use wot_accounts::contract::{GrantCurrency, PlayerGrant};
+use wot_accounts::contract::{
+    GrantCurrency, GrantOperationId, PlayerGrant,
+    garage::{GarageCommands, GrantCommit},
+};
 use wot_accounts::test_support::{GarageCatalog, PostgresAccounts};
 use wot_platform::mercury::{app::dispatch::ScriptDispatch, script::StringValue};
 use wot_player_sessions::{Gateway, GatewayConfig};
@@ -38,6 +41,7 @@ pub fn assert_kicked(peer: &mut Peer, script: &ScriptDispatch) {
 
 struct SessionFixture {
     gateway: Gateway,
+    garage: GarageCommands,
     repository: PostgresAccounts,
     script: ScriptDispatch,
     username: String,
@@ -69,6 +73,8 @@ async fn session_fixture(max_clients: usize) -> SessionFixture {
     .unwrap();
     let catalog = Arc::new(GarageCatalog::load(resources.clone(), &starter).unwrap());
     let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
+    let accounts = player_fixture::gateway_accounts(&repository, &catalog);
+    let garage = accounts.garage.clone();
     let gateway = Gateway::bind(
         wot_battles::mercury::bind,
         GatewayConfig {
@@ -82,7 +88,7 @@ async fn session_fixture(max_clients: usize) -> SessionFixture {
             max_pending: 4,
         },
         &resources,
-        player_fixture::gateway_accounts(&repository, &catalog),
+        accounts,
         wot_social::postgres::service(
             repository.connection_pool(),
             wot_accounts::test_support::directory(repository.connection_pool()),
@@ -92,6 +98,7 @@ async fn session_fixture(max_clients: usize) -> SessionFixture {
     .unwrap();
     SessionFixture {
         gateway,
+        garage,
         repository,
         script,
         username,
@@ -109,6 +116,7 @@ async fn overlapping_logins_refresh_only_the_account_whose_garage_changed() {
         script,
         username,
         account_id,
+        ..
     } = session_fixture(2).await;
     let other_name = format!("{username}_other");
     let other_id = player_fixture::insert_player(
@@ -228,6 +236,7 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
         script,
         username,
         account_id,
+        ..
     } = session_fixture(1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
@@ -399,6 +408,123 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn replayed_grants_recover_stale_garages_and_tickets() {
+    use wot_platform::mercury::app::login::element::LoginResponse;
+    use wot_player_sessions::contract::GrantDelivery;
+
+    let exporter = telemetry_capture::exporter();
+    let SessionFixture {
+        gateway,
+        garage,
+        repository,
+        script,
+        username,
+        account_id,
+    } = session_fixture(1).await;
+    let (login, _) = gateway.addresses().unwrap();
+    let grants = gateway.player_grants();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
+    let exercise = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Handle::current();
+        let grant = PlayerGrant::Currency {
+            currency: GrantCurrency::Bonds,
+            amount: 7,
+        };
+        let key =
+            |number| GrantOperationId::parse(&format!("replay-{account_id}-{number}")).unwrap();
+        let commit_outside_gateway = |number| {
+            assert!(matches!(
+                runtime
+                    .block_on(garage.grant_once(account_id, key(number), grant))
+                    .unwrap(),
+                GrantCommit::Committed(_)
+            ));
+        };
+        let replay = |number, committed_revision| {
+            let (_, delivery) = runtime
+                .block_on(grants.grant_once(account_id, key(number), grant))
+                .unwrap();
+            assert_eq!(
+                delivery,
+                GrantDelivery::AlreadyApplied { committed_revision }
+            );
+        };
+        let check_cache = |peer: &mut Peer, revision, bonds| {
+            peer.clear_resource(617);
+            let cache = equipment_flow::full_cache(peer, &script);
+            assert_eq!(dict(&cache, "rev"), Pickle::I64(revision));
+            assert_eq!(dict(&dict(&cache, "stats"), "crystal"), Pickle::I64(bonds));
+            assert!(
+                !peer
+                    .methods
+                    .iter()
+                    .any(|(name, _)| name.ends_with("update"))
+            );
+        };
+
+        let mut original = Peer::new(None);
+        let LoginResponse::Success(ticket) = original.authenticate(login, &username, "takeover")
+        else {
+            panic!("Expected a handoff ticket")
+        };
+        // Model a durable commit whose acknowledgement never reached this gateway.
+        commit_outside_gateway(1);
+        replay(1, 2);
+        original.handoff(ticket);
+        original.until(&script, |peer| peer.created && peer.shown);
+        check_cache(&mut original, 2, 7);
+
+        commit_outside_gateway(2);
+        replay(2, 3);
+        let mut fresh = Peer::new(None);
+        fresh.connect(login, &username, "takeover");
+        fresh.until(&script, |peer| peer.created && peer.shown);
+        check_cache(&mut fresh, 3, 14);
+        replay(1, 2);
+        check_cache(&mut fresh, 3, 14);
+        fresh.disconnect();
+    })
+    .await;
+    stop.store(true, Ordering::Relaxed);
+    worker.await.unwrap().unwrap();
+    sqlx::query("DELETE FROM accounts.accounts WHERE id=$1")
+        .bind(account_id)
+        .execute(&repository.connection_pool())
+        .await
+        .unwrap();
+    exercise.unwrap();
+
+    let spans = exporter.get_finished_spans().unwrap();
+    let replays = spans
+        .iter()
+        .filter(|span| {
+            span.name == "player_sessions.gateway.grant_response"
+                && has(span, "user.id", &account_id.to_string())
+                && has(span, "output.outcome", "replayed")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(replays.len(), 3);
+    for action in ["ticket_refreshed", "reconnect"] {
+        assert_eq!(
+            replays
+                .iter()
+                .filter(|span| has(span, "output.cache_recovery", action))
+                .count(),
+            1
+        );
+    }
+    assert!(replays.iter().all(
+        |reply| !spans.iter().any(|span| span.span_context.trace_id()
+            == reply.span_context.trace_id()
+            && span.name == "mercury.response"
+            && has(span, "rpc.method", "update"))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
     check_settings_recovery(SettingsFault::StaleRevision).await;
 }
@@ -433,6 +559,7 @@ async fn check_settings_recovery(fault: SettingsFault) {
         script,
         username,
         account_id,
+        ..
     } = session_fixture(1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();

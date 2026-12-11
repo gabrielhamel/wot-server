@@ -726,6 +726,8 @@ grant, the receipt and garage writes share a PostgreSQL transaction. A
 matching retry records the original committed revision and `already_applied`
 delivery. The trace for that retry ends at the response without publishing a
 second garage update. The caller-supplied key stays out of telemetry.
+If the cached revision predates the durable account, the completion records
+the cache refresh or reconnect in `output.cache_recovery`.
 Browser session status, sign-in, sign-out, first-admin
 setup, player registration, username availability, the personal garage and
 role changes propagate the same W3C parent through HTTP and SQL. Input lengths,

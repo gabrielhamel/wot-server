@@ -458,7 +458,10 @@ before deciding whether to submit again.
 After a revision-checked commit, the game gateway refreshes its account snapshot
 and queues a reliable Mercury `Account.update` for the synced garage session
 (`queued_for_garage`). A replay returns the receipt without sending a second
-update. The balance diff carries the new absolute value in
+update. If the gateway missed the original commit and the player's garage
+is stale, the replay refreshes a pending login or reconnects the synchronized
+garage so it can load the committed snapshot. A current garage stays connected.
+The balance diff carries the new absolute value in
 `stats.credits`, `stats.gold`, `stats.crystal`, `stats.freeXP`, or
 `stats.equipCoin`. Crew book grants update the crew book (14) table. Bounty
 and Experimental Equipment grants update optional device inventory (9). Tank grants use
