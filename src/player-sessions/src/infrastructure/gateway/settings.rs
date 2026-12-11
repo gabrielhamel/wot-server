@@ -1,4 +1,5 @@
 use super::*;
+use wot_accounts::contract::SettingsOutcome;
 use wot_accounts::contract::garage::{CommittedGarageChange, GarageDelta};
 
 pub(super) struct Completion {
@@ -10,6 +11,7 @@ pub(super) struct Completion {
 }
 
 enum SettingsWrite {
+    Unchanged { revision: i64 },
     Failed(anyhow::Error),
     Committed(Box<CommittedGarageChange>),
     CommittedWithoutDiff { revision: i64, error: anyhow::Error },
@@ -18,12 +20,10 @@ enum SettingsWrite {
 fn project_settings(
     catalog: &GarageQueries,
     snapshot: wot_accounts::contract::AccountView,
+    previous_revision: i64,
     changes: BTreeMap<i32, i32>,
 ) -> Result<CommittedGarageChange> {
     let revision = snapshot.revision();
-    let previous_revision = revision
-        .checked_sub(1)
-        .context("Settings revision has no predecessor")?;
     let settings = Value::Dict(
         changes
             .into_iter()
@@ -79,11 +79,17 @@ impl Gateway {
                 let changes_count = changes.len();
                 let write = match accounts.change_settings(id, changes.clone()).await {
                     Err(error) => SettingsWrite::Failed(error),
-                    Ok(snapshot) => {
+                    Ok(SettingsOutcome::Unchanged { revision }) => {
+                        SettingsWrite::Unchanged { revision }
+                    }
+                    Ok(SettingsOutcome::Committed {
+                        previous_revision,
+                        snapshot,
+                    }) => {
                         let revision = snapshot.revision();
                         let projection = tokio::task::spawn_blocking(
                             wot_platform::observability::in_current_span(move || {
-                                project_settings(&catalog, snapshot, changes)
+                                project_settings(&catalog, *snapshot, previous_revision, changes)
                             }),
                         )
                         .await;
@@ -132,6 +138,26 @@ impl Gateway {
             .as_ref()
             .and_then(|session| session.location.garage_entity());
         let (code, message) = match write {
+            SettingsWrite::Unchanged { revision } => {
+                span.record("output.outcome", "unchanged");
+                span.record("output.revision", revision);
+                let Some(session) = session else {
+                    span.record("output.delivery", "unavailable");
+                    return;
+                };
+                if session.account.snapshot.revision() != revision {
+                    span.record("output.delivery", "failed");
+                    span.record("otel.status_code", "ERROR");
+                    tracing::warn!(
+                        account_id,
+                        revision,
+                        "Reclaiming stale garage after unchanged settings"
+                    );
+                    self.base.disconnect_client(client);
+                    return;
+                }
+                (SUCCESS, String::new())
+            }
             SettingsWrite::Committed(change) => {
                 span.record("output.outcome", "committed");
                 span.record("output.revision", change.prepared.snapshot.revision());

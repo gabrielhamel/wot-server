@@ -54,6 +54,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use wot_accounts::contract::SettingsOutcome;
 use wot_accounts::test_support::{AccountRepository, Accounts, GarageCatalog, PostgresAccounts};
 use wot_platform::client_formats::pickle::Value as Pickle;
 use wot_platform::mercury::app::{
@@ -293,14 +294,32 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             .1
             .starts_with("$argon2id$")
     );
-    let (r1, r2) = tokio::join!(
-        accounts.save_settings(a.id, BTreeMap::from([(10, 20), (102, 4 | 16)])),
-        accounts.save_settings(a.id, BTreeMap::from([(11, 21)]))
+    let repeated_settings = BTreeMap::from([(10, 20), (102, 4 | 16)]);
+    let (r1, r2, replay) = tokio::join!(
+        accounts.save_settings(a.id, repeated_settings.clone()),
+        accounts.save_settings(a.id, BTreeMap::from([(11, 21)])),
+        accounts.save_settings(a.id, repeated_settings)
     );
-    let mut commits = [r1.unwrap(), r2.unwrap()];
-    commits.sort_by_key(|snapshot| snapshot.revision);
-    assert_eq!([commits[0].revision, commits[1].revision], [2, 3]);
-    assert!(commits[0].settings.len() < commits[1].settings.len());
+    let mut commits = Vec::new();
+    let mut unchanged = Vec::new();
+    for result in [r1, r2, replay] {
+        match result.unwrap() {
+            SettingsOutcome::Unchanged { revision } => unchanged.push(revision),
+            SettingsOutcome::Committed {
+                previous_revision,
+                snapshot,
+            } => commits.push((previous_revision, snapshot)),
+        }
+    }
+    commits.sort_by_key(|(previous, _)| *previous);
+    let transitions: Vec<_> = commits
+        .iter()
+        .map(|(previous, snapshot)| (*previous, snapshot.revision()))
+        .collect();
+    assert_eq!(transitions, [(1, 2), (2, 3)]);
+    let setting_count = |view| wot_accounts::test_support::account_snapshot(view).settings.len();
+    assert!(setting_count(&commits[0].1) < setting_count(&commits[1].1));
+    assert!(matches!(unchanged.as_slice(), [2] | [3]));
     let stored = repository.snapshot(a.id).await.unwrap();
     let training_vehicle_id = stored.vehicles[0].inventory_id;
     let guest_vehicle_id = repository.snapshot(b.id).await.unwrap().vehicles[0].inventory_id;

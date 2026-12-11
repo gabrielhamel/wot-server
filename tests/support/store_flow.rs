@@ -262,6 +262,21 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert!(catalog.get("credits").is_none());
         let revision: i64 = catalog["revision"].as_str().unwrap().parse().unwrap();
         let order = json!({"item": item, "price": offer["price"], "revision": catalog["revision"]});
+        let repeated = after.settings.iter()
+            .flat_map(|(&key, &value)| [WireValue::Int32(key), WireValue::Int32(value)])
+            .collect::<Vec<_>>();
+        assert!(!repeated.is_empty());
+        let update_count = |peer: &Peer| {
+            peer.methods.iter().filter(|(name, _)| name.ends_with("update")).count()
+        };
+        let updates_before = update_count(&peer);
+        for (request_id, values) in [(810, repeated), (811, Vec::new())] {
+            peer.command(&dispatch, "doCmdIntArr", vec![
+                WireValue::Int16(request_id), WireValue::Int16(1600), WireValue::Seq(values),
+            ]);
+            peer.until(&dispatch, |p| p.responses.contains(&(request_id, 0)));
+            assert_eq!(update_count(&peer), updates_before);
+        }
         let mut unknown_currency = order.clone();
         unknown_currency["price"]["currency"] = json!("free_xp");
         assert_eq!(

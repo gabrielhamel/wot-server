@@ -535,8 +535,15 @@ async fn settings_projection_failure_recovers_the_committed_garage() {
     check_settings_recovery(SettingsFault::MissingVehicle).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+async fn unchanged_settings_with_a_stale_garage_recover_the_current_revision() {
+    check_settings_recovery(SettingsFault::UnchangedWithStaleSession).await;
+}
+
 enum SettingsFault {
     StaleRevision,
+    UnchangedWithStaleSession,
     MissingVehicle,
 }
 
@@ -576,12 +583,18 @@ async fn check_settings_recovery(fault: SettingsFault) {
         let runtime = tokio::runtime::Handle::current();
         let fixture_pool = repository.connection_pool();
         let (expected_revision, expected_settings) = match fault {
-            SettingsFault::StaleRevision => {
+            SettingsFault::StaleRevision | SettingsFault::UnchangedWithStaleSession => {
                 let accounts = wot_accounts::test_support::Accounts::new(repository);
+                let repeated = matches!(fault, SettingsFault::UnchangedWithStaleSession);
+                let setting = if repeated { (22, 32) } else { (21, 31) };
                 runtime
-                    .block_on(accounts.save_settings(account_id, [(21, 31)].into()))
+                    .block_on(accounts.save_settings(account_id, [setting].into()))
                     .unwrap();
-                (3, wot_platform::pickle!({21: 31, 22: 32}))
+                if repeated {
+                    (2, wot_platform::pickle!({22: 32}))
+                } else {
+                    (3, wot_platform::pickle!({21: 31, 22: 32}))
+                }
             }
             SettingsFault::MissingVehicle => {
                 runtime.block_on(set_fixture_vehicle(
@@ -628,7 +641,26 @@ async fn check_settings_recovery(fault: SettingsFault) {
             );
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert!(has(&completion, "output.outcome", "committed"));
+        let outcome = if matches!(fault, SettingsFault::UnchangedWithStaleSession) {
+            "unchanged"
+        } else {
+            "committed"
+        };
+        assert!(has(&completion, "output.outcome", outcome));
+        let write = command_trace
+            .iter()
+            .find(|span| span.name == "accounts.postgres.save_settings")
+            .unwrap();
+        assert!(has(write, "output.outcome", outcome));
+        assert!(has(write, "output.revision", &expected_revision.to_string()));
+        assert_eq!(
+            command_trace.iter().any(|span| {
+                span.name == "postgresql.query"
+                    && span.parent_span_id == write.span_context.span_id()
+                    && has(span, "db.operation.name", "UPDATE")
+            }),
+            outcome == "committed"
+        );
         assert!(has(&completion, "output.delivery", "failed"));
         assert!(has(
             &completion,

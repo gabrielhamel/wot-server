@@ -1,5 +1,6 @@
 use crate::application::grants::{GrantReceipt, GrantWrite};
 use crate::application::{GarageMutation, OwnedVehicleChange};
+use crate::contract::{AccountView, SettingsOutcome};
 use crate::{
     AccountNotFound, AccountRepository, AccountSnapshot, AmmunitionChange, Balances, CrewRoster,
     OwnedVehicle, ProgressionChange, ProgressionState, ShellStock, VehicleAmmunition,
@@ -362,17 +363,34 @@ impl AccountRepository for PostgresAccounts {
         Ok(true)
     }
 
-    #[tracing::instrument(name = "accounts.postgres.save_settings", skip_all, fields(ddd.bounded_context.name = "accounts", input.id = id, input.settings.count = settings.len()), err)]
+    #[tracing::instrument(name = "accounts.postgres.save_settings", skip_all, fields(ddd.bounded_context.name = "accounts", input.id = id, input.settings.count = settings.len(), output.outcome = tracing::field::Empty, output.revision = tracing::field::Empty), err)]
     async fn save_settings(
         &self,
         id: i64,
         settings: BTreeMap<i32, i32>,
-    ) -> Result<AccountSnapshot> {
+    ) -> Result<SettingsOutcome> {
         let mut tx =
             wot_platform::observability::database("accounts", "BEGIN", self.pool.begin()).await?;
-        let statement = "UPDATE accounts.accounts SET settings=settings || $2::jsonb, revision=revision+1 WHERE id=$1";
-        let snapshot = async {
-            let update = wot_platform::observability::database(
+        let outcome = async {
+            let statement = "SELECT revision, settings @> $2::jsonb FROM accounts.accounts WHERE id=$1 FOR UPDATE";
+            let (previous_revision, unchanged): (i64, bool) = wot_platform::observability::database(
+                "accounts",
+                statement,
+                sqlx::query_as(statement)
+                    .bind(id)
+                    .bind(sqlx::types::Json(&settings))
+                    .fetch_optional(&mut *tx),
+            )
+            .await?
+            .ok_or(AccountNotFound(id))?;
+            if unchanged {
+                return Ok(SettingsOutcome::Unchanged {
+                    revision: previous_revision,
+                });
+            }
+
+            let statement = "UPDATE accounts.accounts SET settings=settings || $2::jsonb, revision=revision+1 WHERE id=$1";
+            wot_platform::observability::database(
                 "accounts",
                 statement,
                 sqlx::query(statement)
@@ -381,16 +399,26 @@ impl AccountRepository for PostgresAccounts {
                     .execute(&mut *tx),
             )
             .await?;
-            if update.rows_affected() == 0 {
-                return Err(AccountNotFound(id).into());
-            }
-            read_snapshot(&mut tx, id).await
+            let snapshot = read_snapshot(&mut tx, id).await?;
+            Ok(SettingsOutcome::Committed {
+                previous_revision,
+                snapshot: Box::new(AccountView(snapshot)),
+            })
         }
         .await;
-        match snapshot {
-            Ok(snapshot) => {
+        match outcome {
+            Ok(outcome) => {
                 wot_platform::observability::database("accounts", "COMMIT", tx.commit()).await?;
-                Ok(snapshot)
+                let (label, revision) = match &outcome {
+                    SettingsOutcome::Unchanged { revision } => ("unchanged", *revision),
+                    SettingsOutcome::Committed { snapshot, .. } => {
+                        ("committed", snapshot.revision())
+                    }
+                };
+                let span = tracing::Span::current();
+                span.record("output.outcome", label);
+                span.record("output.revision", revision);
+                Ok(outcome)
             }
             Err(error) => {
                 wot_platform::observability::database("accounts", "ROLLBACK", tx.rollback())

@@ -41,6 +41,15 @@ pub mod garage {
 use super::AccountSnapshot;
 use std::{future::Future, pin::Pin, sync::Arc};
 
+/// Result of merging native integer preferences against the current account revision.
+pub enum SettingsOutcome {
+    Unchanged { revision: i64 },
+    Committed {
+        previous_revision: i64,
+        snapshot: Box<AccountView>,
+    },
+}
+
 /// Account view and encoded garage data for session admission and updates.
 pub struct PreparedAccount {
     pub snapshot: AccountView,

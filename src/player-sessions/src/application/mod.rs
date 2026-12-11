@@ -1,6 +1,6 @@
 pub(crate) mod admin_battles;
 use std::collections::BTreeMap;
-use wot_accounts::contract::{AccountView, GameAccounts};
+use wot_accounts::contract::{AccountView, GameAccounts, SettingsOutcome};
 pub(crate) mod grants;
 pub(crate) mod store;
 pub use grants::{GrantDelivery, GrantRequestError, PlayerGrants};
@@ -41,7 +41,7 @@ impl ClientAccounts {
         &self,
         id: i64,
         changes: BTreeMap<i32, i32>,
-    ) -> anyhow::Result<AccountView> {
+    ) -> anyhow::Result<SettingsOutcome> {
         self.accounts.change_settings(id, changes).await
     }
 }
