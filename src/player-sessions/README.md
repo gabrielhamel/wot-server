@@ -47,9 +47,10 @@ launch requires at least one successful transfer. A native room has already
 acknowledged and committed the round, so it activates even if every transfer
 fails. Battles then processes those departures and releases the arena.
 A garage return begins a fresh
-entity bootstrap for the same admission. Player Sessions associates the preparation
-IDs issued by Battles with pending Training Room, Random Battle and dashboard launches and
-routes each result to the corresponding workflow.
+entity bootstrap for the same admission. Player Sessions records each preparation ID issued by Battles with its Training Room,
+Random Battle or dashboard launch. Completion consumes that entry once. If a
+worker stops, each outstanding launch follows its own failure path, including
+the room cancellation, queue update or dashboard reply.
 Dashboard launch options publish the entrant cap and duration settings. The
 duration bounds and increment come from Training Rooms. Battles owns parsing
 for connector IDs and checks availability when Player Sessions reserves a seat.

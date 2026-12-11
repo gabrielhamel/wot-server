@@ -20,7 +20,7 @@ export type SavedPlayer = AdminBattleSetup["players"][number] & {
 export type BattleBotDraft = AdminBattleSetup["bots"][number] & { connector_name?: string };
 
 type LastBattle = Omit<AdminBattleSetup, "players" | "parameters" | "bots"> & {
-  bots: Omit<BattleBotDraft, "connector_id">[];
+  bots: BattleBotDraft[];
   parameters: Record<string, number>;
   players?: SavedPlayer[];
 };
@@ -66,52 +66,66 @@ type StoredBot = Omit<BattleBotDraft, "behavior"> & {
   behavior?: BattleBotDraft["behavior"] | "quickybaby";
 };
 
-type StoredBattle = Omit<LastBattle, "bots"> & { bots: StoredBot[] };
+function savedPlayer(player: unknown): player is SavedPlayer {
+  return (
+    record(player) &&
+    integer(player.account_id) &&
+    typeof player.name === "string" &&
+    (player.unselected === undefined || typeof player.unselected === "boolean") &&
+    (player.team === 1 || player.team === 2) &&
+    (player.tactical_unit === undefined ||
+      (integer(player.tactical_unit) && player.tactical_unit > 0 && player.tactical_unit <= 255)) &&
+    (player.inventory_id === null || integer(player.inventory_id)) &&
+    (player.loadout === undefined || loadout(player.loadout)) &&
+    (player.owned_overrides === undefined || loadout(player.owned_overrides))
+  );
+}
 
-function decode(parsed: unknown, maxEntrants: number): StoredBattle | undefined {
+function storedBot(bot: unknown): bot is StoredBot {
+  return (
+    record(bot) &&
+    (bot.team === 1 || bot.team === 2) &&
+    (bot.connector_id === undefined || typeof bot.connector_id === "string") &&
+    (bot.connector_name === undefined || typeof bot.connector_name === "string") &&
+    (bot.behavior === undefined ||
+      bot.behavior === "stationary" ||
+      bot.behavior === "quickybaby" ||
+      bot.behavior === "connector") &&
+    loadout(bot.loadout)
+  );
+}
+
+function numericParameters(value: unknown): value is Record<string, number> {
+  return record(value) && Object.values(value).every(Number.isFinite);
+}
+
+function decode(parsed: unknown, maxEntrants: number): LastBattle | undefined {
   if (!record(parsed)) return;
-  const { dummies: legacyBots, ...setup } = parsed;
-  const data: Record<string, unknown> = { ...setup, bots: setup.bots ?? legacyBots };
+  const { arena_type, duration_seconds, players, parameters } = parsed;
+  const bots = parsed.bots ?? parsed.dummies;
   if (
-    !integer(data.arena_type) ||
-    !integer(data.duration_seconds) ||
-    !record(data.parameters) ||
-    !Object.values(data.parameters).every(Number.isFinite) ||
-    !Array.isArray(data.bots) ||
-    data.bots.length > maxEntrants ||
-    (data.players !== undefined &&
-      (!Array.isArray(data.players) ||
-        data.players.length + data.bots.length > maxEntrants ||
-        !data.players.every(
-          (player) =>
-            record(player) &&
-            integer(player.account_id) &&
-            typeof player.name === "string" &&
-            (player.team === 1 || player.team === 2) &&
-            (player.tactical_unit === undefined ||
-              (integer(player.tactical_unit) &&
-                player.tactical_unit > 0 &&
-                player.tactical_unit <= 255)) &&
-            (player.inventory_id === null || integer(player.inventory_id)) &&
-            (player.loadout === undefined || loadout(player.loadout)) &&
-            (player.owned_overrides === undefined || loadout(player.owned_overrides)),
-        ))) ||
-    !data.bots.every(
-      (bot) =>
-        record(bot) &&
-        (bot.team === 1 || bot.team === 2) &&
-        (bot.connector_id === undefined || typeof bot.connector_id === "string") &&
-        (bot.connector_name === undefined || typeof bot.connector_name === "string") &&
-        (bot.behavior === undefined ||
-          bot.behavior === "stationary" ||
-          bot.behavior === "quickybaby" ||
-          (bot.behavior === "connector" &&
-            (Boolean(bot.connector_name) || typeof bot.connector_id === "string"))) &&
-        loadout(bot.loadout),
-    )
+    !integer(arena_type) ||
+    !integer(duration_seconds) ||
+    !numericParameters(parameters) ||
+    !Array.isArray(bots) ||
+    bots.length > maxEntrants ||
+    (players !== undefined &&
+      (!Array.isArray(players) ||
+        players.length + bots.length > maxEntrants ||
+        !players.every(savedPlayer))) ||
+    !bots.every(storedBot)
   )
     return;
-  return data as StoredBattle;
+  return {
+    arena_type,
+    duration_seconds,
+    parameters,
+    players,
+    bots: bots.map((bot) => ({
+      ...bot,
+      behavior: bot.behavior === "quickybaby" ? "connector" : (bot.behavior ?? "stationary"),
+    })),
+  };
 }
 
 export type BattleEntry = { name: string; mapName: string; setup: LastBattle };
@@ -122,13 +136,13 @@ export function battleEntries(collection: Collection): BattleEntry[] {
   try {
     const rows: unknown = JSON.parse(localStorage.getItem(storageKey(collection)) ?? "[]");
     if (!Array.isArray(rows)) return [];
-    return rows.filter(
-      (row) =>
-        record(row) &&
-        typeof row.name === "string" &&
-        typeof row.mapName === "string" &&
-        decode(row.setup, Number.MAX_SAFE_INTEGER),
-    );
+    const entries: BattleEntry[] = [];
+    for (const row of rows) {
+      if (!record(row) || typeof row.name !== "string" || typeof row.mapName !== "string") continue;
+      const setup = decode(row.setup, Number.MAX_SAFE_INTEGER);
+      if (setup) entries.push({ name: row.name, mapName: row.mapName, setup });
+    }
+    return entries;
   } catch {
     return [];
   }
@@ -221,9 +235,7 @@ export async function restoreLastBattle(
   }
   const catalogs = new Map<number, ReturnType<typeof getBattleLoadout>>();
   const bots = await Promise.all(
-    saved.bots.map(async ({ behavior: savedBehavior = "stationary", ...savedBot }, index) => {
-      const behavior = savedBehavior === "quickybaby" ? "connector" : savedBehavior;
-      const bot = { ...savedBot, behavior };
+    saved.bots.map(async (bot, index) => {
       const connector = findBotConnector(bot, options.bot_connectors);
       const { loadout } = bot;
       const draft = { ...bot, connector_name: connector?.name ?? bot.connector_name };

@@ -178,6 +178,20 @@ pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64
         );
         decision
     };
+    for (request, outcome, completion, count) in [
+        ("711", "converted", "committed", "2"),
+        ("728", "unchanged", "unchanged", "0"),
+    ] {
+        let span = assert_decision(
+            request,
+            "165",
+            "accounts.crew.convert_undertrained",
+            outcome,
+            completion,
+            "0",
+        );
+        assert!(has(span, "output.converted.count", count));
+    }
     for (request, course, outcome, completion, result) in [
         ("714", "Free", "rejected", "rejected", "-1"),
         ("706", "Credits", "retrained", "committed", "0"),
@@ -410,12 +424,14 @@ pub(super) fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, initial: &Pic
     wait(peer, 709, 0);
     array(peer, 710, 155, &[1, undertrained, 600, 0, 1]);
     wait(peer, 710, 0);
-    peer.command(
-        dispatch,
-        "doCmdInt",
-        vec![Value::Int16(711), Value::Int16(165), Value::Int64(0)],
-    );
-    wait(peer, 711, 0);
+    for request in [711, 728] {
+        peer.command(
+            dispatch,
+            "doCmdInt",
+            vec![Value::Int16(request), Value::Int16(165), Value::Int64(0)],
+        );
+        wait(peer, request, 0);
+    }
     let conversion = super::ammunition_flow::receipt(peer, 711);
     assert_eq!(dict(&conversion, "count"), Pickle::from(2));
 

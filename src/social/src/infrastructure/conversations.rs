@@ -74,24 +74,30 @@ impl StoredConversation {
                     name: names.get(&second)?.clone(),
                 },
             ],
-            history: self
-                .messages
-                .into_iter()
-                .rev()
-                .filter_map(|(id, sender, sent_at, text)| {
-                    Some(ChatMessage {
-                        id,
-                        sender: Player {
-                            id: sender,
-                            name: names.get(&sender)?.clone(),
-                        },
-                        sent_at,
-                        text,
-                    })
-                })
-                .collect(),
+            history: named_messages(self.messages, names),
         })
     }
+}
+
+fn named_messages(
+    messages: Vec<StoredMessage>,
+    names: &std::collections::BTreeMap<i64, String>,
+) -> Vec<ChatMessage> {
+    messages
+        .into_iter()
+        .rev()
+        .filter_map(|(id, sender, sent_at, text)| {
+            Some(ChatMessage {
+                id,
+                sender: Player {
+                    id: sender,
+                    name: names.get(&sender)?.clone(),
+                },
+                sent_at,
+                text,
+            })
+        })
+        .collect()
 }
 
 #[tracing::instrument(name = "social.conversations.load", skip_all, fields(ddd.bounded_context.name = "social", input.id = id), err)]
@@ -248,6 +254,49 @@ impl PostgresSocial {
         let eligibility = locked_eligibility(&mut tx, owner.min(peer), owner.max(peer)).await?;
         wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
         Ok(eligibility)
+    }
+
+    #[tracing::instrument(name = "social.conversations.history", skip_all, fields(
+        ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer,
+        output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty
+    ), err)]
+    pub(super) async fn message_history(
+        &self,
+        owner: i64,
+        peer: i64,
+    ) -> anyhow::Result<Vec<ChatMessage>> {
+        let names = self.require_players(owner, peer).await?;
+        let (first, second) = (owner.min(peer), owner.max(peer));
+        let mut tx =
+            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
+        let read = async {
+            if locked_eligibility(&mut tx, first, second).await? == PrivateChatEligibility::Blocked {
+                return Ok(("blocked", Vec::new()));
+            }
+            let statement = "SELECT m.id,m.sender_id,m.sent_at,m.body FROM social.private_messages m JOIN social.private_conversations c ON c.id=m.conversation_id WHERE c.first_id=$1 AND c.second_id=$2 ORDER BY m.id DESC LIMIT 100";
+            let messages: Vec<StoredMessage> = wot_platform::observability::database(
+                "social",
+                statement,
+                sqlx::query_as(statement)
+                    .bind(first)
+                    .bind(second)
+                    .fetch_all(&mut *tx),
+            ).await?;
+            let outcome = if messages.is_empty() { "empty" } else { "loaded" };
+            Ok::<_, anyhow::Error>((outcome, messages))
+        }.await;
+        match read {
+            Ok((outcome, messages)) => {
+                wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
+                tracing::Span::current().record("output.outcome", outcome);
+                Ok(named_messages(messages, &names))
+            }
+            Err(error) => {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+                wot_platform::observability::database("social", "ROLLBACK", tx.rollback()).await?;
+                Err(error)
+            }
+        }
     }
 
     #[tracing::instrument(name = "social.conversations.open_conversation", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]

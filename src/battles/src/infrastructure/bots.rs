@@ -609,8 +609,6 @@ pub(super) fn battle_tick(started: Instant, now: Instant) -> u32 {
 fn command_result(action: BotAction, outcome: &'static str) -> &'static str {
     match (action, outcome) {
         (BotAction::Fire, "launched") => "fired",
-        // An observer's camera delivery can fail after the driver's aim has succeeded.
-        (BotAction::AimStrategic { .. }, "delivery_failed") => "accepted",
         (
             _,
             "accepted"
@@ -736,7 +734,8 @@ mod tests {
             point: [0.0; 3],
             zoom: 40,
         };
-        assert_eq!(command_result(aim, "delivery_failed"), "accepted");
+        assert_eq!(command_result(aim, "accepted"), "accepted");
+        assert_eq!(command_result(aim, "delivery_failed"), "unavailable");
         assert_eq!(command_result(BotAction::Fire, "launched"), "fired");
     }
 

@@ -270,7 +270,7 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
 struct ImpactDelivery {
     observer_huds: delivery::ObserverHuds,
     avatar_properties: Vec<(ParticipantId, u8, Vec<u8>)>,
-    reject_avatar_property: Option<u8>,
+    reject_avatar_property: Option<(ParticipantId, u8)>,
     indicators: Vec<(ParticipantId, AvatarUpdate)>,
     stickers: Vec<(ParticipantId, Vec<u8>)>,
     tracers: Vec<(i32, bool, f32)>,
@@ -335,7 +335,8 @@ impl ArenaDelivery for ImpactDelivery {
                 .or(self.reject_hud)
                 .or(self.reject_fall_health)
                 .or(self.reject_auto_aim_loss)
-                .or(self.reject_viewpoint),
+                .or(self.reject_viewpoint)
+                .or(self.reject_avatar_property.map(|(recipient, _)| recipient)),
             Some(participant),
             "Unexpected disconnect"
         );
@@ -510,7 +511,7 @@ impl ArenaDelivery for ImpactDelivery {
     ) -> std::io::Result<()> {
         if entity.is_none() {
             let _span = tracing::info_span!("test.avatar_property_delivery").entered();
-            if self.reject_avatar_property == Some(element) {
+            if self.reject_avatar_property == Some((recipient, element)) {
                 return Err(std::io::ErrorKind::WouldBlock.into());
             }
             let mut payload = Vec::new();

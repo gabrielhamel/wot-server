@@ -327,7 +327,10 @@ originating request's parent through the bounded output queue. The enqueue span
 records whether the recipient is offline, the stanza was queued, or the queue
 was unavailable. Offline
 delivery is stored by the original request. A later history replay belongs
-to the recipient's history or presence request.
+to the recipient's history or presence request. An XMPP history IQ calls
+`social.history` and `social.conversations.history`. The read checks the pair
+under `social.conversations.lock_pair` before returning retained messages or an
+empty list. Its XMPP response belongs to the same request trace.
 
 Mercury starts `game.command` before decoding a base method for the player's
 entity. The root records the method and request IDs available at each decoding
@@ -727,7 +730,7 @@ Ammunition and progression completions retain the command parent across worker a
 
 A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
 
-A currency-only grant records a revision-checked UPDATE for the selected balance. A depot grant updates the single stock entry and revision. Both commit on a match and roll back a stale revision. For a special recruit, `accounts.grants.add_special_recruit` parents the roster decision `accounts.crew.grant_special_recruit`, which records ownership, compatibility and capacity outcomes. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
+A currency-only grant records a revision-checked UPDATE for the selected balance. A depot grant updates the single stock entry and revision. Both commit on a match and roll back a stale revision. For a special recruit, `accounts.grants.add_special_recruit` parents the roster decision `accounts.crew.grant_special_recruit`, which records ownership, compatibility and capacity outcomes. Undertrained crew conversion records the roster size, the number converted on success and the outcome under `accounts.crew.convert_undertrained`. Crew-book use traces eligibility and the number of recipients through `accounts.crew.use_book`. A rejection precedes persistence.
 
 A connected player's garage update has a Mercury response span under the grant
 completion. Grants and Store gold purchases of eligible `private` and

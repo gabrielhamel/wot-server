@@ -5,6 +5,7 @@ pub use consumables::*;
 mod ammunition;
 mod crew;
 pub(crate) mod crew_books;
+pub(crate) mod crew_conversion;
 pub use crew::*;
 mod depot;
 mod directives;

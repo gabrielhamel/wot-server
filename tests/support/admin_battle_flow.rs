@@ -241,7 +241,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 .header("traceparent", "00-29c2a78c107b11efaef448210f071ee0-2a70f170c9056666-01")
                 .body(Body::from(body.to_string())).unwrap();
             runtime.block_on(async {
-                let response = api.call(req).await.unwrap();
+                let response = tokio::time::timeout(std::time::Duration::from_secs(45), api.call(req))
+                    .await.expect("dashboard request timed out").unwrap();
                 let status = response.status().as_u16();
                 let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
                 (status, serde_json::from_slice::<Json>(&body).unwrap())
@@ -1162,6 +1163,20 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
+        let reconnect = |username: &str| {
+            let mut peer = Peer::new(None);
+            peer.connect(login, username, "password");
+            peer.until(&script, |p| p.created && p.shown);
+            equipment_flow::full_cache(&mut peer, &script);
+            peer
+        };
+        let _traced = reconnect(&traced_login);
+        let _interrupted = reconnect(&interrupted_login);
+        assert_stopped_worker_releases_launches(
+            |method, body| request(method, "/battles", &cookie, body),
+            [traced_player, interrupted_account], arena, bot,
+        );
+
         (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, controlled.0), parameter_count)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
@@ -1975,6 +1990,60 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         .execute(&repository.connection_pool())
         .await
         .unwrap();
+}
+
+fn assert_stopped_worker_releases_launches(
+    request: impl Fn(&str, Json) -> (u16, Json) + Sync,
+    players: [i64; 2],
+    arena: i32,
+    bot: i64,
+) {
+    use std::time::{Duration, Instant};
+
+    let launch = |player| {
+        request(
+            "POST",
+            json!({
+                "arena_type": arena, "duration_seconds": 300,
+                "players": [{"account_id": player, "team": 1, "inventory_id": 1}],
+                "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
+            }),
+        )
+    };
+    let reservation_count = || {
+        let (status, options) = request("GET", Json::Null);
+        assert_eq!(status, 200);
+        options["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|player| {
+                players.contains(&player["id"].as_i64().unwrap())
+                    && player["unavailable_reason"] == "Battle is being prepared"
+            })
+            .count()
+    };
+    let (preparing, interrupt) = telemetry_capture::interrupt_admin_preparation();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| launch(players[0]));
+        preparing.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = scope.spawn(|| launch(players[1]));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while reservation_count() != 2 {
+            assert!(
+                Instant::now() < deadline,
+                "both launches must reach preparation"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        interrupt.send(()).unwrap();
+        for pending in [first, second] {
+            let (status, failure) = pending.join().unwrap();
+            assert_eq!(status, 500, "{failure}");
+            assert_eq!(failure["message"], "The arena could not be prepared.");
+        }
+    });
+    assert_eq!(reservation_count(), 0);
 }
 
 fn alternative_gun(

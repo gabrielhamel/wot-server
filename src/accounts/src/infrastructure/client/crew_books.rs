@@ -97,37 +97,6 @@ pub(super) fn load(
     Ok(result)
 }
 
-impl GarageCatalog {
-    pub(super) fn conversion_books(
-        &self,
-        nation: u8,
-        mut xp: u32,
-    ) -> Result<Vec<(i32, u32)>, ProgressionError> {
-        if xp == 0 {
-            return Ok(Vec::new());
-        }
-        [250_000, 100_000, 20_000]
-            .into_iter()
-            .map(|amount| {
-                let (&book, _) = self
-                    .crew_books
-                    .iter()
-                    .find(|(_, book)| {
-                        book.training.audience
-                            == (CrewBookAudience::Vehicle {
-                                nation: Some(nation),
-                            })
-                            && book.training.xp == amount
-                    })
-                    .ok_or(ProgressionError::CatalogUnavailable)?;
-                let count = xp / (amount + 1) + u32::from(amount == 20_000);
-                xp %= amount + 1;
-                Ok((book, count))
-            })
-            .collect()
-    }
-}
-
 impl CrewBookVehicles for GarageCatalog {
     fn owned(&self, account: &AccountSnapshot, id: i64) -> Result<CrewVehicle, ProgressionError> {
         self.owned_crew_vehicle(account, id)

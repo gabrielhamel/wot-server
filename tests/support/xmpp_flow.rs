@@ -318,6 +318,10 @@ pub fn exercise(
     let mut first = Chat::connect(address, a_id, &a_token);
     first.message(b_id, "   ");
     assert!(first.until("</message>").contains("not-allowed"));
+    let empty = first.history(b_id, "empty-history");
+    assert!(empty.contains("type='chat' id='history-empty-history'"));
+    assert!(empty.contains(&format!("to='{a_id}@wot-server.local/wot'")));
+    assert!(!empty.contains("<body"));
     first.close();
     let mut first = Chat::connect(address, a_id, &a_token);
     let restored = first.before_ping();
@@ -325,7 +329,7 @@ pub fn exercise(
         !restored.contains(&format!(
             "<message type='chat' from='{b_id}@wot-server.local'"
         )),
-        "A rejected message restored a conversation: {restored}"
+        "An empty history request or rejected message restored a conversation: {restored}"
     );
     first.write("<unknown id='unsupported-stanza'/>");
     first.write("<iq type='set' id='unsupported-storage'><query xmlns='http://wargaming.net/xmpp#storage'/></iq>");
@@ -356,10 +360,6 @@ pub fn exercise(
             && roster.contains("name='TestPlayerB'")
             && roster.contains("ask='subscribe'")
     );
-    let empty = first.history(b_id, "empty-history");
-    assert!(empty.contains("type='chat' id='history-empty-history'"));
-    assert!(empty.contains(&format!("to='{a_id}@wot-server.local/wot'")));
-    assert!(!empty.contains("<body"));
     first.write(&format!("<message type='chat' from='{b_id}@wot-server.local' to='{b_id}@wot-server.local'><body>Offline &amp; durable é</body></message>"));
     first.write(&format!("<message type='chat' id='too-fast' to='{b_id}@wot-server.local'><body>Rate limited</body></message>"));
     let rejected = first.until("</message>");
@@ -550,4 +550,5 @@ pub fn exercise(
     assert!(final_peer.until("</iq>").contains("subscription='remove'"));
     final_peer.close();
     crate::telemetry_capture::assert_private_chat_eligibility(a_id, b_id);
+    crate::telemetry_capture::assert_history_traces(a_id, b_id);
 }

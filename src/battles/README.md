@@ -48,7 +48,7 @@ argument types with BaseApp. The bundle supplies their wire IDs. A spectator
 camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
-sample for first-person viewing.
+sample for first-person viewing. A strategic aim command reports the driver's aim decision. If an observer's camera update fails, Battles disconnects that observer and records the delivery failure on the control span.
 
 Mercury decodes Avatar messenger arguments into a typed request before the
 battle worker receives it. An invalid channel selector or oversized argument

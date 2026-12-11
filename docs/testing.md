@@ -78,6 +78,7 @@ cargo test --locked -p wot-training-rooms --lib application::tests
 cargo test --locked -p wot-battles --lib chat::
 cargo test --locked -p wot-accounts --lib offer_fulfillment::application::tests
 cargo test --locked -p wot-accounts --lib previous_crew
+cargo test --locked -p wot-accounts --lib domain::crew_conversion::tests
 cargo test --locked -p wot-player-sessions --lib domain::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
 ```
@@ -92,6 +93,10 @@ exercise a purchase, an outdated revision and insufficient funds using an
 in-memory catalog. The Player Sessions cases check that a committed contact edit
 survives a failed roster refresh and that an older refresh cannot overwrite a
 newer edit or explicit roster read.
+
+The crew conversion tests exercise the barracks XP cutoff, per-member XP
+rounding and national book payouts. A missing book or a full depot entry must
+leave both the roster and depot intact.
 
 For a focused PostgreSQL run, set `WOT_TEST_DATABASE_URL` to a development
 database. This example needs only PostgreSQL. Substitute another test name from

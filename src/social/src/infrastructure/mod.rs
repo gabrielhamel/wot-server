@@ -169,6 +169,10 @@ impl SocialRepository for PostgresSocial {
         self.check_private_chat(owner, peer).await
     }
 
+    async fn history(&self, owner: i64, peer: i64) -> anyhow::Result<Vec<ChatMessage>> {
+        self.message_history(owner, peer).await
+    }
+
     #[tracing::instrument(name = "social.open", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation> {
         self.open_conversation(owner, peer).await

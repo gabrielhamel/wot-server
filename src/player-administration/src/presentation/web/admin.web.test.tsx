@@ -1836,6 +1836,79 @@ it("uses the current gun’s default rounds throughout a restored owned loadout"
   }
 });
 
+it("lists and restores legacy bot rosters in the battle library", async () => {
+  const legacySetup = {
+    arena_type: 5,
+    duration_seconds: 600,
+    parameters: {},
+    dummies: [{ team: 2, loadout: { vehicle: 81 } }],
+  };
+  localStorage.setItem(
+    "wot.admin.battles.saved.v1",
+    JSON.stringify([
+      { name: "Old practice", mapName: "Prokhorovka", setup: legacySetup },
+      { name: "Damaged", mapName: "Prokhorovka", setup: { ...legacySetup, dummies: null } },
+    ]),
+  );
+  localStorage.setItem(
+    "wot.admin.battles.history.v1",
+    JSON.stringify([
+      {
+        name: "Previous launch",
+        mapName: "Prokhorovka",
+        setup: {
+          ...legacySetup,
+          dummies: [{ team: 2, behavior: "quickybaby", loadout: { vehicle: 81 } }],
+        },
+      },
+    ]),
+  );
+  const telemetry = captureTraces();
+  httpServer.use(
+    players(),
+    http.get(`${origin}/battles`, () =>
+      HttpResponse.json({
+        maps: [{ id: 5, name: "Prokhorovka" }],
+        limits: {
+          max_entrants: 30,
+          min_duration_seconds: 300,
+          max_duration_seconds: 1800,
+          duration_step_seconds: 60,
+          default_duration_seconds: 900,
+        },
+        parameters: [],
+        players: [],
+        bot_connectors: [],
+        custom_vehicles: [{ id: 81, name: "T-34" }],
+        observer_available: false,
+      }),
+    ),
+    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([])),
+  );
+  try {
+    const { user } = openAdmin(true);
+    await user.click(await screen.findByRole("tab", { name: "Admin" }));
+    await user.click(await screen.findByRole("link", { name: "Battles" }));
+    const behavior = await screen.findByRole("combobox", { name: "Behavior for Bot 1" });
+    expect(behavior).toHaveDisplayValue("Connector unavailable");
+    expect(screen.getByText("Loaded from your last launched battle")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Saved battles (1)" }));
+    expect(screen.getByRole("row", { name: /Old practice Prokhorovka 0 1/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load Old practice" }));
+    await user.click(screen.getByRole("button", { name: "Load battle" }));
+    expect(await screen.findByText("Loaded Old practice.")).toBeVisible();
+    expect(await screen.findByRole("combobox", { name: "Behavior for Bot 1" })).toHaveDisplayValue(
+      "Stationary",
+    );
+    expect(screen.getByLabelText("Vehicle for Bot 1")).toHaveValue("T-34");
+    const load = telemetry.spans().find((span) => span.name === "web.admin.load_battle_setup");
+    expect(load?.attributes).toMatchObject({ "input.bots.count": 1, "output.outcome": "success" });
+  } finally {
+    localStorage.clear();
+    await telemetry.stop();
+  }
+});
+
 it("restores and resets saved battle setups", { timeout: 20_000 }, async () => {
   let commanderOnline = true;
   const reconnected = { id: "abcdef0123456789abcdef0123456789", name: "QuickyBaby" };

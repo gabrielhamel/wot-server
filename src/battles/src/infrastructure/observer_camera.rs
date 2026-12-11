@@ -52,6 +52,25 @@ impl From<RemoteCamera> for CameraData {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CameraRelay {
+    Delivered,
+    ObserverDeliveryFailed,
+    InvalidCamera,
+    VehicleUnavailable,
+}
+
+impl CameraRelay {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Delivered => "accepted",
+            Self::ObserverDeliveryFailed => "delivery_failed",
+            Self::InvalidCamera => "invalid_camera",
+            Self::VehicleUnavailable => "vehicle_unavailable",
+        }
+    }
+}
+
 pub(super) struct CameraWire {
     first_person: u8,
     camera: u8,
@@ -403,17 +422,17 @@ impl Battle {
         wire: &ArenaWire,
         peer: ParticipantId,
         sample: RemoteCamera,
-    ) -> &'static str {
+    ) -> CameraRelay {
         // Indices into the client's CTRL_MODES used by AvatarObserver's observable views.
         let last_clock = f64::from(u32::MAX) * TICK.as_secs_f64();
         if !(0.0..=last_clock).contains(&sample.time)
             || !sample.shot_point.length_squared().is_finite()
             || !matches!(sample.mode, 0..=3 | 7 | 8 | 12 | 16)
         {
-            return "invalid_camera";
+            return CameraRelay::InvalidCamera;
         }
         let Some(driver) = self.players.get_mut(&peer) else {
-            return "vehicle_unavailable";
+            return CameraRelay::VehicleUnavailable;
         };
         let previous = driver.draw_origin(driver);
         driver.remote_camera = Some(sample);
@@ -422,7 +441,7 @@ impl Battle {
         }
         let target = driver.vehicle.entity_id;
         let mut delivered = 0;
-        let mut outcome = "accepted";
+        let mut outcome = CameraRelay::Delivered;
         for (&recipient, viewer) in &self.players {
             if viewer.entered && viewer.spectating == Some(target) {
                 match wire
@@ -433,7 +452,7 @@ impl Battle {
                     Err(error) => {
                         error!(%error, "Could not relay first-person camera");
                         delivery.disconnect(recipient);
-                        outcome = "delivery_failed";
+                        outcome = CameraRelay::ObserverDeliveryFailed;
                     }
                 }
             }

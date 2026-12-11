@@ -88,6 +88,9 @@ Confirmed from supplied client sources:
   the player confirmed they could type and send.
   The latest 16 conversations are also restored at login. Requested history
   uses the same message UUIDs so the client can reconcile it with unread messages.
+  History queries read the retained pair under the bilateral block check. A
+  missing pair returns an empty history. Opening windows and sending messages
+  determine which conversations are restored and their order.
   Sender metadata is `wgexts/userid/nickname`; message IDs use WG's `message-id`
   extension; timestamps use `urn:xmpp:delay` UTC stamps.
 - `proto/xmpp/messages/provider.py`: outgoing text is echoed locally before the

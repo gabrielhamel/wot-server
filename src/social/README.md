@@ -9,7 +9,7 @@ users, own socket connections, alter account identities, or implement battles.
 | Layer | Responsibility |
 | --- | --- |
 | `domain/` | Player/contact concepts, typed changes, durable private-conversation/message models, legacy room subscriptions and request budgets. |
-| `application/` | Validated search, contact, private-open/send/restore operations through `SocialRepository`. |
+| `application/` | Validated search, contact, private history, open, send and restore operations through `SocialRepository`. |
 | `infrastructure/mod.rs` | Accounts directory adapter, PostgreSQL contacts and presence-observer queries. |
 | [`domain/contacts.rs`](src/domain/contacts.rs) | Decides directed legacy contact changes and ignore transitions. Defines the roster capacity for both legacy and native friendship commands. |
 | [`infrastructure/contacts.rs`](src/infrastructure/contacts.rs) | Locks rosters, reads contact entries and stores the changes selected by the domain. |
@@ -51,7 +51,9 @@ sender, recipient and text. It validates the body before opening the conversatio
 One transaction checks the block and capacity rules, saves the message, and
 updates both recent-conversation lists. XMPP receives the committed message with
 its stable ID, timestamp and canonical sender for delivery. Explicit history
-requests use the separate conversation read operation.
+requests call `SocialService::history`. It reads retained messages under the same
+ordered participant locks and returns an empty list for a blocked or missing
+conversation. Only explicit opens and sends change the recent windows.
 
 Player Sessions consumes the [published Social contract](src/contract.rs), which
 exposes Social operations without the repository or PostgreSQL adapter. Server

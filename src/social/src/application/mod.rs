@@ -36,6 +36,7 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
         owner: i64,
         peer: i64,
     ) -> anyhow::Result<PrivateChatEligibility>;
+    async fn history(&self, owner: i64, peer: i64) -> anyhow::Result<Vec<ChatMessage>>;
     async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation>;
     async fn send_private_message(
         &self,
@@ -223,6 +224,24 @@ impl SocialService {
                 tracing::error!(%error, "Could not check private chat eligibility");
             }
         }
+        result
+    }
+
+    #[tracing::instrument(name = "social.history", skip_all, fields(
+        ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer,
+        output.count = tracing::field::Empty, otel.status_code = tracing::field::Empty
+    ), err)]
+    pub async fn history(&self, owner: i64, peer: i64) -> anyhow::Result<Vec<ChatMessage>> {
+        let span = tracing::Span::current();
+        let result = if super::domain::distinct_accounts(owner, peer) {
+            self.repository.history(owner, peer).await
+        } else {
+            Err(anyhow::anyhow!("Invalid private recipient"))
+        };
+        match &result {
+            Ok(messages) => span.record("output.count", messages.len()),
+            Err(_) => span.record("otel.status_code", "ERROR"),
+        };
         result
     }
 
