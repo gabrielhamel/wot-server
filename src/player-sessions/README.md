@@ -30,11 +30,13 @@ four Account creations at a time. The gateway attaches completed Accounts to
 their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
-The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Native settings writes use the snapshot loaded in their write transaction. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
+The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Accounts returns the revisions observed in the settings transaction. Repeating a saved preference on a current garage receives a successful acknowledgement without a cache update. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
 
 For a currency grant, Accounts publishes the currency and its resulting balance.
 The [native update adapter](src/infrastructure/gateway/account_updates.rs) selects
 the client stat key and encodes the previous and committed garage revisions.
+For a depot grant, it uses the committed item and total to update the equipment,
+crew book or crew skin inventory table and includes the accompanying garage statistics.
 Player Sessions forwards a grant operation ID to
 Accounts when the caller supplies one. A matching committed receipt returns
 the current account view and original revision to the caller. Only a fresh
@@ -56,8 +58,9 @@ generation, garage entity and account revision captured at preparation. They
 switch the player to the arena after Mercury queues the handoff. A failed
 delivery disconnects that transport.
 
-For dashboard launches, the bounded Battles preparation worker projects the player and
-bot loadouts from immutable garage snapshots while the gateway continues serving other clients.
+For a native Training Room, the bounded Battles preparation worker resolves the confirmed
+vehicle and observer seats while the gateway continues serving other clients. The same worker
+projects dashboard player and bot loadouts from the captured selections.
 Player Sessions returns seat-specific rejections to the dashboard. It reserves connectors only
 after rechecking the selected garages.
 
