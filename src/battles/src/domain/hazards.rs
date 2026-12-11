@@ -1,0 +1,115 @@
+use std::time::Duration;
+
+pub(crate) struct DrowningExpiry {
+    pub(crate) deadline: Duration,
+    pub(crate) track_attacker: Option<u32>,
+    pub(crate) pusher: Option<u32>,
+}
+
+pub(crate) struct RoofCountdown {
+    pub(crate) start_seconds: f64,
+    pub(crate) deadline_seconds: f64,
+    pub(crate) pusher: Option<u32>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum HazardDeath {
+    Drowning {
+        attacker: u32,
+    },
+    Overturn {
+        attacker: u32,
+        duration_seconds: f64,
+    },
+}
+
+impl HazardDeath {
+    pub(crate) fn resolve(
+        vehicle: u32,
+        arena_time: Duration,
+        drowning: Option<&DrowningExpiry>,
+        roof: Option<RoofCountdown>,
+    ) -> Option<Self> {
+        if let Some(roof) = roof
+            && roof.deadline_seconds <= arena_time.as_secs_f64()
+            && let Ok(deadline) = Duration::try_from_secs_f64(roof.deadline_seconds)
+            && drowning.is_none_or(|drowning| deadline < drowning.deadline)
+        {
+            return Some(Self::Overturn {
+                attacker: roof.pusher.unwrap_or(vehicle),
+                duration_seconds: roof.deadline_seconds - roof.start_seconds,
+            });
+        }
+        drowning.map(|drowning| Self::Drowning {
+            attacker: drowning
+                .track_attacker
+                .or(drowning.pusher)
+                .unwrap_or(vehicle),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roof(deadline_seconds: f64, pusher: Option<u32>) -> RoofCountdown {
+        RoofCountdown {
+            start_seconds: 0.0,
+            deadline_seconds,
+            pusher,
+        }
+    }
+
+    #[test]
+    fn earlier_hazard_wins_and_drowning_wins_a_tie() {
+        let drowning = DrowningExpiry {
+            deadline: Duration::from_secs(2),
+            track_attacker: Some(12),
+            pusher: Some(13),
+        };
+        let now = Duration::from_secs(3);
+        let decide = |deadline| {
+            HazardDeath::resolve(5, now, Some(&drowning), Some(roof(deadline, Some(21))))
+        };
+        assert_eq!(
+            decide(1.0),
+            Some(HazardDeath::Overturn {
+                attacker: 21,
+                duration_seconds: 1.0
+            })
+        );
+        assert_eq!(decide(2.0), Some(HazardDeath::Drowning { attacker: 12 }));
+        assert_eq!(decide(3.0), Some(HazardDeath::Drowning { attacker: 12 }));
+    }
+
+    #[test]
+    fn a_single_hazard_uses_its_own_credit_and_deadline() {
+        let now = Duration::from_secs(2);
+        let mut drowning = DrowningExpiry {
+            deadline: now,
+            track_attacker: None,
+            pusher: Some(13),
+        };
+        assert_eq!(
+            HazardDeath::resolve(5, now, Some(&drowning), None),
+            Some(HazardDeath::Drowning { attacker: 13 })
+        );
+        drowning.pusher = None;
+        assert_eq!(
+            HazardDeath::resolve(5, now, Some(&drowning), None),
+            Some(HazardDeath::Drowning { attacker: 5 })
+        );
+        assert_eq!(
+            HazardDeath::resolve(5, now, None, Some(roof(3.0, None))),
+            None
+        );
+        assert_eq!(
+            HazardDeath::resolve(5, now, None, Some(roof(2.0, None))),
+            Some(HazardDeath::Overturn {
+                attacker: 5,
+                duration_seconds: 2.0
+            })
+        );
+    }
+}

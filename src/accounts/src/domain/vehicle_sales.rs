@@ -1,6 +1,6 @@
 use super::{
     AccountSnapshot, CrewRoster, DepotProceeds, DepotSale, DepotStock, EquipmentPrice,
-    ProgressionError, ShellLayout,
+    ProgressionError, ShellLayout, depot::return_to_depot,
 };
 use std::collections::BTreeSet;
 
@@ -162,20 +162,6 @@ fn add_proceeds(credits: i64, unit: i64, count: u32) -> Result<i64, ProgressionE
     unit.checked_mul(i64::from(count))
         .and_then(|proceeds| credits.checked_add(proceeds))
         .ok_or(ProgressionError::InvalidRequest)
-}
-
-fn return_to_depot(
-    depot: &mut std::collections::BTreeMap<i32, u32>,
-    item: i32,
-    count: u32,
-) -> Result<(), ProgressionError> {
-    if count > 0 {
-        let stock = depot.entry(item).or_default();
-        *stock = stock
-            .checked_add(count)
-            .ok_or(ProgressionError::InvalidRequest)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

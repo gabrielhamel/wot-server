@@ -129,9 +129,15 @@ whether a pivot preserves stationary concealment, binoculars and camouflage nets
 Battles classifies shallow water, deep submersion, side support and roof support.
 It applies the mounted gun’s underwater firing check and the client’s side-position
 performance factors. For overturned vehicles the arena either tests clearance
-for automatic righting or runs the destruction timer selected at launch. The driver receives independent track speeds in the Avatar
-auxiliary physics property. Peers receive engine mode and, on compatible
-chassis, wheel scroll and steering properties.
+for automatic righting or runs the destruction timer selected at launch. If
+drowning and overturn expire during the same tick, the hazard rule chooses
+the earlier deadline and gives drowning precedence on a tie. The arena publishes
+all deaths from that tick before checking the round result.
+[Hazard rule](src/domain/hazards.rs)
+
+The driver receives independent track speeds in the Avatar auxiliary physics
+property. Peers receive engine mode and, on compatible chassis, wheel scroll
+and steering properties.
 
 Battles uses the equipped gun and chassis factors from Accounts to widen the
 dispersion circle as the vehicle moves, traverses or fires. It contracts the

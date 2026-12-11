@@ -32,6 +32,12 @@ A legacy contact edit returns the committed change or no-op for the edited peer,
 or a typed rejection. Adds carry the canonical player name resolved before the
 transaction. Removals identify the peer and whether a friend entry remains.
 The session acknowledges the edit and applies its presence subscription immediately.
+For native friendships, Social resolves the two canonical names in one Accounts lookup
+before taking the participant locks. Changed and unchanged results carry both
+committed roster states and the available names. XMPP builds both players’ roster
+and presence pushes from that result. Saving, requesting and accepting require
+both identities. Decline, cancel and removal can clean up existing entries by
+ID if names are missing or the directory is unavailable.
 A separately timed roster refresh reconciles other changes, including XMPP edits.
 A failed refresh leaves the committed acknowledgement and peer update intact.
 

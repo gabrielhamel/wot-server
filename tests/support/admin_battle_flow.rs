@@ -1099,6 +1099,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
         }));
+        let (projecting, resume) = telemetry_capture::pause_next_transition(
+            "accounts.admin_battle_vehicle", Some(interrupted_account),
+        );
+        std::thread::scope(|scope| {
+            let launch = scope.spawn(launch_pair);
+            projecting.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            // The unrelated garage must finish a fresh request while projection is still paused.
+            peer.clear_resource(617);
+            equipment_flow::full_cache(&mut peer, &script);
+            interrupted.command(&script, "doCmdIntArr", vec![
+                Value::Int16(684), Value::Int16(1600),
+                Value::Seq(vec![Value::Int32(12), Value::Int32(22)]),
+            ]);
+            interrupted.until(&script, |p| p.responses.contains(&(684, 0)));
+            resume.send(()).expect("projection must still be waiting");
+            let (status, rejected) = launch.join().unwrap();
+            assert_eq!(status, 409, "{rejected}");
+            assert_eq!(rejected["message"], "A selected player or vehicle is no longer available. Refresh the player list and try again.");
+            assert_eq!(interrupted.resets, 0);
+        });
         let (preparing, resume) = telemetry_capture::pause_admin_preparation();
         std::thread::scope(|scope| {
             let launch = scope.spawn(launch_pair);

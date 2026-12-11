@@ -1,19 +1,18 @@
-use super::{
-    battles::{GarageHandoff, vehicle_loadout},
-    *,
-};
+use super::{battles::GarageHandoff, *};
 use crate::application::admin_battles::{
     AvailablePlayer, BattleChoice, BattleLaunchReceipt, BattleOptions, BattleRequest,
-    TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattlePlayer, TrainingBattleSeat,
-    TrainingBattleSetup,
+    TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattleSeat, TrainingBattleSetup,
 };
 use tokio::sync::oneshot;
 use wot_battles::contract::{
-    BattleLaunch, BattleLaunchRejection, BattleMode, BattleParameters, BattleParticipant,
-    BattlePreparation, BattlePreparationId,
+    BattleLaunch, BattleLaunchRejection, BattleMode, BattleParameters, BattlePreparation,
+    BattlePreparationId,
     bots::{BotConnectorId, BotId},
 };
 use wot_training_rooms::contract::TrainingRoomSettings;
+
+mod roster;
+use roster::SelectedPlayer;
 
 const MAX_PENDING: usize = 4;
 
@@ -235,57 +234,61 @@ impl Gateway {
         {
             return Err(Unavailable);
         }
-        let mut participants = Vec::new();
-        let mut players = Vec::new();
+        let mut players = Vec::with_capacity(setup.players.len());
+        let mut selections = Vec::with_capacity(setup.players.len());
         for player in setup.players {
-            let (selected, participant) = self.select_admin_battle_player(player)?;
-            players.push(selected);
-            participants.push(participant);
+            let (client, session) = self.selected_admin_session(player.account_id)?;
+            let account = &session.account.snapshot;
+            let handoff = GarageHandoff {
+                client,
+                participant: ParticipantId(session.generation),
+                entity: session
+                    .location
+                    .synchronized_entity()
+                    .ok_or(PlayerUnavailable)?,
+                revision: account.revision(),
+            };
+            players.push(handoff);
+            selections.push(SelectedPlayer {
+                participant: handoff.participant,
+                account: Arc::clone(&session.account),
+                player,
+            });
         }
-        let mut ids = (0..participants.len())
+        let mut ids = (0..players.len())
             .map(|_| self.reserve_battle_entity_ids())
             .collect::<Vec<_>>();
         let mut connectors = Vec::new();
+        let mut bots = Vec::with_capacity(setup.bots.len());
         for (index, bot) in setup.bots.into_iter().enumerate() {
-            let vehicle = self
-                .catalog
-                .custom_battle_vehicle(&bot.loadout, None)
-                .map_err(projection_failed)?
-                .ok_or(InvalidBot)?;
             let entities = self.reserve_battle_entity_ids();
-            match (bot.behavior, bot.connector_id) {
-                (crate::contract::BotBehavior::Connector, Some(connector_id)) => {
-                    let connector_id = BotConnectorId::parse(&connector_id).ok_or(InvalidBot)?;
-                    connectors.push((index + 1, connector_id, BotId(entities.vehicle)));
+            let id = BotId(entities.vehicle);
+            match (bot.behavior, bot.connector_id.as_deref()) {
+                (crate::contract::BotBehavior::Connector, Some(connector)) => {
+                    let connector = BotConnectorId::parse(connector).ok_or(InvalidBot)?;
+                    connectors.push((index + 1, connector, id));
                 }
                 (crate::contract::BotBehavior::Stationary, None) => {}
                 _ => return Err(InvalidBot),
             }
-            participants.push(BattleParticipant {
-                id: ParticipantId::bot(entities.vehicle),
-                account_id: 0,
-                name: format!("Bot {}", index + 1),
-                team: bot.team,
-                tactical_unit: None,
-                is_host: false,
-                observer: false,
-                bot_behavior: Some(bot.behavior),
-                customization_display_type: 2,
-                vehicle: vehicle_loadout(vehicle),
-            });
+            bots.push((id, bot));
             ids.push(entities);
         }
+        let arena_type = setup.arena_type;
+        let duration =
+            Duration::from_secs(u64::try_from(setup.duration_seconds).map_err(|_| InvalidSetup)?);
+        let catalog = self.catalog.clone();
         let id = self
             .battle_worker
-            .prepare(
-                BattleLaunch {
-                    arena_type: setup.arena_type,
-                    duration: Duration::from_secs(
-                        u64::try_from(setup.duration_seconds).map_err(|_| InvalidSetup)?,
-                    ),
-                    mode: BattleMode::Training,
-                    parameters,
-                    participants,
+            .prepare_with_roster(
+                move || {
+                    Ok(BattleLaunch {
+                        arena_type,
+                        duration,
+                        mode: BattleMode::Training,
+                        parameters,
+                        participants: roster::project(&catalog, selections, bots)?,
+                    })
                 },
                 ids,
             )
@@ -311,61 +314,6 @@ impl Gateway {
             })
             .map(|(&client, session)| (client, session))
             .ok_or(TrainingBattleError::PlayerUnavailable)
-    }
-
-    fn select_admin_battle_player(
-        &self,
-        player: TrainingBattlePlayer,
-    ) -> Result<(GarageHandoff, BattleParticipant), TrainingBattleError> {
-        use TrainingBattleError::PlayerUnavailable;
-        let (client, session) = self.selected_admin_session(player.account_id)?;
-        let entity = session.location.garage_entity().ok_or(PlayerUnavailable)?;
-        let account = &session.account.snapshot;
-        let (vehicle, observer) = match player.seat {
-            TrainingBattleSeat::Observer => (
-                self.observer_battle_loadout().ok_or(PlayerUnavailable)?,
-                true,
-            ),
-            TrainingBattleSeat::Custom(loadout) => {
-                let custom = self
-                    .catalog
-                    .custom_battle_vehicle(&loadout, Some(account.id()))
-                    .map_err(projection_failed)?
-                    .ok_or(TrainingBattleError::InvalidPlayerLoadout)?;
-                (vehicle_loadout(custom), false)
-            }
-            TrainingBattleSeat::Owned {
-                inventory_id,
-                overrides,
-            } => {
-                let owned = self
-                    .catalog
-                    .admin_battle_vehicle(account, inventory_id, overrides.as_ref())
-                    .map_err(projection_failed)?
-                    .map_err(TrainingBattleError::VehicleUnavailable)?;
-                (vehicle_loadout(owned), false)
-            }
-        };
-        Ok((
-            GarageHandoff {
-                client,
-                entity,
-                participant: ParticipantId(session.generation),
-                revision: account.revision(),
-            },
-            BattleParticipant {
-                id: ParticipantId(session.generation),
-                account_id: account.id(),
-                name: account.display_name().to_owned(),
-                team: player.team,
-                tactical_unit: player.tactical_unit,
-                is_host: false,
-                observer,
-                bot_behavior: None,
-                customization_display_type: account.customization_display_type(),
-                vehicle,
-            },
-        ))
     }
 
     pub(super) fn complete_admin_battle(
@@ -399,7 +347,11 @@ impl Gateway {
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         use TrainingBattleError::*;
         let span = tracing::Span::current();
-        let battle = match result.map_err(projection_failed)? {
+        let battle = match result.map_err(|error| {
+            error
+                .downcast::<TrainingBattleError>()
+                .unwrap_or_else(projection_failed)
+        })? {
             BattlePreparation::Ready(battle) => battle,
             BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength) => {
                 return Err(InvalidParameters);

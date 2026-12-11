@@ -1,5 +1,15 @@
 pub(crate) mod bond_vehicles;
 
+pub const CATALOG_TERMS: wot_accounts::contract::StoreCatalogTerms =
+    wot_accounts::contract::StoreCatalogTerms {
+        bond_vehicles: bond_vehicles::BOND_VEHICLES,
+        crew_skin_gold_price,
+    };
+
+fn crew_skin_gold_price(id: u16) -> Option<u32> {
+    matches!(id, 2..=4 | 7 | 101..=116 | 120..=124).then_some(200)
+}
+
 pub(crate) struct Quote {
     pub item: i32,
     pub currency: &'static str,

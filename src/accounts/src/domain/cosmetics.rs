@@ -177,10 +177,14 @@ pub struct VehicleOutfit {
 
 impl VehicleOutfit {
     pub fn is_empty(&self) -> bool {
-        self.style.is_none()
-            && self.seasonal_placements() == 0
-            && self.attachments.is_empty()
-            && self.stat_tracker.is_none()
+        self.placement_count() == 0
+    }
+
+    fn placement_count(&self) -> usize {
+        self.seasonal_placements()
+            + usize::from(self.style.is_some())
+            + self.attachments.len()
+            + usize::from(self.stat_tracker.is_some())
     }
 
     pub fn supports_season(&self, season: OutfitSeason) -> bool {
@@ -243,9 +247,11 @@ impl CosmeticState {
         vehicle: i64,
         slots: &VehicleCosmeticSlots,
         attachment_fits: impl Fn(u16, &Attachment) -> bool,
-    ) {
+    ) -> bool {
+        let mut changed = false;
         if let Some(seasons) = self.outfits.get_mut(&vehicle) {
             seasons.retain(|_, outfit| {
+                let before = outfit.placement_count();
                 outfit
                     .camouflage
                     .retain(|surface, _| slots.camouflage.contains(surface));
@@ -270,12 +276,16 @@ impl CosmeticState {
                 {
                     outfit.stat_tracker = None;
                 }
-                !outfit.is_empty()
+                let remaining = outfit.placement_count();
+                changed |= remaining == 0 || remaining != before;
+                remaining > 0
             });
             if seasons.is_empty() {
                 self.outfits.remove(&vehicle);
+                changed = true;
             }
         }
+        changed
     }
 
     #[tracing::instrument(

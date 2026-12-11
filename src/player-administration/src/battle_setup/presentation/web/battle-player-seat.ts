@@ -1,25 +1,10 @@
 import type {
   AdminBattleSetup,
   BattleOptions,
-  CustomBattleLoadout,
+  GarageSeat,
+  PlayerDraft,
+  SavedPlayer,
 } from "../../application/battle-contracts";
-
-import type { SavedPlayer } from "../../infrastructure/last-battle";
-
-type Unselected = { kind: "unselected" };
-type GarageSeat = Unselected | { kind: "observer" } | { kind: "owned"; inventoryId: number };
-type CatalogSeat = Unselected | { kind: "custom"; loadout: CustomBattleLoadout };
-
-export type PlayerDraft = {
-  name: string;
-  account_id: number;
-  team: number;
-  tactical_unit?: number;
-  picker: "garage" | "catalog";
-  garageSeat: GarageSeat;
-  catalogSeat: CatalogSeat;
-  ownedEdits: Record<number, CustomBattleLoadout>;
-};
 
 export const observerChoice = 0;
 

@@ -1,7 +1,8 @@
 use super::domain::{
     BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactEdit,
-    FriendshipAction, FriendshipChange, FriendshipRejection, MAX_BLOCK_LIST_ITEMS, Player,
-    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection, valid_message_body,
+    FriendshipAction, FriendshipChange, FriendshipRejection, FriendshipRoster,
+    MAX_BLOCK_LIST_ITEMS, Player, PrivateChatEligibility, PrivateConversation,
+    PrivateMessageRejection, valid_message_body,
 };
 use std::sync::Arc;
 
@@ -27,7 +28,7 @@ pub(super) trait SocialRepository: Send + Sync + 'static {
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<FriendshipChange>;
+    ) -> anyhow::Result<FriendshipChange<FriendshipRoster>>;
     async fn inbound_requests(&self, owner: i64) -> anyhow::Result<Vec<Player>>;
     async fn observers(&self, player: i64, online: &[i64]) -> anyhow::Result<Vec<i64>>;
     async fn player(&self, id: i64) -> anyhow::Result<Option<Player>>;
@@ -161,7 +162,7 @@ impl SocialService {
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<FriendshipChange> {
+    ) -> anyhow::Result<FriendshipChange<FriendshipRoster>> {
         let span = tracing::Span::current();
         let decision = if super::domain::distinct_accounts(owner, peer) {
             self.repository.friendship(owner, peer, action).await

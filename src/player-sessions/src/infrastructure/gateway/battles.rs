@@ -44,6 +44,21 @@ pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     }
 }
 
+pub(super) fn observer_battle_loadout(catalog: &GarageQueries) -> Option<VehicleLoadout> {
+    catalog
+        .training_observer_descriptor()
+        .map(|descriptor| VehicleLoadout {
+            vehicle_type_id: None,
+            descriptor: descriptor.to_vec(),
+            fittings: Default::default(),
+            outfits: Default::default(),
+            health: 1,
+            crew_size: 0,
+            ammunition: Vec::new(),
+            performance: None,
+        })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct GarageHandoff {
     pub client: ClientKey,
@@ -157,21 +172,6 @@ impl Gateway {
             .insert(player.participant, player.client);
         span.record("output.outcome", "handed_off");
         true
-    }
-
-    pub(super) fn observer_battle_loadout(&self) -> Option<VehicleLoadout> {
-        self.catalog
-            .training_observer_descriptor()
-            .map(|descriptor| VehicleLoadout {
-                vehicle_type_id: None,
-                descriptor: descriptor.to_vec(),
-                fittings: Default::default(),
-                outfits: Default::default(),
-                health: 1,
-                crew_size: 0,
-                ammunition: Vec::new(),
-                performance: None,
-            })
     }
 
     pub(super) fn reserve_battle_entity_ids(&mut self) -> BattleEntityIds {

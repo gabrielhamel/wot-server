@@ -49,6 +49,16 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
             "reads_equipped_battle_performance_from_the_client_bundle",
         ],
         &[
+            "--features",
+            "integration-test-support",
+            "--test",
+            "modules",
+            "fitting_a_gun_conserves_shells_and_only_revises_real_changes",
+            "--",
+            "--ignored",
+            "--exact",
+        ],
+        &[
             "-p",
             "wot-battles",
             "--",

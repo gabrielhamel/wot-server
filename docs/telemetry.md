@@ -174,7 +174,8 @@ Admin and Store API requests keep their own request spans.
 Dashboard battle launches keep the browser parent through authentication,
 `admin.start_battle`, the gateway request and the arena worker. An invalid combination of seat fields ends at `admin.start_battle` with `invalid_player_loadout`. Both launch paths count successful roster transfers. If every transfer fails, the dashboard records `preparation_failed`. A confirmed Training Room starts the arena, records `launched_partial` and queues the departures. Accounts records
 the catalog vehicle for each custom player or bot seat, its loadout
-counts, lowest configured perk efficiency and requested HP. The projection
+counts, lowest configured perk efficiency and requested HP. Dashboard roster
+projection runs on the bounded preparation worker under the gateway launch span. The projection
 records the final HP and loaded rounds. The shared options lookup records
 stock HP, shell type count and ammunition capacity. Custom player projections
 carry the selected account ID. The dashboard launch spans count player seats
@@ -183,7 +184,7 @@ separate authenticated lookup traces the selected account and inventory ID
 when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.
 Named saves, explicit loads and launches in the admin Battles panel trace their
-owned-vehicle lookups, current options, launch request and browser storage
+owned-vehicle and custom-vehicle lookups, current options, launch request and browser storage
 writes under the corresponding browser workflow. Storage spans distinguish
 named saves from successful-start history. They record arena ID and seat
 counts. Setup names, player names and serialized configurations stay local.
@@ -734,7 +735,9 @@ role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,
 email values, player-entered registration usernames and cookie secrets stay out
 of these spans.
-Ammunition and progression completions retain the command parent across worker and delivery queues. Both record the write outcome and the delivery outcome, including an error status when storage fails and the client receives a failure reply. Remembered crew returns record the target vehicle, eligible seat count on success, and the roster decision before persistence. Crew retraining records its course, target specialization and decision below the progression planner. Crew qualification changes record the requested role, target specialization, member ID and roster decision under the same planner. Vehicle row writes in a general progression transaction identify an acquisition, sale or change of ammunition. A garage-slot purchase requires only the conditional account update.
+Ammunition and progression completions retain the command parent across worker and delivery queues. Both record the write outcome and the delivery outcome, including an error status when storage fails and the client receives a failure reply. For a module fit, `accounts.modules.equip` records `unchanged`, `installed`,
+`weapon_changed` or `rejected`. A fit that leaves the garage unchanged sends
+a success response at the existing revision. Remembered crew returns record the target vehicle, eligible seat count on success, and the roster decision before persistence. Crew retraining records its course, target specialization and decision below the progression planner. Crew qualification changes record the requested role, target specialization, member ID and roster decision under the same planner. Vehicle row writes in a general progression transaction identify an acquisition, sale or change of ammunition. A garage-slot purchase requires only the conditional account update.
 
 A Premium purchase traces a single revision-checked UPDATE for gold and the entitlement expiry. Accelerated crew training records the elite status and the roster decision before a changed selection is persisted.
 
@@ -846,7 +849,7 @@ An XMPP block or unblock request calls `social.update_block_list` once. The serv
 
 Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. A committed edit carries the affected peer into the native acknowledgement and presence update. The separate `player_sessions.social.refresh_presence` span records whether the full roster could be refreshed. Its failure leaves the command outcome intact.
 
-A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states or rejection and records delivery under the request.
+A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states and available player names directly from the Social result. Delivery stays under the originating request.
 
 The telemetry capture helper under tests/support inspects exported spans
 from normal garage and XMPP flows. Regression coverage verifies same-trace

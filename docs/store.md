@@ -62,7 +62,8 @@ consumables and directives. The Improved Equipment section includes eligible
 `deluxe` items with positive bond prices even when their bundle entry is hidden
 by `notInShop`. Checkout adds one copy to the depot and debits bonds in the
 same account revision.
-The Store keeps its mapped gold offers for crew skins and adds the other EU
+Store supplies its 200-gold offers for selected crew skins when Accounts builds
+the catalog. The native garage keeps the resource price. The Store adds other EU
 skins with a positive catalog price in credits, gold or bonds. It honors
 item and price-group `notInShop` flags and region restrictions. Styles use
 the mapped Bond Shop offers. The extractor brings over `artefacts.mo`,

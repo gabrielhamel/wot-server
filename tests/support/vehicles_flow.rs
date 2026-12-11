@@ -177,13 +177,7 @@ pub fn assert_progression_writes(buyer: i64, seller: i64) {
             })
             .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
     };
-    for (account, request, vehicle_write) in [
-        (buyer, "517", None),            // Garage slot
-        (buyer, "407", Some("UPDATE")),  // Gun change
-        (buyer, "510", Some("INSERT")),  // Vehicle purchase
-        (seller, "695", Some("UPDATE")), // Combined shell and consumable fill
-        (seller, "757", Some("DELETE")), // Vehicle sale
-    ] {
+    let gateway_for = |account: i64, request: &str| {
         let root = spans
             .iter()
             .find(|span| {
@@ -193,7 +187,16 @@ pub fn assert_progression_writes(buyer: i64, seller: i64) {
             })
             .unwrap();
         let command = child(root, "player_sessions.commands.command");
-        let gateway = child(command, "player_sessions.gateway.change_progression");
+        child(command, "player_sessions.gateway.change_progression")
+    };
+    for (account, request, vehicle_write) in [
+        (buyer, "517", None),            // Garage slot
+        (buyer, "407", Some("UPDATE")),  // Gun change
+        (buyer, "510", Some("INSERT")),  // Vehicle purchase
+        (seller, "695", Some("UPDATE")), // Combined shell and consumable fill
+        (seller, "757", Some("DELETE")), // Vehicle sale
+    ] {
+        let gateway = gateway_for(account, request);
         let commit = child(gateway, "accounts.garage.commit_progression");
         let transaction = child(
             child(commit, "accounts.save_progression"),
@@ -230,6 +233,25 @@ pub fn assert_progression_writes(buyer: i64, seller: i64) {
             "missing reply for request {request}"
         );
     }
+
+    let repeat = gateway_for(buyer, "418");
+    let plan = child(repeat, "accounts.progression.plan_progression");
+    assert!(has(
+        child(plan, "accounts.modules.equip"),
+        "output.outcome",
+        "unchanged"
+    ));
+    let response = child(repeat, "player_sessions.gateway.progression_response");
+    assert!(has(response, "output.outcome", "unchanged"));
+    assert!(has(
+        child(response, "mercury.response"),
+        "output.delivery",
+        "sent"
+    ));
+    assert!(!spans.iter().any(|span| {
+        span.parent_span_id == repeat.span_context.span_id()
+            && span.name == "accounts.garage.commit_progression"
+    }));
 }
 
 pub fn exercise(peer: &mut Peer, dispatch: &ScriptDispatch, previous: &Pickle) -> Pickle {

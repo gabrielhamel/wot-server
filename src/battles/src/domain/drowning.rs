@@ -17,7 +17,7 @@ pub(crate) enum Immersion {
 pub(crate) enum DrowningTransition {
     Unchanged,
     Changed(Option<DrownWarning>),
-    Drowned,
+    Drowned { deadline: Duration },
 }
 
 pub(crate) fn advance(
@@ -38,7 +38,7 @@ pub(crate) fn advance(
                 _ => arena_time.saturating_add(submersion_time),
             };
             if arena_time >= deadline {
-                return Drowned;
+                return Drowned { deadline };
             }
             Some(Danger { deadline })
         }
@@ -68,7 +68,7 @@ mod tests {
             advance(danger, Deep, deadline - Duration::from_nanos(1), delay),
             Unchanged
         );
-        assert_eq!(advance(danger, Deep, deadline, delay), Drowned);
+        assert_eq!(advance(danger, Deep, deadline, delay), Drowned { deadline });
         assert_eq!(
             advance(danger, Shallow, deadline, delay),
             Changed(Some(Caution))
@@ -80,7 +80,10 @@ mod tests {
                 deadline: deadline + delay
             }))
         );
-        assert_eq!(advance(None, Deep, start, Duration::ZERO), Drowned);
+        assert_eq!(
+            advance(None, Deep, start, Duration::ZERO),
+            Drowned { deadline: start }
+        );
         assert_eq!(
             advance(None, Shallow, start, Duration::ZERO),
             Changed(Some(Caution))

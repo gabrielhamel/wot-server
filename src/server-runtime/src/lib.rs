@@ -96,7 +96,7 @@ async fn serve(
     let account_services = wot_accounts::postgres::service(
         pool.clone(),
         resources.clone(),
-        wot_store::contract::BOND_VEHICLES,
+        wot_store::contract::CATALOG_TERMS,
     )
     .await?;
     let key_path = config.private_key.clone();

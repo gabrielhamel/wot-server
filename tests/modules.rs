@@ -107,6 +107,100 @@ fn purchase_install_and_depot_swap_conserve_modules_and_money() {
 }
 
 #[test]
+fn equipping_the_current_module_preserves_both_implicit_stock_and_saved_loadouts() {
+    let rules = rules();
+    let mut account = snapshot();
+    let original = account.progression.clone();
+    assert_eq!(
+        rules.equip(&mut account, 42, 40, 0, false, &defaults()),
+        Ok(ModuleInstallation::Unchanged)
+    );
+    assert_eq!(account.progression, original);
+
+    account.progression.unlocks.insert(41);
+    assert_eq!(
+        rules.equip(&mut account, 42, 41, 0, true, &defaults()),
+        Ok(ModuleInstallation::WeaponChanged {
+            previous: rules.stock.clone()
+        })
+    );
+    let saved = account.progression.clone();
+    let balances = account.balances.clone();
+    assert_eq!(
+        rules.equip(&mut account, 42, 41, 0, false, &defaults()),
+        Ok(ModuleInstallation::Unchanged)
+    );
+    assert_eq!(account.progression, saved);
+    assert_eq!(account.balances, balances);
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR"]
+fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
+    let directory = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+    let bundle = wot_resources::ResourceBundle::open(std::path::Path::new(&directory)).unwrap();
+    let mut account = snapshot();
+    let key = "germany:G12_Ltraktor".to_owned();
+    let catalog = GarageCatalog::load(bundle, std::slice::from_ref(&key)).unwrap();
+    account.vehicles[0].catalog_key = key;
+    account.balances = Balances::default();
+    account.progression.unlocks.insert(515604);
+    let equip = |account| {
+        catalog
+            .plan_progression(
+                account,
+                ProgressionCommand::Equip {
+                    inventory_id: 42,
+                    item: 515604,
+                    gun: 0,
+                    buy: true,
+                },
+            )
+            .unwrap()
+            .snapshot
+    };
+
+    let legacy = equip(account.clone());
+    assert_eq!(legacy.revision, account.revision + 1);
+    assert!(!legacy.depot_shells.is_empty());
+    let shell = *legacy.depot_shells.keys().next().unwrap();
+    account.depot_shells.insert(shell, 2);
+    account.vehicles[0].ammunition = Some(VehicleAmmunition {
+        loaded: vec![(shell, 3)],
+    });
+    let mut fitted = equip(account);
+    assert_eq!(fitted.depot_shells, BTreeMap::from([(shell, 5)]));
+    let unloaded = &fitted.vehicles[0].ammunition.as_ref().unwrap().loaded;
+    assert!(!unloaded.is_empty());
+    assert!(unloaded.iter().all(|(_, count)| *count == 0));
+
+    let repeated = equip(fitted.clone());
+    assert_eq!(repeated.revision, fitted.revision);
+    assert_eq!(repeated.balances, fitted.balances);
+    assert_eq!(repeated.vehicles, fitted.vehicles);
+    assert_eq!(repeated.depot_shells, fitted.depot_shells);
+    assert_eq!(repeated.progression, fitted.progression);
+
+    let unsupported = VehicleOutfit {
+        stat_tracker: Some(StatTracker {
+            id: 1,
+            slot_id: u16::MAX,
+        }),
+        ..Default::default()
+    };
+    fitted
+        .progression
+        .cosmetics
+        .outfits
+        .insert(42, BTreeMap::from([(OutfitSeason::Common, unsupported)]));
+    let cleaned = equip(fitted);
+    assert_eq!(cleaned.revision, repeated.revision + 1);
+    assert_eq!(cleaned.progression, repeated.progression);
+    assert_eq!(cleaned.vehicles, repeated.vehicles);
+    assert_eq!(cleaned.depot_shells, repeated.depot_shells);
+}
+
+#[test]
 fn turret_and_gun_change_is_atomic_and_checks_both_unlocks() {
     let rules = rules();
     let mut s = snapshot();

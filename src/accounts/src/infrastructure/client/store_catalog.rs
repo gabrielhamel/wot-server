@@ -15,7 +15,7 @@ use wot_resources::catalog::TranslationCatalog;
 
 pub(super) fn load(
     catalog: &GarageCatalog,
-    bond_vehicles: &[BondVehicleOffer],
+    terms: crate::contract::StoreCatalogTerms,
 ) -> Result<Vec<StoreOffer>> {
     let fs = &catalog.filesystem;
     let prices = &catalog.prices;
@@ -108,8 +108,12 @@ pub(super) fn load(
             }
         }
     }
-    offers.extend(vehicle_listings(&catalog.offers, bond_vehicles));
-    offers.extend(super::crew_skins::store_offers(&catalog.crew_skins, prices));
+    offers.extend(vehicle_listings(&catalog.offers, terms.bond_vehicles));
+    offers.extend(super::crew_skins::store_offers(
+        &catalog.crew_skins,
+        prices,
+        terms.crew_skin_gold_price,
+    ));
     offers.sort_by(|a, b| {
         a.category
             .cmp(&b.category)

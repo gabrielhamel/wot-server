@@ -49,10 +49,10 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             .await
             .unwrap();
     let catalog = Arc::new(
-        GarageCatalog::load_with_bond_vehicles(
+        GarageCatalog::load_with_store_terms(
             resources.clone(),
             &starter,
-            wot_store::contract::BOND_VEHICLES,
+            wot_store::contract::CATALOG_TERMS,
         )
         .unwrap(),
     );
@@ -511,10 +511,10 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
 
         let near_expiry = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()).unwrap() + 5;
         runtime.block_on(
-            sqlx::query("UPDATE accounts.accounts SET progression = jsonb_set(progression, '{premium_expires_at}', to_jsonb($2::bigint)), gold = $3, bonds = $4, credits = 50000 WHERE id = $1")
+            sqlx::query("UPDATE accounts.accounts SET progression = jsonb_set(progression, '{premium_expires_at}', to_jsonb($2::bigint)), gold = $3, bonds = $4, credits = 100000 WHERE id = $1")
                 .bind(account_id)
                 .bind(near_expiry)
-                .bind(1350)
+                .bind(1550)
                 .bind(improved_price + 100)
                 .execute(&expiry_test_db)
         ).unwrap();
@@ -544,11 +544,11 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         ]);
         let native_diff = next_update(&mut expiring, &dispatch, persisted.revision + 1);
         assert_eq!(dict(&dict(&native_diff, "premium"), "premMask"), Pickle::I64(2));
-        assert_eq!(dict(&dict(&native_diff, "stats"), "gold"), Pickle::I64(1100));
+        assert_eq!(dict(&dict(&native_diff, "stats"), "gold"), Pickle::I64(1300));
         assert!(!persisted.progression.unlocks.contains(&pz_s35));
         super::depot_flow::send_array(&mut expiring, &dispatch, 814, 301, &[1, pz_s35, 0, 0, -1, 0], 0);
         let diff = next_update(&mut expiring, &dispatch, persisted.revision + 2);
-        assert_eq!(dict(&dict(&diff, "stats"), "gold"), Pickle::I64(100));
+        assert_eq!(dict(&dict(&diff, "stats"), "gold"), Pickle::I64(300));
         let (_, current_store) = request(Some(&expiry_token), None);
         assert_eq!(find_offer(&current_store, i64::from(pz_s35))["availability"], "in_garage");
         super::depot_flow::send_array(&mut expiring, &dispatch, 815, 301, &[1, pz_s35, 0, 0, -1, 0], -1);
@@ -603,6 +603,24 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert_eq!(dict(&dict(&diff, "stats"), "credits"), Pickle::I64(before.balances.credits - 50_000));
         assert_eq!(request(Some(&expiry_token), Some(&buy_birthday)).0, StatusCode::CONFLICT);
         assert_store_traces(account_id, birthday_item, "credits", 50_000, "accounts.crew_skins.check_purchase_limit");
+
+        let curated = with_skin["offers"].as_array().unwrap().iter()
+            .find(|offer| offer["name"] == "Pavel Rybalko").unwrap();
+        let curated_item = curated["item"].as_i64().unwrap();
+        assert_eq!(curated["price"], json!({"currency": "gold", "amount": 200}));
+        let quoted = json!({"item": curated_item, "price": curated["price"], "revision": with_skin["revision"]});
+        let (status, purchased_skin) = request(Some(&expiry_token), Some(&quoted));
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(find_offer(&purchased_skin, curated_item)["in_depot"], 1);
+        let bought_in_store = runtime.block_on(accounts.snapshot(account_id)).unwrap();
+        assert_eq!((bought_in_store.balances.gold, bought_in_store.balances.credits), (100, 50_000));
+        assert_eq!(request(Some(&expiry_token), Some(&quoted)).0, StatusCode::CONFLICT);
+        assert_store_traces(account_id, curated_item, "gold", 200, "accounts.crew_skins.check_purchase_limit");
+
+        super::depot_flow::send_four(&mut expiring, &dispatch, 818, 302, [1, curated_item, 1, 0], 0);
+        let bought_in_garage = runtime.block_on(accounts.snapshot(account_id)).unwrap();
+        assert_eq!((bought_in_garage.balances.gold, bought_in_garage.balances.credits), (100, 0));
+        assert_eq!(bought_in_garage.progression.depot.get(&(curated_item as i32)), Some(&2));
 
         expiring.disconnect();
         assert_tech_tree_traces(account_id);

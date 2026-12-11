@@ -6,19 +6,15 @@ import {
 import { validRammingMultiplier } from "../application/battle-contracts";
 import type {
   AdminBattleSetup,
+  BattleBotDraft,
   BattleOptions,
-  BotConnectorChoice,
   CustomBattleLoadout,
+  SavedPlayer,
 } from "../application/battle-contracts";
+import { findBotConnector } from "../application/battle-roster";
 import { getBattleLoadout } from "./battle-api";
 
 export const lastBattleKey = "wot.admin.last-battle.v1";
-export type SavedPlayer = AdminBattleSetup["players"][number] & {
-  name: string;
-  unselected?: boolean;
-};
-export type BattleBotDraft = AdminBattleSetup["bots"][number] & { connector_name?: string };
-
 type LastBattle = Omit<AdminBattleSetup, "players" | "parameters" | "bots"> & {
   bots: BattleBotDraft[];
   parameters: Record<string, number>;
@@ -145,17 +141,6 @@ export function battleEntries(collection: Collection): BattleEntry[] {
     return entries;
   } catch {
     return [];
-  }
-}
-
-export function findBotConnector(
-  { behavior, connector_id, connector_name }: BattleBotDraft,
-  choices: BotConnectorChoice[],
-) {
-  if (behavior === "connector") {
-    return choices.find(({ id, name }) =>
-      connector_name ? name === connector_name : id === connector_id,
-    );
   }
 }
 

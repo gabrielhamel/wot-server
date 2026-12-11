@@ -17,6 +17,20 @@ pub enum DepotStock {
     Fittings,
 }
 
+pub(super) fn return_to_depot(
+    depot: &mut std::collections::BTreeMap<i32, u32>,
+    item: i32,
+    count: u32,
+) -> Result<(), ProgressionError> {
+    if count > 0 {
+        let stock = depot.entry(item).or_default();
+        *stock = stock
+            .checked_add(count)
+            .ok_or(ProgressionError::InvalidRequest)?;
+    }
+    Ok(())
+}
+
 impl AccountSnapshot {
     #[tracing::instrument(name = "accounts.depot.sell_depot_stock", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = self.id, input.stock.shell_types = self.depot_shells.len(), input.stock.fitting_types = self.progression.depot.len(), input.lines = sales.len()), err)]
     pub fn sell_depot_stock(&mut self, sales: Vec<DepotSale>) -> Result<(), ProgressionError> {

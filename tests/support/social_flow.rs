@@ -4,31 +4,36 @@ use wot_platform::client_formats::pickle;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_platform::mercury::script::{PythonValue, StringValue, Value};
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use wot_accounts::contract::{DirectoryLookup, PlayerDirectory};
 
 pub struct RosterReadFailure {
     directory: Arc<dyn PlayerDirectory>,
-    peer: i64,
-    fail_next: AtomicBool,
+    fail_next: Mutex<Option<Vec<i64>>>,
 }
 
 impl RosterReadFailure {
-    pub fn new(directory: Arc<dyn PlayerDirectory>, peer: i64) -> Arc<Self> {
+    pub fn fail_next_lookup(&self, ids: &[i64]) {
+        *self.fail_next.lock().unwrap() = Some(ids.to_vec());
+    }
+
+    pub fn new(directory: Arc<dyn PlayerDirectory>) -> Arc<Self> {
         Arc::new(Self {
             directory,
-            peer,
-            fail_next: AtomicBool::new(false),
+            fail_next: Mutex::new(None),
         })
     }
 }
 
 impl PlayerDirectory for RosterReadFailure {
     fn find<'a>(&'a self, ids: &'a [i64]) -> DirectoryLookup<'a> {
-        if ids == [self.peer] && self.fail_next.swap(false, Ordering::SeqCst) {
+        if self
+            .fail_next
+            .lock()
+            .unwrap()
+            .take_if(|pending| pending.as_slice() == ids)
+            .is_some()
+        {
             return Box::pin(async { anyhow::bail!("Injected roster directory failure") });
         }
         self.directory.find(ids)
@@ -206,7 +211,7 @@ pub fn exercise(
         Some(32)
     );
     pause();
-    roster_failure.fail_next.store(true, Ordering::SeqCst);
+    roster_failure.fail_next_lookup(&[b_id]);
     chat(a, script, 1004, 3, 0, b_id, "ForgedName");
     wait_event(a, script, 1004, 15);
     let pickle::Value::Tuple(contact) = python(&event(a, 1004, 15).unwrap()["data"]) else {
@@ -485,10 +490,9 @@ async fn committed_contact_edit_survives_a_failed_roster_lookup() {
     let [owner, peer] = players.as_slice() else {
         panic!("Expected two accounts")
     };
-    let directory =
-        RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()), *peer);
+    let directory = RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()));
     let social = wot_social::postgres::service(pool.clone(), directory.clone());
-    directory.fail_next.store(true, Ordering::SeqCst);
+    directory.fail_next_lookup(&[*peer]);
     let listed = EditedContact::Listed {
         player: Player {
             id: *peer,

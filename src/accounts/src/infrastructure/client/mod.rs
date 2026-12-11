@@ -320,13 +320,20 @@ impl GarageCatalog {
 
     #[cfg(any(test, feature = "integration-test-support"))]
     pub fn load(fs: ResourceBundle, keys: &[String]) -> Result<Self> {
-        Self::load_with_bond_vehicles(fs, keys, &[])
+        Self::load_with_store_terms(
+            fs,
+            keys,
+            crate::contract::StoreCatalogTerms {
+                bond_vehicles: &[],
+                crew_skin_gold_price: |_| None,
+            },
+        )
     }
 
-    pub fn load_with_bond_vehicles(
+    pub fn load_with_store_terms(
         fs: ResourceBundle,
         keys: &[String],
-        bond_vehicles: &[crate::BondVehicleOffer],
+        store_terms: crate::contract::StoreCatalogTerms,
     ) -> Result<Self> {
         let passports = (0..item_defs::NATIONS.len())
             .map(|nation| crew::Passports::load(&fs, nation as u8))
@@ -424,7 +431,7 @@ impl GarageCatalog {
             .label_style_grants(&catalog.offers, &catalog.filesystem);
         catalog.tech_tree =
             starter_garage::tech_tree(&catalog.filesystem, &catalog.keys, &catalog.offers)?;
-        catalog.store_offers = store_catalog::load(&catalog, bond_vehicles)?;
+        catalog.store_offers = store_catalog::load(&catalog, store_terms)?;
         catalog
             .store_offers
             .extend_from_slice(catalog.cosmetics.store_styles());

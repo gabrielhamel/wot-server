@@ -1,6 +1,6 @@
 use super::super::domain::{
     ContactEntry, Friendship, FriendshipAction, FriendshipChange, FriendshipPair,
-    FriendshipRejection, FriendshipStates, Player,
+    FriendshipRejection, FriendshipRoster, FriendshipStates, Player,
 };
 use super::PostgresSocial;
 use super::contacts::{lock_pair, save_entry, stored_friendship};
@@ -94,21 +94,29 @@ impl PostgresSocial {
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<FriendshipChange> {
-        if matches!(
-            action,
-            FriendshipAction::Save | FriendshipAction::Request | FriendshipAction::Accept
-        ) && self.player_names(&[owner, peer]).await?.len() != 2
-        {
-            return Ok(FriendshipChange::Rejected(
-                FriendshipRejection::UnknownPlayer,
-            ));
-        }
+    ) -> anyhow::Result<FriendshipChange<FriendshipRoster>> {
+        let mut names = match self.player_names(&[owner, peer]).await {
+            Ok(names) if action.requires_existing_players() && names.len() != 2 => {
+                return Ok(FriendshipChange::Rejected(
+                    FriendshipRejection::UnknownPlayer,
+                ));
+            }
+            Ok(names) => names,
+            Err(error) if action.requires_existing_players() => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "Player names unavailable for friendship cleanup");
+                Default::default()
+            }
+        };
         let mut tx = database("social", "BEGIN", self.pool.begin()).await?;
         match apply_friendship(&mut tx, owner, peer, action).await {
             Ok(decision) => {
                 database("social", "COMMIT", tx.commit()).await?;
-                Ok(decision)
+                Ok(decision.map(|states| FriendshipRoster {
+                    states,
+                    owner_name: names.remove(&owner),
+                    peer_name: names.remove(&peer),
+                }))
             }
             Err(error) => {
                 database("social", "ROLLBACK", tx.rollback()).await?;
