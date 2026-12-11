@@ -31,6 +31,15 @@ their current sessions and queues `showGUI` on each client's channel. The dashbo
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
 The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Native settings writes use the snapshot loaded in their write transaction. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
+
+For a currency grant, Accounts publishes the currency and its resulting balance.
+The [native update adapter](src/infrastructure/gateway/account_updates.rs) selects
+the client stat key and encodes the previous and committed garage revisions.
+Player Sessions forwards a grant operation ID to
+Accounts when the caller supplies one. A matching committed receipt returns
+the current account view and original revision to the caller. Only a fresh
+commit triggers garage publication.
+
 The [Random Battle queue](../../docs/battle-mechanics.md#random-battles) holds a
 player’s admission and selected inventory vehicle until cancellation, disconnect
 or arena handoff. Player Sessions groups waiting humans, balances the teams,
@@ -48,7 +57,8 @@ acknowledged and committed the round, so it activates even if every transfer
 fails. Battles then processes those departures and releases the arena.
 A garage return begins a fresh
 entity bootstrap for the same admission. Player Sessions records each preparation ID issued by Battles with its Training Room,
-Random Battle or dashboard launch. Completion consumes that entry once. If a
+Random Battle or dashboard launch. Completion consumes that entry once. The
+gateway logs and ignores further results for that ID or any unknown ID. If a
 worker stops, each outstanding launch follows its own failure path, including
 the room cancellation, queue update or dashboard reply.
 Dashboard launch options publish the entrant cap and duration settings. The

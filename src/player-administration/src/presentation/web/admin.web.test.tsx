@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { getResponse, http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vite-plus/test";
 import registrationEmails from "../../../../../tests/fixtures/registration-emails.json";
 import { httpServer } from "../../../../server-runtime/src/infrastructure/web/test/setup";
@@ -721,6 +721,77 @@ describe("Server Administration", () => {
       await telemetry.stop();
     }
   });
+
+  it("retries a committed grant after a lost reply and starts a fresh intentional grant", async () => {
+    const telemetry = captureTraces();
+    const demo = adminHandlers();
+    const requests: { key: string | null; trace: string | null }[] = [];
+    httpServer.use(
+      http.get(`${origin}/improved-equipment`, () => HttpResponse.json([])),
+      http.post(`${origin}/players/2/grants`, async ({ request }) => {
+        requests.push({
+          key: request.headers.get("Idempotency-Key"),
+          trace: request.headers.get("traceparent"),
+        });
+        if (requests.length === 3)
+          return HttpResponse.json({ message: "The account is busy." }, { status: 409 });
+        if (requests.length === 6)
+          return HttpResponse.json({ message: "Grant exceeds the limit." }, { status: 422 });
+        const response = await getResponse(demo, request);
+        if (requests.length === 1) return HttpResponse.error();
+        return response;
+      }),
+      ...demo,
+    );
+    try {
+      const { user } = openAdmin();
+      await user.click(await screen.findByRole("tab", { name: "Admin" }));
+      await user.click(await screen.findByText("Demo Commander"));
+      const amount = await screen.findByRole("textbox", { name: "Amount to add" });
+      const submit = screen.getByRole("button", { name: "Grant resource" });
+      await user.type(amount, "25");
+      await user.click(submit);
+      expect(await screen.findByText("Could not reach the server.")).toBeVisible();
+      await user.clear(amount);
+      await user.type(amount, "7");
+      await user.click(submit);
+      expect(await screen.findByText((900032).toLocaleString())).toBeVisible();
+
+      await user.type(amount, "25");
+      await user.click(submit);
+      expect(await screen.findByText("The account is busy.")).toBeVisible();
+      await user.click(submit);
+      expect(
+        await screen.findByText("This grant was already applied. Balances have been refreshed."),
+      ).toBeVisible();
+      expect(screen.getByText((900032).toLocaleString())).toBeVisible();
+      await user.type(amount, "25");
+      await user.click(submit);
+      expect(await screen.findByText((900057).toLocaleString())).toBeVisible();
+      await user.type(amount, "1");
+      await user.click(submit);
+      expect(await screen.findByText("Grant exceeds the limit.")).toBeVisible();
+      await user.click(submit);
+      expect(await screen.findByText((900058).toLocaleString())).toBeVisible();
+      expect(requests).toHaveLength(7);
+      expect(requests[2].key).toBe(requests[0].key);
+      expect(requests[3].key).toBe(requests[0].key);
+      expect(new Set(requests.map(({ key }) => key)).size).toBe(5);
+      const replay = telemetry.expectRequest(
+        requests[3].trace,
+        "web.admin.grant",
+        "/api/admin/players/{id}/grants",
+        200,
+      );
+      expect(replay.parent?.attributes["output.delivery"]).toBe("already_applied");
+      for (const { key } of requests) {
+        expect(key).toMatch(/^[a-f0-9]{32}$/);
+        expect(telemetry.serializedSpanData()).not.toContain(key);
+      }
+    } finally {
+      await telemetry.stop();
+    }
+  }, 15_000);
 
   it("uses named garage pickers and submits resource, vehicle and cosmetic grants", async () => {
     const telemetry = captureTraces();

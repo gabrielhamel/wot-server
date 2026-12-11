@@ -81,6 +81,8 @@ cargo test --locked -p wot-accounts --lib previous_crew
 cargo test --locked -p wot-accounts --lib domain::crew_conversion::tests
 cargo test --locked -p wot-player-sessions --lib domain::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
+cargo test --locked -p wot-player-sessions --lib unknown_and_duplicate_preparation_results
+cargo test --locked -p wot-player-sessions --lib currency_updates_encode_the_committed_balance_and_revisions
 ```
 
 The Training Rooms cases retry a join after consuming the invitation and verify
@@ -94,9 +96,17 @@ in-memory catalog. The Player Sessions cases check that a committed contact edit
 survives a failed roster refresh and that an older refresh cannot overwrite a
 newer edit or explicit roster read.
 
+The Player Sessions preparation test submits work to a local Battles worker and
+checks that unmatched or repeated IDs leave other dashboard replies pending.
+The dashboard battle regression stops the worker with two dashboard requests
+and a native Training Room round pending. It checks both HTTP failures, the
+release of the dashboard seats and the host's ability to confirm a team again.
+
 The crew conversion tests exercise the barracks XP cutoff, per-member XP
 rounding and national book payouts. A missing book or a full depot entry must
 leave both the roster and depot intact.
+The currency update test checks the native stat name, absolute balance and both
+garage revisions for each of the five grantable currencies.
 
 For a focused PostgreSQL run, set `WOT_TEST_DATABASE_URL` to a development
 database. This example needs only PostgreSQL. Substitute another test name from
@@ -108,6 +118,11 @@ cargo test --locked --features integration-test-support --test garage \
   social_flow::committed_contact_edit_survives_a_failed_roster_lookup -- --ignored --exact
 ```
 
+To check grant receipt storage using only PostgreSQL, run
+`cargo test --locked -p wot-accounts --lib grant_receipts_serialize_retries_and_roll_back_stale_operations -- --ignored`.
+The case races two submissions, checks a conflicting operation ID and verifies
+that a stale revision rolls back the receipt so the caller can retry.
+
 | Garage test | What to verify |
 | --- | --- |
 | `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
@@ -116,6 +131,16 @@ cargo test --locked --features integration-test-support --test garage \
 | `session_flow::overlapping_logins_refresh_only_the_account_whose_garage_changed` | Two players log in while a grant commits to one account. The granted player receives the new revision after two snapshot reads and the other player needs one read. Both login replies retain their authentication trace. |
 | `session_flow::settings_diff_with_a_stale_base_recovers_the_committed_garage` | The settings write commits. The stale session receives no incremental update or success reply, the trace records failed delivery, and reconnect loads both saved preferences at the committed revision. |
 | `session_flow::settings_projection_failure_recovers_the_committed_garage` | A missing vehicle catalog entry prevents garage projection after a settings commit. The trace reports the committed revision and failed delivery. Restoring the vehicle entry lets a fresh session load that revision. |
+
+With the same PostgreSQL and resource fixtures, run the grant HTTP regression.
+It drops a successful response and retries the operation, then issues a second
+grant. Replaying the first returns its original revision and the updated garage.
+Changing the amount under a committed key returns a conflict.
+
+```sh
+cargo test --locked --features integration-test-support --test admin_traces \
+  exports_admin_http_access_lifecycle -- --ignored --exact
+```
 
 The full native suite below also runs `postgres_to_encrypted_garage_with_isolated_clients`.
 Its contact-edit trace checks a successful native acknowledgement alongside a

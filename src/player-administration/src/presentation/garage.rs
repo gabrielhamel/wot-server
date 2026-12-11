@@ -7,7 +7,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use wot_accounts::contract::{
     AccountNotFound, AccountView, CosmeticGrantEntry, GarageInspection, GrantCurrency, GrantError,
-    PlayerGarage, PlayerGrant, ProgressionError, SpecialRecruitGrantEntry, VehicleCatalogEntry,
+    GrantOperationId, PlayerGarage, PlayerGrant, ProgressionError, SpecialRecruitGrantEntry,
+    VehicleCatalogEntry,
 };
 use wot_player_sessions::contract::{GrantDelivery, GrantRequestError};
 use wot_shared_kernel::AccountId;
@@ -75,6 +76,7 @@ pub(super) enum Currency {
 pub(super) struct GrantResponse {
     garage: GarageInspection,
     delivery: &'static str,
+    committed_revision: String,
 }
 
 fn player_id(id: &str) -> Result<i64, ApiError> {
@@ -264,9 +266,26 @@ pub(super) async fn grant(
     State(state): State<AdminState>,
     Extension(RequestSpan(request_span)): Extension<RequestSpan>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     body: Result<Json<GrantBody>, JsonRejection>,
 ) -> Result<Json<GrantResponse>, ApiError> {
     let id = player_id(&id)?;
+    let mut keys = headers.get_all("Idempotency-Key").iter();
+    let operation = keys
+        .next()
+        .map(|key| {
+            key.to_str()
+                .ok()
+                .and_then(GrantOperationId::parse)
+                .filter(|_| keys.next().is_none())
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "Send one valid Idempotency-Key for the grant.",
+                    )
+                })
+        })
+        .transpose()?;
     request_span.record("input.account_id", id);
     let Json(body) = body.map_err(|error| {
         ApiError::new(
@@ -361,17 +380,25 @@ pub(super) async fn grant(
         }
     };
     tracing::Span::current().record("input.grant", tracing::field::debug(grant));
-    let (snapshot, delivery) = state.grants.grant(id, grant).await.map_err(grant_error)?;
-    let delivery = match delivery {
-        GrantDelivery::QueuedForGarage => "queued_for_garage",
-        GrantDelivery::OnNextSync => "on_next_sync",
+    let (snapshot, delivery) = match operation {
+        Some(operation) => state.grants.grant_once(id, operation, grant).await,
+        None => state.grants.grant(id, grant).await,
+    }
+    .map_err(grant_error)?;
+    let (delivery, revision) = match delivery {
+        GrantDelivery::QueuedForGarage => ("queued_for_garage", snapshot.revision()),
+        GrantDelivery::OnNextSync => ("on_next_sync", snapshot.revision()),
+        GrantDelivery::AlreadyApplied { committed_revision } => {
+            ("already_applied", committed_revision)
+        }
     };
     let span = tracing::Span::current();
     span.record("output.delivery", delivery);
-    span.record("output.revision", snapshot.revision());
+    span.record("output.revision", revision);
     Ok(Json(GrantResponse {
         garage: state.catalog.inspect(snapshot),
         delivery,
+        committed_revision: revision.to_string(),
     }))
 }
 
@@ -379,7 +406,9 @@ fn grant_error(error: GrantRequestError) -> ApiError {
     let message = error.to_string();
     let (status, message) = match error {
         GrantRequestError::NotFound => (StatusCode::NOT_FOUND, message.as_str()),
-        GrantRequestError::Busy => (StatusCode::CONFLICT, message.as_str()),
+        GrantRequestError::Busy | GrantRequestError::OperationConflict => {
+            (StatusCode::CONFLICT, message.as_str())
+        }
         GrantRequestError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, message.as_str()),
         GrantRequestError::Internal(error) => return ApiError::internal(error),
         GrantRequestError::Rejected(GrantError::Vehicle(vehicle)) => match vehicle {

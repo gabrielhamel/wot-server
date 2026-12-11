@@ -76,7 +76,7 @@ function demoGarage(displayName: string): Garage {
   };
 }
 
-function applyGrant(garage: Garage, grant: Grant) {
+function applyGrant(garage: Garage, grant: Grant, revision: number) {
   switch (grant.kind) {
     case "currency": {
       const balance = Number(garage[grant.currency]) + grant.amount;
@@ -162,7 +162,11 @@ function applyGrant(garage: Garage, grant: Grant) {
     default:
       return problem(422, "Unknown grant type.");
   }
-  return HttpResponse.json<GrantResult>({ garage, delivery: "on_next_sync" });
+  return HttpResponse.json<GrantResult>({
+    garage,
+    delivery: "on_next_sync",
+    committed_revision: String(revision),
+  });
 }
 
 export function adminHandlers(storage: Storage = window.localStorage) {
@@ -177,6 +181,8 @@ export function adminHandlers(storage: Storage = window.localStorage) {
     { id: "2", username: "commander@example.test", display_name: "Demo Commander", role: "player" },
   ];
   const garages = new Map(players.map((player) => [player.id, demoGarage(player.display_name)]));
+  const revisions = new Map<string, number>();
+  const receipts = new Map<string, { submission: string; revision: number }>();
   const passwords = new Map([
     [admin.username, "demo-admin"],
     [players[1].username, "demo-player"],
@@ -288,9 +294,29 @@ export function adminHandlers(storage: Storage = window.localStorage) {
       return garage ? HttpResponse.json(garage) : problem(404, "Player not found.");
     }),
     http.post(`${endpoint}/players/:id/grants`, async ({ request, params }) => {
-      const garage = garages.get(String(params.id));
+      const id = String(params.id);
+      const garage = garages.get(id);
       if (!garage) return problem(404, "Player not found.");
-      return applyGrant(garage, (await request.json()) as Grant);
+      const grant = (await request.json()) as Grant;
+      const key = request.headers.get("Idempotency-Key");
+      const submission = JSON.stringify([id, grant]);
+      const saved = key ? receipts.get(key) : undefined;
+      if (saved) {
+        return saved.submission === submission
+          ? HttpResponse.json<GrantResult>({
+              garage,
+              delivery: "already_applied",
+              committed_revision: String(saved.revision),
+            })
+          : problem(409, "This grant operation was already used for a different request.");
+      }
+      const revision = (revisions.get(id) ?? 0) + 1;
+      const result = applyGrant(garage, grant, revision);
+      if (result.ok) {
+        revisions.set(id, revision);
+        if (key) receipts.set(key, { submission, revision });
+      }
+      return result;
     }),
     http.get(`${endpoint}/vehicles`, () => HttpResponse.json(vehicles)),
     http.get(`${endpoint}/crew-books`, () => HttpResponse.json(crewBooks)),

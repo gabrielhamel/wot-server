@@ -31,6 +31,9 @@ authenticating account before issuing the handoff ticket. Both translate externa
 layers. Accounts' PostgreSQL adapter persists user state, including revision-checked
 ammunition, tank/module research, vehicle purchases and module, equipment, consumable and directive loadouts, cosmetic ownership and outfits, shared depot stock, balances and Premium Account expiration. Accounts plans progression and grants from catalog facts. Its Garage domain applies crew books to eligible crew and consumes their stock in the same revision. Currency grants persist the changed balance and revision. Depot grants update the granted stock entry and revision. The crew roster decides special-recruit ownership and capacity. For a vehicle sale, the Garage domain determines proceeds, demount charges, retained fittings and what happens to the crew. Its resource adapter supplies the vehicle and item facts for that sale. Player Sessions adapts shell, equipment, consumable, directive, camouflage, module and tank progression requests and publishes committed
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
+For keyed grants, Accounts commits an operation receipt with the account change.
+A matching retry returns the original grant revision and current account view.
+Player Sessions encodes newly committed currency changes for the native garage.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.

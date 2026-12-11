@@ -1247,6 +1247,68 @@ async fn exports_admin_http_access_lifecycle() {
         serde_json::json!({book.to_string(): 3, equipment.to_string(): 2, bounty.to_string(): 1, improved.to_string(): 1})
     );
 
+    let send_keyed = |key: &'static str, body: &str| {
+        let mut grant = request("POST", &grant_path, &owner_cookie, body);
+        grant
+            .headers_mut()
+            .insert("idempotency-key", key.parse().unwrap());
+        grant.headers_mut().insert(
+            "traceparent",
+            "00-abcdef0123456789abcdef0123456789-2234567890abcdef-01"
+                .parse()
+                .unwrap(),
+        );
+        service.call(grant)
+    };
+    const FIRST_GRANT: &str = "00000000-0000-4000-8000-000000000001";
+    const SECOND_GRANT: &str = "00000000-0000-4000-8000-000000000002";
+    let accounts = Accounts::new(repository.clone());
+    let original_revision = accounts.snapshot(player_id).await.unwrap().revision;
+    for keys in [&["bad key"][..], &[FIRST_GRANT, SECOND_GRANT][..]] {
+        let mut invalid = request("POST", &grant_path, &owner_cookie, components);
+        for key in keys {
+            invalid
+                .headers_mut()
+                .append("idempotency-key", key.parse().unwrap());
+        }
+        assert_eq!(
+            service.call(invalid).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let response = send_keyed(FIRST_GRANT, components).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(response); // The caller lost the first reply after the commit.
+    let retry = send_keyed(FIRST_GRANT, components).await.unwrap();
+    assert_eq!(retry.status(), StatusCode::OK);
+    let retry = json(retry).await;
+    assert_eq!(retry["delivery"], "already_applied");
+    assert_eq!(retry["garage"]["equipment_components"], "142");
+    assert_eq!(
+        retry["committed_revision"],
+        (original_revision + 1).to_string()
+    );
+
+    let separate = send_keyed(SECOND_GRANT, components).await.unwrap();
+    assert_eq!(separate.status(), StatusCode::OK);
+    let separate = json(separate).await;
+    assert_eq!(separate["garage"]["equipment_components"], "213");
+    assert_eq!(
+        separate["committed_revision"],
+        (original_revision + 2).to_string()
+    );
+    let replay = json(send_keyed(FIRST_GRANT, components).await.unwrap()).await;
+    assert_eq!(replay["garage"], separate["garage"]);
+    assert_eq!(replay["committed_revision"], retry["committed_revision"]);
+    let changed = r#"{"kind":"currency","currency":"equipment_components","amount":2}"#;
+    assert_eq!(
+        send_keyed(FIRST_GRANT, changed).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let snapshot = accounts.snapshot(player_id).await.unwrap();
+    assert_eq!(snapshot.revision, original_revision + 2);
+    assert_eq!(snapshot.balances.equipment_components, 213);
+
     let game_account = Accounts::new(repository.clone())
         .authenticate(claimed_email, "Tank123!".into())
         .await
@@ -1471,6 +1533,71 @@ async fn exports_admin_http_access_lifecycle() {
             .find(|span| span.parent_span_id == parent.span_context.span_id() && span.name == name)
             .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
     };
+    let keyed_parent = SpanId::from_hex("2234567890abcdef").unwrap();
+    let mut keyed_outcomes = Vec::new();
+    for root in spans
+        .iter()
+        .filter(|span| span.parent_span_id == keyed_parent)
+    {
+        let handler = child(root, "admin.garage.grant");
+        let request = child(handler, "player_sessions.grants.grant");
+        let gateway = child(request, "player_sessions.gateway.grant");
+        let response = child(gateway, "player_sessions.gateway.grant_response");
+        let outcome = attribute(response, "output.outcome").unwrap();
+        let lookup = child(gateway, "accounts.grants.find_receipt");
+        let lookup_sql = child(lookup, "postgresql.query");
+        assert!(
+            attribute(lookup_sql, "db.query.text")
+                .unwrap()
+                .contains("FROM accounts.grant_receipts")
+        );
+        let save = spans.iter().find(|span| {
+            span.parent_span_id == gateway.span_context.span_id()
+                && span.name == "accounts.postgres.save_grant"
+        });
+        if outcome == "committed" {
+            let save = save.expect("A fresh grant commits its receipt and balance together");
+            let statements: Vec<_> = spans
+                .iter()
+                .filter(|span| span.parent_span_id == save.span_context.span_id())
+                .filter_map(|span| attribute(span, "db.query.text"))
+                .collect();
+            assert!(
+                statements
+                    .iter()
+                    .any(|sql| sql.starts_with("INSERT INTO accounts.grant_receipts"))
+            );
+            assert!(
+                statements
+                    .iter()
+                    .any(|sql| sql.starts_with("UPDATE accounts.accounts"))
+            );
+            assert!(statements.iter().any(|sql| sql == "COMMIT"));
+        } else {
+            assert!(save.is_none());
+            assert_eq!(
+                attribute(lookup, "output.outcome").as_deref(),
+                Some(outcome.as_str())
+            );
+        }
+        let published = spans.iter().any(|span| {
+            span.parent_span_id == response.span_context.span_id()
+                && span.name == "player_sessions.publish_account_change"
+        });
+        assert_eq!(published, outcome == "committed");
+        keyed_outcomes.push(outcome);
+    }
+    keyed_outcomes.sort();
+    assert_eq!(
+        keyed_outcomes,
+        [
+            "committed",
+            "committed",
+            "operation_conflict",
+            "replayed",
+            "replayed"
+        ]
+    );
     let sign_out = spans
         .iter()
         .find(|span| span.name == "admin.sign_out")

@@ -22,6 +22,7 @@ import type {
   PlayerCredentials,
 } from "../application/admin-contracts";
 import { adminRequest, owner } from "./admin-request";
+import { grantOperation } from "./grant-operation";
 
 export const dashboardStoreTransport: StoreTransport = {
   loadCatalog: (parent, signal) =>
@@ -229,7 +230,7 @@ const garageApi = {
   getStatTrackerCatalog(signal?: AbortSignal) {
     return loadCatalog<Cosmetic>("stat-trackers", signal);
   },
-  grant(id: Identifier, body: Grant) {
+  grant(id: Identifier, body: Grant, operator: Identifier) {
     return webOperation(
       owner,
       "web.admin.grant",
@@ -239,10 +240,17 @@ const garageApi = {
         ...grantInputs(body),
       },
       async (parent, span) => {
+        const operation = grantOperation(String(operator), String(id), body);
         const result = await adminRequest<GrantResult>(parent, "/players/{id}/grants", {
           path: `/players/${encodeURIComponent(id)}/grants`,
           body,
+          headers: { "Idempotency-Key": operation.key },
+        }).catch((error: unknown) => {
+          const status = responseStatus(error);
+          if (status !== undefined && status >= 400 && status < 500) operation.finish("rejected");
+          throw error;
         });
+        operation.finish("confirmed");
         span.setAttribute("output.delivery", result.delivery);
         return result;
       },
