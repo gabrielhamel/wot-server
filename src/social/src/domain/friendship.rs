@@ -23,22 +23,43 @@ pub enum FriendshipAction {
     Remove,
 }
 
+impl FriendshipAction {
+    pub(crate) fn requires_existing_players(self) -> bool {
+        matches!(self, Self::Save | Self::Request | Self::Accept)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FriendshipChange {
-    Changed(FriendshipStates),
-    Unchanged(FriendshipStates),
+pub enum FriendshipChange<T = FriendshipStates> {
+    Changed(T),
+    Unchanged(T),
     Rejected(FriendshipRejection),
 }
 
-impl FriendshipChange {
-    pub fn committed(self) -> Result<FriendshipStates, FriendshipRejection> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FriendshipRoster {
+    pub states: FriendshipStates,
+    pub owner_name: Option<String>,
+    pub peer_name: Option<String>,
+}
+
+impl<T> FriendshipChange<T> {
+    pub fn committed(self) -> Result<T, FriendshipRejection> {
         match self {
             Self::Changed(states) | Self::Unchanged(states) => Ok(states),
             Self::Rejected(rejection) => Err(rejection),
         }
     }
 
-    pub(crate) fn outcome(self) -> &'static str {
+    pub(crate) fn map<U>(self, payload: impl FnOnce(T) -> U) -> FriendshipChange<U> {
+        match self {
+            Self::Changed(value) => FriendshipChange::Changed(payload(value)),
+            Self::Unchanged(value) => FriendshipChange::Unchanged(payload(value)),
+            Self::Rejected(rejection) => FriendshipChange::Rejected(rejection),
+        }
+    }
+
+    pub(crate) fn outcome(&self) -> &'static str {
         match self {
             Self::Changed(_) => "changed",
             Self::Unchanged(_) => "unchanged",

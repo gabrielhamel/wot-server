@@ -4,8 +4,8 @@ mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
     BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactEdit,
-    FriendshipAction, FriendshipChange, MAX_ROSTER_CONTACTS, Player, PrivateChatEligibility,
-    PrivateConversation, PrivateMessageRejection,
+    FriendshipAction, FriendshipChange, FriendshipRoster, MAX_ROSTER_CONTACTS, Player,
+    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -124,7 +124,7 @@ impl SocialRepository for PostgresSocial {
         owner: i64,
         peer: i64,
         action: FriendshipAction,
-    ) -> anyhow::Result<FriendshipChange> {
+    ) -> anyhow::Result<FriendshipChange<FriendshipRoster>> {
         self.change_friendship(owner, peer, action).await
     }
 

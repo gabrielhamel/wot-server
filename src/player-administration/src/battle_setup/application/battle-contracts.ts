@@ -104,3 +104,24 @@ export type AdminBattleSetup = {
   }[];
   parameters?: Record<string, number>;
 };
+
+export type SavedPlayer = AdminBattleSetup["players"][number] & {
+  name: string;
+  unselected?: boolean;
+};
+export type BattleBotDraft = AdminBattleSetup["bots"][number] & { connector_name?: string };
+
+type Unselected = { kind: "unselected" };
+export type GarageSeat = Unselected | { kind: "observer" } | { kind: "owned"; inventoryId: number };
+type CatalogSeat = Unselected | { kind: "custom"; loadout: CustomBattleLoadout };
+
+export type PlayerDraft = {
+  name: string;
+  account_id: number;
+  team: number;
+  tactical_unit?: number;
+  picker: "garage" | "catalog";
+  garageSeat: GarageSeat;
+  catalogSeat: CatalogSeat;
+  ownedEdits: Record<number, CustomBattleLoadout>;
+};

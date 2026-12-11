@@ -131,9 +131,7 @@ pub(super) fn inventory(crew: &CrewRoster, depot: &BTreeMap<i32, u32>) -> Value 
     wot_platform::pickle!({1: (Value::Dict(stock)), 2: (Value::Dict(outfits))})
 }
 
-// The EU Store catalog in docs/store-eu-catalog.md lists a gold price for these skins.
-// The native garage uses the extracted credit price groups.
-const STORE_SKINS: &[(u16, &str)] = &[
+const FALLBACK_NAMES: &[(u16, &str)] = &[
     (2, "Pavel Rybalko"),
     (3, "Mikhail Katukov"),
     (4, "George Patton"),
@@ -177,7 +175,7 @@ fn display_name(
     if !localized.is_empty() {
         return localized;
     }
-    if let Some((_, name)) = STORE_SKINS.iter().find(|(key, _)| *key == skin.id) {
+    if let Some((_, name)) = FALLBACK_NAMES.iter().find(|(key, _)| *key == skin.id) {
         return (*name).to_owned();
     }
     skin.icon
@@ -190,6 +188,7 @@ fn display_name(
 pub(super) fn store_offers(
     skins: &BTreeMap<u16, CrewSkin>,
     prices: &ItemPrices,
+    gold_price: fn(u16) -> Option<u32>,
 ) -> Vec<super::StoreOffer> {
     use super::store_catalog::listing;
     use crate::{StoreCategory, StorePrice};
@@ -204,8 +203,8 @@ pub(super) fn store_offers(
                 return None;
             }
             let skin = skins.get(&cd.id)?;
-            let price = if STORE_SKINS.iter().any(|(id, _)| *id == cd.id) {
-                StorePrice::Gold(200)
+            let price = if let Some(gold) = gold_price(cd.id) {
+                StorePrice::Gold(i64::from(gold))
             } else {
                 if price.amount <= 0 {
                     return None;

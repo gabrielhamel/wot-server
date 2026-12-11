@@ -98,7 +98,9 @@ newer edit or explicit roster read.
 
 The Player Sessions preparation test submits work to a local Battles worker and
 checks that unmatched or repeated IDs leave other dashboard replies pending.
-The dashboard battle regression stops the worker with two dashboard requests
+The dashboard battle regression pauses owned-vehicle projection, completes a
+garage request for a different player, and changes the selected garage before
+releasing the worker. The stale handoff is rejected. It also stops the worker with two dashboard requests
 and a native Training Room round pending. It checks both HTTP failures, the
 release of the dashboard seats and the host's ability to confirm a team again.
 
@@ -125,6 +127,7 @@ that a stale revision rolls back the receipt so the caller can retry.
 
 | Garage test | What to verify |
 | --- | --- |
+| `social_flow::friendship_acknowledgement_uses_the_committed_roster` | Acceptance returns both names and committed states through a later directory failure. A repeated acceptance returns the same roster, and removal still succeeds by ID during a directory outage. |
 | `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
 | `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
 | `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |
@@ -144,6 +147,9 @@ cargo test --locked --features integration-test-support --test admin_traces \
 ```
 
 The full native suite below also runs `postgres_to_encrypted_garage_with_isolated_clients`.
+Its repeat module installation checks the native success reply at the same
+revision and the absence of a commit span. Its XMPP acceptance checks that
+both roster pushes are delivered while a subsequent directory lookup fails.
 Its contact-edit trace checks a successful native acknowledgement alongside a
 failed presence refresh. Its Training Room traces check that the registry’s
 decisions and the native create or join responses share the incoming command trace.

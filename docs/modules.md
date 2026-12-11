@@ -27,7 +27,9 @@ existing accounts can research with their available free XP.
 
 Installation validates the tank's module list, turret/gun compatibility,
 research status, depot quantities, prices and balances. Removed modules return to
-the depot. Combined turret/gun changes either commit together or fail together.
+the depot. A repeat installation succeeds at the current revision when the fit and
+its cosmetics are already up to date. A Store quote at that revision stays valid.
+Combined turret/gun changes either commit together or fail together.
 The installed resources do not define `maxLoad` on the stock Leichttraktor chassis;
 a load limit is enforced when present, rather than inventing a required field.
 Only credit prices are supported for modules. Optional devices, consumables,

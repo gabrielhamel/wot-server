@@ -24,7 +24,8 @@ pub(crate) use contacts::{ContactEntry, ContactPair, ContactTransition, MAX_ROST
 mod friendship;
 pub(crate) use friendship::FriendshipPair;
 pub use friendship::{
-    Friendship, FriendshipAction, FriendshipChange, FriendshipRejection, FriendshipStates,
+    Friendship, FriendshipAction, FriendshipChange, FriendshipRejection, FriendshipRoster,
+    FriendshipStates,
 };
 
 #[derive(Clone, Debug)]

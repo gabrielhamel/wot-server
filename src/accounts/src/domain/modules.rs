@@ -4,6 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type ModuleLoadout = BTreeMap<ModuleKind, i32>;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModuleInstallation {
+    Unchanged,
+    Installed,
+    WeaponChanged { previous: ModuleLoadout },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ModuleKind {
     Chassis,
@@ -203,7 +210,7 @@ impl ModuleRules {
         Ok(())
     }
 
-    #[tracing::instrument(name = "accounts.modules.equip", skip_all, fields(ddd.bounded_context.name = "accounts", input.inventory_id = inventory_id, input.item = item, input.gun = gun, input.buy = buy), err)]
+    #[tracing::instrument(name = "accounts.modules.equip", skip_all, fields(ddd.bounded_context.name = "accounts", input.inventory_id = inventory_id, input.item = item, input.gun = gun, input.buy = buy, output.outcome = tracing::field::Empty), err)]
     pub fn equip(
         &self,
         snapshot: &mut AccountSnapshot,
@@ -212,12 +219,15 @@ impl ModuleRules {
         gun: i32,
         buy: bool,
         defaults: &BTreeSet<i32>,
-    ) -> Result<(), ProgressionError> {
+    ) -> Result<ModuleInstallation, ProgressionError> {
+        let span = tracing::Span::current();
+        span.record("output.outcome", "rejected");
         let module = self
             .modules
             .get(&item)
             .ok_or(ProgressionError::InvalidRequest)?;
-        let mut next = self.loadout(snapshot, inventory_id);
+        let current = self.loadout(snapshot, inventory_id);
+        let mut next = current.clone();
         next.insert(module.kind, item);
         if gun != 0 {
             if module.kind != ModuleKind::Turret
@@ -231,7 +241,10 @@ impl ModuleRules {
             next.insert(ModuleKind::Gun, gun);
         }
         self.validate_loadout(&next)?;
-        let current = self.loadout(snapshot, inventory_id);
+        if current == next {
+            span.record("output.outcome", "unchanged");
+            return Ok(ModuleInstallation::Unchanged);
+        }
         let mut depot = snapshot.progression.depot.clone();
         let mut cost = 0_i64;
         for (&kind, &id) in &next {
@@ -276,8 +289,16 @@ impl ModuleRules {
         }
         snapshot.balances.credits -= cost;
         snapshot.progression.depot = depot;
+        let weapon_changed = current.get(&ModuleKind::Turret) != next.get(&ModuleKind::Turret)
+            || current.get(&ModuleKind::Gun) != next.get(&ModuleKind::Gun);
         snapshot.progression.installed.insert(inventory_id, next);
-        Ok(())
+        if weapon_changed {
+            span.record("output.outcome", "weapon_changed");
+            Ok(ModuleInstallation::WeaponChanged { previous: current })
+        } else {
+            span.record("output.outcome", "installed");
+            Ok(ModuleInstallation::Installed)
+        }
     }
 }
 

@@ -106,7 +106,7 @@ struct Ticket {
 }
 struct Session {
     generation: u64,
-    account: PreparedAccount,
+    account: Arc<PreparedAccount>,
     location: SessionLocation<EntityKey<Account>>,
     training_invite_next: Instant,
     garage_return: Option<tracing::Span>,
@@ -557,7 +557,7 @@ impl Gateway {
                 client,
                 Session {
                     generation: ticket.generation,
-                    account: ticket.account,
+                    account: Arc::new(ticket.account),
                     location: SessionLocation::AwaitingGarage,
                     training_invite_next: Instant::now(),
                     garage_return: None,

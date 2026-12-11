@@ -180,18 +180,14 @@ impl Shared {
         }
     }
 
-    async fn contact_presence(
-        &self,
-        recipient: i64,
-        player: &wot_social::contract::Player,
-    ) -> String {
+    async fn contact_presence(&self, recipient: i64, id: i64, name: Option<&str>) -> String {
         let online = self.online.lock().await;
-        let source = online.get(&player.id);
+        let source = online.get(&id);
         let available = source.is_some_and(|source| source.present);
         let host = online
             .get(&recipient)
             .and_then(|viewer| viewer.game_host.as_deref());
-        protocol::presence(player, available, host)
+        protocol::presence(id, name, available, host)
     }
 
     #[tracing::instrument(name = "player_sessions.presence", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.id = id, input.available = available), err)]
@@ -205,8 +201,12 @@ impl Shared {
         let online: Vec<_> = self.online.lock().await.keys().copied().collect();
         for owner in self.social.observers(id, &online).await? {
             if owner != id {
-                self.push(owner, self.contact_presence(owner, &player).await)
-                    .await;
+                self.push(
+                    owner,
+                    self.contact_presence(owner, player.id, Some(&player.name))
+                        .await,
+                )
+                .await;
             }
         }
         if available {
@@ -214,8 +214,12 @@ impl Shared {
                 .iter()
                 .filter(|c| !c.ignored && c.friendship == Friendship::Accepted)
             {
-                self.push(id, self.contact_presence(id, &contact.player).await)
-                    .await;
+                self.push(
+                    id,
+                    self.contact_presence(id, contact.player.id, Some(&contact.player.name))
+                        .await,
+                )
+                .await;
             }
         }
         Ok(())

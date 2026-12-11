@@ -1,8 +1,8 @@
 use super::{GarageMutation, OwnedVehicleChange};
 use crate::{
-    AccountSnapshot, EquipmentUpgradeSource, FREE_VEHICLE_SLOTS, GarageCatalog, ModuleKind,
-    ProgressionChange, ProgressionCommand, ProgressionError, VEHICLE_SLOT_CREDITS,
-    VehicleAmmunition, VehicleCost, offer_fulfillment::collector_tier_unlocked,
+    AccountSnapshot, EquipmentUpgradeSource, FREE_VEHICLE_SLOTS, GarageCatalog, ModuleInstallation,
+    ProgressionChange, ProgressionCommand, ProgressionError, VEHICLE_SLOT_CREDITS, VehicleCost,
+    offer_fulfillment::collector_tier_unlocked,
 };
 
 pub(crate) enum NativeDepotKind {
@@ -305,9 +305,8 @@ pub(crate) fn plan_progression(
             buy,
         } => {
             let template = catalog.owned_vehicle_template(&snapshot, inventory_id)?;
-            let current = template.module_rules().loadout(&snapshot, inventory_id);
             let defaults = default_unlocks(&snapshot)?;
-            template.module_rules().equip(
+            let installation = template.module_rules().equip(
                 &mut snapshot,
                 inventory_id,
                 item,
@@ -315,48 +314,22 @@ pub(crate) fn plan_progression(
                 buy,
                 &defaults,
             )?;
+            changed = installation != ModuleInstallation::Unchanged;
             let next = template.module_rules().loadout(&snapshot, inventory_id);
-            if current.get(&ModuleKind::Turret) != next.get(&ModuleKind::Turret)
-                || current.get(&ModuleKind::Gun) != next.get(&ModuleKind::Gun)
-            {
+            if let ModuleInstallation::WeaponChanged { previous } = installation {
                 let old_rules = template
-                    .ammunition_rules(&current)
+                    .ammunition_rules(&previous)
                     .ok_or(ProgressionError::InvalidRequest)?;
                 let new_rules = template
                     .ammunition_rules(&next)
                     .ok_or(ProgressionError::InvalidRequest)?;
-                let owned = snapshot
-                    .vehicles
-                    .iter_mut()
-                    .find(|v| v.inventory_id == inventory_id)
-                    .ok_or(ProgressionError::VehicleNotFound)?;
-                let shells = owned
-                    .ammunition
-                    .as_ref()
-                    .map_or(&old_rules.defaults, |ammo| &ammo.loaded);
-                for &(id, count) in shells {
-                    let stock = snapshot
-                        .depot_shells
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(0)
-                        .checked_add(count)
-                        .ok_or(ProgressionError::InvalidRequest)?;
-                    if stock > 0 {
-                        snapshot.depot_shells.insert(id, stock);
-                    }
-                }
-                let unloaded = VehicleAmmunition {
-                    loaded: new_rules.defaults.iter().map(|&(id, _)| (id, 0)).collect(),
-                };
-                if owned.ammunition.as_ref() != Some(&unloaded) {
-                    owned.ammunition = Some(unloaded);
+                if snapshot.unload_for_weapon_change(inventory_id, old_rules, new_rules)? {
                     mutation =
                         GarageMutation::Progression(OwnedVehicleChange::Ammunition(inventory_id));
                 }
             }
             if let Some(slots) = template.exterior_slots(&next) {
-                snapshot.progression.cosmetics.retain_supported_slots(
+                changed |= snapshot.progression.cosmetics.retain_supported_slots(
                     inventory_id,
                     &slots,
                     |id, attachment| catalog.attachment_fits(&slots, id, attachment),

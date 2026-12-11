@@ -1,7 +1,9 @@
 //! Translate a locked Training Room roster into a battle launch.
 
 use super::*;
-use crate::infrastructure::gateway::battles::{GarageHandoff, vehicle_loadout};
+use crate::infrastructure::gateway::battles::{
+    GarageHandoff, observer_battle_loadout, vehicle_loadout,
+};
 use wot_battles::contract::{
     BattleLaunch, BattleLaunchRejection, BattleMode, BattleParticipant, BattlePreparation,
     BattlePreparationId, BattleQueueError, BattleStart, PreparedBattle,
@@ -340,7 +342,7 @@ impl Gateway {
                 return Ok(None);
             };
             let vehicle = match seat {
-                ReadySeat::Observer => self.observer_battle_loadout(),
+                ReadySeat::Observer => observer_battle_loadout(&self.catalog),
                 ReadySeat::Vehicle(inventory) => self
                     .catalog
                     .battle_vehicle(&session.account.snapshot, inventory)?

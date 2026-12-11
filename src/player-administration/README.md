@@ -28,12 +28,16 @@ uses Accounts options for owned tanks, custom player tanks and bots. Each bot se
 | `presentation/` | HTTP routes, session cookies, JSON contracts and status mapping. |
 | `presentation/web/` | First-administrator setup, player registration and confirmation, sign-in, player garage and Store navigation, role controls and grant forms. |
 
-Battle setup has its own internal module. Its application layer defines the
-browser request types and resolves the gun and ammunition for a loadout.
-The editor and saved-setup restoration use the same decision. The HTTP
-handlers translate the operator’s selections into Player Sessions commands.
+Battle setup has its own internal module. Its application layer prepares
+the roster for both named saves and launches. The editor and roster use
+the same gun and ammunition rules for owned tanks, custom player tanks and
+bots. A saved shell that the selected gun can no longer use, or a load beyond
+its capacity, is replaced by the gun's default rounds. Unspecified ammunition
+on custom tanks stays unspecified so Accounts can apply the stock load.
+The HTTP handlers translate the operator’s selections into Player Sessions commands.
 The dashboard router mounts these handlers behind the shared administrator
 authentication middleware. [Loadout rule](src/battle_setup/application/battle-weapon-loadout.ts) ·
+[Roster preparation](src/battle_setup/application/battle-roster.ts) ·
 [Saved setups](src/battle_setup/infrastructure/last-battle.ts) ·
 [Browser API](src/battle_setup/infrastructure/battle-api.ts) ·
 [HTTP handlers](src/battle_setup/presentation/mod.rs) ·

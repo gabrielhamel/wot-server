@@ -319,10 +319,10 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         reconnected.snapshot(a.id).await.unwrap().settings,
         stored.settings
     );
-    let mut catalog = GarageCatalog::load_with_bond_vehicles(
+    let mut catalog = GarageCatalog::load_with_store_terms(
         resources.clone(),
         &[tank_a.clone(), tank_b],
-        wot_store::contract::BOND_VEHICLES,
+        wot_store::contract::CATALOG_TERMS,
     )
     .unwrap();
     if training_battle_available {
@@ -347,7 +347,6 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         .map(|key| Arc::new(rsa::RsaPublicKey::from(&**key)));
     let roster_failure = social_flow::RosterReadFailure::new(
         wot_accounts::test_support::directory(repository.connection_pool()),
-        b.id,
     );
     let garage_capacity = if training_room_available { 3 } else { 2 };
     let mut gateway = Gateway::bind(
@@ -468,6 +467,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             chat_address,
             [a.id, b.id, equipment_account],
             &roster_pool,
+            &roster_failure,
         );
         assert!(matches!(
             Peer::login(login, &first_peer_name, "wrong", public_key.clone()),

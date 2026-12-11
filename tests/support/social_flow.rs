@@ -4,31 +4,36 @@ use wot_platform::client_formats::pickle;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_platform::mercury::script::{PythonValue, StringValue, Value};
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use wot_accounts::contract::{DirectoryLookup, PlayerDirectory};
 
 pub struct RosterReadFailure {
     directory: Arc<dyn PlayerDirectory>,
-    peer: i64,
-    fail_next: AtomicBool,
+    fail_next: Mutex<Option<Vec<i64>>>,
 }
 
 impl RosterReadFailure {
-    pub fn new(directory: Arc<dyn PlayerDirectory>, peer: i64) -> Arc<Self> {
+    pub fn fail_next_lookup(&self, ids: &[i64]) {
+        *self.fail_next.lock().unwrap() = Some(ids.to_vec());
+    }
+
+    pub fn new(directory: Arc<dyn PlayerDirectory>) -> Arc<Self> {
         Arc::new(Self {
             directory,
-            peer,
-            fail_next: AtomicBool::new(false),
+            fail_next: Mutex::new(None),
         })
     }
 }
 
 impl PlayerDirectory for RosterReadFailure {
     fn find<'a>(&'a self, ids: &'a [i64]) -> DirectoryLookup<'a> {
-        if ids == [self.peer] && self.fail_next.swap(false, Ordering::SeqCst) {
+        if self
+            .fail_next
+            .lock()
+            .unwrap()
+            .take_if(|pending| pending.as_slice() == ids)
+            .is_some()
+        {
             return Box::pin(async { anyhow::bail!("Injected roster directory failure") });
         }
         self.directory.find(ids)
@@ -206,7 +211,7 @@ pub fn exercise(
         Some(32)
     );
     pause();
-    roster_failure.fail_next.store(true, Ordering::SeqCst);
+    roster_failure.fail_next_lookup(&[b_id]);
     chat(a, script, 1004, 3, 0, b_id, "ForgedName");
     wait_event(a, script, 1004, 15);
     let pickle::Value::Tuple(contact) = python(&event(a, 1004, 15).unwrap()["data"]) else {
@@ -462,15 +467,7 @@ pub fn wait_presence(peer: &mut Peer, script: &ScriptDispatch, id: i64, online: 
     });
 }
 
-#[tokio::test]
-#[ignore = "Requires WOT_TEST_DATABASE_URL with a migrated Social and Accounts database"]
-async fn committed_contact_edit_survives_a_failed_roster_lookup() {
-    use wot_social::contract::{ContactChange, ContactEdit, EditedContact, Player};
-
-    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
-    let pool = wot_server_runtime::test_support::connect_database(&url, 1)
-        .await
-        .unwrap();
+async fn contact_accounts(pool: &sqlx::PgPool) -> (String, [i64; 2]) {
     let fixture = std::time::UNIX_EPOCH
         .elapsed()
         .unwrap()
@@ -481,14 +478,24 @@ async fn committed_contact_edit_survives_a_failed_roster_lookup() {
     )
     .bind(format!("contact_owner_{fixture}"))
     .bind(format!("contact_peer_{fixture}"))
-    .fetch_all(&pool).await.unwrap();
-    let [owner, peer] = players.as_slice() else {
-        panic!("Expected two accounts")
-    };
-    let directory =
-        RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()), *peer);
+    .fetch_all(pool).await.unwrap();
+    (fixture, players.try_into().expect("Expected two accounts"))
+}
+
+#[tokio::test]
+#[ignore = "Requires WOT_TEST_DATABASE_URL with a migrated Social and Accounts database"]
+async fn committed_contact_edit_survives_a_failed_roster_lookup() {
+    use wot_social::contract::{ContactChange, ContactEdit, EditedContact, Player};
+
+    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
+    let pool = wot_server_runtime::test_support::connect_database(&url, 1)
+        .await
+        .unwrap();
+    let (fixture, players) = contact_accounts(&pool).await;
+    let [owner, peer] = &players;
+    let directory = RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()));
     let social = wot_social::postgres::service(pool.clone(), directory.clone());
-    directory.fail_next.store(true, Ordering::SeqCst);
+    directory.fail_next_lookup(&[*peer]);
     let listed = EditedContact::Listed {
         player: Player {
             id: *peer,
@@ -533,7 +540,86 @@ async fn committed_contact_edit_survives_a_failed_roster_lookup() {
         })
     );
     sqlx::query("DELETE FROM accounts.accounts WHERE id=ANY($1)")
-        .bind(&players)
+        .bind(players.as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Requires WOT_TEST_DATABASE_URL with a migrated Social and Accounts database"]
+async fn friendship_acknowledgement_uses_the_committed_roster() {
+    use wot_social::contract::{
+        Friendship, FriendshipAction, FriendshipChange, FriendshipRoster, FriendshipStates,
+    };
+
+    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
+    let pool = wot_server_runtime::test_support::connect_database(&url, 1)
+        .await
+        .unwrap();
+    let (fixture, [requester, recipient]) = contact_accounts(&pool).await;
+    let directory = RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()));
+    let social = wot_social::postgres::service(pool.clone(), directory.clone());
+    social
+        .friendship(requester, recipient, FriendshipAction::Request)
+        .await
+        .unwrap()
+        .committed()
+        .unwrap();
+
+    directory.fail_next_lookup(&[requester]);
+    let accepted = FriendshipRoster {
+        states: FriendshipStates {
+            owner: Some(Friendship::Accepted),
+            peer: Some(Friendship::Accepted),
+        },
+        owner_name: Some(format!("contact_peer_{fixture}")),
+        peer_name: Some(format!("contact_owner_{fixture}")),
+    };
+    assert_eq!(
+        social
+            .friendship(recipient, requester, FriendshipAction::Accept)
+            .await
+            .unwrap(),
+        FriendshipChange::Changed(accepted.clone())
+    );
+    assert!(social.player(requester).await.is_err());
+    assert_eq!(
+        social
+            .friendship(recipient, requester, FriendshipAction::Accept)
+            .await
+            .unwrap(),
+        FriendshipChange::Unchanged(accepted)
+    );
+
+    directory.fail_next_lookup(&[requester, recipient]);
+    assert_eq!(
+        social
+            .friendship(requester, recipient, FriendshipAction::Remove)
+            .await
+            .unwrap(),
+        FriendshipChange::Changed(FriendshipRoster {
+            states: FriendshipStates {
+                owner: None,
+                peer: Some(Friendship::Saved)
+            },
+            owner_name: None,
+            peer_name: None,
+        })
+    );
+    assert!(social.roster(requester).await.unwrap().is_empty());
+    assert_eq!(
+        social.roster(recipient).await.unwrap()[0].friendship,
+        Friendship::Saved
+    );
+    social
+        .friendship(recipient, requester, FriendshipAction::Remove)
+        .await
+        .unwrap()
+        .committed()
+        .unwrap();
+    sqlx::query("DELETE FROM accounts.accounts WHERE id=ANY($1)")
+        .bind([requester, recipient].as_slice())
         .execute(&pool)
         .await
         .unwrap();

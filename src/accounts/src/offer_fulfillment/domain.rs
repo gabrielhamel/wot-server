@@ -1,5 +1,11 @@
 use crate::{AccountSnapshot, EquipmentPrice, ProgressionError};
 
+/// Store assortment and prices supplied when the garage catalog is built.
+pub struct StoreCatalogTerms {
+    pub bond_vehicles: &'static [BondVehicleOffer],
+    pub crew_skin_gold_price: fn(u16) -> Option<u32>,
+}
+
 /// Store-supplied terms for a vehicle identified by its resource catalog key.
 pub struct BondVehicleOffer {
     pub(crate) vehicle_key: &'static str,

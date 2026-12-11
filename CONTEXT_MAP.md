@@ -38,8 +38,8 @@ Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
 
-[Store](src/store/README.md) chooses the vehicles sold for bonds and their
-prices, resolves quotes, and orchestrates checkout for both storefronts.
+[Store](src/store/README.md) chooses the vehicles sold for bonds, sets their prices and the gold prices
+for selected crew skins, and validates quotes for both storefronts.
 Server composition supplies those terms when Accounts builds the garage
 catalog. Accounts resolves vehicle definitions, publishes opaque offers and
 applies the same purchasing restrictions to the catalog listing and checkout.
@@ -78,6 +78,8 @@ tracked vehicle's visible pose and sends any lock loss to the owning client.
 Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
+For a dashboard launch, Player Sessions captures the selected garage revisions and
+projects player and bot loadouts on the bounded preparation worker.
 The simulation owns live arena state and advances the tick. The round decides
 the winner and finish reason from the surviving teams, triggering event and
 clock. The wire adapter encodes the result for delivery.
@@ -94,8 +96,7 @@ membership, durable history and legacy per-player subscriptions. Accounts publis
 PostgreSQL schema and stores numeric account references. Accounts and Social
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns the committed contact edit for the native acknowledgement and each side’s committed friendship state to the XMPP adapter and checks whether either player ignores the other for both XMPP conversations and
-legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
+messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns the committed contact edit for the native acknowledgement. XMPP receives the resulting state for both players and the names resolved before the change. Social checks bilateral ignores for XMPP conversations and legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
 the Social decision to each protocol. See [social protocol](docs/social.md).
 
 [Player Administration](src/player-administration/README.md) authenticates operators and adapts Accounts' player

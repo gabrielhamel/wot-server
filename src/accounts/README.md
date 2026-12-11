@@ -90,7 +90,11 @@ return, using the target vehicle's seat roles and the crew locks on their
 current vehicles. General progression proposals identify the acquired or
 sold vehicle or the vehicle whose saved ammunition changed. PostgreSQL checks
 retained ownership and applies the specified change under the account revision.
-The module research rules also supply the elite status shown in the garage.
+The [module rules](src/domain/modules.rs) distinguish a changed weapon from other
+installations and an already-equipped module. A changed weapon returns its loaded
+shells to the depot and starts with an empty layout for the new gun. Repeating an
+installation preserves the garage revision when the loadout and outfits already
+fit. The module research rules also supply the elite status shown in the garage.
 The resource adapter supplies book definitions and vehicle facts.
 Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through

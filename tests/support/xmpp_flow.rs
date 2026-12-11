@@ -296,6 +296,7 @@ pub fn exercise(
     address: SocketAddr,
     [a_id, b_id, equipment]: [i64; 3],
     pool: &sqlx::PgPool,
+    roster_failure: &crate::social_flow::RosterReadFailure,
 ) {
     let a_token = token(a, script, 4001);
     let b_token = token(b, script, 4002);
@@ -394,15 +395,33 @@ pub fn exercise(
     assert!(first.until("</iq>").contains("ask='subscribe'"));
     second.until("type='subscribe'");
     assert!(second.until("</presence>").contains("TestPlayerA"));
+    roster_failure.fail_next_lookup(&[b_id]);
     second.write(&format!(
         "<presence id='accept-friend' type='subscribed' to='{a_id}@wot-server.local'/>"
     ));
-    assert!(first.until("</iq>").contains("subscription='both'"));
+    assert!(
+        first
+            .until("</iq>")
+            .contains("name='TestPlayerB' subscription='both'")
+    );
+    assert!(
+        second
+            .until("</iq>")
+            .contains("name='TestPlayerA' subscription='both'")
+    );
     let online = first.until("</wgexts-client></presence>");
     assert!(online.contains(&format!("from='{b_id}@wot-server.local/wot'")));
     assert!(online.contains(&format!(
         "<game-host>cluster-{a_id}.local:20016</game-host>"
     )));
+    first.write(&format!("<iq type='get' id='failed-peer-read'><resolve xmlns='http://wargaming.net/xmpp#spa-resolver'><item id='{b_id}'/></resolve></iq>"));
+    assert!(first.until("</iq>").contains("not-allowed"));
+    first.write("<iq type='get' id='committed-roster'><query xmlns='jabber:iq:roster'/></iq>");
+    assert!(
+        first
+            .until("</iq>")
+            .contains("name='TestPlayerB' subscription='both'")
+    );
     let response = second.history(a_id, "offline-history");
     assert!(response.contains("Offline &amp; durable é"));
     let message_id = announcement
@@ -545,9 +564,20 @@ pub fn exercise(
             .history(b_id, "after-malformed")
             .contains("Online reply")
     );
+    roster_failure.fail_next_lookup(&[a_id, b_id]);
     final_peer.write(&format!("<iq type='set' id='remove'><query xmlns='jabber:iq:roster'><item jid='{b_id}@wot-server.local' subscription='remove'/></query></iq>"));
-    final_peer.until("</iq>");
-    assert!(final_peer.until("</iq>").contains("subscription='remove'"));
+    assert!(final_peer.until("</iq>").contains("type='result'"));
+    assert!(final_peer.until("</iq>").contains(&format!(
+        "<item jid='{b_id}@wot-server.local' subscription='remove'/>"
+    )));
+    let unknown = format!("{}@wot-server.local", i64::MAX);
+    final_peer.write(&format!("<iq type='set' id='remove-unknown'><query xmlns='jabber:iq:roster'><item jid='{unknown}' subscription='remove'/></query></iq>"));
+    assert!(final_peer.until("</iq>").contains("type='result'"));
+    assert!(
+        final_peer
+            .until("</iq>")
+            .contains(&format!("<item jid='{unknown}' subscription='remove'/>"))
+    );
     final_peer.close();
     crate::telemetry_capture::assert_private_chat_eligibility(a_id, b_id);
     crate::telemetry_capture::assert_history_traces(a_id, b_id);

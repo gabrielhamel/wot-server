@@ -1,4 +1,4 @@
-use super::Balances;
+use super::{AccountSnapshot, Balances, ProgressionError, depot::return_to_depot};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +54,38 @@ pub struct AmmunitionRules {
     pub defaults: ShellLayout,
     pub prices: BTreeMap<ShellId, ShellPrice>,
     pub gold_to_credits: i64,
+}
+
+impl AccountSnapshot {
+    pub(crate) fn unload_for_weapon_change(
+        &mut self,
+        inventory_id: i64,
+        previous: &AmmunitionRules,
+        next: &AmmunitionRules,
+    ) -> Result<bool, ProgressionError> {
+        let vehicle = self
+            .vehicles
+            .iter_mut()
+            .find(|vehicle| vehicle.inventory_id == inventory_id)
+            .ok_or(ProgressionError::VehicleNotFound)?;
+        let unloaded = VehicleAmmunition {
+            loaded: next.defaults.iter().map(|&(id, _)| (id, 0)).collect(),
+        };
+        if vehicle.ammunition.as_ref() == Some(&unloaded) {
+            return Ok(false);
+        }
+        let shells = vehicle
+            .ammunition
+            .as_ref()
+            .map_or(&previous.defaults, |ammo| &ammo.loaded);
+        let mut depot = self.depot_shells.clone();
+        for &(item, count) in shells {
+            return_to_depot(&mut depot, item, count)?;
+        }
+        self.depot_shells = depot;
+        vehicle.ammunition = Some(unloaded);
+        Ok(true)
+    }
 }
 
 impl AmmunitionRules {

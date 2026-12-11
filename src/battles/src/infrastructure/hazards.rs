@@ -1,5 +1,8 @@
 use super::*;
-use crate::domain::recovery::SideFactors;
+use crate::domain::{
+    hazards::{HazardDeath, RoofCountdown},
+    recovery::SideFactors,
+};
 
 pub(super) struct OverturnExtras {
     pub(super) overturn: SideFactors,
@@ -40,24 +43,28 @@ pub(super) fn read_overturn_extras(resources: &ResourceBundle) -> Result<Overtur
     })
 }
 
-pub(super) struct HazardDeath {
-    pub(super) peer: ParticipantId,
-    pub(super) entity: u32,
-    pub(super) attacker: u32,
-    pub(super) previous: i16,
-    pub(super) reason: u8,
-    pub(super) span: tracing::Span,
+struct VehicleDeath {
+    peer: ParticipantId,
+    entity: u32,
+    attacker: u32,
+    previous: i16,
+    reason: u8,
+    span: tracing::Span,
 }
 
 impl Participant {
-    pub(super) fn roof_destruction_time(&self) -> Option<[f64; 2]> {
+    fn roof_countdown(&self) -> Option<RoofCountdown> {
         if self.tank.parameters.auto_flip_enabled || !self.tank.gun_locked_by_overturn() {
             return None;
         }
         let OverturnStatus::Countdown { start, deadline } = self.tank.recovery.status else {
             return None;
         };
-        Some([start, deadline])
+        Some(RoofCountdown {
+            start_seconds: start,
+            deadline_seconds: deadline,
+            pusher: self.tank.recovery.pusher,
+        })
     }
 }
 
@@ -73,38 +80,57 @@ impl Battle {
         if self.round.phase != RoundPhase::Battle {
             return;
         }
-        let mut deaths = self.advance_drowning(delivery, wire, battle_id, now, motions);
-        if !self.parameters.auto_flip_enabled {
-            let time = now.saturating_duration_since(self.started_at).as_secs_f64();
-            for (&peer, player) in &mut self.players {
-                let Some([start, deadline]) = player.roof_destruction_time() else {
-                    continue;
-                };
-                if time < deadline {
-                    continue;
+        let drowned = self.advance_drowning(delivery, wire, battle_id, now, motions);
+        if self.parameters.auto_flip_enabled && drowned.is_empty() {
+            return;
+        }
+        let arena_time = now.saturating_duration_since(self.started_at);
+        let mut deaths = Vec::new();
+        for (&peer, player) in &mut self.players {
+            let entity = player.vehicle.entity_id;
+            let Some(death) = HazardDeath::resolve(
+                entity,
+                arena_time,
+                drowned.get(&peer),
+                player.roof_countdown(),
+            ) else {
+                continue;
+            };
+            let (attacker, reason, span) = match death {
+                HazardDeath::Drowning { attacker } => {
+                    let span = player.drowning_death_span(motions, peer, battle_id);
+                    span.record("output.outcome", "destroyed");
+                    (attacker, avatar::DROWNING_ATTACK_REASON, span)
                 }
-                let entity = player.vehicle.entity_id;
-                let attacker = player.tank.recovery.pusher.unwrap_or(entity);
-                let parent = player.overturn_parent.as_ref().or_else(|| {
-                    motions
-                        .iter()
-                        .find(|m| m.client == peer)
-                        .and_then(|m| m.parent.as_ref())
-                });
-                let span = tracing::info_span!(parent: parent.unwrap_or(&tracing::Span::none()),
-                    "battles.overturn_destruction", ddd.bounded_context.name = "battles",
-                    input.battle.id = battle_id, input.entity_id = entity, input.attacker.entity_id = attacker,
-                    input.recovery.duration_seconds = deadline - start, output.outcome = "destroyed");
-                let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
-                deaths.push(HazardDeath {
-                    peer,
-                    entity,
+                HazardDeath::Overturn {
                     attacker,
-                    previous,
-                    reason: avatar::OVERTURN_ATTACK_REASON,
-                    span,
-                });
-            }
+                    duration_seconds,
+                } => {
+                    let parent = player.overturn_parent.as_ref().or_else(|| {
+                        motions
+                            .iter()
+                            .find(|m| m.client == peer)
+                            .and_then(|m| m.parent.as_ref())
+                    });
+                    let span = tracing::info_span!(
+                        parent: parent.unwrap_or(&tracing::Span::none()),
+                        "battles.overturn_destruction", ddd.bounded_context.name = "battles",
+                        input.battle.id = battle_id, input.entity_id = entity,
+                        input.attacker.entity_id = attacker,
+                        input.recovery.duration_seconds = duration_seconds, output.outcome = "destroyed"
+                    );
+                    (attacker, avatar::OVERTURN_ATTACK_REASON, span)
+                }
+            };
+            let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
+            deaths.push(VehicleDeath {
+                peer,
+                entity,
+                attacker,
+                previous,
+                reason,
+                span,
+            });
         }
         deaths.sort_unstable_by_key(|death| death.entity);
         for death in &deaths {

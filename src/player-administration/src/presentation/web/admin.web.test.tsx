@@ -1,3 +1,4 @@
+import { SpanStatusCode } from "@opentelemetry/api";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getResponse, http, HttpResponse } from "msw";
@@ -1812,7 +1813,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
     );
     expect(connectorRequest.parent?.attributes["output.bots.connector_count"]).toBe(1);
     telemetry.expectRequest(optionsTrace, "web.admin.battle_options", "/api/admin/battles", 200);
-    expect(loadoutTraces).toHaveLength(3);
+    expect(loadoutTraces).toHaveLength(5);
     telemetry.expectRequest(
       ownedTrace,
       "web.admin.owned_battle_loadout",
@@ -1867,10 +1868,18 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   }
 });
 
-it("uses the current gun’s default rounds throughout a restored owned loadout", async () => {
+it("saves and launches restored owned, custom and bot ammunition without opening the editor", async () => {
   const telemetry = captureTraces();
   const ammunition = [{ id: 403, name: "UBR-350A", default_count: 45 }];
   const expectedRounds = [[403, 45]];
+  const catalog = {
+    stock_modules: { Turret: 702, Gun: 801 },
+    modules: {},
+    weapons: [{ turret: 702, gun: 802, ammunition_capacity: 45, ammunition, hit_points: 500 }],
+    crew: [],
+  };
+  const customTraces: (string | null)[] = [];
+  let catalogAvailable = true;
   let launch: unknown;
   let launchTrace: string | null = null;
   httpServer.use(
@@ -1890,20 +1899,21 @@ it("uses the current gun’s default rounds throughout a restored owned loadout"
           { id: 124, name: "Wingmate", vehicles: [] },
         ],
         custom_vehicles: [{ id: 81, name: "T-34" }],
-        bot_connectors: [],
+        bot_connectors: [quickyBabyConnector],
         parameters: [],
         observer_available: false,
       }),
     ),
+    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([quickyBabyConnector])),
     http.get(`${origin}/battles/players/123/vehicles/209`, () =>
-      HttpResponse.json({
-        stock_modules: { Turret: 701, Gun: 801 },
-        modules: {},
-        weapons: [{ turret: 702, gun: 802, ammunition_capacity: 45, ammunition, hit_points: 500 }],
-        crew: [],
-        current: { vehicle: 81, ammunition: [[403, 3]] },
-      }),
+      HttpResponse.json({ ...catalog, current: { vehicle: 81, ammunition: [[403, 3]] } }),
     ),
+    http.get(`${origin}/battles/vehicles/81`, ({ request }) => {
+      customTraces.push(request.headers.get("traceparent"));
+      return catalogAvailable
+        ? HttpResponse.json(catalog)
+        : HttpResponse.json({ message: "Loadout catalog unavailable." }, { status: 503 });
+    }),
     http.post(`${origin}/battles`, async ({ request }) => {
       launch = await request.json();
       launchTrace = request.headers.get("traceparent");
@@ -1918,7 +1928,15 @@ it("uses the current gun’s default rounds throughout a restored owned loadout"
         arena_type: 5,
         duration_seconds: 600,
         parameters: {},
-        bots: [],
+        bots: [
+          {
+            team: 2,
+            behavior: "connector",
+            connector_name: quickyBabyConnector.name,
+            loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[404, 2]] },
+          },
+          { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
+        ],
         players: [
           {
             account_id: 123,
@@ -1936,7 +1954,7 @@ it("uses the current gun’s default rounds throughout a restored owned loadout"
             name: "Wingmate",
             team: 2,
             inventory_id: null,
-            loadout: { vehicle: 81 },
+            loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[403, 50]] },
           },
         ],
       },
@@ -1947,25 +1965,83 @@ it("uses the current gun’s default rounds throughout a restored owned loadout"
     await user.type(await screen.findByLabelText("Setup name"), "Updated loadout");
     await user.click(screen.getByRole("button", { name: "Save setup" }));
     expect(await screen.findByText("Saved Updated loadout.")).toBeVisible();
-    expect(battleEntries("saved")[0]?.setup.players?.[0].owned_overrides?.ammunition).toEqual(
-      expectedRounds,
+    const saved = battleEntries("saved")[0]?.setup;
+    const expectedCustom = { vehicle: 81, modules: { Gun: 802 }, ammunition: expectedRounds };
+    expect(saved?.players?.[0].owned_overrides?.ammunition).toEqual(expectedRounds);
+    expect(saved?.players?.[1].loadout).toEqual(expectedCustom);
+    expect(saved?.bots).toEqual([
+      {
+        team: 2,
+        behavior: "connector",
+        connector_name: quickyBabyConnector.name,
+        loadout: expectedCustom,
+      },
+      { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
+    ]);
+
+    catalogAvailable = false;
+    await user.click(screen.getByRole("button", { name: "Start battle" }));
+    expect(await screen.findByText("Loadout catalog unavailable.")).toBeVisible();
+    expect(launch).toBeUndefined();
+    expect(battleEntries("history")).toHaveLength(1);
+    catalogAvailable = true;
+    await user.click(screen.getByRole("button", { name: "Start battle" }));
+    expect(await screen.findByText("Battle started.")).toBeVisible();
+    expect(launch).toHaveProperty("players.0.owned_overrides.ammunition", expectedRounds);
+    expect(launch).toHaveProperty("players.1.loadout", expectedCustom);
+    expect(launch).toHaveProperty("bots", [
+      {
+        team: 2,
+        behavior: "connector",
+        connector_id: quickyBabyConnector.id,
+        loadout: expectedCustom,
+      },
+      { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
+    ]);
+    expect(battleEntries("history")[0]?.setup).toEqual(saved);
+    expect(customTraces).toHaveLength(3);
+    const workflows = [
+      ["web.admin.capture_battle_setup", 200],
+      ["web.admin.launch_battle_setup", 503],
+      ["web.admin.launch_battle_setup", 200],
+    ] as const;
+    for (const [index, [workflow, status]] of workflows.entries()) {
+      const { parent } = telemetry.expectRequest(
+        customTraces[index],
+        "web.admin.battle_loadout",
+        "/api/admin/battles/vehicles/{vehicle}",
+        status,
+      );
+      expect(parent?.attributes["input.vehicle_type"]).toBe(81);
+      const root = telemetry
+        .spans()
+        .find((span) => span.spanContext().spanId === parent?.parentSpanContext?.spanId);
+      expect(root?.name).toBe(workflow);
+      if (status === 503) expect(root?.status.code).toBe(SpanStatusCode.ERROR);
+    }
+    const { parent } = telemetry.expectRequest(
+      launchTrace,
+      "web.admin.start_battle",
+      "/api/admin/battles",
+      200,
+    );
+    expect(parent?.parentSpanContext?.spanId).toBe(
+      telemetry
+        .spans()
+        .find(
+          (span) =>
+            span.name === "web.admin.record_battle_start" &&
+            span.spanContext().traceId === parent?.spanContext().traceId,
+        )?.parentSpanContext?.spanId,
     );
     await user.click(screen.getByRole("button", { name: "Customize tank for Commander" }));
     const editor = within(await screen.findByRole("dialog", { name: "Customize Commander" }));
     expect(await editor.findByRole("spinbutton", { name: "UBR-350A rounds" })).toHaveValue(45);
-    await user.click(editor.getByRole("button", { name: "Apply loadout" }));
-    await user.click(screen.getByRole("button", { name: "Start battle" }));
-    expect(await screen.findByText("Battle started.")).toBeVisible();
-    expect(launch).toHaveProperty("players.0.owned_overrides.ammunition", expectedRounds);
-    expect(battleEntries("history")[0]?.setup.players?.[0].owned_overrides?.ammunition).toEqual(
-      expectedRounds,
-    );
-    telemetry.expectRequest(launchTrace, "web.admin.start_battle", "/api/admin/battles", 200);
   } finally {
     localStorage.clear();
     await telemetry.stop();
   }
-});
+}, 15_000);
 
 it("lists and restores legacy bot rosters in the battle library", async () => {
   const legacySetup = {

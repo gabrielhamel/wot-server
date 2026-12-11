@@ -32,7 +32,7 @@ impl Gateway {
             session.account.snapshot.id() == account_id
                 && session.account.snapshot.revision() < revision
         }) {
-            session.account = prepared;
+            session.account = prepared.into();
             if session.location.synchronized_entity().is_some() {
                 self.base.disconnect_client(*client);
                 return "reconnect";
@@ -103,7 +103,7 @@ impl Session {
         change: CommittedGarageChange,
     ) -> bool {
         let previous_revision = self.account.snapshot.revision();
-        self.account = change.prepared;
+        self.account = change.prepared.into();
         let Some(entity) = entity else {
             tracing::Span::current().record("output.delivery", "unavailable");
             return false;

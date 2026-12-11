@@ -40,7 +40,7 @@ impl Gateway {
         let cached_revision = operation.as_ref().and_then(|_| {
             self.sessions
                 .values()
-                .map(|session| &session.account)
+                .map(|session| session.account.as_ref())
                 .chain(self.tickets.values().map(|ticket| &ticket.account))
                 .find(|account| account.snapshot.id() == account_id)
                 .map(|account| account.snapshot.revision())

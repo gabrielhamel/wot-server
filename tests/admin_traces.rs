@@ -601,10 +601,10 @@ async fn exports_admin_http_access_lifecycle() {
     let directory = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(Path::new(&directory)).unwrap();
     let catalog = Arc::new(
-        GarageCatalog::load_with_bond_vehicles(
+        GarageCatalog::load_with_store_terms(
             resources.clone(),
             &[],
-            wot_store::contract::BOND_VEHICLES,
+            wot_store::contract::CATALOG_TERMS,
         )
         .unwrap(),
     );

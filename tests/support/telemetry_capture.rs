@@ -184,6 +184,7 @@ where
         if matches!(
             attributes.metadata().name(),
             "player_sessions.encode_garage"
+                | "accounts.admin_battle_vehicle"
                 | "accounts.garage.commit_progression"
                 | "accounts.prepare"
         ) {
@@ -202,6 +203,7 @@ where
         let account = match span.name() {
             "battles.prepare" | "battles.encode_entry" => None,
             "player_sessions.encode_garage"
+            | "accounts.admin_battle_vehicle"
             | "accounts.garage.commit_progression"
             | "accounts.prepare" => span
                 .extensions()
@@ -534,7 +536,17 @@ pub fn assert_friendship_traces(owner: i64, peer: i64) {
             |span| span.parent_span_id == transaction.span_context.span_id()
                 && has_attribute(span, "db.query.text", "COMMIT")
         ));
-        assert!(!related().any(|span| span.name == "social.roster"));
+        assert!(
+            !related().any(|span| span.name == "social.roster" || span.name == "social.player")
+        );
+        let directory = child(transaction, "accounts.directory.find");
+        assert!(has_attribute(directory, "input.ids.count", "2"));
+        assert_eq!(
+            related()
+                .filter(|span| span.name == "accounts.directory.find")
+                .count(),
+            1
+        );
     }
 }
 

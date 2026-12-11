@@ -1,5 +1,6 @@
-use super::{avatar::DROWNING_ATTACK_REASON, hazards::HazardDeath, motion::MotionUpdate, *};
+use super::{motion::MotionUpdate, *};
 use crate::domain::drowning::{DrowningTransition, Immersion, advance as advance_countdown};
+use crate::domain::hazards::DrowningExpiry;
 
 pub(super) struct Drowning {
     pub(super) warning: DrownWarning,
@@ -11,6 +12,27 @@ impl Participant {
     pub(super) fn drown_warning(&self) -> Option<DrownWarning> {
         self.drowning.as_ref().map(|state| state.warning)
     }
+
+    pub(super) fn drowning_death_span(
+        &self,
+        motions: &[MotionUpdate],
+        peer: ParticipantId,
+        battle_id: u32,
+    ) -> tracing::Span {
+        self.drowning
+            .as_ref()
+            .map(|state| state.span.clone())
+            .unwrap_or_else(|| {
+                drowning_span(
+                    motions,
+                    peer,
+                    battle_id,
+                    self.vehicle.entity_id,
+                    Duration::from_secs_f32(self.tank.parameters.drowning_seconds),
+                )
+            })
+    }
+
     fn active_track_attacker(&self, now: Instant) -> Option<u32> {
         crate::domain::devices::TRACKS
             .into_iter()
@@ -33,13 +55,13 @@ impl Battle {
         battle_id: u32,
         now: Instant,
         motions: &[MotionUpdate],
-    ) -> Vec<HazardDeath> {
+    ) -> HashMap<ParticipantId, DrowningExpiry> {
         if !self.parameters.drowning_enabled {
-            return Vec::new();
+            return HashMap::new();
         }
         let duration = Duration::from_secs_f32(self.parameters.drowning_seconds);
         let arena_time = now.saturating_duration_since(self.started_at);
-        let mut drowned = Vec::new();
+        let mut drowned = HashMap::new();
         let mut transitions = Vec::new();
         for (&peer, player) in &self.players {
             if !player.has_combat_vehicle() || player.tank.health <= 0 {
@@ -106,40 +128,15 @@ impl Battle {
                         span.record("output.outcome", "surfaced");
                     }
                 }
-                DrowningTransition::Drowned => {
-                    let drowning_deadline = match player.drown_warning() {
-                        Some(DrownWarning::Danger { deadline }) => deadline,
-                        _ => arena_time,
-                    };
-                    if player
-                        .roof_destruction_time()
-                        .is_some_and(|[_, roof_deadline]| {
-                            Duration::from_secs_f64(roof_deadline) < drowning_deadline
-                        })
-                    {
-                        continue;
-                    }
-                    let span = player
-                        .drowning
-                        .as_ref()
-                        .map(|state| state.span.clone())
-                        .unwrap_or_else(|| {
-                            drowning_span(motions, peer, battle_id, entity, duration)
-                        });
-                    let attacker = player
-                        .active_track_attacker(now)
-                        .or(pusher)
-                        .unwrap_or(entity);
-                    let (previous, _) = player.apply_damage(player.tank.health as u16, now, &span);
-                    span.record("output.outcome", "destroyed");
-                    drowned.push(HazardDeath {
+                DrowningTransition::Drowned { deadline } => {
+                    drowned.insert(
                         peer,
-                        entity,
-                        attacker,
-                        previous,
-                        reason: DROWNING_ATTACK_REASON,
-                        span,
-                    });
+                        DrowningExpiry {
+                            deadline,
+                            track_attacker: player.active_track_attacker(now),
+                            pusher,
+                        },
+                    );
                 }
             }
         }

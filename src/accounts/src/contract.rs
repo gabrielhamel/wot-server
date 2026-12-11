@@ -23,8 +23,8 @@ pub use super::infrastructure::client::{
 pub use super::infrastructure::client::{CustomBattleLoadout, CustomBattleLoadoutOptions};
 
 pub use super::offer_fulfillment::{
-    BondVehicleOffer, StoreAvailability, StoreCategory, StoreListing, StoreOffer, StoreOrderError,
-    StorePrice, StoreRestriction,
+    BondVehicleOffer, StoreAvailability, StoreCatalogTerms, StoreCategory, StoreListing,
+    StoreOffer, StoreOrderError, StorePrice, StoreRestriction,
 };
 
 /// Garage reads and atomic, revision-checked writes.

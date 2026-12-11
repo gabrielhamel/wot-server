@@ -1,5 +1,9 @@
 pub(crate) mod bond_vehicles;
 
+pub(crate) fn crew_skin_gold_price(id: u16) -> Option<u32> {
+    matches!(id, 2..=4 | 7 | 101..=116 | 120..=124).then_some(200)
+}
+
 pub(crate) struct Quote {
     pub item: i32,
     pub currency: &'static str,

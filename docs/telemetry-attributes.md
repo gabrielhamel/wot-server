@@ -320,6 +320,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`input.index`](../src/accounts/src/domain/modules.rs) | Zero-based index into a vehicle module research plan. |
 | [`input.gun`](../src/accounts/src/domain/modules.rs) | Gun descriptor supplied with a module equip request. |
 | [`input.buy`](../src/accounts/src/domain/modules.rs) | Whether module equip may buy the requested module rather than requiring depot stock. |
+| [`accounts.modules.equip`](../src/accounts/src/domain/modules.rs) | `output.outcome` records `unchanged` for the current fit, `weapon_changed` for a new gun or turret, `installed` for another module change, or `rejected` if validation fails. |
 | [`input.researched`](../src/accounts/src/domain/vehicles.rs) | Whether the vehicle purchase rule received a researched vehicle. |
 | [`input.gold`](../src/accounts/src/domain/vehicles.rs) | Gold component of a proposed vehicle/item cost before charging; not the account balance. |
 | [`input.credits`](../src/accounts/src/domain/vehicles.rs) | Credit component of a proposed vehicle/item cost before charging; not the account balance. |

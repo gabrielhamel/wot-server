@@ -54,7 +54,14 @@ Each admission has one session location. Garage creation moves through awaiting 
 encoding, loading and synchronization. All three launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They
 switch the player to the arena after Mercury queues the handoff. A failed
-delivery disconnects that transport. The roster handoff counts completed transfers
+delivery disconnects that transport.
+
+For dashboard launches, the bounded Battles preparation worker projects the player and
+bot loadouts from immutable garage snapshots while the gateway continues serving other clients.
+Player Sessions returns seat-specific rejections to the dashboard. It reserves connectors only
+after rechecking the selected garages.
+
+The roster handoff counts completed transfers
 and retains the failed seats for departure when the arena activates. A dashboard
 launch requires at least one successful transfer. A native room has already
 acknowledged and committed the round, so it activates even if every transfer
@@ -81,7 +88,7 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
 | `infrastructure/gateway/training.rs` | Adapt the Training Rooms contract to native commands, check maps through Battles, and deliver room settings and roster updates. |
 | `application/admin_battles.rs` | Bounded request and reply contract for dashboard battle setup. |
-| `infrastructure/gateway/admin_battles.rs` | List connected players and vehicle readiness, validate the selected roster and its tactical-unit assignments, resolve loadouts and transfer sessions into a prepared Training arena. |
+| [Dashboard launch](src/infrastructure/gateway/admin_battles.rs) and [roster projection](src/infrastructure/gateway/admin_battles/roster.rs) | The gateway lists connected players, checks seat readiness, and transfers current sessions into the Training arena. The preparation worker resolves owned, custom, observer, and bot loadouts for the selected roster. |
 | `infrastructure/gateway/training/start.rs` | Submit the room-confirmed roster for asynchronous arena preparation, recheck session generations and garage revisions, and hand off the committed participants. |
 | `infrastructure/gateway/training/chat.rs` | Open and close the native Training channel and relay messages to the active room roster. |
 | `infrastructure/gateway/training/invites.rs` | Keep active invitations by account ID and deliver them immediately or on garage sync. |

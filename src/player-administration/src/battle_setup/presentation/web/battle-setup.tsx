@@ -15,23 +15,29 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Title } from "react-admin";
 import type {
+  BattleBotDraft,
   BattleChoice,
   BattleOptions,
   BotConnectorChoice,
   CustomBattleLoadout,
+  PlayerDraft,
 } from "../../application/battle-contracts";
-import { getBattleOptions, getBotConnectors, startBattle } from "../../infrastructure/battle-api";
+import { findBotConnector, prepareBattleRoster } from "../../application/battle-roster";
+import {
+  getBattleLoadout,
+  getBattleOptions,
+  getBotConnectors,
+  getOwnedBattleLoadout,
+  startBattle,
+} from "../../infrastructure/battle-api";
 import { errorMessage } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
 import {
-  findBotConnector,
-  type BattleBotDraft,
   restoreLastBattle,
   battleEntries,
   storeEntry,
   type BattleEntry,
 } from "../../infrastructure/last-battle";
 import { BattleLibrary } from "./battle-library";
-import { snapshotPlayer } from "./battle-snapshot";
 import { BattleParameterEditor } from "./battle-parameters";
 import { ChoiceSelect } from "./battle-select";
 import { BattleLoadoutConfiguration } from "./battle-loadout-configuration";
@@ -42,7 +48,6 @@ import {
   garageSeatFromChoice,
   observerChoice,
   rosterBlockers,
-  type PlayerDraft,
 } from "./battle-player-seat";
 
 const TEAM_OPTIONS = [
@@ -333,23 +338,16 @@ export function BattleSetup() {
     const parameters = Object.fromEntries(
       parameterFields.map(({ key, value }) => [key, Number(value)]),
     );
-    const seats = [];
     const signal = new AbortController().signal;
-    for (const player of players) seats.push(await snapshotPlayer(player, options, signal, parent));
+    const roster = await prepareBattleRoster(options, players, selectedBots, {
+      custom: (vehicle) => getBattleLoadout(vehicle, signal, parent),
+      owned: (account, inventory) => getOwnedBattleLoadout(account, inventory, signal, parent),
+    });
     return {
       arena_type: map,
-      players: seats,
       duration_seconds: durationSeconds,
       parameters,
-      bots: selectedBots.map(
-        ({ team, behavior, connector, connector_name, connector_id, loadout }) => ({
-          team,
-          behavior,
-          connector_name: connector?.name ?? connector_name,
-          connector_id: connector || connector_name ? undefined : connector_id,
-          loadout,
-        }),
-      ),
+      ...roster,
     };
   }
 
@@ -393,11 +391,11 @@ export function BattleSetup() {
           const started = await startBattle(
             {
               ...setup,
-              bots: selectedBots.map(({ team, behavior, connector, loadout }) => ({
-                team,
-                behavior,
-                connector_id: connector?.id,
-                loadout,
+              bots: setup.bots.map((bot) => ({
+                team: bot.team,
+                behavior: bot.behavior,
+                connector_id: findBotConnector(bot, connectors)?.id,
+                loadout: bot.loadout,
               })),
               parameters: Object.fromEntries(
                 parameterFields

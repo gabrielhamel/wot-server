@@ -38,14 +38,14 @@ fn player_id(value: &str) -> Result<i64> {
         .map(wot_shared_kernel::AccountId::get)
         .context("Invalid account ID")
 }
-fn info(player: &Player) -> String {
-    format!(
-        "<wgexts xmlns='{WG}'><userid>{}</userid><nickname>{}</nickname></wgexts>",
-        player.id,
-        xml(&player.name)
-    )
+fn info(id: i64, name: Option<&str>) -> String {
+    let nickname = name
+        .map(|name| format!("<nickname>{}</nickname>", xml(name)))
+        .unwrap_or_default();
+    format!("<wgexts xmlns='{WG}'><userid>{id}</userid>{nickname}</wgexts>")
 }
-pub(super) fn presence(player: &Player, available: bool, host: Option<&str>) -> String {
+
+pub(super) fn presence(id: i64, name: Option<&str>, available: bool, host: Option<&str>) -> String {
     let host = host.filter(|_| available).map_or_else(String::new, |host| {
         format!(
             "<wgexts-client xmlns='{WG_CLIENT}'><game-host>{}</game-host></wgexts-client>",
@@ -54,36 +54,46 @@ pub(super) fn presence(player: &Player, available: bool, host: Option<&str>) -> 
     });
     format!(
         "<presence from='{}/{RESOURCE}'{}>{}{host}</presence>",
-        jid(player.id),
+        jid(id),
         if available { "" } else { " type='unavailable'" },
-        info(player)
+        info(id, name)
     )
 }
 fn block_item(player: &Player) -> String {
-    format!("<item jid='{}'>{}</item>", jid(player.id), info(player))
+    format!(
+        "<item jid='{}'>{}</item>",
+        jid(player.id),
+        info(player.id, Some(&player.name))
+    )
 }
 
-fn roster_item(player: &Player, state: Option<Friendship>) -> String {
+fn roster_item(id: i64, name: Option<&str>, state: Option<Friendship>) -> String {
     let attributes = match state {
         None => "subscription='remove'",
         Some(Friendship::Saved) => "subscription='none'",
         Some(Friendship::Pending) => "subscription='none' ask='subscribe'",
         Some(Friendship::Accepted) => "subscription='both'",
     };
-    format!(
-        "<item jid='{}' name='{}' {attributes}/>",
-        jid(player.id),
-        xml(&player.name)
-    )
+    let name = name
+        .map(|name| format!(" name='{}'", xml(name)))
+        .unwrap_or_default();
+    format!("<item jid='{}'{name} {attributes}/>", jid(id))
 }
 
-fn subscription_request(requester: &Player, recipient: i64) -> String {
+fn subscription_request(requester: i64, name: Option<&str>, recipient: i64) -> String {
+    let nick = name
+        .map(|name| {
+            format!(
+                "<nick xmlns='http://jabber.org/protocol/nick'>{}</nick>",
+                xml(name)
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "<presence from='{}' to='{}' type='subscribe'><nick xmlns='http://jabber.org/protocol/nick'>{}</nick>{}</presence>",
-        jid(requester.id),
+        "<presence from='{}' to='{}' type='subscribe'>{nick}{}</presence>",
+        jid(requester),
         jid(recipient),
-        xml(&requester.name),
-        info(requester)
+        info(requester, name)
     )
 }
 fn history_marker(request: &str, final_item: bool) -> String {
@@ -114,7 +124,7 @@ fn message(recipient: i64, message: &ChatMessage, history: Option<(&str, bool)>)
     format!(
         "<message type='chat' id='{id}' from='{from}' to='{to}'><body>{}</body>{}<delay xmlns='urn:xmpp:delay' stamp='{stamp}'/><message-id xmlns='http://wargaming.net/xmpp#message-id' uuid='wg-{}'/>{marker}</message>",
         xml(&message.text),
-        info(&message.sender),
+        info(message.sender.id, Some(&message.sender.name)),
         message.id
     )
 }
@@ -329,7 +339,9 @@ impl Connection {
                         .inbound_requests(owner)
                         .await?
                         .iter()
-                        .map(|requester| subscription_request(requester, owner))
+                        .map(|requester| {
+                            subscription_request(requester.id, Some(&requester.name), owner)
+                        })
                         .collect();
                     for room in rooms {
                         let Some(peer) = room.peer(owner) else {
@@ -346,7 +358,7 @@ impl Connection {
                                 "<message type='chat' from='{}' to='{}'>{}</message>",
                                 jid(peer.id),
                                 jid(owner),
-                                info(peer)
+                                info(peer.id, Some(&peer.name))
                             ));
                         }
                     }
@@ -413,12 +425,18 @@ impl Connection {
         }
     }
 
-    fn roster_push(&self, owner: i64, player: &Player, state: Option<Friendship>) -> String {
+    fn roster_push(
+        &self,
+        owner: i64,
+        peer: i64,
+        name: Option<&str>,
+        state: Option<Friendship>,
+    ) -> String {
         format!(
             "<iq type='set' id='roster-{}' to='{}'><query xmlns='jabber:iq:roster'>{}</query></iq>",
             self.generation,
             jid(owner),
-            roster_item(player, state)
+            roster_item(peer, name, state)
         )
     }
 
@@ -429,49 +447,43 @@ impl Connection {
         action: FriendshipAction,
     ) -> Result<Vec<String>> {
         let decision = self.shared.social.friendship(owner, peer, action).await?;
-        let states = decision.committed()?;
         let changed = matches!(decision, FriendshipChange::Changed(_));
-        let other = self
-            .shared
-            .social
-            .player(peer)
-            .await?
-            .context("Unknown contact")?;
-        let current = self
-            .shared
-            .social
-            .player(owner)
-            .await?
-            .context("Unknown account")?;
+        let roster = decision.committed()?;
+        let states = roster.states;
+        let owner_name = roster.owner_name.as_deref();
+        let peer_name = roster.peer_name.as_deref();
         match action {
             FriendshipAction::Request => {
                 if changed {
                     self.shared
-                        .push_available(peer, subscription_request(&current, peer))
+                        .push_available(peer, subscription_request(owner, owner_name, peer))
                         .await;
                 }
-                Ok(vec![self.roster_push(owner, &other, states.owner)])
+                Ok(vec![self.roster_push(owner, peer, peer_name, states.owner)])
             }
             FriendshipAction::Accept if changed => {
                 self.shared
-                    .push(peer, self.roster_push(peer, &current, states.peer))
+                    .push(peer, self.roster_push(peer, owner, owner_name, states.peer))
                     .await;
                 self.shared
-                    .push(peer, self.shared.contact_presence(peer, &current).await)
+                    .push(
+                        peer,
+                        self.shared.contact_presence(peer, owner, owner_name).await,
+                    )
                     .await;
                 Ok(vec![
-                    self.roster_push(owner, &other, states.owner),
-                    self.shared.contact_presence(owner, &other).await,
+                    self.roster_push(owner, peer, peer_name, states.owner),
+                    self.shared.contact_presence(owner, peer, peer_name).await,
                 ])
             }
             FriendshipAction::Decline if changed => {
                 self.shared
-                    .push(peer, self.roster_push(peer, &current, states.peer))
+                    .push(peer, self.roster_push(peer, owner, owner_name, states.peer))
                     .await;
                 Ok(Vec::new())
             }
             FriendshipAction::Cancel if changed => {
-                Ok(vec![self.roster_push(owner, &other, states.owner)])
+                Ok(vec![self.roster_push(owner, peer, peer_name, states.owner)])
             }
             _ => Ok(Vec::new()),
         }
@@ -537,7 +549,7 @@ impl Connection {
                     let item = query.first_element_child().context("Missing roster item")?;
                     let peer = player_id(item.attribute("jid").context("Missing roster JID")?)?;
                     let remove = item.attribute("subscription") == Some("remove");
-                    let states = self
+                    let roster = self
                         .shared
                         .social
                         .friendship(
@@ -551,36 +563,26 @@ impl Connection {
                         )
                         .await?
                         .committed()?;
-                    let player = self
-                        .shared
-                        .social
-                        .player(peer)
-                        .await?
-                        .context("Unknown roster account")?;
+                    let states = roster.states;
+                    let owner_name = roster.owner_name.as_deref();
                     if remove {
-                        let current = self
-                            .shared
-                            .social
-                            .player(owner)
-                            .await?
-                            .context("Unknown account")?;
                         self.shared
-                            .push(peer, self.roster_push(peer, &current, states.peer))
+                            .push(peer, self.roster_push(peer, owner, owner_name, states.peer))
                             .await;
                         self.shared
-                            .push(peer, presence(&current, false, None))
+                            .push(peer, presence(owner, owner_name, false, None))
                             .await;
                     }
                     return Ok(vec![
                         result(id, ""),
-                        self.roster_push(owner, &player, states.owner),
+                        self.roster_push(owner, peer, roster.peer_name.as_deref(), states.owner),
                     ]);
                 }
                 let contacts = self.shared.social.roster(owner).await?;
                 let items = contacts
                     .iter()
                     .filter(|c| !c.ignored)
-                    .map(|c| roster_item(&c.player, Some(c.friendship)))
+                    .map(|c| roster_item(c.player.id, Some(&c.player.name), Some(c.friendship)))
                     .collect::<String>();
                 Ok(vec![result(
                     id,
