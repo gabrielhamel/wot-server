@@ -793,6 +793,66 @@ describe("Server Administration", () => {
     }
   }, 15_000);
 
+  it("keeps a grant pending after navigating away or receiving an unusable reply", async () => {
+    const telemetry = captureTraces();
+    const demo = adminHandlers();
+    let committed = false;
+    let release!: () => void;
+    const reply = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const keys: (string | null)[] = [];
+    httpServer.use(
+      http.get(`${origin}/improved-equipment`, () => HttpResponse.json([])),
+      http.post(`${origin}/players/2/grants`, async ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        const response = await getResponse(demo, request);
+        if (keys.length === 1) {
+          committed = true;
+          await reply;
+        }
+        if (keys.length === 2)
+          return HttpResponse.json({ garage: {}, delivery: "already_applied" });
+        return response;
+      }),
+      ...demo,
+    );
+    try {
+      const { user } = openAdmin();
+      await user.click(await screen.findByRole("tab", { name: "Admin" }));
+      await user.click(await screen.findByText("Demo Commander"));
+      await user.type(await screen.findByRole("textbox", { name: "Amount to add" }), "25");
+      await user.click(screen.getByRole("button", { name: "Grant resource" }));
+      await waitFor(() => expect(committed).toBe(true));
+      const navigation = screen.getByRole("navigation", { name: "Administration" });
+      await user.click(within(navigation).getByRole("link", { name: "Player accounts" }));
+      await screen.findByRole("heading", { name: "Player accounts" });
+      release();
+      await waitFor(() =>
+        expect(telemetry.spans().some((span) => span.name === "web.admin.grant")).toBe(true),
+      );
+
+      await user.click(await screen.findByText("Demo Commander"));
+      expect(await screen.findByText((900025).toLocaleString())).toBeVisible();
+      await user.type(screen.getByRole("textbox", { name: "Amount to add" }), "25");
+      const submit = screen.getByRole("button", { name: "Grant resource" });
+      await user.click(submit);
+      expect(
+        await screen.findByText("The server returned an unexpected grant response."),
+      ).toBeVisible();
+      await user.click(submit);
+      expect(
+        await screen.findByText("This grant was already applied. Balances have been refreshed."),
+      ).toBeVisible();
+      expect(screen.getByText((900025).toLocaleString())).toBeVisible();
+      expect(keys[0]).toMatch(/^[a-f0-9]{32}$/);
+      expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+    } finally {
+      release();
+      await telemetry.stop();
+    }
+  }, 15_000);
+
   it("uses named garage pickers and submits resource, vehicle and cosmetic grants", async () => {
     const telemetry = captureTraces();
     const grants: Array<{ body: Grant; trace: string | null }> = [];

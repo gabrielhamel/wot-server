@@ -26,8 +26,13 @@ function GaragePage({ id, operator }: { id: Identifier; operator: Identifier }) 
   const [feedback, setFeedback] = useState<{
     severity: "success" | "error";
     message: string;
+    acknowledge?: () => void;
   } | null>(null);
   const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    feedback?.acknowledge?.();
+  }, [feedback]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,6 +53,7 @@ function GaragePage({ id, operator }: { id: Identifier; operator: Identifier }) 
       setGarage(result.garage);
       setFeedback({
         severity: "success",
+        acknowledge: result.acknowledge,
         message: {
           queued_for_garage: "Grant applied. A live garage update was queued.",
           on_next_sync: "Grant applied. The player will see it when the garage next syncs.",

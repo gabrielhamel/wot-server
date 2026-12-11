@@ -363,10 +363,11 @@ same key, player ID and grant. A matching committed request returns
 Reusing a committed key for another player or grant returns `409 Conflict`.
 A malformed or duplicate key header returns `400 Bad Request`.
 
-The dashboard creates these keys automatically. After a lost response, submit
-the same grant for the same player in the same tab. The dashboard can recover
-pending keys after a reload when tab storage is available. Once the dashboard
-shows confirmation, submitting the same details starts a new grant.
+The dashboard creates these keys automatically for each operator, player and
+grant. After a lost response, the same operator can sign back in and retry in
+the same tab, even after submitting other grants. Tab storage retains pending
+keys across reloads when available. Once the dashboard shows confirmation,
+submitting the same details starts a new grant.
 
 Send one of these JSON bodies to the grants endpoint.
 

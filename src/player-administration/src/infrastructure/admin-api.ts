@@ -2,7 +2,10 @@ import type { Attributes } from "@opentelemetry/api";
 import { defaultDataProvider } from "react-admin";
 import type { AuthProvider, DataProvider, Identifier, RaRecord } from "react-admin";
 import { responseStatus } from "../../../shared-infrastructure/src/infrastructure/web/http";
-import { webOperation } from "../../../shared-infrastructure/src/infrastructure/web/telemetry";
+import {
+  WebFailure,
+  webOperation,
+} from "../../../shared-infrastructure/src/infrastructure/web/telemetry";
 import type { StoreCatalog, StoreTransport } from "../../../store/src/web";
 import type {
   AdminSession,
@@ -23,6 +26,7 @@ import type {
 } from "../application/admin-contracts";
 import { adminRequest, owner } from "./admin-request";
 import { grantOperation } from "./grant-operation";
+import { currencies } from "../application/admin-contracts";
 
 export const dashboardStoreTransport: StoreTransport = {
   loadCatalog: (parent, signal) =>
@@ -183,6 +187,36 @@ function inputAccountId(id: Identifier) {
   return /^[1-9]\d{0,18}$/.test(accountId) ? accountId : undefined;
 }
 
+function usableGrantResponse(result: GrantResult | undefined) {
+  const garage = result?.garage;
+  const inventory = (value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  return (
+    !!garage &&
+    ["queued_for_garage", "on_next_sync", "already_applied"].includes(result.delivery) &&
+    typeof garage.display_name === "string" &&
+    Number.isInteger(garage.slots) &&
+    currencies.every(([name]) => typeof garage[name] === "string" && /^\d+$/.test(garage[name])) &&
+    [
+      garage.depot,
+      garage.attachments,
+      garage.styles_2d,
+      garage.styles_3d,
+      garage.crew_skins,
+      garage.special_recruits,
+    ].every(inventory) &&
+    Array.isArray(garage.vehicles) &&
+    garage.vehicles.every(
+      (vehicle) =>
+        vehicle &&
+        typeof vehicle.key === "string" &&
+        typeof vehicle.name === "string" &&
+        Number.isInteger(vehicle.inventory_id) &&
+        inventory(vehicle.stat_trackers),
+    )
+  );
+}
+
 const depotCatalogs = {
   crew_book: "crew-books",
   experimental_equipment: "experimental-equipment",
@@ -250,9 +284,14 @@ const garageApi = {
           if (status !== undefined && status >= 400 && status < 500) operation.finish("rejected");
           throw error;
         });
-        operation.finish("confirmed");
+        if (!usableGrantResponse(result)) {
+          throw new WebFailure(
+            "The server returned an unexpected grant response.",
+            "invalid_response",
+          );
+        }
         span.setAttribute("output.delivery", result.delivery);
-        return result;
+        return { ...result, acknowledge: () => operation.finish("confirmed") };
       },
     );
   },
