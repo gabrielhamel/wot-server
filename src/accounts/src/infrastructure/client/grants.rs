@@ -1,7 +1,6 @@
 use super::{GarageCatalog, cosmetic_catalog::StyleDimension};
-use crate::{AccountSnapshot, CosmeticKind, DepotGrantKind, PlayerGrant, ProgressionChange};
+use crate::{AccountSnapshot, CosmeticKind, DepotGrantKind};
 use std::collections::BTreeMap;
-use wot_platform::client_formats::pickle::Value;
 
 pub struct VehicleCatalogEntry<'a> {
     pub id: i32,
@@ -209,41 +208,5 @@ impl GarageCatalog {
             .get(&vehicle)
             .filter(|offer| offer.grantable())?;
         Some(&offer.key)
-    }
-
-    pub fn grant_diff(
-        &self,
-        previous: &AccountSnapshot,
-        change: &ProgressionChange,
-        grant: PlayerGrant,
-    ) -> anyhow::Result<Value> {
-        match grant {
-            PlayerGrant::Currency { currency, .. } => {
-                use crate::GrantCurrency;
-                let key = match currency {
-                    GrantCurrency::Credits => "credits",
-                    GrantCurrency::Gold => "gold",
-                    GrantCurrency::Bonds => "crystal",
-                    GrantCurrency::FreeXp => "freeXP",
-                    GrantCurrency::EquipmentComponents => "equipCoin",
-                };
-                Ok(wot_platform::pickle!({
-                    "prevRev": (change.previous_revision),
-                    "rev": (change.snapshot.revision),
-                    "stats": {(key): (currency.balance(&change.snapshot.balances))}
-                }))
-            }
-            PlayerGrant::Vehicle { .. }
-            | PlayerGrant::Style2d { .. }
-            | PlayerGrant::Style3d { .. }
-            | PlayerGrant::CrewSkin { .. }
-            | PlayerGrant::SpecialRecruit { .. }
-            | PlayerGrant::CrewBook { .. }
-            | PlayerGrant::ImprovedEquipment { .. }
-            | PlayerGrant::BountyEquipment { .. }
-            | PlayerGrant::ExperimentalEquipment { .. }
-            | PlayerGrant::Attachment { .. }
-            | PlayerGrant::StatTracker { .. } => self.progression_diff(previous, change),
-        }
     }
 }

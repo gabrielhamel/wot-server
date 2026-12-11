@@ -4,6 +4,17 @@ use crate::{
     ProgressionError,
 };
 
+pub enum GrantReceipt {
+    Applied { revision: i64 },
+    OperationConflict,
+}
+
+pub enum GrantWrite {
+    Committed,
+    Existing(GrantReceipt),
+    Stale,
+}
+
 #[tracing::instrument(name = "accounts.grants.plan_grant", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = snapshot.id, input.revision = snapshot.revision, input.grant = ?grant, output.revision = tracing::field::Empty), err)]
 pub(crate) fn plan_grant(
     catalog: &GarageCatalog,

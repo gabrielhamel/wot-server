@@ -37,7 +37,8 @@ its tick. Both histograms use buckets around the 100 ms interval. The worker
 preserves the originating span with each queued command and delivery. Arena
 preparation and its terrain and obstacle loads run in the Training Room or admin launch trace.
 Player Sessions retains the launch span until it acknowledges activation or
-rejects preparation. The simulation scheduler measures its own tick timings
+rejects preparation. A worker result without a pending launch emits a warning
+with its preparation ID. The simulation scheduler measures its own tick timings
 independently of the preparation task. Mercury
 delivery spans and position snapshot socket outcomes are recorded in the
 gateway when it drains the queue. See the [metric instruments](../src/player-sessions/src/infrastructure/gateway/metrics.rs)
@@ -720,7 +721,14 @@ handshake uses a separate protocol exchange.
 Admin grants carry the HTTP request parent into the gateway's bounded
 queue. The admin session check and handler are siblings under the HTTP root.
 The session check traces database authorization, and the grant handler traces
-inventory processing. Browser session status, sign-in, sign-out, first-admin
+inventory processing. A keyed grant traces the receipt lookup. For a fresh
+grant, the receipt and garage writes share a PostgreSQL transaction. A
+matching retry records the original committed revision and `already_applied`
+delivery. The trace for that retry ends at the response without publishing a
+second garage update. The caller-supplied key stays out of telemetry.
+If the cached revision predates the durable account, the completion records
+the cache refresh or reconnect in `output.cache_recovery`.
+Browser session status, sign-in, sign-out, first-admin
 setup, player registration, username availability, the personal garage and
 role changes propagate the same W3C parent through HTTP and SQL. Input lengths,
 account IDs, role choices, availability and outcomes are allowlisted. Passwords,

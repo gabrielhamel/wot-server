@@ -809,17 +809,47 @@ pub fn assert_room_gone(peer: &mut Peer, script: &ScriptDispatch, vehicle_id: i6
     );
 }
 
+fn has(span: &SpanData, key: &str, value: &str) -> bool {
+    span.attributes
+        .iter()
+        .any(|attr| attr.key.as_str() == key && attr.value.to_string() == value)
+}
+
+fn child_of(child: &SpanData, parent: &SpanData) -> bool {
+    child.parent_span_id == parent.span_context.span_id()
+        && child.span_context.trace_id() == parent.span_context.trace_id()
+}
+
+pub(super) fn training_launch_span<'a>(
+    spans: &'a [SpanData],
+    account_id: i64,
+    request_id: &str,
+) -> &'a SpanData {
+    let account = account_id.to_string();
+    let root = spans
+        .iter()
+        .find(|span| {
+            span.name == "game.command"
+                && has(span, "user.id", &account)
+                && has(span, "input.request_id", request_id)
+        })
+        .unwrap_or_else(|| {
+            panic!("Missing training request {request_id} for account {account_id}")
+        });
+    let command = spans
+        .iter()
+        .find(|span| span.name == "player_sessions.commands.command" && child_of(span, root))
+        .expect("decoded Training Room command");
+    spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.start_training_battle" && child_of(span, command)
+        })
+        .expect("Training Room launch for the decoded command")
+}
+
 pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
     let traces = telemetry_capture::exporter().get_finished_spans().unwrap();
-    let has = |span: &SpanData, key, value: &str| {
-        span.attributes
-            .iter()
-            .any(|attr| attr.key.as_str() == key && attr.value.to_string() == value)
-    };
-    let child_of = |child: &SpanData, parent: &SpanData| {
-        child.parent_span_id == parent.span_context.span_id()
-            && child.span_context.trace_id() == parent.span_context.trace_id()
-    };
     let by_id: std::collections::HashMap<_, _> = traces
         .iter()
         .map(|span| {
@@ -1543,7 +1573,7 @@ fn join_battle_room(guest: &mut Peer, script: &ScriptDispatch, room_id: i64) {
     });
 }
 
-pub fn launch_with_disconnected_roster(
+pub fn request_training_battle(
     host: &mut Peer,
     guest: &mut Peer,
     script: &ScriptDispatch,
@@ -1577,6 +1607,26 @@ pub fn launch_with_disconnected_roster(
     training_command(host, script, 5904, 411, 1);
     host.until(script, |p| p.responses.contains(&(5904, 0)));
     training_command(host, script, 5905, 411, 2);
+}
+
+pub fn assert_worker_stop_releases_round(
+    host: &mut Peer,
+    guest: &mut Peer,
+    script: &ScriptDispatch,
+    stop: impl FnOnce(),
+) {
+    request_training_battle(host, guest, script, 1, 1);
+    training_command(host, script, 5906, 411, 2);
+    host.until(script, |p| p.responses.contains(&(5906, -1)));
+    assert!(!host.responses.iter().any(|(id, _)| *id == 5905));
+    stop();
+    host.until(script, |p| p.responses.contains(&(5905, -1)));
+    training_command(host, script, 5907, 411, 1);
+    host.until(script, |p| p.responses.contains(&(5907, 0)));
+    assert_eq!(
+        host.responses.iter().filter(|(id, _)| *id == 5905).count(),
+        1
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2706,15 +2756,6 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             .find(|attribute| attribute.key.as_str() == key)
             .map(|attribute| attribute.value.to_string())
     };
-    let has = |span: &SpanData, key, value: &str| {
-        span.attributes
-            .iter()
-            .any(|attr| attr.key.as_str() == key && attr.value.to_string() == value)
-    };
-    let child_of = |child: &SpanData, parent: &SpanData| {
-        child.parent_span_id == parent.span_context.span_id()
-            && child.span_context.trace_id() == parent.span_context.trace_id()
-    };
     let guest_assignment = traces
         .iter()
         .find(|span| {
@@ -2723,13 +2764,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                 && has(span, "output.outcome", "host_required")
         })
         .unwrap();
-    let zero = traces
-        .iter()
-        .find(|span| {
-            span.name == "player_sessions.start_training_battle"
-                && has(span, "input.request_id", "5905")
-        })
-        .unwrap();
+    let zero = training_launch_span(&traces, host, "5905");
     assert!(has(zero, "output.players.handoff_count", "0"));
     assert!(has(zero, "output.outcome", "launched_partial"));
     assert!(matches!(
@@ -3517,22 +3552,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         ("5111", host, "team_unlocked", "0"),
         ("5112", host, "team_ready", "0"),
     ] {
-        let root = traces
-            .iter()
-            .find(|s| {
-                s.name == "game.command"
-                    && has(s, "input.request_id", request)
-                    && has(s, "user.id", &account.to_string())
-            })
-            .expect("training launch request");
-        let command = traces
-            .iter()
-            .find(|s| s.name == "player_sessions.commands.command" && child_of(s, root))
-            .unwrap();
-        let launch = traces
-            .iter()
-            .find(|s| s.name == "player_sessions.start_training_battle" && child_of(s, command))
-            .unwrap();
+        let launch = training_launch_span(&traces, account, request);
         assert!(has(launch, "output.outcome", outcome));
         let readiness = traces
             .iter()

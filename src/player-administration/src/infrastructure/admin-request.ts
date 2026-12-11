@@ -9,6 +9,7 @@ export function adminRequest<T>(
   options: {
     path?: string;
     body?: object;
+    headers?: Record<string, string>;
     signal?: AbortSignal;
     errorFormat?: "json" | "text";
   } = {},
@@ -19,7 +20,7 @@ export function adminRequest<T>(
     route: `/api/admin${endpoint}`,
     path: `/api/admin${options.path ?? endpoint}`,
     method: options.body ? "POST" : "GET",
-    headers: options.body ? { "X-Wot-Admin": "1" } : undefined,
+    headers: options.body ? { ...options.headers, "X-Wot-Admin": "1" } : options.headers,
     body: options.body,
     signal: options.signal,
     errorFormat: options.errorFormat ?? "json",

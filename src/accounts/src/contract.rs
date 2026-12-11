@@ -11,11 +11,11 @@ pub use super::application::{
 };
 pub use super::domain::{
     AmmoError, ConsumableSelection, CosmeticChange, CrewCommand, CrewRecruitment, EquipmentChange,
-    EquipmentUpgradeSource, GrantCurrency, GrantError, MAX_CONSUMABLE_SLOTS, MAX_DEPOT_SALE_LINES,
-    MAX_EQUIPMENT_SLOTS, MAX_MAJOR_PERKS, NewPlayer, NewPlayerError, PassportChoice, PlayerAccount,
-    PlayerGrant, PlayerPage, PlayerPagination, PlayerRole, ProgressionError, RegistrationError,
-    RoleChange, ShellSelection, VehiclePurchaseOptions, VehicleSaleRequest, is_admin_email,
-    is_player_login, is_registration_username,
+    EquipmentUpgradeSource, GrantCurrency, GrantError, GrantOperationId, MAX_CONSUMABLE_SLOTS,
+    MAX_DEPOT_SALE_LINES, MAX_EQUIPMENT_SLOTS, MAX_MAJOR_PERKS, NewPlayer, NewPlayerError,
+    PassportChoice, PlayerAccount, PlayerGrant, PlayerPage, PlayerPagination, PlayerRole,
+    ProgressionError, RegistrationError, RoleChange, ShellSelection, VehiclePurchaseOptions,
+    VehicleSaleRequest, is_admin_email, is_player_login, is_registration_username,
 };
 pub use super::infrastructure::client::{
     CosmeticGrantEntry, SpecialRecruitCountry, SpecialRecruitGrantEntry, VehicleCatalogEntry,
@@ -30,7 +30,10 @@ pub use super::offer_fulfillment::{
 /// Garage reads and atomic, revision-checked writes.
 pub mod garage {
     pub use crate::application::{
-        garage::{CommittedGarageChange, GarageCommands, GarageCommit, GarageWrite},
+        garage::{
+            CommittedGarageChange, GarageCommands, GarageCommit, GarageDelta, GarageWrite,
+            GrantCommit,
+        },
         queries::GarageQueries,
     };
 }

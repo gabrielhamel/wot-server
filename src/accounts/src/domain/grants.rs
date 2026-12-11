@@ -9,7 +9,26 @@ pub(crate) enum DepotGrantKind {
 
 pub const MAX_GRANTED_BALANCE: i64 = i32::MAX as i64;
 
-#[derive(Debug, Clone, Copy)]
+/// Identifies a single admin submission across transport retries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrantOperationId(String);
+
+impl GrantOperationId {
+    pub fn parse(input: &str) -> Option<Self> {
+        ((1..=64).contains(&input.len())
+            && input
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+        .then(|| Self(input.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GrantCurrency {
     Credits,
     Gold,
@@ -18,7 +37,8 @@ pub enum GrantCurrency {
     EquipmentComponents,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlayerGrant {
     Currency {
         currency: GrantCurrency,

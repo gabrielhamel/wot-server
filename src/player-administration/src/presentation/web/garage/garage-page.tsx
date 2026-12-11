@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Stack } from "@mui/material";
-import { ListButton, Title, useDataProvider, useGetRecordId } from "react-admin";
+import { ListButton, Title, useDataProvider, useGetIdentity, useGetRecordId } from "react-admin";
 import type { Identifier } from "react-admin";
 import type { Garage, Grant } from "../../../application/admin-contracts";
 import type { AdminDataProvider } from "../../../infrastructure/admin-api";
@@ -14,10 +14,11 @@ import { GarageBalances, OwnedTanks } from "./garage-inventory";
 
 export function PlayerGarage() {
   const id = useGetRecordId();
-  return <GaragePage key={id} id={id} />;
+  const { identity } = useGetIdentity();
+  return identity ? <GaragePage key={id} id={id} operator={identity.id} /> : null;
 }
 
-function GaragePage({ id }: { id: Identifier }) {
+function GaragePage({ id, operator }: { id: Identifier; operator: Identifier }) {
   const api = useDataProvider<AdminDataProvider>();
   const [garage, setGarage] = useState<Garage | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -25,8 +26,13 @@ function GaragePage({ id }: { id: Identifier }) {
   const [feedback, setFeedback] = useState<{
     severity: "success" | "error";
     message: string;
+    acknowledge?: () => void;
   } | null>(null);
   const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    feedback?.acknowledge?.();
+  }, [feedback]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,14 +49,16 @@ function GaragePage({ id }: { id: Identifier }) {
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await api.grant(id, body);
+      const result = await api.grant(id, body, operator);
       setGarage(result.garage);
       setFeedback({
         severity: "success",
-        message:
-          result.delivery === "queued_for_garage"
-            ? "Grant applied. A live garage update was queued."
-            : "Grant applied. The player will see it when the garage next syncs.",
+        acknowledge: result.acknowledge,
+        message: {
+          queued_for_garage: "Grant applied. A live garage update was queued.",
+          on_next_sync: "Grant applied. The player will see it when the garage next syncs.",
+          already_applied: "This grant was already applied. Balances have been refreshed.",
+        }[result.delivery],
       });
       return true;
     } catch (error) {

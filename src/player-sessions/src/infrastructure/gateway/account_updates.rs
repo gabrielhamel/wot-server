@@ -1,8 +1,54 @@
 use super::{Account, ClientKey, EntityKey, Gateway, Pickle, Session, base};
 use crate::GrantDelivery;
-use wot_accounts::contract::garage::CommittedGarageChange;
+use wot_accounts::contract::garage::{CommittedGarageChange, GarageDelta};
+use wot_accounts::contract::{GrantCurrency, PreparedAccount};
+use wot_platform::client_formats::pickle::Value;
+
+fn native_garage_diff(delta: GarageDelta, previous_revision: i64, revision: i64) -> Value {
+    match delta {
+        GarageDelta::Currency { currency, balance } => {
+            let key = match currency {
+                GrantCurrency::Credits => "credits",
+                GrantCurrency::Gold => "gold",
+                GrantCurrency::Bonds => "crystal",
+                GrantCurrency::FreeXp => "freeXP",
+                GrantCurrency::EquipmentComponents => "equipCoin",
+            };
+            wot_platform::pickle!({
+                "prevRev": previous_revision,
+                "rev": revision,
+                "stats": {(key): balance}
+            })
+        }
+        GarageDelta::Native(diff) => diff,
+    }
+}
 
 impl Gateway {
+    pub(super) fn recover_replayed_garage(&mut self, prepared: PreparedAccount) -> &'static str {
+        let account_id = prepared.snapshot.id();
+        let revision = prepared.snapshot.revision();
+        if let Some((client, session)) = self.sessions.iter_mut().find(|(_, session)| {
+            session.account.snapshot.id() == account_id
+                && session.account.snapshot.revision() < revision
+        }) {
+            session.account = prepared;
+            if session.location.synchronized_entity().is_some() {
+                self.base.disconnect_client(*client);
+                return "reconnect";
+            }
+            return "session_refreshed";
+        }
+        if let Some(ticket) = self.tickets.values_mut().find(|ticket| {
+            ticket.account.snapshot.id() == account_id
+                && ticket.account.snapshot.revision() < revision
+        }) {
+            ticket.account = prepared;
+            return "ticket_refreshed";
+        }
+        "unneeded"
+    }
+
     pub(super) fn finish_account_write(&mut self, account_id: i64) {
         if self.account_writes.release(account_id) {
             self.admissions.account_write_completed(account_id);
@@ -43,13 +89,7 @@ impl Gateway {
         {
             ticket.account = change.prepared;
         }
-        tracing::Span::current().record(
-            "output.delivery",
-            match delivery {
-                GrantDelivery::QueuedForGarage => "queued",
-                GrantDelivery::OnNextSync => "next_sync",
-            },
-        );
+        tracing::Span::current().record("output.delivery", delivery.outcome());
         delivery
     }
 }
@@ -69,8 +109,14 @@ impl Session {
             return false;
         };
         let delivery = if previous_revision == change.previous_revision {
-            base.entity(entity)
-                .and_then(|mut account| account.update(Pickle(change.diff)))
+            base.entity(entity).and_then(|mut account| {
+                let diff = native_garage_diff(
+                    change.delta,
+                    change.previous_revision,
+                    self.account.snapshot.revision(),
+                );
+                account.update(Pickle(diff))
+            })
         } else {
             Err(std::io::Error::other(
                 "garage revision differs from the change base",
@@ -87,6 +133,31 @@ impl Session {
                 base.disconnect_client(client);
                 false
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn currency_updates_encode_the_committed_balance_and_revisions() {
+        for (currency, key) in [
+            (GrantCurrency::Credits, "credits"),
+            (GrantCurrency::Gold, "gold"),
+            (GrantCurrency::Bonds, "crystal"),
+            (GrantCurrency::FreeXp, "freeXP"),
+            (GrantCurrency::EquipmentComponents, "equipCoin"),
+        ] {
+            let delta = GarageDelta::Currency {
+                currency,
+                balance: 12_345,
+            };
+            assert_eq!(
+                native_garage_diff(delta, 8, 9),
+                wot_platform::pickle!({"prevRev": 8, "rev": 9, "stats": {(key): 12_345}})
+            );
         }
     }
 }

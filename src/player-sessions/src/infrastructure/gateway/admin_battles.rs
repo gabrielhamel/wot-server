@@ -481,3 +481,79 @@ fn record_launch_failure(error: TrainingBattleError) {
         error!(outcome = error.outcome(), "Admin battle launch failed");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::gateway::battles::take_preparation;
+
+    #[test]
+    fn unknown_and_duplicate_preparation_results_leave_other_replies_pending() {
+        let bundle = tempfile::tempdir().unwrap();
+        ResourceBundle::write_manifest(bundle.path(), Default::default()).unwrap();
+        let resources = ResourceBundle::open(bundle.path()).unwrap();
+        let address: SocketAddrV4 = "127.0.0.1:0".parse().unwrap();
+        let mut base = base::App::new(address.into(), Default::default()).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut worker = wot_battles::mercury::bind(&mut base, &resources)
+            .unwrap()
+            .spawn_worker(runtime.handle(), address);
+        let [first, second, unknown] = std::array::from_fn(|_| {
+            worker
+                .prepare_with_roster(|| anyhow::bail!("no roster"), vec![])
+                .unwrap()
+        });
+        let mut pending = HashMap::new();
+        let [first_reply, mut second_reply] = [first, second].map(|id| {
+            let (reply, result) = oneshot::channel();
+            pending.insert(
+                id,
+                PendingBattle::Admin(PendingAdminBattle {
+                    roster: PendingRoster {
+                        players: vec![],
+                        connectors: vec![],
+                    },
+                    reply,
+                    span: tracing::Span::none(),
+                }),
+            );
+            result
+        });
+        let log = bundle.path().join("preparation.log");
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(std::fs::File::create(&log).unwrap())
+            .finish();
+        let _capture = tracing::subscriber::set_default(subscriber);
+        assert!(take_preparation(&mut pending, unknown).is_none());
+        let Some(PendingBattle::Admin(battle)) = take_preparation(&mut pending, first) else {
+            panic!("missing pending dashboard launch");
+        };
+        assert!(
+            battle
+                .reply
+                .send(Err(TrainingBattleError::PreparationFailed))
+                .is_ok()
+        );
+        assert!(matches!(
+            first_reply.blocking_recv(),
+            Ok(Err(TrainingBattleError::PreparationFailed))
+        ));
+        assert!(take_preparation(&mut pending, first).is_none());
+        assert!(matches!(
+            second_reply.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            take_preparation(&mut pending, second),
+            Some(PendingBattle::Admin(_))
+        ));
+        let warnings = std::fs::read_to_string(log).unwrap();
+        for id in [unknown, first] {
+            assert!(warnings.contains(&format!("preparation_id={id:?}")));
+        }
+        assert_eq!(warnings.lines().count(), 2);
+        worker.shutdown(runtime.handle()).unwrap();
+    }
+}

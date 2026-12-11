@@ -286,7 +286,7 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `GET /api/admin/styles-2d`, `GET /api/admin/styles-3d`, `GET /api/admin/crew-skins` | `200 OK` with grantable items containing `id`, `name`, and `max_owned`. The grant request kinds are `style2d`, `style3d` and `crew_skin`, each with an `id` and `count`. |
 | `GET /api/admin/special-recruits` | `200 OK` with each recruit group's `id`, `name`, and `countries` (each with an `id` and `name`). The `special_recruit` grant takes the selected country's `id`. An already-owned group returns `409 Conflict`. |
 | `GET /api/admin/stat-trackers` | `200 OK` with grantable trackers containing `id`, `name`, and `max_owned`. |
-| `POST /api/admin/players/{id}/grants` | `200 OK` with `garage` and `delivery` after commit. |
+| `POST /api/admin/players/{id}/grants` | `200 OK` with `garage`, `delivery` and the decimal string `committed_revision`. Accepts the optional `Idempotency-Key` header for safe retries. |
 
 Administrator setup and managed player creation accept the following JSON fields.
 
@@ -354,6 +354,20 @@ rounds. Omit the entire field to keep an owned tank's compatible ammunition
 or to fill a custom tank's rack with the first compatible shell type.
 
 ### Grants
+
+Choose a fresh `Idempotency-Key` for each intended grant. Use 1–64 ASCII
+letters, digits, hyphens or underscores. If the response is lost, resend the
+same key, player ID and grant. A matching committed request returns
+`delivery: "already_applied"`, the current garage and the original
+`committed_revision`, even if the player’s garage has since changed.
+Reusing a committed key for another player or grant returns `409 Conflict`.
+A malformed or duplicate key header returns `400 Bad Request`.
+
+The dashboard creates these keys automatically for each operator, player and
+grant. After a lost response, the same operator can sign back in and retry in
+the same tab, even after submitting other grants. Tab storage retains pending
+keys across reloads when available. Once the dashboard shows confirmation,
+submitting the same details starts a new grant.
 
 Send one of these JSON bodies to the grants endpoint.
 
@@ -436,13 +450,18 @@ An unknown player returns `404`. An invalid amount, unknown or unsupported tank,
 unknown catalog item, or stock, ownership or balance over the limit returns
 `422`. A duplicate tank or full garage returns `409`. A busy `409` also covers
 an occupied write slot, unavailable worker or queue capacity, or a competing
-change to the account revision. Each busy response leaves the grant unapplied.
-If a submission loses its HTTP response, refresh the player's garage before
-deciding whether to submit again.
+change to the account revision. A busy request may be retried with the same
+key. Clients that omit the key submit an independent grant on each request.
+If an unkeyed submission loses its HTTP response, refresh the player's garage
+before deciding whether to submit again.
 
 After a revision-checked commit, the game gateway refreshes its account snapshot
 and queues a reliable Mercury `Account.update` for the synced garage session
-(`queued_for_garage`). The balance diff carries the new absolute value in
+(`queued_for_garage`). A replay returns the receipt without sending a second
+update. If the gateway missed the original commit and the player's garage
+is stale, the replay refreshes a pending login or reconnects the synchronized
+garage so it can load the committed snapshot. A current garage stays connected.
+The balance diff carries the new absolute value in
 `stats.credits`, `stats.gold`, `stats.crystal`, `stats.freeXP`, or
 `stats.equipCoin`. Crew book grants update the crew book (14) table. Bounty
 and Experimental Equipment grants update optional device inventory (9). Tank grants use

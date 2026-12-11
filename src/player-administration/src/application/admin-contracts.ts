@@ -84,7 +84,8 @@ export type Grant =
 
 export interface GrantResult {
   garage: Garage;
-  delivery: "queued_for_garage" | "on_next_sync";
+  delivery: "queued_for_garage" | "on_next_sync" | "already_applied";
+  committed_revision: string;
 }
 
 export type PlayerCredentials = {
