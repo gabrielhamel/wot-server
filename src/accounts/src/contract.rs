@@ -31,8 +31,8 @@ pub use super::offer_fulfillment::{
 pub mod garage {
     pub use crate::application::{
         garage::{
-            CommittedGarageChange, GarageCommands, GarageCommit, GarageDelta, GarageWrite,
-            GrantCommit,
+            CommittedGarageChange, DepotStockItem, GarageCommands, GarageCommit, GarageDelta,
+            GarageProgressionStats, GarageWrite, GrantCommit,
         },
         queries::GarageQueries,
     };
