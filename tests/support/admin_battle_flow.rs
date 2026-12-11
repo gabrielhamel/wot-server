@@ -1223,14 +1223,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .find(|attr| attr.key.as_str() == field)
             .map(|attr| attr.value.to_string())
     };
-    let failed_room = spans
-        .iter()
-        .find(|span| {
-            span.name == "player_sessions.start_training_battle"
-                && get(span, "input.request_id").as_deref() == Some("5905")
-                && get(span, "output.outcome").as_deref() == Some("preparation_failed")
-        })
-        .expect("stopped worker failed the pending Training Room round");
+    let failed_room =
+        super::training_room_flow::training_launch_span(&spans, guest_account, "5905");
+    assert_eq!(
+        get(failed_room, "output.outcome").as_deref(),
+        Some("preparation_failed")
+    );
     assert_eq!(
         spans
             .iter()
