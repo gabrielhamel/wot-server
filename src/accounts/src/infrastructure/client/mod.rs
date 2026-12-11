@@ -326,6 +326,7 @@ impl GarageCatalog {
             crate::contract::StoreCatalogTerms {
                 bond_vehicles: &[],
                 crew_skin_gold_price: |_| None,
+                directive_category: |_, _| None,
             },
         )
     }

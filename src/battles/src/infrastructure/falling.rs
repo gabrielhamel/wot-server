@@ -166,15 +166,6 @@ impl Battle {
             span.record("output.delivered.count", delivered);
             span.record("output.outcome", outcome);
         }
-        if let Some(cause) = lethal.pop() {
-            cause.in_scope(|| {
-                self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
-            });
-            if let Some(finish) = &self.finish_span {
-                for other in lethal {
-                    finish.follows_from(other.id());
-                }
-            }
-        }
+        self.check_round_after_deaths(delivery, battle_id, now, lethal.iter());
     }
 }

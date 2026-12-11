@@ -1,6 +1,6 @@
 use super::{Account, ClientKey, EntityKey, Gateway, Pickle, Session, base};
 use crate::GrantDelivery;
-use wot_accounts::contract::garage::{CommittedGarageChange, GarageDelta};
+use wot_accounts::contract::garage::{CommittedGarageChange, DepotStockItem, GarageDelta};
 use wot_accounts::contract::{GrantCurrency, PreparedAccount};
 use wot_platform::client_formats::pickle::Value;
 
@@ -20,7 +20,22 @@ fn native_garage_diff(delta: GarageDelta, previous_revision: i64, revision: i64)
                 "stats": {(key): balance}
             })
         }
+        GarageDelta::DepotStock { item, total, stats } => {
+            let inventory = native_depot_inventory(item, total);
+            wot_platform::pickle!({
+                "prevRev": previous_revision, "rev": revision, "inventory": inventory,
+                "recycleBin": {}, "stats": (stats.into_native_depot_stats())
+            })
+        }
         GarageDelta::Native(diff) => diff,
+    }
+}
+
+fn native_depot_inventory(item: DepotStockItem, total: u32) -> Value {
+    match item {
+        DepotStockItem::Equipment(id) => wot_platform::pickle!({9: {(id): total}}),
+        DepotStockItem::CrewBook(id) => wot_platform::pickle!({14: {(id): total}}),
+        DepotStockItem::CrewSkin(id) => wot_platform::pickle!({13: {1: {(i32::from(id)): total}}}),
     }
 }
 
@@ -140,6 +155,26 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depot_grants_encode_committed_stock_in_the_native_item_table() {
+        for (item, expected) in [
+            (
+                DepotStockItem::Equipment(265),
+                wot_platform::pickle!({9: {265: 5}}),
+            ),
+            (
+                DepotStockItem::CrewBook(286),
+                wot_platform::pickle!({14: {286: 5}}),
+            ),
+            (
+                DepotStockItem::CrewSkin(197),
+                wot_platform::pickle!({13: {1: {197: 5}}}),
+            ),
+        ] {
+            assert_eq!(native_depot_inventory(item, 5), expected);
+        }
+    }
 
     #[test]
     fn currency_updates_encode_the_committed_balance_and_revisions() {

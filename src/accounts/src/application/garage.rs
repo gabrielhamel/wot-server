@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use super::grants::{GrantReceipt, GrantWrite};
 use crate::{
@@ -25,7 +28,27 @@ pub enum GarageDelta {
         currency: crate::GrantCurrency,
         balance: i64,
     },
+    DepotStock {
+        item: DepotStockItem,
+        total: u32,
+        stats: Box<GarageProgressionStats>,
+    },
     Native(Value),
+}
+
+pub enum DepotStockItem {
+    Equipment(i32),
+    CrewBook(i32),
+    CrewSkin(u16),
+}
+
+/// The accompanying account statistics published with a native progression update.
+pub struct GarageProgressionStats {
+    pub(crate) balances: crate::Balances,
+    pub(crate) remaining_crew_capacity: i64,
+    pub(crate) unlocks: BTreeSet<i32>,
+    pub(crate) max_researched_tiers: BTreeMap<u8, i64>,
+    pub(crate) vehicle_xp: BTreeMap<i32, i64>,
 }
 
 impl GarageDelta {
@@ -39,6 +62,9 @@ impl GarageDelta {
                 currency,
                 balance: currency.balance(&change.snapshot.balances),
             }),
+            super::GarageMutation::DepotStock(ref stock) => {
+                catalog.depot_grant_delta(stock, &change.snapshot)
+            }
             _ => catalog.progression_diff(previous, change).map(Self::Native),
         }
     }

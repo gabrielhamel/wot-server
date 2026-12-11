@@ -86,9 +86,24 @@ pub struct BattleParameterDefinition {
     control: ParameterControl,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("A battle parameter is unknown or outside its supported range.")]
-pub struct InvalidBattleParameters;
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct InvalidBattleParameters {
+    pub fields: &'static [&'static str],
+    message: &'static str,
+}
+
+impl InvalidBattleParameters {
+    pub const ROUND_LENGTH: Self = Self {
+        fields: &[
+            "duration_seconds",
+            "load_timeout_seconds",
+            "countdown_seconds",
+            "results_seconds",
+        ],
+        message: "Shorten the battle duration or its loading, countdown or results phases.",
+    };
+}
 
 macro_rules! parameter_control {
     () => {
@@ -147,27 +162,24 @@ macro_rules! battle_parameters {
                 let mut parameters = Self::default();
                 for (key, &value) in overrides {
                     match key.as_str() {
-                        $($(stringify!($field)
-                            if ($min as f64..=$max as f64).contains(&value)
-                                && (!$integer || value.fract() == 0.0) =>
-                        {
+                        $($(stringify!($field) => {
+                            if !($min as f64..=$max as f64).contains(&value)
+                                || ($integer && value.fract() != 0.0)
+                            {
+                                return Err(InvalidBattleParameters {
+                                    fields: &[stringify!($field)],
+                                    message: concat!($label, " is outside its supported range or precision."),
+                                });
+                            }
                             parameters.$field = parameter_value!(value, $kind);
                         })*)*
-                        _ => return Err(InvalidBattleParameters),
+                        _ => return Err(InvalidBattleParameters {
+                            fields: &[],
+                            message: "A battle parameter is unknown.",
+                        }),
                     }
                 }
-                if !(parameters.spotting_proximity_metres < parameters.spotting_near_metres
-                    && parameters.spotting_near_metres < parameters.spotting_middle_metres
-                    && parameters.spotting_middle_metres < parameters.spotting_max_metres)
-                {
-                    return Err(InvalidBattleParameters);
-                }
-                if !(parameters.engine_second_gear_speed_ratio < parameters.engine_third_gear_speed_ratio
-                    && parameters.engine_third_gear_speed_ratio < parameters.engine_fourth_gear_speed_ratio
-                    && parameters.engine_fourth_gear_speed_ratio < 1.0)
-                {
-                    return Err(InvalidBattleParameters);
-                }
+                parameters.validate_ordering()?;
                 Ok(parameters)
             }
         }
@@ -175,6 +187,52 @@ macro_rules! battle_parameters {
 }
 
 impl BattleParameters {
+    fn validate_ordering(&self) -> Result<(), InvalidBattleParameters> {
+        macro_rules! require_increasing {
+            ($lower:ident, $higher:ident, $message:literal) => {
+                if self.$lower >= self.$higher {
+                    return Err(InvalidBattleParameters {
+                        fields: &[stringify!($lower), stringify!($higher)],
+                        message: $message,
+                    });
+                }
+            };
+        }
+
+        require_increasing!(
+            spotting_proximity_metres,
+            spotting_near_metres,
+            "Proximity spotting range must be less than near spotting range."
+        );
+        require_increasing!(
+            spotting_near_metres,
+            spotting_middle_metres,
+            "Near spotting range must be less than middle spotting range."
+        );
+        require_increasing!(
+            spotting_middle_metres,
+            spotting_max_metres,
+            "Middle spotting range must be less than maximum spotting range."
+        );
+        require_increasing!(
+            engine_second_gear_speed_ratio,
+            engine_third_gear_speed_ratio,
+            "Second gear speed fraction must be less than third gear speed fraction."
+        );
+        require_increasing!(
+            engine_third_gear_speed_ratio,
+            engine_fourth_gear_speed_ratio,
+            "Third gear speed fraction must be less than fourth gear speed fraction."
+        );
+        if self.engine_fourth_gear_speed_ratio >= 1.0 {
+            return Err(InvalidBattleParameters {
+                fields: &["engine_fourth_gear_speed_ratio"],
+                message: "Fourth gear speed fraction must be less than one.",
+            });
+        }
+        Ok(())
+    }
+
     pub fn random_battle() -> Self {
         Self {
             countdown_seconds: 30,
@@ -200,7 +258,7 @@ impl BattleParameters {
         if Duration::from_secs(phase_seconds).saturating_add(duration)
             > Duration::from_secs(MAX_ARENA_SECONDS)
         {
-            return Err(InvalidBattleParameters);
+            return Err(InvalidBattleParameters::ROUND_LENGTH);
         }
         Ok(())
     }
@@ -454,6 +512,35 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn ordering_errors_identify_the_fields_that_can_correct_the_setup() {
+        for (key, value, fields) in [
+            (
+                "spotting_proximity_metres",
+                200.0,
+                &["spotting_proximity_metres", "spotting_near_metres"][..],
+            ),
+            (
+                "engine_third_gear_speed_ratio",
+                0.8,
+                &[
+                    "engine_third_gear_speed_ratio",
+                    "engine_fourth_gear_speed_ratio",
+                ][..],
+            ),
+        ] {
+            let error =
+                BattleParameters::from_overrides(&BTreeMap::from([(key.to_owned(), value)]))
+                    .unwrap_err();
+            assert_eq!(error.fields, fields);
+        }
+        let valid = BTreeMap::from([
+            ("spotting_proximity_metres".into(), 50.0),
+            ("spotting_near_metres".into(), 150.0),
+        ]);
+        assert!(BattleParameters::from_overrides(&valid).is_ok());
     }
 
     #[test]

@@ -269,9 +269,10 @@ The new grant paths record the style, skin or recruit catalog ID. Successful
 style planning records the resulting total copies, and special-recruit planning
 records the new crew member inventory ID.
 
-Native preference updates record the committed account revision on
-`player_sessions.settings.response`, including when garage projection or
-delivery fails. The commit and response share the original game command trace.
+`player_sessions.settings.response` distinguishes a changed preference from an unchanged
+one and records the revision returned by Accounts. A changed write retains its committed
+revision even when projection or delivery fails. The transaction and response share the
+original game command trace.
 
 A Store checkout joins the HTTP request to the account transaction and garage
 delivery even though they run on separate workers.
@@ -414,8 +415,8 @@ exclusion trace includes roster removal for the remaining players, the
 guest's kick notice and chat close, and the host's command acknowledgement.
 
 **Start Battle** records the host's two team confirmations and the selected
-room and arena. The launch request retains its trace through roster
-preparation and the participants' `EnableEntities` acknowledgments.
+room and arena. The launch request retains its trace across the bounded worker that
+projects the native roster, arena preparation and the participants' `EnableEntities` acknowledgments.
 
 ```text
 game.command                                      [doCmdInt3, 411]
@@ -511,7 +512,8 @@ whether either vehicle was a wreck, the friendly fire setting, sampled armor,
 modeled energy, both HP losses, module damage counts and crew injuries. A sustained pressure interval also records the vertical support impulse in kN·s. Damage events, visible health,
 driver HUD, collision effect and any resulting elimination retain that parent
 through the delivery queue. A round decided by simultaneous lethal impacts links
-its period span to the other lethal impacts in that physics step. The ramming
+its period span to the other lethal impacts in that physics step. A round decided by
+simultaneous fire deaths likewise links its result to all lethal fire ticks in that batch. The ramming
 span counts intended and successfully queued recipients. Outcomes are `allied_contact`, `no_damage`, `damaged` and
 `delivery_failed`. A failed enqueue marks the span as an error and disconnects
 the affected peer. Loadout projection records the outgoing, incoming, suspension and armor ramming modifiers,

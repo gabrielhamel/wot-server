@@ -302,6 +302,11 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let test = tokio::task::spawn_blocking(move || {
         let currency = |currency, amount| PlayerGrant::Currency { currency, amount };
         let grant = |request| runtime.block_on(grants.grant(id, request));
+        let expected_depot_update = |request| {
+            let previous = runtime.block_on(accounts.snapshot(id)).unwrap();
+            let change = catalog.plan_grant(previous.clone(), request).unwrap();
+            catalog.progression_diff(&previous, &change).unwrap()
+        };
         let before = runtime.block_on(accounts.snapshot(id)).unwrap();
         let lost_commit = player_fixture::race_garage_commit(&accounts, id, || grant(currency(GrantCurrency::Gold, 1)));
         assert!(matches!(lost_commit, Err(GrantRequestError::Busy)));
@@ -312,6 +317,14 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         assert!(matches!(grant(currency(GrantCurrency::Credits, i64::MAX)), Err(GrantRequestError::Rejected(_))));
         assert!(matches!(runtime.block_on(grants.grant(i64::MAX, currency(GrantCurrency::Gold, 1))), Err(GrantRequestError::NotFound)));
         assert_eq!(grant(currency(GrantCurrency::Gold, 7)).unwrap().1, GrantDelivery::OnNextSync);
+
+        let operation = wot_accounts::contract::GrantOperationId::parse("offline-bounty-stock").unwrap();
+        let request = PlayerGrant::BountyEquipment { id: bounty_basic, count: 1 };
+        let (committed, delivery) = runtime.block_on(grants.grant_once(id, operation.clone(), request)).unwrap();
+        assert_eq!(delivery, GrantDelivery::OnNextSync);
+        let (retried, delivery) = runtime.block_on(grants.grant_once(id, operation, request)).unwrap();
+        assert_eq!(delivery, GrantDelivery::AlreadyApplied { committed_revision: committed.revision() });
+        assert_eq!(retried.revision(), committed.revision());
 
         let mut peer = Peer::new(None);
         let LoginResponse::Success(ticket) = peer.authenticate(login, &username, "grants") else {
@@ -324,6 +337,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         peer.until(&script, |p| p.created && p.shown);
         let initial = sync(&mut peer, &script, 300);
         assert_eq!(dict(&initial, "rev"), Pickle::from(after.revision));
+        assert_eq!(depot_count(&initial, 9, bounty_basic), 1);
         assert_eq!(dict(&dict(&initial, "stats"), "crystal"), Pickle::from(after.balances.bonds));
         assert_eq!(dict(&dict(&initial, "stats"), "gold"), Pickle::from(after.balances.gold));
 
@@ -360,10 +374,11 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             (PlayerGrant::CrewBook { id: book, count: 2 }, 14, book, 2),
             (PlayerGrant::CrewBook { id: book, count: 3 }, 14, book, 5),
             (PlayerGrant::ExperimentalEquipment { id: equipment, count: 1 }, 9, equipment, 1),
-            (PlayerGrant::BountyEquipment { id: bounty_basic, count: 2 }, 9, bounty_basic, 2),
+            (PlayerGrant::BountyEquipment { id: bounty_basic, count: 2 }, 9, bounty_basic, 3),
             (PlayerGrant::BountyEquipment { id: bounty_upgraded, count: 1 }, 9, bounty_upgraded, 1),
             (PlayerGrant::ImprovedEquipment { id: improved_item, count: 1 }, 9, improved_item, 1),
         ] {
+            let expected = expected_depot_update(request);
             let (after, delivery) = grant(request).unwrap();
             let after = wot_accounts::test_support::account_snapshot(&after);
             assert_eq!(delivery, GrantDelivery::QueuedForGarage);
@@ -372,6 +387,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             let diff = ammunition_flow::update(&peer, after.revision);
             assert_eq!(dict(&diff, "prevRev"), Pickle::from(last_revision));
             assert_eq!(depot_count(&diff, item_type, id), quantity);
+            assert_eq!(diff, expected);
             last_revision = after.revision;
             peer.methods.clear();
         }
@@ -383,6 +399,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             (PlayerGrant::CrewSkin { id: 197, count: 1 }, 13),
             (PlayerGrant::SpecialRecruit { id: recruit }, 8),
         ] {
+            let expected = matches!(request, PlayerGrant::CrewSkin { .. }).then(|| expected_depot_update(request));
             let (after, delivery) = grant(request).unwrap();
             let after = wot_accounts::test_support::account_snapshot(&after);
             assert_eq!(delivery, GrantDelivery::QueuedForGarage);
@@ -394,7 +411,11 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             match request {
                 PlayerGrant::Style2d { id, .. } |
                 PlayerGrant::Style3d { id, .. } => assert_eq!(after.progression.cosmetics.owned().get(&wot_accounts::test_support::CosmeticKind::Style).unwrap().get(&id), Some(&1)),
-                PlayerGrant::CrewSkin { .. } => assert_eq!(after.progression.depot.get(&skin_item), Some(&1)),
+                PlayerGrant::CrewSkin { id, .. } => {
+                    assert_eq!(after.progression.depot.get(&skin_item), Some(&1));
+                    assert_eq!(inventory[&Pickle::from(13)], wot_platform::pickle!({1: {(i32::from(id)): 1}}));
+                    assert_eq!(diff, expected.unwrap());
+                }
                 PlayerGrant::SpecialRecruit { .. } => {
                     member_id = after.crew.as_ref().unwrap().members.iter().find(|(_, member)| member.special_recruit.is_some()).map(|(&id, member)| {
                         assert!(member.seat.is_none());
@@ -484,7 +505,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         assert_eq!(dict(&dict(&cache, "stats"), "equipCoin"), Pickle::from(31));
         assert_eq!(depot_count(&cache, 14, book), 5);
         assert_eq!(depot_count(&cache, 9, equipment), 1);
-        assert_eq!(depot_count(&cache, 9, bounty_basic), 2);
+        assert_eq!(depot_count(&cache, 9, bounty_basic), 3);
         assert_eq!(depot_count(&cache, 9, bounty_upgraded), 1);
         let Pickle::Dict(rows) = dict(&cache, "inventory") else { panic!("Garage inventory") };
         assert_eq!(built_in_style(&rows[&Pickle::from(12)]), Some(outfit_row));

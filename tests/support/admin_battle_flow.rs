@@ -454,10 +454,22 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             json!({"disable_module_damage": 0.5}),
         ] {
             let mut invalid = battle.clone();
+            let invalid_spotting_order = parameters.get("spotting_near_metres").is_some();
             invalid["parameters"] = parameters;
             let (status, rejection) = request("POST", "/battles", &cookie, invalid);
             assert_eq!(status, 400);
-            assert!(rejection["message"].as_str().unwrap().contains("battle parameter"));
+            let message = rejection["message"].as_str().unwrap();
+            assert!(!message.is_empty());
+            if invalid_spotting_order {
+                assert_eq!(
+                    message,
+                    "Proximity spotting range must be less than near spotting range."
+                );
+                assert_eq!(
+                    rejection["errors"],
+                    json!({"spotting_proximity_metres": message, "spotting_near_metres": message})
+                );
+            }
         }
         battle["parameters"] = json!({
             "countdown_seconds": 2,
@@ -1993,6 +2005,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 parent.name == "admin.start_battle"
                     && parent.span_context.span_id() == s.parent_span_id
                     && get(parent, "output.outcome").as_deref() == Some("invalid_parameters")
+                    && get(parent, "output.battle.invalid_fields.count").as_deref() == Some("2")
             })
     }));
     let invalid_duration = spans

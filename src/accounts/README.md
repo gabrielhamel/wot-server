@@ -44,7 +44,9 @@ the opaque `AccountView` with its identity and revision accessors. The
 offers and dashboard inspections. Commands validate and commit garage changes
 against the current revision. Store purchases and unkeyed player grants return a
 `GarageCommit` outcome of committed, stale or rejected. A stale submission and
-a concurrent revision change both produce the stale outcome.
+a concurrent revision change both produce the stale outcome. A settings write compares
+submitted values with the stored preferences in one transaction. Repeating the same
+values preserves the garage revision and any Store quote based on it.
 
 For a grant with an operation ID, Accounts stores the target, grant and
 committed revision in `accounts.grant_receipts` in the same transaction as the
@@ -52,9 +54,9 @@ garage change. A matching retry returns the original revision and a current
 account view. Reusing the ID for another target or grant returns a conflict.
 A committed currency grant publishes the selected currency and its new absolute
 balance. Player Sessions translates that change into the native garage update.
-A crew book, equipment or crew skin grant
-writes its individual depot stock and revision in one conditional account-row
-update. The crew roster grants special recruits from a catalog profile and
+A crew book, equipment or crew skin grant writes its depot stock and revision in
+one conditional account-row update. Accounts publishes the item, absolute total
+and accompanying garage statistics so Player Sessions can encode the native inventory update. The crew roster grants special recruits from a catalog profile and
 ordered vehicle candidates. It enforces unique national recruit groups,
 compatible specialization and barracks capacity. A Premium Account purchase updates
 gold, the entitlement expiration and the revision in a single conditional
@@ -71,7 +73,7 @@ The [native progression planner](src/application/progression.rs) and
 [admin grant planner](src/application/grants.rs) also use catalog facts and
 domain rules to produce garage changes. Store listings and checkout apply the
 same [offer eligibility rules](src/offer_fulfillment/domain.rs). Store supplies
-the bond vehicle assortment and prices to the [garage catalog builder](src/infrastructure/client/store_catalog.rs) at startup. The
+its bond vehicle terms, crew skin prices and directive assortment to the [garage catalog builder](src/infrastructure/client/store_catalog.rs) at startup. The
 [vehicle sale decision](src/domain/vehicle_sales.rs) settles vehicle proceeds,
 demount fees, returned stock and crew disposition. The client adapter supplies
 resource prices and loadouts, resolves descriptors and encodes the resulting

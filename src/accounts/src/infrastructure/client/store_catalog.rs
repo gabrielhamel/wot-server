@@ -76,16 +76,14 @@ pub(super) fn load(
                     }
                     _ => None,
                 }
+            } else if let Some(price) = catalog.directives.items.get(&item).copied().flatten() {
+                let price = match price {
+                    DirectivePrice::Credits(amount) => StorePrice::Credits(amount),
+                    DirectivePrice::Bonds(amount) => StorePrice::Bonds(amount),
+                };
+                (terms.directive_category)(cd.id, price).map(|category| (category, price))
             } else {
-                match catalog.directives.items.get(&item).copied().flatten() {
-                    Some(DirectivePrice::Credits(amount)) if matches!(id, 109..=113 | 115..=116 | 205..=206) => {
-                        Some((Category::CrewDirectives, StorePrice::Credits(amount)))
-                    }
-                    Some(DirectivePrice::Bonds(amount)) if (103..=108).contains(&id) => {
-                        Some((Category::EquipmentDirectives, StorePrice::Bonds(amount)))
-                    }
-                    _ => None,
-                }
+                None
             };
             if let Some((category, price)) = offer
                 && price.amount() > 0

@@ -115,8 +115,11 @@ pub fn pause_next_transition(
     span: &'static str,
     account: Option<i64>,
 ) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
-    let ancestor = matches!(span, "battles.prepare" | "battles.encode_entry")
-        .then_some("player_sessions.prepare_training_battle");
+    let ancestor = matches!(
+        span,
+        "battles.prepare" | "battles.encode_entry" | "accounts.battle_vehicle"
+    )
+    .then_some("player_sessions.prepare_training_battle");
     pause_transition(span, ancestor, account, false)
 }
 
@@ -201,7 +204,7 @@ where
             return;
         };
         let account = match span.name() {
-            "battles.prepare" | "battles.encode_entry" => None,
+            "battles.prepare" | "battles.encode_entry" | "accounts.battle_vehicle" => None,
             "player_sessions.encode_garage"
             | "accounts.admin_battle_vehicle"
             | "accounts.garage.commit_progression"

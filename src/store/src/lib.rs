@@ -13,5 +13,6 @@ pub mod contract {
     pub const CATALOG_TERMS: StoreCatalogTerms = StoreCatalogTerms {
         bond_vehicles: BOND_VEHICLES,
         crew_skin_gold_price: crate::domain::crew_skin_gold_price,
+        directive_category: crate::domain::directive_category,
     };
 }

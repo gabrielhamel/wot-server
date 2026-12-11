@@ -1868,6 +1868,112 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   }
 });
 
+it("highlights both rejected spotting ranges and launches after either one is corrected", async () => {
+  const telemetry = captureTraces();
+  const proximity = "spotting_proximity_metres";
+  const near = "spotting_near_metres";
+  const message = "Proximity spotting range must be less than near spotting range.";
+  const parameter = (key: string, label: string, value: number) => ({
+    key,
+    label,
+    default: value,
+    group: "Spotting",
+    min: 0,
+    max: 1000,
+    integer: false,
+  });
+  const traces: (string | null)[] = [];
+  httpServer.use(
+    players(),
+    http.get(`${origin}/battles`, () =>
+      HttpResponse.json({
+        maps: [{ id: 5, name: "Prokhorovka" }],
+        limits: {
+          max_entrants: 30,
+          min_duration_seconds: 300,
+          max_duration_seconds: 1800,
+          duration_step_seconds: 60,
+          default_duration_seconds: 900,
+        },
+        players: [{ id: 123, name: "Commander", vehicles: [] }],
+        custom_vehicles: [{ id: 81, name: "T-34" }],
+        bot_connectors: [],
+        parameters: [
+          parameter(proximity, "Proximity range", 50),
+          parameter(near, "Near range", 150),
+        ],
+        observer_available: false,
+      }),
+    ),
+    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([])),
+    http.post(`${origin}/battles`, async ({ request }) => {
+      traces.push(request.headers.get("traceparent"));
+      const body = (await request.json()) as { parameters: Record<string, number> };
+      if (body.parameters[proximity] === 200) {
+        return HttpResponse.json(
+          { message, errors: { [proximity]: message, [near]: message } },
+          { status: 400 },
+        );
+      }
+      return HttpResponse.json({ battle_id: 7, players_handed_off: 1 });
+    }),
+  );
+  try {
+    await storeEntry("history", {
+      name: "Saved battle",
+      mapName: "Prokhorovka",
+      setup: {
+        arena_type: 5,
+        duration_seconds: 600,
+        parameters: { [proximity]: 200 },
+        bots: [{ team: 2, behavior: "stationary", loadout: { vehicle: 81 } }],
+        players: [
+          {
+            account_id: 123,
+            name: "Commander",
+            team: 1,
+            inventory_id: null,
+            loadout: { vehicle: 81 },
+          },
+        ],
+      },
+    });
+    const { user } = openAdmin(true);
+    await user.click(await screen.findByRole("tab", { name: "Admin" }));
+    await user.click(await screen.findByRole("link", { name: "Battles" }));
+    const launch = await screen.findByRole("button", { name: "Start battle" });
+    await waitFor(() => expect(launch).toBeEnabled());
+    await user.click(launch);
+    const changed = await screen.findByRole("spinbutton", { name: "Proximity range" });
+    const other = screen.getByRole("spinbutton", { name: "Near range" });
+    for (const field of [changed, other]) {
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(message);
+    }
+    expect(launch).toBeDisabled();
+    await user.clear(changed);
+    await user.type(changed, "50");
+    expect(other).toBeValid();
+    await user.click(launch);
+    expect(await screen.findByText("Battle started.")).toBeVisible();
+    for (const [index, status] of [400, 200].entries()) {
+      const { parent } = telemetry.expectRequest(
+        traces[index] ?? null,
+        "web.admin.start_battle",
+        "/api/admin/battles",
+        status,
+      );
+      const workflow = telemetry
+        .spans()
+        .find((span) => span.spanContext().spanId === parent?.parentSpanContext?.spanId);
+      expect(workflow?.name).toBe("web.admin.launch_battle_setup");
+    }
+  } finally {
+    localStorage.clear();
+    await telemetry.stop();
+  }
+});
+
 it("saves and launches restored owned, custom and bot ammunition without opening the editor", async () => {
   const telemetry = captureTraces();
   const ammunition = [{ id: 403, name: "UBR-350A", default_count: 45 }];

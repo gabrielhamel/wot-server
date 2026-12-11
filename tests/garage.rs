@@ -54,6 +54,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use wot_accounts::contract::SettingsOutcome;
 use wot_accounts::test_support::{AccountRepository, Accounts, GarageCatalog, PostgresAccounts};
 use wot_platform::client_formats::pickle::Value as Pickle;
 use wot_platform::mercury::app::{
@@ -293,14 +294,36 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             .1
             .starts_with("$argon2id$")
     );
-    let (r1, r2) = tokio::join!(
-        accounts.save_settings(a.id, BTreeMap::from([(10, 20), (102, 4 | 16)])),
-        accounts.save_settings(a.id, BTreeMap::from([(11, 21)]))
+    let repeated_settings = BTreeMap::from([(10, 20), (102, 4 | 16)]);
+    let (r1, r2, replay) = tokio::join!(
+        accounts.save_settings(a.id, repeated_settings.clone()),
+        accounts.save_settings(a.id, BTreeMap::from([(11, 21)])),
+        accounts.save_settings(a.id, repeated_settings)
     );
-    let mut commits = [r1.unwrap(), r2.unwrap()];
-    commits.sort_by_key(|snapshot| snapshot.revision);
-    assert_eq!([commits[0].revision, commits[1].revision], [2, 3]);
-    assert!(commits[0].settings.len() < commits[1].settings.len());
+    let mut commits = Vec::new();
+    let mut unchanged = Vec::new();
+    for result in [r1, r2, replay] {
+        match result.unwrap() {
+            SettingsOutcome::Unchanged { revision } => unchanged.push(revision),
+            SettingsOutcome::Committed {
+                previous_revision,
+                snapshot,
+            } => commits.push((previous_revision, snapshot)),
+        }
+    }
+    commits.sort_by_key(|(previous, _)| *previous);
+    let transitions: Vec<_> = commits
+        .iter()
+        .map(|(previous, snapshot)| (*previous, snapshot.revision()))
+        .collect();
+    assert_eq!(transitions, [(1, 2), (2, 3)]);
+    let setting_count = |view| {
+        wot_accounts::test_support::account_snapshot(view)
+            .settings
+            .len()
+    };
+    assert!(setting_count(&commits[0].1) < setting_count(&commits[1].1));
+    assert!(matches!(unchanged.as_slice(), [2] | [3]));
     let stored = repository.snapshot(a.id).await.unwrap();
     let training_vehicle_id = stored.vehicles[0].inventory_id;
     let guest_vehicle_id = repository.snapshot(b.id).await.unwrap().vehicles[0].inventory_id;
@@ -322,9 +345,18 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
     let mut catalog = GarageCatalog::load_with_store_terms(
         resources.clone(),
         &[tank_a.clone(), tank_b],
-        wot_store::contract::CATALOG_TERMS,
+        wot_accounts::contract::StoreCatalogTerms {
+            directive_category: |_, _| None,
+            ..wot_store::contract::CATALOG_TERMS
+        },
     )
     .unwrap();
+    // The native directive Buy and Apply flow below must work outside the Store assortment.
+    use wot_accounts::contract::StoreCategory;
+    assert!(!catalog.store_offers().iter().any(|offer| matches!(
+        offer.category,
+        StoreCategory::CrewDirectives | StoreCategory::EquipmentDirectives
+    )));
     if training_battle_available {
         // The Lakeville shot must hit a particular part at over 565 m with combat RNG enabled.
         catalog.set_fixture_stock_gun_dispersion(&tank_a, 1.0e-6);
@@ -701,7 +733,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         if training_battle_available {
             handoff_disconnects.disconnect_next(a.id);
             handoff_disconnects.disconnect_next(b.id);
-            training_room_flow::request_training_battle(
+            training_room_flow::retry_training_battle_after_garage_change(
                 &mut reconnect,
                 &mut module_reconnect,
                 &script,
@@ -813,7 +845,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             stored.vehicles
         );
         let modules = repository.snapshot(b.id).await.unwrap();
-        assert_eq!(modules.revision, 37);
+        assert_eq!(modules.revision, 37 + i64::from(training_battle_available));
         assert_eq!(modules.balances.slots, 101);
         assert_eq!(modules.vehicles.len(), 3);
         assert_eq!(modules.vehicles[1].catalog_key, "germany:G06_PzII");

@@ -284,6 +284,7 @@ struct ImpactDelivery {
     stops: Vec<i32>,
     stop_endpoints: Vec<Vec3>,
     health_changes: Vec<u32>,
+    round_results: Vec<(ParticipantId, i8, u8, usize)>,
     heals: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
     fire_damage: Vec<(ParticipantId, Vec<ScriptValue>)>,
     fall_health: Vec<(ParticipantId, u32, Vec<ScriptValue>)>,
@@ -363,6 +364,10 @@ impl ArenaDelivery for ImpactDelivery {
         update: AvatarUpdate,
     ) -> std::io::Result<()> {
         match update {
+            AvatarUpdate::RoundFinished { winner, reason } => {
+                self.round_results
+                    .push((recipient, winner, reason, self.track_updates.len()));
+            }
             AvatarUpdate::Messenger {
                 action,
                 request,

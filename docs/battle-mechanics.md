@@ -324,7 +324,9 @@ and the client shows its localized lost-in-battle message.
 When a vehicle reaches zero HP, its module repairs, gun and magazine reloads,
 consumable cooldowns, HP regeneration, stun, fire, drowning and overturn
 recovery stop. A lethal fire tick takes precedence over a module repair due
-on the same simulation tick. The wreck retains its broken modules, remaining
+on the same simulation tick. If several vehicles burn out together, the server publishes
+each roster death before the round result. If both teams lose their last vehicle, the
+result is a draw. The wreck retains its broken modules, remaining
 shells and consumable quantities. Other vehicles continue their own countdowns.
 
 The server sends the driver and anyone following the vehicle an explicit

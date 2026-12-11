@@ -8,7 +8,7 @@ pub use players::{
     CreatePlayerError, PlayerAccess, PlayerAccessRepository, PlayerProvision, PlayerRepository,
 };
 
-use super::contract::AccountView;
+use super::contract::{AccountView, SettingsOutcome};
 use super::domain::{
     AccountSnapshot, AmmoError, AmmunitionRules, ShellPurchase, ShellSelection, VehicleAmmunition,
     VehicleSaleRequest,
@@ -41,7 +41,7 @@ pub trait AccountRepository: Send + Sync + 'static {
         &self,
         id: i64,
         settings: BTreeMap<i32, i32>,
-    ) -> anyhow::Result<AccountSnapshot>;
+    ) -> anyhow::Result<SettingsOutcome>;
 }
 
 /// The session-facing account operations. Garage mutations use GarageCommands.
@@ -85,11 +85,8 @@ impl GameAccounts {
         &self,
         id: i64,
         changes: BTreeMap<i32, i32>,
-    ) -> anyhow::Result<AccountView> {
-        self.accounts
-            .save_settings(id, changes)
-            .await
-            .map(AccountView)
+    ) -> anyhow::Result<SettingsOutcome> {
+        self.accounts.save_settings(id, changes).await
     }
 }
 
@@ -148,7 +145,7 @@ impl Accounts {
         &self,
         id: i64,
         settings: BTreeMap<i32, i32>,
-    ) -> anyhow::Result<AccountSnapshot> {
+    ) -> anyhow::Result<SettingsOutcome> {
         self.repository.save_settings(id, settings).await
     }
 }

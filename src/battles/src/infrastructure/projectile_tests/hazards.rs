@@ -499,3 +499,95 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
     assert!((8.0..=start.elapsed().as_secs_f64()).contains(synchronized));
     assert_eq!(*deadline, 13.0);
 }
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn simultaneous_fire_deaths_reach_both_rosters_before_the_draw() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("simultaneous-fire")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let mut delivery = ImpactDelivery::default();
+    let now = battle.started_at;
+    for (peer, attacker) in [(SHOOTER, 22), (VICTIM, 12)] {
+        let player = battle.players.get_mut(&peer).unwrap();
+        let cause = tracing::info_span!("test.fuel_hit", attacker);
+        let hit = player.apply_projectile_criticals(
+            &[Some(break_device(wot_shared_kernel::Device::Fuel, 10.0))],
+            false,
+            attacker,
+            now,
+            &cause,
+        );
+        player.active_fire = Some(vehicle_damage::ActiveFire {
+            attacker,
+            origin: hit.fire_started.unwrap(),
+            started_at: 0.0,
+            span: cause,
+        });
+        player.tank.health = 1;
+    }
+    let due = now + Duration::from_secs_f32(battle.parameters.fire_tick_seconds);
+    battle.advance_damage(&mut delivery, &wire, id, due);
+    assert_eq!(
+        battle.round.outcome(),
+        Some(RoundOutcome::Elimination(RoundWinner::Draw))
+    );
+    assert_eq!(delivery.round_results.len(), 2);
+    for peer in [SHOOTER, VICTIM] {
+        let &(_, winner, reason, before_result) = delivery
+            .round_results
+            .iter()
+            .find(|(recipient, ..)| *recipient == peer)
+            .unwrap();
+        assert_eq!((winner, reason), (0, 1));
+        for player in battle.players.values() {
+            let death = player.death.unwrap();
+            assert_eq!(death.reason, avatar::FIRE_ATTACK_REASON);
+            let mut expected = ImpactDelivery::default();
+            wire.roster_death(
+                &mut expected,
+                peer,
+                battle.roster_count,
+                player.roster_row,
+                death,
+            )
+            .unwrap();
+            let death_info = &expected.track_updates[0];
+            assert!(delivery.track_updates[..before_result].contains(death_info));
+        }
+    }
+
+    drop(battle);
+    let spans = exporter.get_finished_spans().unwrap();
+    let finish = spans.iter().find(|s| s.name == "battles.period").unwrap();
+    let ticks: Vec<_> = spans
+        .iter()
+        .filter(|s| s.name == "battles.vehicle_damage_tick")
+        .collect();
+    assert_eq!(ticks.len(), 2);
+    for tick in ticks {
+        assert!(
+            tick.attributes
+                .iter()
+                .any(|a| a.key.as_str() == "output.damage" && a.value.to_string() == "1")
+        );
+        assert!(spans.iter().any(|s| {
+            s.name == "test.fuel_hit" && s.span_context.span_id() == tick.parent_span_id
+        }));
+        assert!(spans.iter().any(|s| {
+            s.name == "battles.vehicle_death" && s.parent_span_id == tick.span_context.span_id()
+        }));
+        assert!(
+            finish.parent_span_id == tick.span_context.span_id()
+                || finish
+                    .links
+                    .iter()
+                    .any(|link| link.span_context == tick.span_context)
+        );
+    }
+}

@@ -1,7 +1,10 @@
 use super::{GarageCatalog, items};
 use crate::{
     AccountSnapshot, ProgressionChange, ProgressionCommand, ProgressionError,
-    application::progression::{NativeDepotKind, NativeDepotOffer, NativeVehicleOffer},
+    application::{
+        garage::{DepotStockItem, GarageDelta, GarageProgressionStats},
+        progression::{NativeDepotKind, NativeDepotOffer, NativeVehicleOffer},
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 use wot_platform::client_formats::pickle::Value;
@@ -119,6 +122,46 @@ impl GarageCatalog {
             .ok_or(ProgressionError::VehicleNotFound)?;
         self.vehicle(&owned.catalog_key)
             .map_err(Self::catalog_failure)
+    }
+
+    pub(crate) fn depot_grant_delta(
+        &self,
+        stock: &crate::GrantedDepotStock,
+        snapshot: &AccountSnapshot,
+    ) -> anyhow::Result<GarageDelta> {
+        let descriptor = items::IntCompactDescr::from_int(i64::from(stock.item));
+        let item = match descriptor.item_type {
+            items::item_type::CREW_BOOK => DepotStockItem::CrewBook(stock.item),
+            items::item_type::OPTIONAL_DEVICE => DepotStockItem::Equipment(stock.item),
+            items::item_type::CREW_SKIN => DepotStockItem::CrewSkin(descriptor.id),
+            _ => anyhow::bail!("Unsupported depot grant item {}", stock.item),
+        };
+        let stats = self.progression_stats(
+            snapshot,
+            self.crew_roster(snapshot)?.remaining_member_capacity(),
+            self.default_unlocks(snapshot)?,
+        );
+        Ok(GarageDelta::DepotStock {
+            item,
+            total: stock.total,
+            stats: Box::new(stats),
+        })
+    }
+
+    fn progression_stats(
+        &self,
+        snapshot: &AccountSnapshot,
+        remaining_crew_capacity: i64,
+        mut unlocks: BTreeSet<i32>,
+    ) -> GarageProgressionStats {
+        unlocks.extend(&snapshot.progression.unlocks);
+        GarageProgressionStats {
+            balances: snapshot.balances.clone(),
+            remaining_crew_capacity,
+            unlocks,
+            max_researched_tiers: self.max_researched_tiers(snapshot),
+            vehicle_xp: snapshot.progression.vehicle_xp.clone(),
+        }
     }
 
     #[tracing::instrument(name = "accounts.progression.progression_diff", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = change.snapshot.id, input.previous_revision = change.previous_revision), err)]
@@ -309,7 +352,7 @@ impl GarageCatalog {
             }
         }
         let remaining_crew_capacity = crew.remaining_member_capacity();
-        let mut unlocks = self.default_unlocks(next)?;
+        let unlocks = self.default_unlocks(next)?;
         let (elite_key, elite) = if change.sold_vehicle().is_some() {
             (
                 Value::Tuple(vec![Value::from("eliteVehicles"), Value::from("_r")]),
@@ -332,17 +375,13 @@ impl GarageCatalog {
         } else {
             (Value::from("eliteVehicles"), BTreeSet::new())
         };
-        unlocks.extend(&next.progression.unlocks);
-        let mut diff = wot_platform::pickle!({"prevRev":(change.previous_revision),"rev":(next.revision),"inventory":(Value::Dict(inventory)),"recycleBin":(recycle_bin),"stats":{
-            "berths":(next.balances.berths),"slots":(next.balances.slots),
-            "freeTMenLeft":(remaining_crew_capacity),
-            "gold":(next.balances.gold),"crystal":(next.balances.bonds),"credits":(next.balances.credits),"freeXP":(next.balances.free_xp),
-            "equipCoin":(next.balances.equipment_components),
-            "unlocks":(Value::Set(unlocks.into_iter().map(Value::from).collect())),
-            "maxResearchedLevelByNation":(super::account::researched_tiers_value(&self.max_researched_tiers(next))),
-            (elite_key):(Value::Set(elite)),
-            "vehTypeXP":(Value::Dict(next.progression.vehicle_xp.iter().map(|(&id,&xp)|(Value::from(id),Value::from(xp))).collect())),
-        }});
+        let stats = self
+            .progression_stats(next, remaining_crew_capacity, unlocks)
+            .encode_with_elite_vehicles(elite_key, elite);
+        let mut diff = wot_platform::pickle!({
+            "prevRev": (change.previous_revision), "rev": (next.revision),
+            "inventory": (Value::Dict(inventory)), "recycleBin": (recycle_bin), "stats": stats
+        });
         if previous.progression.premium_expires_at != next.progression.premium_expires_at
             && let Value::Dict(diff) = &mut diff
         {
@@ -432,6 +471,31 @@ impl GarageCatalog {
             }
             _ => wot_platform::pickle!({}),
         }
+    }
+}
+
+impl GarageProgressionStats {
+    /// Native depot grants carry the current statistics and an empty set of newly elite vehicles.
+    pub fn into_native_depot_stats(self) -> Value {
+        self.encode_with_elite_vehicles(Value::from("eliteVehicles"), BTreeSet::new())
+    }
+
+    fn encode_with_elite_vehicles(self, elite_key: Value, elite: BTreeSet<Value>) -> Value {
+        let vehicle_xp = self
+            .vehicle_xp
+            .into_iter()
+            .map(|(id, xp)| (Value::from(id), Value::from(xp)))
+            .collect();
+        wot_platform::pickle!({
+            "berths": (self.balances.berths), "slots": (self.balances.slots),
+            "freeTMenLeft": (self.remaining_crew_capacity),
+            "gold": (self.balances.gold), "crystal": (self.balances.bonds),
+            "credits": (self.balances.credits), "freeXP": (self.balances.free_xp),
+            "equipCoin": (self.balances.equipment_components),
+            "unlocks": (Value::Set(self.unlocks.into_iter().map(Value::from).collect())),
+            "maxResearchedLevelByNation": (super::account::researched_tiers_value(&self.max_researched_tiers)),
+            (elite_key): (Value::Set(elite)), "vehTypeXP": (Value::Dict(vehicle_xp))
+        })
     }
 }
 

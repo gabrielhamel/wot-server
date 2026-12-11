@@ -145,16 +145,7 @@ impl Battle {
                 )
             });
         }
-        if let Some((last, others)) = deaths.split_last() {
-            last.span.in_scope(|| {
-                self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
-            });
-            if let Some(finish) = &self.finish_span {
-                for other in others {
-                    finish.follows_from(other.span.id());
-                }
-            }
-        }
+        self.check_round_after_deaths(delivery, battle_id, now, deaths.iter().map(|d| &d.span));
     }
 
     #[tracing::instrument(name = "battles.clear_vehicle_hazards", skip_all, fields(

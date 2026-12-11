@@ -131,8 +131,8 @@ It applies the mounted gun’s underwater firing check and the client’s side-p
 performance factors. For overturned vehicles the arena either tests clearance
 for automatic righting or runs the destruction timer selected at launch. If
 drowning and overturn expire during the same tick, the hazard rule chooses
-the earlier deadline and gives drowning precedence on a tie. The arena publishes
-all deaths from that tick before checking the round result.
+the earlier deadline and gives drowning precedence on a tie. Each batch of hazard deaths
+or fire deaths reaches the roster before Battles decides the round result for that batch.
 [Hazard rule](src/domain/hazards.rs)
 
 The driver receives independent track speeds in the Avatar auxiliary physics

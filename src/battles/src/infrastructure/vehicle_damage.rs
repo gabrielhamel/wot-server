@@ -168,6 +168,26 @@ impl Participant {
 }
 
 impl Battle {
+    pub(super) fn check_round_after_deaths<'a>(
+        &mut self,
+        delivery: &mut impl ArenaDelivery,
+        battle_id: u32,
+        now: Instant,
+        mut causes: impl DoubleEndedIterator<Item = &'a tracing::Span>,
+    ) {
+        let Some(last) = causes.next_back() else {
+            return;
+        };
+        last.in_scope(|| {
+            self.check_round_result(delivery, battle_id, now, RoundEvent::VehicleDestroyed)
+        });
+        if let Some(finish) = &self.finish_span {
+            for other in causes {
+                finish.follows_from(other.id());
+            }
+        }
+    }
+
     #[tracing::instrument(name = "battles.vehicle_death", skip_all, fields(
         ddd.bounded_context.name = "battles", input.participant.id = victim.0,
         input.entity_id = tracing::field::Empty, input.attacker.entity_id = attacker, input.damage.reason = reason,
@@ -656,6 +676,7 @@ impl Battle {
                 span.record("output.recipients", recipients);
             });
         }
+        let mut lethal_ticks = Vec::new();
         updates.sort_unstable_by_key(|(_, entity, ..)| *entity);
         for (victim, id, row, attacker, previous, health, ended, span) in updates {
             span.record("output.damage", previous - health);
@@ -729,9 +750,10 @@ impl Battle {
                         previous,
                         FIRE_ATTACK_REASON,
                     );
-                    self.check_round_result(delivery, battle, now, RoundEvent::VehicleDestroyed);
+                    lethal_ticks.push(span.clone());
                 }
             });
         }
+        self.check_round_after_deaths(delivery, battle, now, lethal_ticks.iter());
     }
 }

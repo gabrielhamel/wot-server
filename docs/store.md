@@ -58,7 +58,9 @@ bond offer. Checkout identifies the offer by item and currency, and buying
 either offer updates both cards to show that the vehicle is in the garage.
 
 The server also uses client prices for standard and improved equipment,
-consumables and directives. The Improved Equipment section includes eligible
+consumables and directives. Store chooses which crew directives to list for credits
+and which equipment directives to list for bonds. The native garage uses the Accounts
+directive catalog. The Improved Equipment section includes eligible
 `deluxe` items with positive bond prices even when their bundle entry is hidden
 by `notInShop`. Checkout adds one copy to the depot and debits bonds in the
 same account revision.

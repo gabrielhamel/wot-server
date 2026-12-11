@@ -133,7 +133,7 @@ fn service(state: &BattleSetupState) -> Result<&TrainingBattleLaunches, ApiError
 fn battle_error(error: TrainingBattleError) -> ApiError {
     let status = match error {
         TrainingBattleError::InvalidSetup
-        | TrainingBattleError::InvalidParameters
+        | TrainingBattleError::InvalidParameters(_)
         | TrainingBattleError::InvalidPlayerLoadout
         | TrainingBattleError::InvalidBot
         | TrainingBattleError::VehicleUnavailable(BattleVehicleUnavailable::InvalidLoadout) => {
@@ -150,6 +150,10 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
     if status.is_server_error() {
         span.record("otel.status_code", "ERROR");
         tracing::error!(outcome = error.outcome(), "Admin battle request failed");
+    }
+    if let TrainingBattleError::InvalidParameters(issue) = error {
+        span.record("output.battle.invalid_fields.count", issue.fields.len());
+        return ApiError::fields(status, issue.fields, &issue.to_string());
     }
     ApiError::new(status, &error.to_string())
 }
@@ -258,7 +262,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
     input.bots.count = tracing::field::Empty, input.bots.connector_count = tracing::field::Empty,
     input.players.custom_loadout_count = tracing::field::Empty, input.players.tactical_unit_member_count = tracing::field::Empty,
     input.players.owned_override_count = tracing::field::Empty, input.battle.parameters.count = tracing::field::Empty, output.battle.id = tracing::field::Empty,
-    output.players.handoff_count = tracing::field::Empty,
+    output.players.handoff_count = tracing::field::Empty, output.battle.invalid_fields.count = tracing::field::Empty,
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
 pub(crate) async fn start(

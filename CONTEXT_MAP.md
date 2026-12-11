@@ -33,13 +33,16 @@ ammunition, tank/module research, vehicle purchases and module, equipment, consu
 inventory/balance changes and purchase receipts. Player Sessions binds garage RPCs to the extracted script definitions.
 For keyed grants, Accounts commits an operation receipt with the account change.
 A matching retry returns the original grant revision and current account view.
-Player Sessions encodes newly committed currency changes for the native garage.
+Accounts publishes the currency balance or depot item and total from a committed grant.
+Player Sessions encodes the corresponding native stat or inventory update.
+Accounts reports whether a settings write changed the garage and returns the revision it observed.
+Player Sessions acknowledges an unchanged write without sending a garage delta.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
 [client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
 
-[Store](src/store/README.md) chooses the vehicles sold for bonds, sets their prices and the gold prices
-for selected crew skins, and validates quotes for both storefronts.
+[Store](src/store/README.md) selects the directives offered for credits or bonds,
+sets its bond vehicle and curated crew skin prices, and validates quotes for both storefronts.
 Server composition supplies those terms when Accounts builds the garage
 catalog. Accounts resolves vehicle definitions, publishes opaque offers and
 applies the same purchasing restrictions to the catalog listing and checkout.
@@ -78,13 +81,13 @@ tracked vehicle's visible pose and sends any lock loss to the owning client.
 Separate bounded in-process queues link Player Sessions to
 the Battles preparation and simulation tasks. Battles issues opaque preparation
 IDs and Player Sessions associates them with the workflows awaiting results.
-For a dashboard launch, Player Sessions captures the selected garage revisions and
-projects player and bot loadouts on the bounded preparation worker.
+For native Training Rooms and dashboard launches, Player Sessions captures the selected
+garage revisions and projects loadouts on the bounded preparation worker.
 The simulation owns live arena state and advances the tick. The round decides
 the winner and finish reason from the surviving teams, triggering event and
 clock. The wire adapter encodes the result for delivery.
 Player Sessions rechecks the room confirmation, live session identities and garage revisions,
-hands off the roster once and records which admissions transferred for either launch path, assigns scenery controller IDs and delivers arena updates via BaseApp. Battles validates the combined round phases before preparing either launch. Battles reports the active
+hands off the roster once and records which admissions transferred for either launch path, assigns scenery controller IDs and delivers arena updates via BaseApp. Battles validates the combined round phases before preparing either launch. Its parameter validation identifies the fields an administrator needs to correct. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
 such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision

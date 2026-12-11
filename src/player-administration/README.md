@@ -15,7 +15,9 @@ operator's map, duration, teams, vehicles and overrides using the entrant and
 duration limits supplied by Player Sessions. The HTTP adapter
 translates each player selection into an observer seat, an owned tank with
 optional edits, or a custom tank. It rejects conflicting choices before
-submitting the typed Training battle launch to Player Sessions.
+submitting the typed Training battle launch to Player Sessions. If Battles rejects a
+combination of parameter values, the HTTP response includes an `errors` entry for
+each affected field. The dashboard opens the parameter controls and marks those fields.
 Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form
 uses Accounts options for owned tanks, custom player tanks and bots. Each bot seat carries the chosen behavior into the launch request.

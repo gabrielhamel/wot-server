@@ -31,8 +31,8 @@ pub use super::offer_fulfillment::{
 pub mod garage {
     pub use crate::application::{
         garage::{
-            CommittedGarageChange, GarageCommands, GarageCommit, GarageDelta, GarageWrite,
-            GrantCommit,
+            CommittedGarageChange, DepotStockItem, GarageCommands, GarageCommit, GarageDelta,
+            GarageProgressionStats, GarageWrite, GrantCommit,
         },
         queries::GarageQueries,
     };
@@ -40,6 +40,17 @@ pub mod garage {
 
 use super::AccountSnapshot;
 use std::{future::Future, pin::Pin, sync::Arc};
+
+/// Result of merging native integer preferences against the current account revision.
+pub enum SettingsOutcome {
+    Unchanged {
+        revision: i64,
+    },
+    Committed {
+        previous_revision: i64,
+        snapshot: Box<AccountView>,
+    },
+}
 
 /// Account view and encoded garage data for session admission and updates.
 pub struct PreparedAccount {

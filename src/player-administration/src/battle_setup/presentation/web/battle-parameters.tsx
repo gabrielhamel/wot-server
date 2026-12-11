@@ -17,6 +17,7 @@ import type { BattleParameterDefinition } from "../../application/battle-contrac
 export type BattleParameterField = BattleParameterDefinition & {
   value: string;
   invalid: boolean;
+  serverError?: string;
 };
 
 export function BattleParameterEditor({
@@ -66,7 +67,7 @@ export function BattleParameterEditor({
                 }}
               >
                 {entries.map((field) => {
-                  const { key, label, min, max, integer, value, invalid } = field;
+                  const { key, label, min, max, integer, value, invalid, serverError } = field;
                   if (field.control === "switch") {
                     return (
                       <FormControlLabel
@@ -76,7 +77,13 @@ export function BattleParameterEditor({
                           <Switch
                             checked={value === "1"}
                             onChange={(_, checked) => onChange(key, checked ? "1" : "0")}
-                            slotProps={{ input: { role: "switch" } }}
+                            slotProps={{
+                              input: {
+                                role: "switch",
+                                "aria-invalid": Boolean(serverError),
+                                "aria-description": serverError,
+                              },
+                            }}
                           />
                         }
                       />
@@ -87,6 +94,8 @@ export function BattleParameterEditor({
                       <TextField
                         key={key}
                         select
+                        error={Boolean(serverError)}
+                        helperText={serverError}
                         label={label}
                         value={value}
                         onChange={(event) => onChange(key, event.target.value)}
@@ -109,11 +118,12 @@ export function BattleParameterEditor({
                       label={label}
                       type="number"
                       value={value}
-                      error={invalid}
+                      error={invalid || Boolean(serverError)}
                       helperText={
-                        invalid
+                        serverError ??
+                        (invalid
                           ? `Enter ${integer ? "a whole number" : "a number"} from ${min} to ${max}.`
-                          : undefined
+                          : undefined)
                       }
                       slotProps={{ htmlInput: { min, max, step: integer ? 1 : "any" } }}
                       onChange={(event) => onChange(key, event.target.value)}
