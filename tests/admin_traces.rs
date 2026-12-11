@@ -1474,7 +1474,7 @@ async fn exports_admin_http_access_lifecycle() {
             .find(|span| span.parent_span_id == parent.span_context.span_id() && span.name == name)
             .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
     };
-    verify_grant_retry_traces(&spans, &child);
+    verify_grant_retry_traces(&spans, child);
     let sign_out = spans
         .iter()
         .find(|span| span.name == "admin.sign_out")
