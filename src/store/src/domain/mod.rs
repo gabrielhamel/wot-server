@@ -1,7 +1,19 @@
 pub(crate) mod bond_vehicles;
 
+use wot_accounts::contract::{StoreCategory, StorePrice};
+
 pub(crate) fn crew_skin_gold_price(id: u16) -> Option<u32> {
     matches!(id, 2..=4 | 7 | 101..=116 | 120..=124).then_some(200)
+}
+
+pub(crate) fn directive_category(id: u16, price: StorePrice) -> Option<StoreCategory> {
+    match (id, price) {
+        (103..=108, StorePrice::Bonds(_)) => Some(StoreCategory::EquipmentDirectives),
+        (109..=113 | 115..=116 | 205..=206, StorePrice::Credits(_)) => {
+            Some(StoreCategory::CrewDirectives)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) struct Quote {
@@ -34,6 +46,28 @@ impl Quote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markets_only_the_selected_directives_in_their_catalog_currency() {
+        for id in 103..=108 {
+            assert_eq!(
+                directive_category(id, StorePrice::Bonds(8)),
+                Some(StoreCategory::EquipmentDirectives)
+            );
+            assert_eq!(directive_category(id, StorePrice::Credits(20_000)), None);
+        }
+        for id in [109, 110, 111, 112, 113, 115, 116, 205, 206] {
+            assert_eq!(
+                directive_category(id, StorePrice::Credits(20_000)),
+                Some(StoreCategory::CrewDirectives)
+            );
+            assert_eq!(directive_category(id, StorePrice::Bonds(8)), None);
+        }
+        for id in [0, 102, 114, 117, 204, 207, u16::MAX] {
+            assert_eq!(directive_category(id, StorePrice::Credits(20_000)), None);
+            assert_eq!(directive_category(id, StorePrice::Bonds(8)), None);
+        }
+    }
 
     fn quote(item: i32, currency: &'static str, amount: i64) -> Quote {
         Quote {

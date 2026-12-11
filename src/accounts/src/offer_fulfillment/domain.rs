@@ -4,6 +4,8 @@ use crate::{AccountSnapshot, EquipmentPrice, ProgressionError};
 pub struct StoreCatalogTerms {
     pub bond_vehicles: &'static [BondVehicleOffer],
     pub crew_skin_gold_price: fn(u16) -> Option<u32>,
+    /// Classify a resource-priced directive for the Store assortment.
+    pub directive_category: fn(u16, StorePrice) -> Option<StoreCategory>,
 }
 
 /// Store-supplied terms for a vehicle identified by its resource catalog key.

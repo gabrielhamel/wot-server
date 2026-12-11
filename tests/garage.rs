@@ -322,9 +322,18 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
     let mut catalog = GarageCatalog::load_with_store_terms(
         resources.clone(),
         &[tank_a.clone(), tank_b],
-        wot_store::contract::CATALOG_TERMS,
+        wot_accounts::contract::StoreCatalogTerms {
+            directive_category: |_, _| None,
+            ..wot_store::contract::CATALOG_TERMS
+        },
     )
     .unwrap();
+    // The native directive Buy and Apply flow below must work outside the Store assortment.
+    use wot_accounts::contract::StoreCategory;
+    assert!(!catalog.store_offers().iter().any(|offer| matches!(
+        offer.category,
+        StoreCategory::CrewDirectives | StoreCategory::EquipmentDirectives
+    )));
     if training_battle_available {
         // The Lakeville shot must hit a particular part at over 565 m with combat RNG enabled.
         catalog.set_fixture_stock_gun_dispersion(&tank_a, 1.0e-6);
