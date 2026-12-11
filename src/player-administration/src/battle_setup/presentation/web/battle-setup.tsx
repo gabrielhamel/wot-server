@@ -30,7 +30,7 @@ import {
   getOwnedBattleLoadout,
   startBattle,
 } from "../../infrastructure/battle-api";
-import { errorMessage } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
+import { errorMessage, fieldError } from "../../../../../shared-infrastructure/src/infrastructure/web/http";
 import {
   restoreLastBattle,
   battleEntries,
@@ -146,6 +146,7 @@ export function BattleSetup() {
   const [map, setMap] = useState<number | "">("");
   const [duration, setDuration] = useState("");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
+  const [parameterErrors, setParameterErrors] = useState<Record<string, string>>({});
   const [players, setPlayers] = useState<PlayerDraft[]>([]);
   const [playerSearch, setPlayerSearch] = useState("");
   const [bots, setBots] = useState<Bot[]>([]);
@@ -186,6 +187,7 @@ export function BattleSetup() {
     setMap("");
     setDuration(options ? String(options.limits.default_duration_seconds / 60) : "");
     setParameterDrafts({});
+    setParameterErrors({});
     setPlayers([]);
     setPlayerSearch("");
     setBots([]);
@@ -216,6 +218,7 @@ export function BattleSetup() {
           setNotice(entryToLoad ? `Loaded ${entryToLoad.name}.` : "");
           setMap(saved.map);
           setParameterDrafts(saved.parameters);
+          setParameterErrors({});
           setBots(saved.bots.map((bot) => ({ ...bot, key: ++nextBot.current })));
           setWarnings(saved.warnings);
           setSource(entryToLoad ? "initial" : "restored");
@@ -300,7 +303,7 @@ export function BattleSetup() {
       number < definition.min ||
       number > definition.max ||
       (definition.integer && !Number.isInteger(number));
-    return { ...definition, value, invalid };
+    return { ...definition, value, invalid, serverError: parameterErrors[definition.key] };
   });
   const limits = options?.limits;
   const durationSeconds = Number(duration) * 60;
@@ -318,8 +321,9 @@ export function BattleSetup() {
   const blockers = options ? rosterBlockers(options, players, bots) : [];
   if (!options?.maps.some((choice) => choice.id === map)) blockers.unshift("Select a map.");
   if (!validDuration) blockers.push("Enter a valid battle duration.");
-  if (parameterFields.some((field) => field.invalid))
-    blockers.push("Review the highlighted battle parameters.");
+  const invalidParameters =
+    parameterFields.some((field) => field.invalid) || Object.keys(parameterErrors).length > 0;
+  if (invalidParameters) blockers.push("Review the highlighted battle parameters.");
   selectedBots.forEach((bot, index) => {
     if (!options?.custom_vehicles.some((choice) => choice.id === bot.loadout.vehicle))
       blockers.push(`Select a vehicle for Bot ${index + 1}.`);
@@ -376,6 +380,13 @@ export function BattleSetup() {
     }
   }
 
+  function clearParameterError(key: string) {
+    if (parameterErrors[key]) {
+      setParameterErrors({});
+      setError("");
+    }
+  }
+
   async function launch() {
     if (!canLaunch) return;
     setSaving(true);
@@ -427,6 +438,13 @@ export function BattleSetup() {
         },
       );
     } catch (failure) {
+      const issues: Record<string, string> = {};
+      for (const key of ["duration_seconds", ...parameterFields.map((field) => field.key)]) {
+        const message = fieldError(failure, key);
+        if (message) issues[key] = message;
+      }
+      setParameterErrors(issues);
+      if (parameterFields.some((field) => issues[field.key])) setExpanded(true);
       setError(errorMessage(failure, "The battle could not be started."));
     } finally {
       setSaving(false);
@@ -501,11 +519,12 @@ export function BattleSetup() {
                 label="Battle duration (minutes)"
                 type="number"
                 value={duration}
-                error={!validDuration}
+                error={!validDuration || Boolean(parameterErrors.duration_seconds)}
                 helperText={
-                  validDuration
+                  parameterErrors.duration_seconds ??
+                  (validDuration
                     ? undefined
-                    : `Enter ${limits.min_duration_seconds / 60} to ${limits.max_duration_seconds / 60} minutes in steps of ${limits.duration_step_seconds / 60}.`
+                    : `Enter ${limits.min_duration_seconds / 60} to ${limits.max_duration_seconds / 60} minutes in steps of ${limits.duration_step_seconds / 60}.`)
                 }
                 slotProps={{
                   htmlInput: {
@@ -516,6 +535,7 @@ export function BattleSetup() {
                 }}
                 onChange={(event) => {
                   markEdited();
+                  clearParameterError("duration_seconds");
                   setDuration(event.target.value);
                 }}
               />
@@ -534,9 +554,7 @@ export function BattleSetup() {
             </Stack>
             <BattleLibrary
               {...library}
-              canSave={
-                map !== "" && validDuration && !parameterFields.some((field) => field.invalid)
-              }
+              canSave={map !== "" && validDuration && !invalidParameters}
               onSave={saveNamed}
               onLoad={(entry) => {
                 setError("");
@@ -551,6 +569,7 @@ export function BattleSetup() {
               onToggle={setExpanded}
               onChange={(key, value) => {
                 markEdited();
+                clearParameterError(key);
                 setParameterDrafts((drafts) => ({ ...drafts, [key]: value }));
               }}
             />

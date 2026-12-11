@@ -4,7 +4,7 @@ use tokio::sync::{mpsc, oneshot};
 use wot_accounts::contract::{
     BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
-use wot_battles::contract::BattleParameterDefinition;
+use wot_battles::contract::{BattleParameterDefinition, InvalidBattleParameters};
 use wot_battles::contract::bots::BotConnectors;
 pub use wot_battles::contract::{BotBehavior, bots::BotConnectorChoice};
 use wot_training_rooms::contract::TrainingRoomSettings;
@@ -120,8 +120,8 @@ pub enum TrainingBattleError {
         TRAINING_BATTLE_LIMITS.max_entrants
     )]
     InvalidSetup,
-    #[error("A battle parameter is unknown or outside its supported range.")]
-    InvalidParameters,
+    #[error(transparent)]
+    InvalidParameters(InvalidBattleParameters),
     #[error(
         "A selected player or vehicle is no longer available. Refresh the player list and try again."
     )]
@@ -148,7 +148,7 @@ impl TrainingBattleError {
     pub fn outcome(self) -> &'static str {
         match self {
             Self::InvalidSetup => "invalid_setup",
-            Self::InvalidParameters => "invalid_parameters",
+            Self::InvalidParameters(_) => "invalid_parameters",
             Self::PlayerUnavailable => "player_unavailable",
             Self::InvalidPlayerLoadout => "invalid_player_loadout",
             Self::VehicleUnavailable(reason) => reason.outcome(),

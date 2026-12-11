@@ -196,7 +196,7 @@ fn setup_closed() -> ApiError {
 pub(crate) struct ApiError {
     status: StatusCode,
     message: String,
-    field: Option<&'static str>,
+    fields: Vec<&'static str>,
 }
 
 impl std::fmt::Display for ApiError {
@@ -210,13 +210,17 @@ impl ApiError {
         Self {
             status,
             message: message.into(),
-            field: None,
+            fields: Vec::new(),
         }
     }
 
     pub(super) fn field(status: StatusCode, field: &'static str, message: &str) -> Self {
+        Self::fields(status, &[field], message)
+    }
+
+    pub(crate) fn fields(status: StatusCode, fields: &[&'static str], message: &str) -> Self {
         Self {
-            field: Some(field),
+            fields: fields.to_vec(),
             ..Self::new(status, message)
         }
     }
@@ -240,8 +244,12 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut body = json!({ "message": self.message });
-        if let Some(field) = self.field {
-            body["errors"] = json!({ (field): self.message });
+        if !self.fields.is_empty() {
+            let mut errors = serde_json::Map::new();
+            for field in self.fields {
+                errors.insert(field.to_owned(), json!(self.message));
+            }
+            body["errors"] = errors.into();
         }
         (self.status, Json(body)).into_response()
     }

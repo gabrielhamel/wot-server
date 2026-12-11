@@ -220,7 +220,7 @@ impl Gateway {
     ) -> Result<(BattlePreparationId, PendingRoster), TrainingBattleError> {
         use TrainingBattleError::*;
         let parameters =
-            BattleParameters::from_overrides(&setup.parameters).map_err(|_| InvalidParameters)?;
+            BattleParameters::from_overrides(&setup.parameters).map_err(InvalidParameters)?;
         if !self
             .admin_training_maps()
             .any(|(id, _)| id == setup.arena_type)
@@ -354,7 +354,9 @@ impl Gateway {
         })? {
             BattlePreparation::Ready(battle) => battle,
             BattlePreparation::Rejected(BattleLaunchRejection::InvalidRoundLength) => {
-                return Err(InvalidParameters);
+                return Err(InvalidParameters(
+                    wot_battles::contract::InvalidBattleParameters::ROUND_LENGTH,
+                ));
             }
             BattlePreparation::Rejected(
                 BattleLaunchRejection::ArenaUnavailable | BattleLaunchRejection::InvalidRoster,
