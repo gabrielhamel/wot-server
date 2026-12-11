@@ -100,12 +100,21 @@ mod tests {
             .change(*alice, *bob, ContactChange::Friend)
             .await
             .unwrap();
+        assert!(social.history(*alice, *bob).await.unwrap().is_empty());
+        let saved_pairs: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM social.private_conversations")
+                .fetch_one(&initialized)
+                .await
+                .unwrap();
+        assert_eq!(saved_pairs, 0);
         let room = social.open(*alice, *bob).await.unwrap();
         let sent = social
             .send(*alice, room.id, "Saved before restart")
             .await
             .unwrap();
         let message = sent.history.last().unwrap().id;
+        social.close(*alice, room.id).await.unwrap();
+        assert_eq!(social.history(*alice, *bob).await.unwrap()[0].id, message);
         initialized.close().await;
 
         let restarted = connect_database(&database_url, 1).await.unwrap();
@@ -115,6 +124,7 @@ mod tests {
         );
         let roster = social.roster(*alice).await.unwrap();
         assert_eq!(roster[0].player.name, "Bob");
+        assert!(social.restore(*alice).await.unwrap().is_empty());
         let rooms = social.restore(*bob).await.unwrap();
         assert_eq!(rooms[0].id, room.id);
         assert_eq!(rooms[0].history[0].id, message);
@@ -138,8 +148,22 @@ mod tests {
                 .await
                 .unwrap();
         assert!(legacy_objects_absent);
-        let histories: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM accounts._sqlx_migrations), (SELECT count(*) FROM social._sqlx_migrations)").fetch_one(&restarted).await.unwrap();
-        assert_eq!(histories, (1, 1));
+        for (schema, migrator) in [
+            ("accounts", wot_accounts::postgres::migrations()),
+            ("social", wot_social::postgres::migrations()),
+        ] {
+            let query = format!(
+                "SELECT version, checksum, success FROM {schema}._sqlx_migrations ORDER BY version"
+            );
+            let applied: Vec<(i64, Vec<u8>, bool)> =
+                sqlx::query_as(&query).fetch_all(&restarted).await.unwrap();
+            let expected: Vec<_> = migrator
+                .iter()
+                .filter(|migration| migration.migration_type.is_up_migration())
+                .map(|migration| (migration.version, migration.checksum.to_vec(), true))
+                .collect();
+            assert_eq!(applied, expected, "{schema} migration history");
+        }
         restarted.close().await;
         sqlx::query(&format!("DROP DATABASE {name}"))
             .execute(&pool)

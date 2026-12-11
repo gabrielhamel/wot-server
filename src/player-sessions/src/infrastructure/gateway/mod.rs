@@ -39,6 +39,7 @@ mod store;
 mod training;
 use crate::application::store::StoreToken;
 use admission::{DeferredLogin, LoginAttempt};
+use battles::PendingBattle;
 use wot_social::contract::{Contact, Conversations, Player, SocialService};
 
 use std::{
@@ -173,12 +174,10 @@ pub struct Gateway {
     tickets: HashMap<u32, Ticket>,
     sessions: HashMap<ClientKey, Session>,
     battle_worker: BattleWorker,
-    pending_admin_battles: HashMap<BattlePreparationId, admin_battles::PendingAdminBattle>,
-    pending_random_battles: HashMap<BattlePreparationId, random_battle::PendingRandomBattle>,
+    pending_battles: HashMap<BattlePreparationId, PendingBattle>,
     admin_battle_requests:
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
     admin_battles: crate::contract::TrainingBattleLaunches,
-    pending_battle_launches: HashMap<BattlePreparationId, training::PendingTrainingBattle>,
     battle_departures: VecDeque<(ParticipantId, tracing::Span)>,
     battle_clients: HashMap<ParticipantId, ClientKey>,
     metrics: Option<metrics::GatewayMetrics>,
@@ -276,9 +275,7 @@ impl Gateway {
             tickets: HashMap::new(),
             sessions: HashMap::new(),
             battle_worker,
-            pending_battle_launches: HashMap::new(),
-            pending_admin_battles: HashMap::new(),
-            pending_random_battles: HashMap::new(),
+            pending_battles: HashMap::new(),
             admin_battles,
             admin_battle_requests,
             battle_departures: VecDeque::new(),

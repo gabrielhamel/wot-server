@@ -3,12 +3,18 @@
 use super::*;
 use wot_accounts::contract::BattleVehicle;
 use wot_battles::contract::{
-    BattleEntityIds, BattleOutput, BattleQueueError, BattleStart, ParticipantDeparture,
-    PreparedBattle, VehicleLoadout, bots::BotAssignment,
+    BattleEntityIds, BattleOutput, BattlePreparation, BattleQueueError, BattleStart,
+    ParticipantDeparture, PreparedBattle, VehicleLoadout, bots::BotAssignment,
 };
 
 const DELIVERY_BUDGET: usize = 256;
 const PREPARATION_BUDGET: usize = 4;
+
+pub(super) enum PendingBattle {
+    Admin(admin_battles::PendingAdminBattle),
+    Random(random_battle::PendingRandomBattle),
+    Training(training::PendingTrainingBattle),
+}
 
 pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     VehicleLoadout {
@@ -161,6 +167,14 @@ impl Gateway {
         }
     }
 
+    fn complete_preparation(&mut self, pending: PendingBattle, result: Result<BattlePreparation>) {
+        match pending {
+            PendingBattle::Admin(battle) => self.complete_admin_battle(battle, result),
+            PendingBattle::Random(battle) => self.complete_random_battle(battle, result),
+            PendingBattle::Training(battle) => self.complete_training_preparation(battle, result),
+        }
+    }
+
     pub(super) fn poll_battles(&mut self) {
         for _ in 0..DELIVERY_BUDGET {
             let Some(output) = self.battle_worker.try_output() else {
@@ -216,12 +230,8 @@ impl Gateway {
             let Some(prepared) = self.battle_worker.try_prepared() else {
                 break;
             };
-            if self.pending_admin_battles.contains_key(&prepared.request) {
-                self.complete_admin_battle(prepared.request, prepared.result);
-            } else if self.pending_random_battles.contains_key(&prepared.request) {
-                self.complete_random_battle(prepared.request, prepared.result);
-            } else {
-                self.complete_training_preparation(prepared.request, prepared.result);
+            if let Some(pending) = self.pending_battles.remove(&prepared.request) {
+                self.complete_preparation(pending, prepared.result);
             }
         }
         let failed_task = if self.battle_worker.is_stopped() {
@@ -232,14 +242,8 @@ impl Gateway {
             None
         };
         if let Some(reason) = failed_task {
-            while let Some(&id) = self.pending_admin_battles.keys().next() {
-                self.complete_admin_battle(id, Err(anyhow::anyhow!("{reason}")));
-            }
-            while let Some(&id) = self.pending_random_battles.keys().next() {
-                self.complete_random_battle(id, Err(anyhow::anyhow!("{reason}")));
-            }
-            while let Some(&id) = self.pending_battle_launches.keys().next() {
-                self.complete_training_preparation(id, Err(anyhow::anyhow!("{reason}")));
+            for pending in std::mem::take(&mut self.pending_battles).into_values() {
+                self.complete_preparation(pending, Err(anyhow::anyhow!("{reason}")));
             }
         }
         if self.battle_worker.is_stopped() && self.reserved_battle_seats() > 0 {

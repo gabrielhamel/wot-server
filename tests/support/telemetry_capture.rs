@@ -106,6 +106,7 @@ struct BattleTransitionGate {
     account: Option<i64>,
     entered: mpsc::SyncSender<()>,
     release: mpsc::Receiver<()>,
+    fail_on_release: bool,
 }
 
 static TRANSITION_GATES: Mutex<Vec<BattleTransitionGate>> = Mutex::new(Vec::new());
@@ -116,14 +117,23 @@ pub fn pause_next_transition(
 ) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let ancestor = matches!(span, "battles.prepare" | "battles.encode_entry")
         .then_some("player_sessions.prepare_training_battle");
-    pause_transition(span, ancestor, account)
+    pause_transition(span, ancestor, account, false)
 }
 
 pub fn pause_admin_preparation() -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    admin_preparation_gate(false)
+}
+
+pub fn interrupt_admin_preparation() -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    admin_preparation_gate(true)
+}
+
+fn admin_preparation_gate(fail_on_release: bool) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     pause_transition(
         "battles.prepare",
         Some("player_sessions.start_admin_battle"),
         None,
+        fail_on_release,
     )
 }
 
@@ -131,6 +141,7 @@ fn pause_transition(
     span: &'static str,
     ancestor: Option<&'static str>,
     account: Option<i64>,
+    fail_on_release: bool,
 ) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered, observed) = mpsc::sync_channel(1);
     let (resume, release) = mpsc::sync_channel(1);
@@ -140,6 +151,7 @@ fn pause_transition(
         account,
         entered,
         release,
+        fail_on_release,
     });
     (observed, resume)
 }
@@ -212,7 +224,10 @@ where
         };
         if let Some(gate) = gate {
             gate.entered.send(()).unwrap();
-            let _ = gate.release.recv_timeout(Duration::from_secs(15));
+            let released = gate.release.recv_timeout(Duration::from_secs(15));
+            if gate.fail_on_release && released.is_ok() {
+                panic!("Injected arena preparation worker failure");
+            }
         }
     }
 }
@@ -411,6 +426,53 @@ pub fn assert_unimplemented_chat_traces(account: i64) {
             assert_error(handling, "XMPP stanza is not implemented");
             assert!(has_attribute(root, "output.stanza_count", "0"));
         }
+    }
+}
+
+pub fn assert_history_traces(owner: i64, peer: i64) {
+    let spans = exporter().get_finished_spans().unwrap();
+    for (id, count, outcome) in [
+        ("empty-history", "0", "empty"),
+        ("blocked-history", "0", "blocked"),
+        ("reconnect-history", "3", "loaded"),
+    ] {
+        let handle = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.xmpp.handle"
+                    && has_attribute(span, "xmpp.stanza.id", id)
+                    && has_attribute(span, "user.id", &owner.to_string())
+            })
+            .expect("history IQ");
+        let trace = || {
+            spans
+                .iter()
+                .filter(|span| span.span_context.trace_id() == handle.span_context.trace_id())
+        };
+        let child = |parent: &SpanData, name: &str| {
+            trace()
+                .find(|span| {
+                    span.name == name && span.parent_span_id == parent.span_context.span_id()
+                })
+                .unwrap_or_else(|| panic!("missing {name} under {}", parent.name))
+        };
+        let root = trace()
+            .find(|span| {
+                span.name == "xmpp.request" && span.span_context.span_id() == handle.parent_span_id
+            })
+            .unwrap();
+        child(root, "xmpp.response");
+        let operation = child(child(handle, "player_sessions.xmpp.iq"), "social.history");
+        assert!(has_attribute(operation, "input.owner", &owner.to_string()));
+        assert!(has_attribute(operation, "input.peer", &peer.to_string()));
+        assert!(has_attribute(operation, "output.count", count));
+        let read = child(operation, "social.conversations.history");
+        assert!(has_attribute(read, "output.outcome", outcome));
+        child(read, "social.conversations.lock_pair");
+        assert!(
+            trace().any(|span| span.parent_span_id == read.span_context.span_id()
+                && has_attribute(span, "db.query.text", "COMMIT"))
+        );
     }
 }
 

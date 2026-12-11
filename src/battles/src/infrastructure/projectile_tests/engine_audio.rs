@@ -45,7 +45,7 @@ fn driver_receives_gear_changes_with_rpm_drops_and_delivery_trace() {
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("engine-audio")));
     tracing::subscriber::with_default(subscriber, || {
         let mut tick = |tick, speed, flags, reject: bool| {
-            delivery.reject_avatar_property = reject.then_some(gear_element);
+            delivery.reject_avatar_property = reject.then_some((SHOOTER, gear_element));
             delivery.avatar_properties.clear();
             let battle = simulation.active.get_mut(&id).unwrap();
             battle.physics.seed_vehicle_velocity(

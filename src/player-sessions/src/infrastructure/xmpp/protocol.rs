@@ -11,8 +11,7 @@ use std::{
 use tokio::sync::mpsc;
 use wot_social::contract::{
     BlockListAction, BlockListUpdate, ChatMessage, Friendship, FriendshipAction, FriendshipChange,
-    MAX_BLOCK_LIST_ITEMS, Player, PrivateConversationBlocked, PrivateMessageRejection,
-    RequestBudget,
+    MAX_BLOCK_LIST_ITEMS, Player, PrivateMessageRejection, RequestBudget,
 };
 
 const WG_CLIENT: &str = "http://wargaming.net/xmpp#client";
@@ -697,11 +696,7 @@ impl Connection {
                     "Invalid history request ID"
                 );
                 let peer = player_id(query.attribute("with").context("Missing history peer")?)?;
-                let saved_messages = match self.shared.social.open(owner, peer).await {
-                    Ok(room) => room.history,
-                    Err(error) if error.is::<PrivateConversationBlocked>() => Vec::new(),
-                    Err(error) => return Err(error),
-                };
+                let saved_messages = self.shared.social.history(owner, peer).await?;
                 let limit = query
                     .attribute("limit")
                     .and_then(|v| v.parse::<usize>().ok())

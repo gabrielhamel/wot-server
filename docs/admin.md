@@ -147,6 +147,11 @@ Fog of war appears in the spotting menu as an unavailable option. See the
 behavior. **Reset battle setup** returns the form to the server defaults.
 Training launched from the native room uses the same defaults.
 
+The browser keeps named setups under **Saved battles** and the last 30 starts
+under **Battle history**. Both lists restore older bot rosters. Bots saved
+without a behavior default to **Stationary**. A legacy connector bot without
+a saved connector identity needs a new behavior selection before launch.
+
 All battles use Rapier. Under **Hull physics**, adjust suspension, lateral grip, the maximum obstacle height relative to track or wheel height, and the fallback track height for missing geometry. A maximum obstacle height of zero disables assisted climbing. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
 Under **Fall damage**, set the minimum time airborne, safe downward landing

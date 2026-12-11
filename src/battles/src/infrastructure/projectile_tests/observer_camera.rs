@@ -285,6 +285,7 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
     viewer.observer = true;
     viewer.spectating = Some(32);
     let point = Vec3::new(25.0, 7.0, -180.0);
+    let updated_point = point + Vec3::X;
     let now = battle.started_at + Duration::from_secs_f64(9.25);
     let mut delivery = ImpactDelivery::default();
     let aim = |battle: &mut Battle, data: &mut ImpactDelivery, point: Vec3| {
@@ -328,6 +329,11 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
                 battle.set_observer_fpv(&mut delivery, &wire, SHOOTER, 32, true),
                 "accepted"
             );
+            let camera_property = delivery.avatar_properties[0].1;
+            delivery.reject_avatar_property = Some((SHOOTER, camera_property));
+            assert_eq!(aim(&mut battle, &mut delivery, updated_point), "accepted");
+            assert_eq!(delivery.disconnected, [SHOOTER]);
+            delivery.reject_avatar_property = None;
         });
     });
     drop(untraced);
@@ -337,7 +343,13 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
         zoom: 40,
         mode: 1,
     };
-    assert_eq!(battle.players[&driver].remote_camera, Some(expected));
+    assert_eq!(
+        battle.players[&driver].remote_camera,
+        Some(RemoteCamera {
+            shot_point: updated_point,
+            ..expected
+        })
+    );
     assert!(
         battle
             .players
@@ -375,6 +387,17 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
     };
     assert!(control_for("invalid_aim").is_some());
     assert!(control_for("strategic_aim_unavailable").is_some());
+    let failed_relay = control_for("delivery_failed").unwrap();
+    assert!(matches!(
+        failed_relay.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(
+        failed_relay
+            .attributes
+            .iter()
+            .any(|a| a.key.as_str() == "output.recipients.count" && a.value.to_string() == "0")
+    );
     let control = control_for("accepted").unwrap();
     for (key, value) in [
         ("input.camera.mode", "1"),

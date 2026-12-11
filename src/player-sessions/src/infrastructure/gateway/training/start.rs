@@ -106,11 +106,15 @@ impl Gateway {
                 "The map or a team's assigned vehicles are unavailable",
             );
         };
-        if self.pending_battle_launches.len() >= self.config.max_clients
-            || self
-                .pending_battle_launches
+        let mut training_battles =
+            self.pending_battles
                 .values()
-                .any(|launch| launch.client == client)
+                .filter_map(|pending| match pending {
+                    PendingBattle::Training(battle) => Some(battle),
+                    _ => None,
+                });
+        if training_battles.clone().count() >= self.config.max_clients
+            || training_battles.any(|launch| launch.client == client)
         {
             self.cancel_training_preparation(room_id);
             return reject(
@@ -121,16 +125,16 @@ impl Gateway {
         }
         match self.queue_training_preparation(room_id, &roster) {
             Ok(Some(id)) => {
-                self.pending_battle_launches.insert(
+                self.pending_battles.insert(
                     id,
-                    PendingTrainingBattle {
+                    PendingBattle::Training(PendingTrainingBattle {
                         room_id,
                         client,
                         entity,
                         request_id,
                         roster,
                         launch: span,
-                    },
+                    }),
                 );
             }
             Ok(None) => {
@@ -164,12 +168,9 @@ impl Gateway {
 
     pub(in crate::infrastructure::gateway) fn complete_training_preparation(
         &mut self,
-        id: BattlePreparationId,
+        pending: PendingTrainingBattle,
         result: Result<BattlePreparation>,
     ) {
-        let Some(pending) = self.pending_battle_launches.remove(&id) else {
-            return;
-        };
         let room_id = pending.room_id;
         let launch = pending.launch.clone();
         launch.in_scope(|| {

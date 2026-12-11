@@ -100,6 +100,7 @@ and what its callers must supply.
 | [Edit a legacy contact](../src/social/src/application/mod.rs) | Social returns the result of the committed contact edit. | Player Sessions acknowledges the edit and uses Social’s roster query for full roster reads. |
 | [Change a friendship](../src/social/src/domain/friendship.rs) | Social decides how legacy and XMPP commands affect both directed roster entries. Both use the same roster capacity and preserve each command’s friendship semantics. | PostgreSQL holds the participant locks through commit. XMPP uses the result to produce roster pushes and presence. |
 | [Open or send private chat](../src/social/src/application/mod.rs) | Social owns the bilateral ignore decision. A recipient-directed send validates the message, checks the pair under lock and commits both recent windows and the message together. | Player Sessions adapts XMPP and legacy commands. Legacy checks Social for private-chat eligibility and verifies that the participants still have live sessions before delivery. |
+| [Read private chat history](../src/social/src/infrastructure/conversations.rs) | Social reads retained messages under the same bilateral block rule. History reads preserve saved conversations and the windows restored at login. | Player Sessions applies the requested XMPP limit and sends the final history marker, including for an empty response. |
 
 Social resolves account identities through Accounts' `PlayerDirectory`.
 Accounts publishes Garage reads and writes separately from identity and

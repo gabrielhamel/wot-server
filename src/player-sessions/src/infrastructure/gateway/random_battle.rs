@@ -117,25 +117,22 @@ impl Gateway {
             }
         };
         span.record("output.bots.connector_count", assignments.len());
-        self.pending_random_battles.insert(
+        self.pending_battles.insert(
             id,
-            PendingRandomBattle {
+            PendingBattle::Random(PendingRandomBattle {
                 players: tickets,
                 handoffs,
                 assignments,
                 span,
-            },
+            }),
         );
     }
 
     pub(super) fn complete_random_battle(
         &mut self,
-        id: BattlePreparationId,
+        pending: PendingRandomBattle,
         result: Result<BattlePreparation>,
     ) {
-        let Some(pending) = self.pending_random_battles.remove(&id) else {
-            return;
-        };
         let span = pending.span;
         span.in_scope(|| {
             let players = &pending.players;

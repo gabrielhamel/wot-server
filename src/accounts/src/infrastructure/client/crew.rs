@@ -262,7 +262,9 @@ impl GarageCatalog {
                 crew.dismiss(id, now())?;
             }
             CrewCommand::Restore(id) => crew.restore(id, now(), snapshot)?,
-            CrewCommand::ConvertUndertrained => self.convert_undertrained_crew(snapshot, crew)?,
+            CrewCommand::ConvertUndertrained => {
+                crew.convert_undertrained(&mut snapshot.progression.depot, self)?;
+            }
             CrewCommand::BuyBerths(packs) => snapshot.buy_berths(packs)?,
             CrewCommand::Train { member, free_xp } => {
                 self.check_crew_seat(snapshot, crew.active(member)?, true)?;

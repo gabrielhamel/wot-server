@@ -100,13 +100,13 @@ impl Gateway {
                 let result = launch.in_scope(|| self.queue_admin_battle(setup));
                 match result {
                     Ok((id, roster)) => {
-                        self.pending_admin_battles.insert(
+                        self.pending_battles.insert(
                             id,
-                            PendingAdminBattle {
+                            PendingBattle::Admin(PendingAdminBattle {
                                 roster,
                                 reply,
                                 span: launch,
-                            },
+                            }),
                         );
                     }
                     Err(error) => {
@@ -116,6 +116,15 @@ impl Gateway {
                 }
             }),
         }
+    }
+
+    fn pending_admin_battles(&self) -> impl Iterator<Item = &PendingAdminBattle> {
+        self.pending_battles
+            .values()
+            .filter_map(|pending| match pending {
+                PendingBattle::Admin(battle) => Some(battle),
+                _ => None,
+            })
     }
 
     pub(super) fn battle_unavailable_reason(
@@ -132,7 +141,7 @@ impl Gateway {
         if self.training_rooms.room_for(client).is_some() {
             return Some("In a Training Room");
         }
-        if self.pending_admin_battles.values().any(|pending| {
+        if self.pending_admin_battles().any(|pending| {
             pending
                 .roster
                 .players
@@ -221,7 +230,7 @@ impl Gateway {
         {
             return Err(InvalidSetup);
         }
-        if self.pending_admin_battles.len() >= MAX_PENDING
+        if self.pending_admin_battles().count() >= MAX_PENDING
             || self.reserved_battle_seats() + setup.players.len() > self.config.max_clients
         {
             return Err(Unavailable);
@@ -361,12 +370,9 @@ impl Gateway {
 
     pub(super) fn complete_admin_battle(
         &mut self,
-        id: BattlePreparationId,
+        pending: PendingAdminBattle,
         result: Result<BattlePreparation>,
     ) {
-        let Some(pending) = self.pending_admin_battles.remove(&id) else {
-            return;
-        };
         pending.span.in_scope(|| {
             let result = self.activate_admin_battle(&pending.roster, result);
             match &result {

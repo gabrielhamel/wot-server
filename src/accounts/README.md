@@ -71,6 +71,9 @@ resource prices and loadouts, resolves descriptors and encodes the resulting
 deltas and receipts. [Crew-book training](src/domain/crew_books.rs) checks
 every targeted seat against the book audience, vehicle restrictions,
 specialization and training capacity before applying XP and consuming stock.
+[Crew conversion](src/domain/crew_conversion.rs) selects eligible barracks members,
+returns their skins, and credits national books alongside their removal in the
+same garage revision. The catalog resolves passport, seat-count and item facts.
 The crew roster checks elite status when enabling accelerated training and
 decides retraining eligibility, cost and skill efficiency from the seated and
 target vehicle facts. On a change of primary qualification, the roster checks the

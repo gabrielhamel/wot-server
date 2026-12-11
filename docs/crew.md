@@ -53,9 +53,13 @@ member without a seat occupies one barracks berth. An empty seat is represented 
   passport groups. Owned crew skins can be equipped and removed. Catalog skins
   with an available price can be acquired through the generic buy-item command.
 - Convert undertrained standard crew in the barracks to national crew books.
-  The client previews conversion using a 210,060 skill-XP threshold, divides a
-  member's XP by the size of their trained vehicle's crew, and rounds the
-  national reward into books. Seated and dismissed members are excluded.
+  The [crew conversion decision](../src/accounts/src/domain/crew_conversion.rs)
+  accepts active, unseated members with a standard national passport and fewer
+  than 210,060 skill XP. Each contributes their skill XP divided by their
+  specialization vehicle's seat count, rounded down individually. For a positive
+  national total the client preview divides the remainder by 250,001, 100,001
+  and 20,001 in order and adds one booklet. Zero earns no books. The same
+  garage change removes the converted members and returns their equipped skins.
 
 Recruitment preserves the milestone's fully qualified initial recruits. The
 legacy recruitment price indices remain 0, 1 and 2 for free, 20,000 credits and

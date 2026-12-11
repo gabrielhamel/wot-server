@@ -7,6 +7,44 @@ use crate::{
 const AUTOROTATION_ENABLED: u8 = 2;
 const ACTIVATE_EQUIPMENT: u8 = 16;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AimDecision {
+    Accepted,
+    AutoAimActive,
+    VehicleOverturned,
+    InvalidAim,
+}
+
+impl AimDecision {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::AutoAimActive => "auto_aim_active",
+            Self::VehicleOverturned => "vehicle_overturned",
+            Self::InvalidAim => "invalid_aim",
+        }
+    }
+}
+
+fn record_control_outcome(
+    operation: &tracing::Span,
+    request: &tracing::Span,
+    outcome: &'static str,
+) {
+    operation.record("output.outcome", outcome);
+    if matches!(
+        outcome,
+        "unimplemented"
+            | "delivery_failed"
+            | "shell_damage_unavailable"
+            | "shell_range_unavailable"
+            | "shell_ballistics_unavailable"
+    ) {
+        operation.record("otel.status_code", "ERROR");
+        request.record("otel.status_code", "ERROR");
+    }
+}
+
 impl BattleSimulation {
     pub(super) fn vehicle_control_with_delivery(
         &mut self,
@@ -105,6 +143,7 @@ impl Battle {
                 && player.tank.health > 0
             {
                 self.relay_remote_camera(delivery, wire, event.participant, sample)
+                    .label()
             } else {
                 "vehicle_unavailable"
             }
@@ -170,11 +209,11 @@ impl Battle {
                         "invalid_flags"
                     }
                 }
-                VehicleCommand::AimRelative(offset) if avatar_target || vehicle_target => {
-                    player.aim(Aim::WorldPoint(player.tank.position + offset), &operation)
-                }
+                VehicleCommand::AimRelative(offset) if avatar_target || vehicle_target => player
+                    .aim(Aim::WorldPoint(player.tank.position + offset), &operation)
+                    .label(),
                 VehicleCommand::AimWorld(point) if avatar_target => {
-                    player.aim(Aim::WorldPoint(point), &operation)
+                    player.aim(Aim::WorldPoint(point), &operation).label()
                 }
                 VehicleCommand::AimStrategic { point, zoom } if avatar_target => {
                     let sample = crate::application::RemoteCamera::strategic(
@@ -194,16 +233,30 @@ impl Battle {
                     {
                         "strategic_aim_unavailable"
                     } else {
-                        let outcome = player.aim(Aim::WorldPoint(point), &operation);
-                        if outcome == "accepted" {
-                            self.relay_remote_camera(delivery, wire, event.participant, sample)
-                        } else {
-                            outcome
+                        match player.aim(Aim::WorldPoint(point), &operation) {
+                            AimDecision::Accepted => {
+                                let relay = self.relay_remote_camera(
+                                    delivery,
+                                    wire,
+                                    event.participant,
+                                    sample,
+                                );
+                                record_control_outcome(&operation, request, relay.label());
+                                return match relay {
+                                    observer_camera::CameraRelay::ObserverDeliveryFailed => {
+                                        AimDecision::Accepted.label()
+                                    }
+                                    other => other.label(),
+                                };
+                            }
+                            rejected => rejected.label(),
                         }
                     }
                 }
                 VehicleCommand::AimAngles { yaw, pitch } if avatar_target || vehicle_target => {
-                    player.aim(Aim::HullAngles { yaw, pitch }, &operation)
+                    player
+                        .aim(Aim::HullAngles { yaw, pitch }, &operation)
+                        .label()
                 }
                 VehicleCommand::Shoot if avatar_target => {
                     if self.round.phase == RoundPhase::Battle && now < self.round.deadline {
@@ -296,18 +349,7 @@ impl Battle {
                 }
             }
         };
-        operation.record("output.outcome", outcome);
-        if matches!(
-            outcome,
-            "unimplemented"
-                | "delivery_failed"
-                | "shell_damage_unavailable"
-                | "shell_range_unavailable"
-                | "shell_ballistics_unavailable"
-        ) {
-            operation.record("otel.status_code", "ERROR");
-            request.record("otel.status_code", "ERROR");
-        }
+        record_control_outcome(&operation, request, outcome);
         outcome
     }
 
@@ -643,7 +685,7 @@ impl Participant {
         }
     }
 
-    fn aim(&mut self, aim: Aim, span: &tracing::Span) -> &'static str {
+    fn aim(&mut self, aim: Aim, span: &tracing::Span) -> AimDecision {
         span.record(
             "input.aim.kind",
             match aim {
@@ -652,14 +694,14 @@ impl Participant {
             },
         );
         if self.auto_aim.is_some() {
-            "auto_aim_active"
+            AimDecision::AutoAimActive
         } else if self.tank.gun_locked_by_overturn() {
-            "vehicle_overturned"
+            AimDecision::VehicleOverturned
         } else if self.tank.aim_at(aim) {
             self.pending_aim = Some(span.clone());
-            "accepted"
+            AimDecision::Accepted
         } else {
-            "invalid_aim"
+            AimDecision::InvalidAim
         }
     }
 }
