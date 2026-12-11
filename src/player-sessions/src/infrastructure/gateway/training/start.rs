@@ -36,6 +36,44 @@ struct TrainingEntrant {
     team: u8,
 }
 
+struct TrainingSeat {
+    participant: ParticipantId,
+    account: Arc<PreparedAccount>,
+    name: String,
+    team: u8,
+    seat: ReadySeat,
+    is_host: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The training vehicle is unavailable")]
+struct TrainingVehicleUnavailable;
+
+impl TrainingSeat {
+    fn project(self, catalog: &GarageQueries) -> Result<BattleParticipant> {
+        let snapshot = &self.account.snapshot;
+        let vehicle = match self.seat {
+            ReadySeat::Observer => observer_battle_loadout(catalog),
+            ReadySeat::Vehicle(inventory) => catalog
+                .battle_vehicle(snapshot, inventory)?
+                .map(vehicle_loadout),
+        }
+        .ok_or(TrainingVehicleUnavailable)?;
+        Ok(BattleParticipant {
+            id: self.participant,
+            account_id: snapshot.id(),
+            name: self.name,
+            team: self.team,
+            tactical_unit: None,
+            is_host: self.is_host,
+            observer: self.seat == ReadySeat::Observer,
+            bot_behavior: None,
+            customization_display_type: snapshot.customization_display_type(),
+            vehicle,
+        })
+    }
+}
+
 impl Gateway {
     #[tracing::instrument(name = "player_sessions.start_training_battle", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.team = args[0], input.force = args[1], input.ready = ready, output.room.id = tracing::field::Empty, output.arena_type_id = tracing::field::Empty, output.players.count = tracing::field::Empty, output.players.handoff_count = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
     pub(in crate::infrastructure::gateway) fn change_training_team_ready(
@@ -224,6 +262,13 @@ impl Gateway {
                     "The map or a team's assigned vehicles are unavailable",
                 );
             }
+            Err(error) if error.is::<TrainingVehicleUnavailable>() => {
+                return reject(
+                    self,
+                    "roster_or_map_unavailable",
+                    "The map or a team's assigned vehicles are unavailable",
+                );
+            }
             Err(error) => {
                 span.record("otel.status_code", "ERROR");
                 error!(%error, room_id, "Training arena preparation failed");
@@ -323,59 +368,43 @@ impl Gateway {
         let Some(room) = self.training_rooms.get(&room_id) else {
             return Ok(None);
         };
-        let mut entrants = Vec::with_capacity(roster.entrants.len());
-        for &TrainingEntrant {
-            player:
-                GarageHandoff {
-                    client,
-                    participant,
-                    ..
-                },
-            seat,
-            team,
-            ..
-        } in &roster.entrants
-        {
+        let mut seats = Vec::with_capacity(roster.entrants.len());
+        for entrant in &roster.entrants {
+            let client = entrant.player.client;
             let (Some(member), Some(session)) =
                 (room.members().get(&client), self.sessions.get(&client))
             else {
                 return Ok(None);
             };
-            let vehicle = match seat {
-                ReadySeat::Observer => observer_battle_loadout(&self.catalog),
-                ReadySeat::Vehicle(inventory) => self
-                    .catalog
-                    .battle_vehicle(&session.account.snapshot, inventory)?
-                    .map(vehicle_loadout),
-            };
-            let Some(vehicle) = vehicle else {
-                return Ok(None);
-            };
-            entrants.push(BattleParticipant {
-                id: participant,
-                account_id: member.account_id,
+            seats.push(TrainingSeat {
+                participant: entrant.player.participant,
+                account: Arc::clone(&session.account),
                 name: member.name.clone(),
-                team,
-                tactical_unit: None,
+                team: entrant.team,
+                seat: entrant.seat,
                 is_host: room.host() == client,
-                observer: seat == ReadySeat::Observer,
-                bot_behavior: None,
-                customization_display_type: session.account.snapshot.customization_display_type(),
-                vehicle,
             });
         }
-        let entity_ids = entrants
-            .iter()
+        let entity_ids = (0..seats.len())
             .map(|_| self.reserve_battle_entity_ids())
             .collect();
-        tracing::Span::current().record("output.players.count", entrants.len());
-        let id = self.battle_worker.prepare(
-            BattleLaunch {
-                parameters: Default::default(),
-                arena_type: roster.arena_type,
-                duration: roster.duration,
-                mode: BattleMode::Training,
-                participants: entrants,
+        tracing::Span::current().record("output.players.count", seats.len());
+        let catalog = self.catalog.clone();
+        let arena_type = roster.arena_type;
+        let duration = roster.duration;
+        let id = self.battle_worker.prepare_with_roster(
+            move || {
+                let participants = seats
+                    .into_iter()
+                    .map(|seat| seat.project(&catalog))
+                    .collect::<Result<_>>()?;
+                Ok(BattleLaunch {
+                    parameters: Default::default(),
+                    arena_type,
+                    duration,
+                    mode: BattleMode::Training,
+                    participants,
+                })
             },
             entity_ids,
         )?;

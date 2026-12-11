@@ -710,7 +710,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         if training_battle_available {
             handoff_disconnects.disconnect_next(a.id);
             handoff_disconnects.disconnect_next(b.id);
-            training_room_flow::request_training_battle(
+            training_room_flow::retry_training_battle_after_garage_change(
                 &mut reconnect,
                 &mut module_reconnect,
                 &script,
@@ -822,7 +822,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             stored.vehicles
         );
         let modules = repository.snapshot(b.id).await.unwrap();
-        assert_eq!(modules.revision, 37);
+        assert_eq!(modules.revision, 37 + i64::from(training_battle_available));
         assert_eq!(modules.balances.slots, 101);
         assert_eq!(modules.vehicles.len(), 3);
         assert_eq!(modules.vehicles[1].catalog_key, "germany:G06_PzII");

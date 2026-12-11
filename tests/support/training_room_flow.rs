@@ -1573,7 +1573,7 @@ fn join_battle_room(guest: &mut Peer, script: &ScriptDispatch, room_id: i64) {
     });
 }
 
-pub fn request_training_battle(
+fn ready_training_teams(
     host: &mut Peer,
     guest: &mut Peer,
     script: &ScriptDispatch,
@@ -1606,6 +1606,39 @@ pub fn request_training_battle(
     guest.until(script, |p| p.responses.contains(&(5903, 0)));
     training_command(host, script, 5904, 411, 1);
     host.until(script, |p| p.responses.contains(&(5904, 0)));
+}
+
+pub fn retry_training_battle_after_garage_change(
+    host: &mut Peer,
+    guest: &mut Peer,
+    script: &ScriptDispatch,
+    host_vehicle: i64,
+    guest_vehicle: i64,
+) {
+    ready_training_teams(host, guest, script, host_vehicle, guest_vehicle);
+    let (projecting, resume) =
+        telemetry_capture::pause_next_transition("accounts.battle_vehicle", None);
+    training_command(host, script, 5910, 411, 2);
+    projecting.recv_timeout(Duration::from_secs(5)).unwrap();
+    guest.command(
+        script,
+        "doCmdIntArr",
+        vec![
+            Value::Int16(5911),
+            Value::Int16(1600),
+            Value::Seq(vec![Value::Int32(12), Value::Int32(22)]),
+        ],
+    );
+    guest.until(script, |p| p.responses.contains(&(5911, 0)));
+    resume
+        .send(())
+        .expect("projection still paused during the garage write");
+    host.until(script, |p| p.responses.contains(&(5910, -1)));
+    assert_eq!(host.resets, 0);
+    assert_eq!(guest.resets, 0);
+
+    training_command(host, script, 5912, 411, 1);
+    host.until(script, |p| p.responses.contains(&(5912, 0)));
     training_command(host, script, 5905, 411, 2);
 }
 
@@ -1615,7 +1648,8 @@ pub fn assert_worker_stop_releases_round(
     script: &ScriptDispatch,
     stop: impl FnOnce(),
 ) {
-    request_training_battle(host, guest, script, 1, 1);
+    ready_training_teams(host, guest, script, 1, 1);
+    training_command(host, script, 5905, 411, 2);
     training_command(host, script, 5906, 411, 2);
     host.until(script, |p| p.responses.contains(&(5906, -1)));
     assert!(!host.responses.iter().any(|(id, _)| *id == 5905));
@@ -3549,6 +3583,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         ("5109", host, "launched", "0"),
         ("5110", host, "preparation_stale", "-1"),
         ("5113", host, "preparation_stale", "-1"),
+        ("5910", host, "preparation_stale", "-1"),
         ("5111", host, "team_unlocked", "0"),
         ("5112", host, "team_ready", "0"),
     ] {
@@ -3595,6 +3630,20 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             && has(s, "input.request_id", request)
             && has(s, "output.response_code", code)
             && has(s, "output.delivery", "sent")));
+        if request == "5910" {
+            let prepare = traces
+                .iter()
+                .find(|s| {
+                    s.name == "player_sessions.prepare_training_battle" && child_of(s, launch)
+                })
+                .expect("queued native roster preparation");
+            for player in [host, guest] {
+                assert!(traces.iter().any(|s| s.name == "accounts.battle_vehicle"
+                    && child_of(s, prepare)
+                    && has(s, "user.id", &player.to_string())
+                    && has(s, "output.outcome", "prepared")));
+            }
+        }
         if request == "5109" {
             let prepare = traces
                 .iter()
