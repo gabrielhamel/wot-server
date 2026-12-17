@@ -4188,6 +4188,7 @@ dependencies = [
  "clap",
  "glam 0.29.3",
  "roxmltree",
+ "tempfile",
  "thiserror 1.0.69",
  "wot-resources",
  "wot-screenplay",

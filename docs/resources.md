@@ -144,7 +144,10 @@ The extractor copies selected definition files as complete files and preserves
 their resource paths. It omits executables, packages, artwork, map assets and
 audio. Both bundles and game files should stay outside Git.
 
-Package files take precedence over loose files. When `paths.xml` is present,
+Package files take precedence over loose files. The extractor excludes
+`shaders.pkg` before indexing because the server does not use GPU shaders.
+An unreadable index in any selected package still stops extraction.
+When `paths.xml` is present,
 the extractor considers only installed packages listed there, in their
 declared order. This keeps packages left on disk by previous client builds
 out of the server bundle. When there is no `paths.xml`, the extractor considers
