@@ -390,6 +390,7 @@ pub fn game_version(game_dir: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn package_manifest_excludes_stale_installed_packages_and_preserves_order() {
@@ -404,9 +405,11 @@ mod tests {
             <Package type="sd,hd">./res/packages/b.pkg</Package>
         </Packages></Paths></root>"#;
 
-        assert_eq!(
-            listed_packages(order, directory, installed).unwrap(),
-            [directory.join("b.pkg"), directory.join("a.pkg")]
-        );
+        let extractor = Actor::named("Resource extractor").who_can(listed_packages);
+        let packages = extractor
+            .asks(|list| list(order, directory, installed))
+            .unwrap();
+
+        assert_eq!(packages, [directory.join("b.pkg"), directory.join("a.pkg")]);
     }
 }

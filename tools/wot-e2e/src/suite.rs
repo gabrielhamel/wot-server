@@ -315,17 +315,21 @@ async fn interrupted() -> Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn accepts_only_the_published_ipv4_loopback_port() {
-        assert_eq!(loopback_address("127.0.0.1:49153").unwrap().port(), 49153);
+        let runner = Actor::named("Test runner").who_can(loopback_address);
+        let address = runner.reads("127.0.0.1:49153").unwrap();
+        assert_eq!(address.port(), 49153);
+
         for invalid in [
             "0.0.0.0:49153",
             "[::1]:49153",
             "127.0.0.1:0",
             "127.0.0.1:1\n127.0.0.1:2",
         ] {
-            assert!(loopback_address(invalid).is_err());
+            assert!(runner.reads(invalid).is_err(), "{invalid}");
         }
     }
 }

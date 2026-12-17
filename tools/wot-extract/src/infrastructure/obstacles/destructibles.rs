@@ -243,11 +243,11 @@ fn health(item: &pxml::Element) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
-    #[test]
-    fn numbered_tree_definitions_require_the_bush_catalog_and_exclude_its_entries() {
+    fn vegetation(paths: &[&str]) -> pxml::Element {
         let mut section = pxml::Element::new();
-        for path in ["vegetation/Hawthorn_01.srt", "vegetation/Hawthorn_03.srt"] {
+        for &path in paths {
             let mut entry = pxml::Element::new();
             entry.add_children("filename", pxml::Value::String(path.into()));
             entry.add_children("physicParams", pxml::Value::String("10 3".into()));
@@ -257,24 +257,47 @@ mod tests {
         let mut root = pxml::Element::new();
         root.add_children("trees", pxml::Value::Element(Box::new(section)));
 
-        let error = trees(&root, &HashSet::new()).err().unwrap();
+        root
+    }
+
+    fn modules(names: &[&str], health: i64) -> pxml::Element {
+        let mut modules = pxml::Element::new();
+        for &name in names {
+            let mut module = pxml::Element::new();
+            module.add_children("matName", pxml::Value::String(name.into()));
+            module.add_children("health", pxml::Value::Integer(health));
+            modules.add_children("module", pxml::Value::Element(Box::new(module)));
+        }
+        modules
+    }
+
+    #[test]
+    fn numbered_tree_definitions_require_the_bush_catalog_and_exclude_its_entries() {
+        let extractor = Actor::named("Resource extractor").who_can(vegetation(&[
+            "vegetation/Hawthorn_01.srt",
+            "vegetation/Hawthorn_03.srt",
+        ]));
+        let error = extractor
+            .asks(|root| trees(root, &HashSet::new()))
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("vegetation/bushes.xml"));
 
-        let definitions = trees(&root, &HashSet::from(["hawthorn_01".into()])).unwrap();
+        let bushes = HashSet::from(["hawthorn_01".into()]);
+        let definitions = extractor.asks(|root| trees(root, &bushes)).unwrap();
         assert_eq!(definitions.len(), 1);
         assert_eq!(definitions["vegetation/hawthorn_03.srt"].health, 3);
     }
 
     #[test]
     fn sorts_native_module_kinds_and_resolves_transitive_and_cyclic_dependencies() {
-        let mut modules = pxml::Element::new();
-        for name in ["s_wood_20_30", "s_wood_40", "s_wood_30_10", "s_wood_10_20"] {
-            let mut module = pxml::Element::new();
-            module.add_children("matName", pxml::Value::String(name.into()));
-            module.add_children("health", pxml::Value::Integer(100));
-            modules.add_children("module", pxml::Value::Element(Box::new(module)));
-        }
-        let fragments = structure(&modules, &HashMap::from([("wood".into(), 110)]));
+        let extractor = Actor::named("Resource extractor").who_can(modules(
+            &["s_wood_20_30", "s_wood_40", "s_wood_30_10", "s_wood_10_20"],
+            100,
+        ));
+        let material_kinds = HashMap::from([("wood".into(), 110)]);
+        let fragments = extractor.asks(|modules| structure(modules, &material_kinds));
+
         for (name, kind, cascade) in [
             ("wood_10_20", 73, 0b0110),
             ("wood_20_30", 74, 0b0101),
@@ -296,17 +319,17 @@ mod tests {
 
     #[test]
     fn assigns_vehicle_wall_helpers_by_havok_material_kind() {
-        let mut modules = pxml::Element::new();
-        for name in ["n_wood0_1", "n_wood0_2"] {
-            let mut module = pxml::Element::new();
-            module.add_children("matName", pxml::Value::String(name.into()));
-            module.add_children("health", pxml::Value::Integer(10));
-            modules.add_children("module", pxml::Value::Element(Box::new(module)));
-        }
-        let model = Model::Structure(structure(&modules, &HashMap::new()));
+        let walls = modules(&["n_wood0_1", "n_wood0_2"], 10);
+        let extractor = Actor::named("Resource extractor")
+            .who_can(Model::Structure(structure(&walls, &HashMap::new())));
 
-        assert_eq!(model.fragment("s_wall_1", 73).unwrap().part, 73);
-        assert_eq!(model.fragment("s_wall_2", 74).unwrap().part, 74);
-        assert!(model.fragment("s_ramp_0", 108).is_none());
+        for (name, material, expected) in [
+            ("s_wall_1", 73, Some(73)),
+            ("s_wall_2", 74, Some(74)),
+            ("s_ramp_0", 108, None),
+        ] {
+            let fragment = extractor.asks(|model| model.fragment(name, material));
+            assert_eq!(fragment.map(|part| part.part), expected, "{name}");
+        }
     }
 }

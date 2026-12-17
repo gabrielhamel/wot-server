@@ -82,20 +82,27 @@ fn validate_svg(source: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn normalizes_context_mapper_noise_and_preserves_other_attributes() {
         let source = "digraph ContextMapGraph {\ngraph [\"imagepath\"=\"/tmp/x\"]\nnode [\"orientation\"=\"21.9\",\"width\"=\"2\"]\n}";
         let expected = "digraph ContextMapGraph {\nnode [\"orientation\"=\"0\",\"width\"=\"2\"]\n}";
-        assert_eq!(normalize_dot(source), expected);
-        assert_eq!(normalize_dot(expected), expected);
+        let renderer = Actor::named("Map renderer").who_can(normalize_dot);
+        let normalized = renderer.reads(source);
+
+        assert_eq!(normalized, expected);
+        assert_eq!(renderer.reads(&normalized), expected);
     }
 
     #[test]
     fn accepts_graphviz_doctype_and_requires_a_well_formed_svg() {
         let svg = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg"/>"#;
-        assert!(validate_svg(svg).is_ok());
-        assert!(validate_svg("<svg/>").is_err());
-        assert!(validate_svg("<svg>").is_err());
+        let renderer = Actor::named("Map renderer").who_can(validate_svg);
+
+        renderer.reads(svg).unwrap();
+        for invalid in ["<svg/>", "<svg>"] {
+            assert!(renderer.reads(invalid).is_err(), "{invalid}");
+        }
     }
 }
