@@ -52,8 +52,13 @@ export const clear =
   (target: Target): Interaction =>
   async (browser) =>
     browser.user.clear(await locate(target, browser));
-export const replace = (target: Target, text: string) =>
-  sequence(clear(target), enter(target, text));
+export const replace =
+  (target: Target, text: string): Interaction =>
+  async (browser) => {
+    const input = await locate(target, browser);
+    await browser.user.clear(input);
+    await browser.user.type(input, text);
+  };
 export const select =
   (target: Target, option: string): Interaction =>
   async (browser) =>

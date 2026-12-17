@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vite-plus/test";
 import {
   choose,
+  clear,
   click,
   control,
   enter,
@@ -10,6 +11,7 @@ import {
   keys,
   message,
   openPicker,
+  paste,
   press,
   replace,
   select,
@@ -29,7 +31,12 @@ import {
   changeModule,
   startBattle,
 } from "./test/training";
-import { withTrainingRoster, withPreviousLaunch, withSpottingRanges } from "./test/battle-server";
+import {
+  withTrainingRoster,
+  withLateConnector,
+  withPreviousLaunch,
+  withSpottingRanges,
+} from "./test/battle-server";
 
 const chooseTank = (name: string) =>
   click(async ({ page }) => within(await page.findByRole("listbox")).getByRole("option", { name }));
@@ -62,7 +69,7 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
 
   await customizeCommanderTank(host);
   await upgradeWingmateTank(host);
-  await configureBot(host, roster);
+  await configureBot(host);
   await adjustBattleParameters(host, duration, parameters);
 
   await host.attemptsTo(press("Show owned tanks for Commander"));
@@ -198,20 +205,12 @@ async function upgradeWingmateTank(host: Host) {
   );
 }
 
-async function configureBot(host: Host, roster: TrainingRoster) {
+async function configureBot(host: Host) {
   await host.attemptsTo(press("Add bot"));
   expect(screen.getByRole("button", { name: "Add bot" })).toBeDisabled();
   expect(screen.getByText(/Up to 3 entrants/)).toBeVisible();
   const behavior = screen.getByRole("combobox", { name: "Behavior for Bot 1" });
   expect(behavior).toHaveDisplayValue("Stationary");
-  expect(
-    within(behavior)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["Stationary"]);
-
-  roster.connectBot();
-  await within(behavior).findByRole("option", { name: "QuickyBaby" }, { timeout: 4500 });
   await host.attemptsTo(select(behavior, "QuickyBaby"), openPicker("Vehicle for Bot 1"));
   expect(
     within(await screen.findByRole("listbox"))
@@ -278,9 +277,9 @@ async function adjustBattleParameters(host: Host, duration: HTMLElement, paramet
   expect(countdown).toHaveValue(10);
   const retention = screen.getByRole("spinbutton", { name: "Spotted retention (100 ms ticks)" });
   expect(retention).toHaveValue(100);
-  await host.attemptsTo(replace(retention, "4294967296"));
+  await host.attemptsTo(clear(retention), paste("4294967296"));
   expect(start).toBeDisabled();
-  await host.attemptsTo(replace(retention, "4294967295"), replace(countdown, "61"));
+  await host.attemptsTo(clear(retention), paste("4294967295"), replace(countdown, "61"));
   expect(start).toBeEnabled();
   expect(screen.queryByRole("combobox", { name: "Hull physics model" })).not.toBeInTheDocument();
   const suspension = screen.getByRole("spinbutton", { name: "Suspension frequency (Hz)" });
@@ -290,7 +289,7 @@ async function adjustBattleParameters(host: Host, duration: HTMLElement, paramet
   expect(obstacleHeight).toHaveValue(1);
   await host.attemptsTo(replace(obstacleHeight, "0.75"));
   const gravity = screen.getByRole("spinbutton", { name: "Gravity (m/s²)" });
-  await host.attemptsTo(replace(gravity, "-42.125"), click(parameters));
+  await host.attemptsTo(clear(gravity), paste("-42.125"), click(parameters));
   expect(parameters).toHaveAttribute("aria-expanded", "false");
 }
 
@@ -450,6 +449,39 @@ function expectTrainingTraces(telemetry: ReturnType<typeof captureTraces>, roste
     "output.battle.id": 7,
   });
 }
+
+it(
+  "offers a newly connected bot on the next poll without refreshing the roster",
+  { timeout: 10_000 },
+  async () => {
+    const telemetry = captureTraces();
+    const traces = withLateConnector();
+    const host = await visitBattles();
+    await host.attemptsTo(press("Add bot"));
+    const behavior = await host.asks(control("combobox", "Behavior for Bot 1"));
+    expect(
+      within(behavior)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Stationary"]);
+
+    expect(
+      await within(behavior).findByRole("option", { name: "QuickyBaby" }, { timeout: 4500 }),
+    ).toBeVisible();
+    await host.attemptsTo(select(behavior, "QuickyBaby"));
+    expect(behavior).toHaveDisplayValue("QuickyBaby");
+
+    for (const [index, count] of [0, 1].entries()) {
+      const { parent } = telemetry.expectRequest(
+        traces[index],
+        "web.admin.bot_connectors",
+        "/api/admin/battles/bot-connectors",
+        200,
+      );
+      expect(parent?.attributes["output.bots.connector_count"]).toBe(count);
+    }
+  },
+);
 
 it("highlights both rejected spotting ranges and launches after either one is corrected", async () => {
   const telemetry = captureTraces();

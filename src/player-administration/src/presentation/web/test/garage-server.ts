@@ -4,11 +4,24 @@ import { adminHandlers } from "../../../../../server-runtime/src/infrastructure/
 import type { Grant } from "../../../application/admin-contracts";
 import { origin, garage, players } from "./dashboard";
 
+const vehicleCatalogs = ["vehicles", "attachments", "stat-trackers"];
+const depotCatalogs = [
+  "crew-books",
+  "experimental-equipment",
+  "bounty-equipment",
+  "improved-equipment",
+];
+const cosmeticAndRecruitCatalogs = ["styles-2d", "styles-3d", "crew-skins", "special-recruits"];
+
+function emptyCatalogs(...paths: string[]) {
+  return paths.map((path) => http.get(`${origin}/${path}`, () => HttpResponse.json([])));
+}
+
 export function withLostReply() {
   const demo = adminHandlers();
   const requests: { key: string | null; trace: string | null }[] = [];
   httpServer.use(
-    http.get(`${origin}/improved-equipment`, () => HttpResponse.json([])),
+    ...emptyCatalogs("improved-equipment"),
     http.post(`${origin}/players/2/grants`, async ({ request }) => {
       requests.push({
         key: request.headers.get("Idempotency-Key"),
@@ -26,6 +39,7 @@ export function withLostReply() {
   );
   return requests;
 }
+
 export function withPendingGrant() {
   const demo = adminHandlers();
   let committed = false;
@@ -35,7 +49,7 @@ export function withPendingGrant() {
   });
   const keys: (string | null)[] = [];
   httpServer.use(
-    http.get(`${origin}/improved-equipment`, () => HttpResponse.json([])),
+    ...emptyCatalogs("improved-equipment"),
     http.post(`${origin}/players/2/grants`, async ({ request }) => {
       keys.push(request.headers.get("Idempotency-Key"));
       const response = await getResponse(demo, request);
@@ -50,6 +64,7 @@ export function withPendingGrant() {
   );
   return { keys, committed: () => committed, release };
 }
+
 export function withGarageCatalog() {
   const grants: Array<{ body: Grant; trace: string | null }> = [];
   let snapshot = structuredClone(garage);
@@ -66,10 +81,7 @@ export function withGarageCatalog() {
         { id: 13, name: "Tool box", max_owned: 3 },
       ]),
     ),
-    http.get(`${origin}/crew-books`, () => HttpResponse.json([])),
-    http.get(`${origin}/experimental-equipment`, () => HttpResponse.json([])),
-    http.get(`${origin}/bounty-equipment`, () => HttpResponse.json([])),
-    http.get(`${origin}/improved-equipment`, () => HttpResponse.json([])),
+    ...emptyCatalogs(...depotCatalogs, ...cosmeticAndRecruitCatalogs),
     http.get(`${origin}/stat-trackers`, () =>
       HttpResponse.json([
         { id: 37, name: "Victories", max_owned: 1 },
@@ -91,6 +103,7 @@ export function withGarageCatalog() {
   );
   return grants;
 }
+
 export function withRecruitCatalog() {
   const grants: Array<{ body: Grant; trace: string | null }> = [];
   const snapshot = structuredClone(garage);
@@ -107,15 +120,7 @@ export function withRecruitCatalog() {
   httpServer.use(
     players(),
     http.get(`${origin}/players/123/garage`, () => HttpResponse.json(snapshot)),
-    ...[
-      "vehicles",
-      "attachments",
-      "stat-trackers",
-      "crew-books",
-      "experimental-equipment",
-      "bounty-equipment",
-      "improved-equipment",
-    ].map((path) => http.get(`${origin}/${path}`, () => HttpResponse.json([]))),
+    ...emptyCatalogs(...vehicleCatalogs, ...depotCatalogs),
     ...paths.map(([path, entry]) =>
       http.get(`${origin}/${path}`, () =>
         HttpResponse.json(
@@ -156,6 +161,7 @@ export function withRecruitCatalog() {
   );
   return grants;
 }
+
 export function withDepotCatalog() {
   let snapshot = structuredClone(garage);
   const grants: Array<{ body: Grant; trace: string | null }> = [];
@@ -167,9 +173,7 @@ export function withDepotCatalog() {
   httpServer.use(
     players(),
     http.get(`${origin}/players/123/garage`, () => HttpResponse.json(snapshot)),
-    http.get(`${origin}/vehicles`, () => HttpResponse.json([])),
-    http.get(`${origin}/attachments`, () => HttpResponse.json([])),
-    http.get(`${origin}/stat-trackers`, () => HttpResponse.json([])),
+    ...emptyCatalogs(...vehicleCatalogs, ...cosmeticAndRecruitCatalogs),
     http.get(`${origin}/crew-books`, () => HttpResponse.json([book])),
     http.get(`${origin}/experimental-equipment`, () => HttpResponse.json([equipment])),
     http.get(`${origin}/bounty-equipment`, () => HttpResponse.json([basic, upgraded])),

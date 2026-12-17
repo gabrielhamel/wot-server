@@ -13,10 +13,10 @@ const standardBattle = {
     default_duration_seconds: 900,
   },
 };
+
 export function withTrainingRoster() {
   const posts: { trace: string | null; body: unknown }[] = [];
   let connectorTrace: string | null = null;
-  let connected = false;
   let optionsTrace: string | null = null;
   const loadoutTraces: (string | null)[] = [];
   let wingmateBusy = false;
@@ -109,7 +109,7 @@ export function withTrainingRoster() {
           { id: 125, name: "Scout", unavailable_reason: "In battle", vehicles: [] },
         ],
         observer_available: true,
-        bot_connectors: connected ? [quickyBabyConnector] : [],
+        bot_connectors: [quickyBabyConnector],
         custom_vehicles: [
           { id: 82, key: "ussr:T-100", name: "T-100", tier: 10 },
           { id: 81, key: "ussr:R04_T-34", name: "T-34", tier: 5 },
@@ -165,8 +165,8 @@ export function withTrainingRoster() {
       });
     }),
     http.get(`${origin}/battles/bot-connectors`, ({ request }) => {
-      connectorTrace = request.headers.get("traceparent");
-      return HttpResponse.json(connected ? [quickyBabyConnector] : []);
+      connectorTrace ??= request.headers.get("traceparent");
+      return HttpResponse.json([quickyBabyConnector]);
     }),
     http.get(`${origin}/battles/vehicles/81`, ({ request }) => {
       loadoutTraces.push(request.headers.get("traceparent"));
@@ -217,9 +217,6 @@ export function withTrainingRoster() {
     },
     get ownedTrace() {
       return ownedTrace;
-    },
-    connectBot() {
-      connected = true;
     },
     releaseWingmate() {
       wingmateBusy = false;
@@ -331,21 +328,38 @@ export function withPreviousLaunch() {
   };
 }
 
+function emptyRoster() {
+  return http.get(`${origin}/battles`, () =>
+    HttpResponse.json({
+      ...standardBattle,
+      parameters: [],
+      players: [],
+      bot_connectors: [],
+      custom_vehicles: [{ id: 81, name: "T-34" }],
+      observer_available: false,
+    }),
+  );
+}
+
 export function withLegacyRoster() {
   httpServer.use(
     players(),
-    http.get(`${origin}/battles`, () =>
-      HttpResponse.json({
-        ...standardBattle,
-        parameters: [],
-        players: [],
-        bot_connectors: [],
-        custom_vehicles: [{ id: 81, name: "T-34" }],
-        observer_available: false,
-      }),
-    ),
+    emptyRoster(),
     http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([])),
   );
+}
+
+export function withLateConnector() {
+  const traces: (string | null)[] = [];
+  httpServer.use(
+    players(),
+    emptyRoster(),
+    http.get(`${origin}/battles/bot-connectors`, ({ request }) => {
+      traces.push(request.headers.get("traceparent"));
+      return HttpResponse.json(traces.length === 1 ? [] : [quickyBabyConnector]);
+    }),
+  );
+  return traces;
 }
 
 export function withSavedBattles() {
