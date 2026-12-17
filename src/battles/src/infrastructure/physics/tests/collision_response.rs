@@ -2,6 +2,45 @@ use super::super::collision_response::damp_rebounds;
 use super::*;
 use crate::infrastructure::projectile_tests::profile;
 
+fn advance_collision(
+    states: &mut [StepState; 2],
+    peer: Option<RigidBodyHandle>,
+    obstacle: ColliderHandle,
+) -> impl FnOnce(&mut Fixture) -> bool + '_ {
+    move |scene| {
+        let support = tracks::drive(
+            &mut scene.physics.world,
+            &scene.physics.scenery,
+            &mut scene.chassis,
+            &scene.terrain,
+            &mut scene.tank,
+            &scene.physics.parameters,
+        );
+        let supported_by_face = scene.chassis.supported_by.contains(&Some(obstacle));
+        states[0].motion.grounded = support.grounded;
+        states[0].capture_velocity(scene.body());
+        if let Some(peer) = peer {
+            states[1].motion.grounded = true;
+            states[1].capture_velocity(&scene.physics.world.bodies[peer]);
+        }
+        scene.physics.world.step();
+        let uncorrected = scene.body().linvel();
+        let spin = scene.body().angvel();
+        let peer_before = peer.map(|peer| scene.physics.world.bodies[peer].linvel());
+        damp_rebounds(&mut scene.physics.world, &scene.physics.scenery, states);
+        let change = scene.body().linvel() - uncorrected;
+        assert_eq!(change.y, 0.0);
+        assert_eq!(scene.body().angvel(), spin);
+        if let (Some(peer), Some(before)) = (peer, peer_before) {
+            let body = &scene.physics.world.bodies[peer];
+            let net = change * scene.body().mass() + (body.linvel() - before) * body.mass();
+            assert!(net.length() < 1.0, "unbalanced correction {net:?} kg m/s");
+        }
+        scene.sync_tank(support.grounded);
+        supported_by_face
+    }
+}
+
 #[test]
 fn striking_a_solid_face_stops_the_tank_without_reversing_it() {
     for (direction, flags) in [(1.0, 1), (-1.0, 2)] {
@@ -40,7 +79,9 @@ fn striking_a_solid_face_stops_the_tank_without_reversing_it() {
             };
             scene.physics.world.bodies[scene.chassis.body]
                 .set_linvel(Vector::Z * (18.0 * direction), true);
-            scene.tank.drive(flags);
+            let mut driver = test_driver(scene);
+            driver.attempts_to(drive(flags));
+            let scene = driver.ability();
             let mut states = [
                 StepState::new(ParticipantId(1), &scene.tank, 1),
                 StepState::new(ParticipantId(2), &scene.tank, 1),
@@ -53,46 +94,11 @@ fn striking_a_solid_face_stops_the_tank_without_reversing_it() {
             let mut collision_min_speed = 0.0_f32;
             let mut max_peer_speed = peer_speed;
             for _ in 0..90 {
-                let support = tracks::drive(
-                    &mut scene.physics.world,
-                    &scene.physics.scenery,
-                    &mut scene.chassis,
-                    &scene.terrain,
-                    &mut scene.tank,
-                    &scene.physics.parameters,
-                );
-                supported_by_face |= scene.chassis.supported_by.contains(&Some(obstacle));
-                states[0].motion.grounded = support.grounded;
-                states[0].capture_velocity(scene.body());
-                if let Some(peer) = peer {
-                    states[1].motion.grounded = true;
-                    states[1].capture_velocity(&scene.physics.world.bodies[peer]);
-                }
-                scene.physics.world.step();
-                let uncorrected = scene.body().linvel();
-                let spin = scene.body().angvel();
-                let peer_before = peer.map(|peer| scene.physics.world.bodies[peer].linvel());
-                damp_rebounds(
-                    &mut scene.physics.world,
-                    &scene.physics.scenery,
-                    &mut states,
-                );
-                let change = scene.body().linvel() - uncorrected;
-                assert_eq!(change.y, 0.0);
-                assert_eq!(scene.body().angvel(), spin);
-                if let (Some(peer), Some(before)) = (peer, peer_before) {
-                    let body = &scene.physics.world.bodies[peer];
-                    let net = change * scene.body().mass() + (body.linvel() - before) * body.mass();
-                    assert!(net.length() < 1.0, "unbalanced correction {net:?} kg m/s");
-                }
-                scene.sync_tank(support.grounded);
-                hit |= scene
-                    .physics
-                    .world
-                    .narrow_phase
-                    .contact_pairs_with(obstacle)
-                    .any(|pair| pair.has_any_active_contact());
+                supported_by_face |=
+                    driver.attempts_to(advance_collision(&mut states, peer, obstacle));
+                hit |= driver.asks(touching(obstacle));
                 if hit {
+                    let scene = driver.ability();
                     let position = scene.body().translation().z * direction;
                     let speed = scene.body().linvel().z * direction;
                     peak = peak.max(position);

@@ -174,6 +174,7 @@ impl VisibleModels {
 mod tests {
     use super::*;
     use crate::domain::{ShellFamily, ShellRange, armor::EstimateArmor};
+    use wot_screenplay::Actor;
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with stock EU vehicle geometry"]
@@ -188,12 +189,13 @@ mod tests {
             turret: v.turret,
             gun: v.gun,
         };
-        let model = read(key, &files, &CombatModels::load(&files).unwrap()).unwrap();
+        let gunner = Actor::named("Gunner")
+            .who_can(read(key, &files, &CombatModels::load(&files).unwrap()).unwrap());
         let mut pose = Pose {
             position: Some(Vec3::ZERO),
             ..Default::default()
         };
-        model.apply_dimensions(&mut pose);
+        gunner.asks(|model| model.apply_dimensions(&mut pose));
         assert!(pose.track_half_width > 0.0 && !pose.aim_points.is_empty());
         let he = ShellRange {
             shell: 10,
@@ -213,7 +215,8 @@ mod tests {
             metres: 600.0,
             ..Default::default()
         };
-        let options = model.estimate(&pose, Vec3::new(40.0, 1.0, 0.0), &[he, ap], &[10, 11]);
+        let options = gunner
+            .asks(|model| model.estimate(&pose, Vec3::new(40.0, 1.0, 0.0), &[he, ap], &[10, 11]));
         assert!(
             options
                 .iter()

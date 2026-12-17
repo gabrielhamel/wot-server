@@ -4,12 +4,16 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
-import { expect } from "vite-plus/test";
+import { expect, onTestFinished } from "vite-plus/test";
 
 export function captureTraces() {
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
+  onTestFinished(async () => {
+    trace.disable();
+    await provider.shutdown();
+  });
 
   return {
     spans: () => exporter.getFinishedSpans(),
@@ -40,10 +44,6 @@ export function captureTraces() {
       expect(parent?.name).toBe(operation);
       expect(parent?.spanContext().traceId).toBe(http?.spanContext().traceId);
       return { http, parent };
-    },
-    async stop() {
-      trace.disable();
-      await provider.shutdown();
     },
   };
 }

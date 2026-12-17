@@ -131,25 +131,37 @@ mod tests {
         let history: Vec<_> = (0..35)
             .map(|native| RenderedFragment::new(native, 1, Vec3::X * native as f32))
             .collect();
-        let mut left = SceneryView::default();
-        let mut right = SceneryView::default();
+        let mut left = wot_screenplay::Actor::named("Left scout").who_can(SceneryView::default());
+        let mut right = wot_screenplay::Actor::named("Right scout").who_can(SceneryView::default());
         let left_visible = |point: Vec3| point.x < 17.0;
         let right_visible = |point: Vec3| point.x >= 20.0;
-        assert_eq!(left.discover(&history, None, left_visible).len(), 16);
-        assert!(right.discover(&history, None, right_visible).is_empty());
         assert_eq!(
-            left.discover(&history, None, left_visible),
+            left.attempts_to(|left| left.discover(&history, None, left_visible))
+                .len(),
+            16
+        );
+        assert!(
+            right
+                .attempts_to(|right| right.discover(&history, None, right_visible))
+                .is_empty()
+        );
+        assert_eq!(
+            left.attempts_to(|left| left.discover(&history, None, left_visible)),
             [BotDestroyedFragment {
                 native: 16,
                 part: 1
             }]
         );
-        let observed = right.discover(&history, Some(16), right_visible);
+        let observed = right.attempts_to(|right| right.discover(&history, Some(16), right_visible));
         assert_eq!(observed.len(), 15);
         assert!(observed.iter().all(|id| id.native >= 20));
-        assert!(right.discover(&history, None, right_visible).is_empty());
+        assert!(
+            right
+                .attempts_to(|right| right.discover(&history, None, right_visible))
+                .is_empty()
+        );
         assert_eq!(
-            left.discover(&history, None, |point| point.x == 34.0),
+            left.attempts_to(|left| left.discover(&history, None, |point| point.x == 34.0)),
             [BotDestroyedFragment {
                 native: 34,
                 part: 1

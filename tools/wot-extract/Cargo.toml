@@ -12,3 +12,7 @@ roxmltree = "0.20"
 wot-resources = { workspace = true, features = ["maps"] }
 glam = "0.29"
 thiserror = "1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+wot-screenplay.workspace = true

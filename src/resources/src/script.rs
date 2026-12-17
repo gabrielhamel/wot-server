@@ -180,6 +180,7 @@ mod tests {
     use super::*;
     use crate::pxml;
     use std::{fs, path::Path};
+    use wot_screenplay::Actor;
 
     fn document(children: &[(&str, Element)]) -> Element {
         let mut document = Element::new();
@@ -244,30 +245,33 @@ mod tests {
             "a_extension/scripts/entity_defs/Base.def",
             &document(&[("Override", empty)]),
         );
-        let resources = ResourceBundle::open(directory.path()).unwrap();
+        let loader =
+            Actor::named("Loader").who_can(ResourceBundle::open(directory.path()).unwrap());
         let mut entities = Vec::new();
         let mut components = Vec::new();
-        resources
-            .visit_script_definitions(|definition| match definition {
-                ScriptDefinition::Entity { name, .. } => entities.push(name),
-                ScriptDefinition::Component {
-                    name,
-                    dynamic,
-                    has_client_class,
-                    ..
-                } => components.push((name, dynamic, has_client_class)),
-                _ => {}
+        loader
+            .asks(|resources| {
+                resources.visit_script_definitions(|definition| match definition {
+                    ScriptDefinition::Entity { name, .. } => entities.push(name),
+                    ScriptDefinition::Component {
+                        name,
+                        dynamic,
+                        has_client_class,
+                        ..
+                    } => components.push((name, dynamic, has_client_class)),
+                    _ => {}
+                })
             })
             .unwrap();
         assert_eq!(entities, ["Base", "FirstInRegistry", "FirstOnDisk"]);
         assert_eq!(components, [("Repeated".into(), false, true)]);
-        let extension = resources
-            .script_parent_definition(Some("a_extension"), "Base")
+        let extension = loader
+            .asks(|resources| resources.script_parent_definition(Some("a_extension"), "Base"))
             .unwrap()
             .unwrap();
         assert!(extension.get_child("Override").is_some());
-        let base = resources
-            .script_parent_definition(Some("z_extension"), "Base")
+        let base = loader
+            .asks(|resources| resources.script_parent_definition(Some("z_extension"), "Base"))
             .unwrap()
             .unwrap();
         assert!(base.get_child("Override").is_none());

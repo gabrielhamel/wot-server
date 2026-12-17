@@ -582,14 +582,30 @@ mod tests {
     use super::*;
     use crate::{AccountSnapshot, Balances, CrewPassport, CrewSeat, CrewTraining, OwnedVehicle};
     use std::path::Path;
+    use wot_screenplay::Actor;
+
+    use super::super::GarageCatalog;
+    fn mechanic() -> Actor<GarageCatalog> {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
+        Actor::named("Garage mechanic").who_can(GarageCatalog::load(resources, &[]).unwrap())
+    }
+
+    fn prepared_vehicle(
+        snapshot: &AccountSnapshot,
+        id: i64,
+    ) -> impl FnOnce(&GarageCatalog) -> crate::contract::BattleVehicle {
+        move |catalog| catalog.battle_vehicle(snapshot, id).unwrap().unwrap()
+    }
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn spotting_uses_the_mounted_su_152_gun_and_client_geometry() {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
-        let catalog = super::super::GarageCatalog::load(resources, &[]).unwrap();
-        let vehicle = catalog.vehicle("ussr:R18_SU-152").unwrap();
+        let mechanic = mechanic();
+
+        let vehicle = mechanic
+            .asks(|catalog| catalog.vehicle("ussr:R18_SU-152"))
+            .unwrap();
         let spotting = vehicle
             .modules
             .battle_performance(&vehicle.modules.rules.stock)
@@ -619,12 +635,10 @@ mod tests {
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with an extracted client bundle"]
     fn launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage() {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let catalog =
-            super::super::GarageCatalog::load(ResourceBundle::open(Path::new(&root)).unwrap(), &[])
-                .unwrap();
+        let mechanic = mechanic();
+        let catalog = mechanic.ability();
         let key = "germany:G103_RU_251";
-        let vehicle = catalog.vehicle(key).unwrap();
+        let vehicle = mechanic.asks(|catalog| catalog.vehicle(key)).unwrap();
         let mut snapshot = AccountSnapshot {
             id: 2,
             display_name: "Scout".into(),
@@ -642,10 +656,8 @@ mod tests {
             settings: Default::default(),
         };
         let project = |snapshot: &AccountSnapshot| {
-            catalog
-                .battle_vehicle(snapshot, 1)
-                .unwrap()
-                .unwrap()
+            mechanic
+                .asks(prepared_vehicle(snapshot, 1))
                 .performance
                 .spotting
                 .unwrap()
@@ -709,7 +721,9 @@ mod tests {
             .map(descriptor),
         );
         snapshot.progression.equipment.insert(1, layout);
-        let mut crew = catalog.crew_roster(&snapshot).unwrap();
+        let mut crew = mechanic
+            .asks(|catalog| catalog.crew_roster(&snapshot))
+            .unwrap();
         for member in crew.members.values_mut() {
             member.training.perks = vec![8];
             if member.role == 1 {
@@ -750,11 +764,7 @@ mod tests {
         );
         assert!(fitted.modifiers.static_concealment_bonus > 0.0);
         assert!(fitted.modifiers.threat_search_view_bonus > 0.0);
-        let prepared = catalog
-            .battle_vehicle(&snapshot, 1)
-            .unwrap()
-            .unwrap()
-            .performance;
+        let prepared = mechanic.asks(prepared_vehicle(&snapshot, 1)).performance;
         let crew = prepared.spotting_crew.as_ref().unwrap();
         let commander = fitted.modifiers.commander_material.unwrap();
         let injured = crew.effective_profile(|id| id == commander, false);
@@ -797,8 +807,8 @@ mod tests {
             .values_mut()
             .find(|member| member.role == 1)
             .unwrap();
-        transferred.specialization = catalog
-            .vehicle("germany:G54_E-50")
+        transferred.specialization = mechanic
+            .asks(|catalog| catalog.vehicle("germany:G54_E-50"))
             .unwrap()
             .template
             .descr
@@ -892,10 +902,8 @@ mod tests {
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with an extracted client bundle"]
     fn archive_reconnaissance_loadout_uses_current_eu_factors() {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let catalog =
-            super::super::GarageCatalog::load(ResourceBundle::open(Path::new(&root)).unwrap(), &[])
-                .unwrap();
+        let mechanic = mechanic();
+        let catalog = mechanic.ability();
         let key = "germany:G125_Spz_57_Rh";
         let mut snapshot = AccountSnapshot {
             id: 2,
@@ -948,8 +956,10 @@ mod tests {
                 auto_resupply: false,
             },
         );
-        let mut crew = catalog.crew_roster(&snapshot).unwrap();
-        let vehicle = catalog.vehicle(key).unwrap();
+        let mut crew = mechanic
+            .asks(|catalog| catalog.crew_roster(&snapshot))
+            .unwrap();
+        let vehicle = mechanic.asks(|catalog| catalog.vehicle(key)).unwrap();
         for (index, id) in crew
             .seats(1, vehicle.crew_roles.len())
             .into_iter()
@@ -970,10 +980,8 @@ mod tests {
             m.training.last_perk_level = 100;
         }
         snapshot.crew = Some(crew);
-        let spotting = catalog
-            .battle_vehicle(&snapshot, 1)
-            .unwrap()
-            .unwrap()
+        let spotting = mechanic
+            .asks(prepared_vehicle(&snapshot, 1))
             .performance
             .spotting
             .unwrap();
@@ -988,10 +996,11 @@ mod tests {
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with extracted AMX 30 B contact bounds"]
     fn amx_30_b_contact_footprint_includes_the_rear_overhang() {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
-        let catalog = super::super::GarageCatalog::load(resources, &[]).unwrap();
-        let vehicle = catalog.vehicle("france:F72_AMX_30").unwrap();
+        let mechanic = mechanic();
+
+        let vehicle = mechanic
+            .asks(|catalog| catalog.vehicle("france:F72_AMX_30"))
+            .unwrap();
         let mobility = vehicle
             .modules
             .battle_performance(&vehicle.modules.rules.stock)
@@ -1005,11 +1014,10 @@ mod tests {
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn training_loadout_applies_mobility_equipment_fuel_and_driver_perks() {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
-        let catalog = super::super::GarageCatalog::load(resources, &[]).unwrap();
+        let mechanic = mechanic();
+        let catalog = mechanic.ability();
         let (key, inventory_id) = ("germany:G54_E-50", 1);
-        let vehicle = catalog.vehicle(key).unwrap();
+        let vehicle = mechanic.asks(|catalog| catalog.vehicle(key)).unwrap();
         let mut snapshot = AccountSnapshot {
             id: 1,
             display_name: "mobility test".to_owned(),
@@ -1026,10 +1034,8 @@ mod tests {
             progression: Default::default(),
             settings: Default::default(),
         };
-        let base = catalog
-            .battle_vehicle(&snapshot, inventory_id)
-            .unwrap()
-            .unwrap()
+        let base = mechanic
+            .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
         assert_eq!(base.ramming, wot_shared_kernel::RammingModifiers::default());
         let liner = catalog
@@ -1104,10 +1110,8 @@ mod tests {
             .progression
             .equipment
             .insert(inventory_id, accuracy_loadout);
-        let equipped_gun = catalog
-            .battle_vehicle(&snapshot, inventory_id)
-            .unwrap()
-            .unwrap()
+        let equipped_gun = mechanic
+            .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance
             .gun;
         assert!(equipped_gun.dispersion_additive_multiplier <= 0.8);
@@ -1130,10 +1134,8 @@ mod tests {
         snapshot
             .progression
             .set_vehicle_consumables(inventory_id, consumables);
-        let equipped = catalog
-            .battle_vehicle(&snapshot, inventory_id)
-            .unwrap()
-            .unwrap()
+        let equipped = mechanic
+            .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
         assert!((equipped.forward_speed - base.forward_speed - 5.0 / 3.6).abs() < 1e-4);
         assert!((equipped.reverse_speed - base.reverse_speed - 3.0 / 3.6).abs() < 1e-4);
@@ -1203,10 +1205,8 @@ mod tests {
             },
         );
         snapshot.crew = Some(roster);
-        let trained = catalog
-            .battle_vehicle(&snapshot, inventory_id)
-            .unwrap()
-            .unwrap()
+        let trained = mechanic
+            .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
         let expected_speedup = 1.0 + 0.8 / vehicle.crew_roles.len() as f32;
         for track in [Device::TrackLeft, Device::TrackRight] {
@@ -1237,7 +1237,7 @@ mod tests {
         assert!(trained.mobility.terrain_resistance[2] <= trained.mobility.terrain_resistance[1]);
 
         let m3_key = "usa:A04_M3_Grant";
-        let m3 = catalog.vehicle(m3_key).unwrap();
+        let m3 = mechanic.asks(|catalog| catalog.vehicle(m3_key)).unwrap();
         let gunner_seats: Vec<_> = m3
             .crew_roles
             .iter()
@@ -1271,10 +1271,8 @@ mod tests {
             };
             roster.members.insert(index as i64, gunner.clone());
         }
-        let partly_trained = catalog
-            .battle_vehicle(&snapshot, inventory_id)
-            .unwrap()
-            .unwrap()
+        let partly_trained = mechanic
+            .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
         assert!(
             (partly_trained.gun.dispersion_turret_rotation

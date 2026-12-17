@@ -91,17 +91,17 @@ impl<T> Slots<T> {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn a_removed_value_is_not_reached_through_its_slot() {
-        let mut slots = Slots::default();
-        let a = slots.insert("a");
-        assert_eq!(slots.remove(a), Some("a"));
-        let b = slots.insert("b");
+        let mut allocator = Actor::named("Allocator").who_can(Slots::default());
+        let a = allocator.attempts_to(|slots| slots.insert("a"));
+        assert_eq!(allocator.attempts_to(|slots| slots.remove(a)), Some("a"));
+        let b = allocator.attempts_to(|slots| slots.insert("b"));
         assert_eq!(a.index, b.index, "the slot is reused");
-        assert_eq!(slots.get(a), None);
-        assert_eq!(slots.get(b), Some(&"b"));
+        assert_eq!(allocator.asks(|slots| slots.get(a)), None);
+        assert_eq!(allocator.asks(|slots| slots.get(b)), Some(&"b"));
     }
 }

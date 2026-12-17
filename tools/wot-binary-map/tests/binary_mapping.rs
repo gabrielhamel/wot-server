@@ -1,52 +1,28 @@
+mod mapper;
 mod support;
-use serde_json::Value;
-use std::{
-    path::PathBuf,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
-};
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Work(PathBuf);
-impl Work {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "wg-map-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-    fn run(&self, bytes: &[u8]) -> std::process::Output {
-        let executable = self.0.join("WorldOfTanks.exe");
+
+use mapper::{MappingWorkspace, analyst, assert_success};
+use std::process::Output;
+
+fn map_image(bytes: &[u8]) -> impl FnOnce(&mut MappingWorkspace) -> Output + '_ {
+    move |workspace| {
+        let executable = workspace.path("WorldOfTanks.exe");
         std::fs::write(&executable, bytes).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_wg-binary-map"))
-            .arg(executable)
-            .arg("--output")
-            .arg(self.0.join("output"))
-            .output()
-            .unwrap()
+        workspace.map(&executable, "output")
     }
 }
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+
+fn mapping_report(workspace: &MappingWorkspace) -> serde_json::Value {
+    workspace.report("output")
 }
 
 #[test]
 fn maps_rebased_pe_initializer_order_ranges_rtti_and_callback_branches() {
-    let work = Work::new();
+    let mut analyst = analyst();
     let fixture = support::image();
-    let result = work.run(&fixture.bytes);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let report: Value =
-        serde_json::from_slice(&std::fs::read(work.0.join("output/mapping.json")).unwrap())
-            .unwrap();
+    assert_success(analyst.attempts_to(map_image(&fixture.bytes)));
+
+    let report = analyst.asks(mapping_report);
     assert_eq!(report["image_base"], 0x180000000u64);
     let messages = report["interfaces"][0]["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
@@ -69,19 +45,9 @@ fn maps_rebased_pe_initializer_order_ranges_rtti_and_callback_branches() {
         -1
     );
     assert_eq!(report["native_types"][0]["vtables"][0]["object_offset"], 0);
-    let compiled = Command::new("rustc")
-        .args(["--edition=2024", "--crate-type=lib"])
-        .arg(work.0.join("output/structures.rs"))
-        .arg("--out-dir")
-        .arg(&work.0)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let second = work.run(&fixture.bytes);
+
+    assert_success(analyst.attempts_to(|workspace| workspace.compile("output")));
+    let second = analyst.attempts_to(map_image(&fixture.bytes));
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("already exists"));
 }
@@ -95,10 +61,10 @@ fn rejects_truncated_wrong_architecture_and_unknown_registration_without_output(
     let mut unknown = fixture.bytes.clone();
     unknown[fixture.registration_argument] = 0x90;
     for bytes in [&b"MZ"[..], &wrong, &unknown] {
-        let work = Work::new();
-        let result = work.run(bytes);
+        let mut analyst = analyst();
+        let result = analyst.attempts_to(map_image(bytes));
         assert!(!result.status.success());
-        assert!(!work.0.join("output").exists());
+        assert!(!analyst.asks(|workspace| workspace.path("output").exists()));
     }
 }
 
@@ -106,15 +72,8 @@ fn rejects_truncated_wrong_architecture_and_unknown_registration_without_output(
 fn unsupported_callback_is_left_unknown() {
     let mut fixture = support::image();
     fixture.bytes[0x2548] = 1;
-    let work = Work::new();
-    let result = work.run(&fixture.bytes);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let report: Value =
-        serde_json::from_slice(&std::fs::read(work.0.join("output/mapping.json")).unwrap())
-            .unwrap();
+    let mut analyst = analyst();
+    assert_success(analyst.attempts_to(map_image(&fixture.bytes)));
+    let report = analyst.asks(mapping_report);
     assert!(report["interfaces"][0]["messages"][2]["callback_length"].is_null());
 }

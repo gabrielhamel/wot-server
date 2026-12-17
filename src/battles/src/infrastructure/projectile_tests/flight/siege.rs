@@ -1,5 +1,32 @@
 use super::*;
 
+fn set_siege(
+    participant: ParticipantId,
+    value: i32,
+    now: Instant,
+) -> impl FnOnce(&mut Arena) -> &'static str {
+    move |arena| {
+        let entity_id = arena.battle.players[&participant].avatar_id;
+        arena.battle.control(
+            arena.delivery,
+            arena.wire,
+            arena.id,
+            VehicleControl {
+                participant,
+                entity_id,
+                method: "vehicle_changeSetting".into(),
+                argument_count: 2,
+                command: VehicleCommand::ChangeSetting { setting: 3, value },
+            },
+            now,
+            &tracing::Span::current(),
+        )
+    }
+}
+
+fn advance_siege(at: Instant) -> impl FnOnce(&mut Arena) {
+    move |arena| arena.battle.advance_siege(arena.delivery, arena.wire, at)
+}
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn siege_setting_delivers_replay_transitions_to_the_driver_and_visible_vehicles() {
@@ -21,60 +48,47 @@ fn siege_setting_delivers_replay_transitions_to_the_driver_and_visible_vehicles(
             });
         let mut delivery = ImpactDelivery::default();
         let start = battle.started_at;
-        let command =
-            |battle: &mut Battle, delivery: &mut ImpactDelivery, participant, value, now| {
-                let entity_id = battle.players[&participant].avatar_id;
-                battle.control(
-                    delivery,
-                    &wire,
-                    id,
-                    VehicleControl {
-                        participant,
-                        entity_id,
-                        method: "vehicle_changeSetting".into(),
-                        argument_count: 2,
-                        command: VehicleCommand::ChangeSetting { setting: 3, value },
-                    },
-                    now,
-                    &tracing::Span::current(),
-                )
-            };
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
         assert_eq!(
-            command(&mut battle, &mut delivery, SHOOTER, 1, start),
+            official.attempts_to(set_siege(SHOOTER, 1, start)),
             "siege_unavailable"
         );
         assert_eq!(
-            command(&mut battle, &mut delivery, VICTIM, 2, start),
+            official.attempts_to(set_siege(VICTIM, 2, start)),
             "invalid_setting_value"
         );
         assert_eq!(
-            command(&mut battle, &mut delivery, VICTIM, 1, start),
+            official.attempts_to(set_siege(VICTIM, 1, start)),
             "accepted"
         );
         assert_eq!(
-            command(&mut battle, &mut delivery, VICTIM, 0, start),
+            official.attempts_to(set_siege(VICTIM, 0, start)),
             "siege_switch_in_progress"
         );
-        battle.advance_siege(&mut delivery, &wire, start + Duration::from_millis(1999));
-        assert_eq!(battle.players[&VICTIM].tank.siege_state(), 1);
-        wire.publish_visible_vehicle(
-            &mut delivery,
-            NEARBY_VICTIM,
-            &battle.players[&VICTIM],
-            start,
-        )
-        .unwrap();
-        let (_, visible_state) = created_vehicle(&delivery, &wire, NEARBY_VICTIM, 22);
-        assert_eq!(visible_state["siegeState"], ScriptValue::UInt8(1));
-        battle.advance_siege(&mut delivery, &wire, start + Duration::from_secs(2));
-        let now = start + Duration::from_secs(3);
+        official.attempts_to(advance_siege(start + Duration::from_millis(1999)));
         assert_eq!(
-            command(&mut battle, &mut delivery, VICTIM, 0, now),
-            "accepted"
+            official.asks(|arena| arena.battle.players[&VICTIM].tank.siege_state()),
+            1
         );
-        battle.advance_siege(&mut delivery, &wire, now + Duration::from_millis(1300));
+        official
+            .attempts_to(|arena| {
+                wire.publish_visible_vehicle(
+                    arena.delivery,
+                    NEARBY_VICTIM,
+                    &arena.battle.players[&VICTIM],
+                    start,
+                )
+            })
+            .unwrap();
+        let (_, visible_state) = created_vehicle(official.asks(feedback), &wire, NEARBY_VICTIM, 22);
+        assert_eq!(visible_state["siegeState"], ScriptValue::UInt8(1));
+        official.attempts_to(advance_siege(start + Duration::from_secs(2)));
+        let now = start + Duration::from_secs(3);
+        assert_eq!(official.attempts_to(set_siege(VICTIM, 0, now)), "accepted");
+        official.attempts_to(advance_siege(now + Duration::from_millis(1300)));
         for viewer in [VICTIM, SHOOTER] {
-            let states: Vec<_> = delivery
+            let states: Vec<_> = official
+                .asks(feedback)
                 .stickers
                 .iter()
                 .filter(|(peer, _)| *peer == viewer)
@@ -83,12 +97,13 @@ fn siege_setting_delivers_replay_transitions_to_the_driver_and_visible_vehicles(
             assert_eq!(states, [[1], [2], [3], [0]]);
         }
         assert!(
-            delivery
+            official
+                .asks(feedback)
                 .stickers
                 .iter()
                 .all(|(peer, _)| *peer != NEARBY_VICTIM)
         );
-        let updates = owner_hud_updates(&delivery, &wire, VICTIM, "siegeStateStatus");
+        let updates = owner_hud_updates(official.asks(feedback), &wire, VICTIM, "siegeStateStatus");
         assert_eq!(updates.len(), 4);
         for (value, (state, end, seconds)) in
             updates
@@ -108,16 +123,10 @@ fn siege_setting_delivers_replay_transitions_to_the_driver_and_visible_vehicles(
             .iter()
             .position(|property| property.name.as_ref() == "siegeStateStatus")
             .unwrap();
-        delivery.reject_nrl_node = Some((1026 + index as u16).to_be_bytes());
-        delivery.reject_hud = Some(VICTIM);
+        official.ability_mut().delivery.reject_nrl_node = Some((1026 + index as u16).to_be_bytes());
+        official.ability_mut().delivery.reject_hud = Some(VICTIM);
         assert_eq!(
-            command(
-                &mut battle,
-                &mut delivery,
-                VICTIM,
-                1,
-                now + Duration::from_secs(2)
-            ),
+            official.attempts_to(set_siege(VICTIM, 1, now + Duration::from_secs(2))),
             "delivery_failed"
         );
         assert_eq!(delivery.disconnected, [VICTIM]);

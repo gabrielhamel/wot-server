@@ -27,14 +27,20 @@ fn nonpenetrating_explosions_limit_new_crew_injuries_per_hit() {
     };
     let strikes = [crew_hit(1, true), crew_hit(2, true), crew_hit(3, true)];
     let cause = tracing::Span::current();
-    let first = victim.apply_projectile_criticals(&strikes, true, 12, now, &cause);
+    let mut crew = Actor::named("Crew under splash damage").who_can(victim);
+    let first = crew
+        .attempts_to(|victim| victim.apply_projectile_criticals(&strikes, true, 12, now, &cause));
     assert_eq!(first.injured_crew, [1, 2]);
-    let second = victim.apply_projectile_criticals(&strikes, true, 12, now, &cause);
+    let second = crew
+        .attempts_to(|victim| victim.apply_projectile_criticals(&strikes, true, 12, now, &cause));
     assert_eq!(second.injured_crew, [3]);
     let shooter = battle.players.get_mut(&SHOOTER).unwrap();
     shooter.crew_size = 3;
     let strikes = [crew_hit(1, true), crew_hit(2, true), crew_hit(3, true)];
-    let penetrating = shooter.apply_projectile_criticals(&strikes, false, 22, now, &cause);
+    let mut crew = Actor::named("Crew under direct fire").who_can(shooter);
+    let penetrating = crew.attempts_to(|shooter| {
+        shooter.apply_projectile_criticals(&strikes, false, 22, now, &cause)
+    });
     assert_eq!(penetrating.injured_crew, [1, 2, 3]);
 }
 
@@ -109,13 +115,11 @@ fn ground_blast_can_critical_a_track_without_removing_hull_hp() {
         );
         victim.impact_armor = ImpactArmor::prepare(Some(performance));
         let mut delivery = ImpactDelivery::default();
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        battle.advance_projectiles(
-            &mut delivery,
-            &wire,
-            id,
-            battle.started_at + Duration::from_secs(1),
-        );
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        official.attempts_to(advance_shells_to(
+            official.asks(battle_start) + Duration::from_secs(1),
+        ));
         let tank = &battle.players[&VICTIM].tank;
         assert_eq!(tank.health, 100);
         assert!(matches!(
@@ -284,13 +288,11 @@ fn hesh_detonation_and_spall_reach_off_axis_devices_and_use_the_correct_protecti
             }
             victim.impact_armor = ImpactArmor::prepare(Some(performance));
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
                 panic!("expected direct shooter result")
             };

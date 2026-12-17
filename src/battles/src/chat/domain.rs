@@ -175,31 +175,70 @@ fn claim_cooldown(last: &mut Option<Instant>, now: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn audience_for(
+        channel: ChatChannel,
+        unit: Option<NonZeroU8>,
+        global_enabled: bool,
+    ) -> impl FnOnce(&u8) -> Result<ChatAudience, ChannelUnavailable> {
+        move |&team| ChatAudience::for_sender(channel, team, unit, global_enabled)
+    }
+
+    fn participant(name: &'static str) -> Actor<ParticipantChat> {
+        Actor::named(name).who_can(ParticipantChat::default())
+    }
+
+    fn send(
+        audience: ChatAudience,
+        phase: RoundPhase,
+        text: Vec<u8>,
+        at: Instant,
+    ) -> impl FnOnce(&mut ParticipantChat) -> Result<String, MessageRejection> {
+        move |chat| chat.accept_text(audience, phase, text, at)
+    }
+
+    fn receive(
+        message: &Arc<ChatMessage>,
+        team: u8,
+        unit: Option<NonZeroU8>,
+        presence: ChatPresence,
+    ) -> impl FnOnce(&mut ParticipantChat) -> bool {
+        move |chat| chat.receive_broadcast(message, team, unit, presence)
+    }
 
     #[test]
     fn team_and_global_chats_resolve_their_recipients_from_the_arena_settings() {
-        let team = ChatAudience::for_sender(ChatChannel::Team, 1, None, false).unwrap();
+        let sender = Actor::named("Team one player").who_can(1_u8);
+        let team = sender
+            .asks(audience_for(ChatChannel::Team, None, false))
+            .unwrap();
         assert!(team.includes(1, None));
         assert!(team.includes(1, NonZeroU8::new(1)));
         assert!(!team.includes(2, None));
 
         assert_eq!(
-            ChatAudience::for_sender(ChatChannel::Global, 1, None, false),
+            sender.asks(audience_for(ChatChannel::Global, None, false)),
             Err(ChannelUnavailable::GlobalChatDisabled)
         );
-        let global = ChatAudience::for_sender(ChatChannel::Global, 1, None, true).unwrap();
+        let global = sender
+            .asks(audience_for(ChatChannel::Global, None, true))
+            .unwrap();
         assert!(global.includes(1, None));
         assert!(global.includes(2, None));
     }
 
     #[test]
     fn tactical_chat_requires_a_unit_and_scopes_its_members_to_the_senders_team() {
+        let sender = Actor::named("Team one player").who_can(1_u8);
         let unit = NonZeroU8::new(1);
         assert_eq!(
-            ChatAudience::for_sender(ChatChannel::TacticalUnit, 1, None, true),
+            sender.asks(audience_for(ChatChannel::TacticalUnit, None, true)),
             Err(ChannelUnavailable::NoTacticalUnit)
         );
-        let audience = ChatAudience::for_sender(ChatChannel::TacticalUnit, 1, unit, false).unwrap();
+        let audience = sender
+            .asks(audience_for(ChatChannel::TacticalUnit, unit, false))
+            .unwrap();
         assert!(audience.includes(1, unit));
         assert!(!audience.includes(2, unit));
         assert!(!audience.includes(1, NonZeroU8::new(2)));
@@ -211,27 +250,27 @@ mod tests {
         let now = Instant::now();
         let team = ChatAudience::Team(1);
         let unit = ChatAudience::TacticalUnit(1, NonZeroU8::MIN);
-        let check = |audience, bytes| {
-            ParticipantChat::default().accept_text(audience, RoundPhase::Battle, bytes, now)
+        let send_once = |audience, bytes| {
+            participant("Sender").attempts_to(send(audience, RoundPhase::Battle, bytes, now))
         };
         for (audience, limit) in [(team, ARENA_MAX_CHARS), (unit, UNIT_MAX_CHARS)] {
             let at_limit = "😀".repeat(limit);
             assert_eq!(
-                check(audience, at_limit.as_bytes().to_vec()),
+                send_once(audience, at_limit.as_bytes().to_vec()),
                 Ok(at_limit.clone())
             );
             assert_eq!(
-                check(audience, (at_limit + "a").into_bytes()),
+                send_once(audience, (at_limit + "a").into_bytes()),
                 Err(MessageRejection::InvalidMessage)
             );
         }
         assert_eq!(
-            check(team, b" hello\nworld ".to_vec()).as_deref(),
+            send_once(team, b" hello\nworld ".to_vec()).as_deref(),
             Ok(" hello\nworld ")
         );
         for invalid in [b" \t\n".as_slice(), b"hello\0", &[0xff, 0x80]] {
             assert_eq!(
-                check(unit, invalid.to_vec()),
+                send_once(unit, invalid.to_vec()),
                 Err(MessageRejection::InvalidMessage)
             );
         }
@@ -239,57 +278,71 @@ mod tests {
 
     #[test]
     fn arena_unit_and_reinitialization_have_independent_cooldowns() {
-        let mut chat = ParticipantChat::default();
+        let mut sender = participant("Sender");
         let now = Instant::now();
         let team = ChatAudience::Team(1);
         let unit = ChatAudience::TacticalUnit(1, NonZeroU8::MIN);
         let text = || b"hello".to_vec();
 
         assert_eq!(
-            chat.accept_text(team, RoundPhase::Loading, text(), now),
+            sender.attempts_to(send(team, RoundPhase::Loading, text(), now)),
             Err(MessageRejection::ArenaWaiting)
         );
         assert!(
-            chat.accept_text(unit, RoundPhase::Loading, text(), now)
+            sender
+                .attempts_to(send(unit, RoundPhase::Loading, text(), now))
                 .is_ok()
         );
         assert_eq!(
-            chat.accept_text(team, RoundPhase::Countdown, vec![], now),
+            sender.attempts_to(send(team, RoundPhase::Countdown, vec![], now)),
             Err(MessageRejection::InvalidMessage)
         );
         assert!(
-            chat.accept_text(team, RoundPhase::Countdown, text(), now)
+            sender
+                .attempts_to(send(team, RoundPhase::Countdown, text(), now))
                 .is_ok()
         );
-        assert!(chat.reinitialize(now));
+        assert!(sender.attempts_to(|chat| chat.reinitialize(now)));
         let before = now + Duration::from_millis(399);
-        assert!(!chat.reinitialize(before));
+        assert!(!sender.attempts_to(|chat| chat.reinitialize(before)));
         assert_eq!(
-            chat.accept_text(ChatAudience::Global, RoundPhase::Battle, text(), before),
+            sender.attempts_to(send(
+                ChatAudience::Global,
+                RoundPhase::Battle,
+                text(),
+                before
+            )),
             Err(MessageRejection::RateLimited)
         );
         assert_eq!(
-            chat.accept_text(unit, RoundPhase::Battle, text(), before),
+            sender.attempts_to(send(unit, RoundPhase::Battle, text(), before)),
             Err(MessageRejection::RateLimited)
         );
         let due = now + Duration::from_millis(400);
         assert!(
-            chat.accept_text(ChatAudience::Global, RoundPhase::Finished, text(), due)
+            sender
+                .attempts_to(send(
+                    ChatAudience::Global,
+                    RoundPhase::Finished,
+                    text(),
+                    due
+                ))
                 .is_ok()
         );
         assert!(
-            chat.accept_text(unit, RoundPhase::Battle, text(), due)
+            sender
+                .attempts_to(send(unit, RoundPhase::Battle, text(), due))
                 .is_ok()
         );
-        assert!(chat.reinitialize(due));
+        assert!(sender.attempts_to(|chat| chat.reinitialize(due)));
     }
 
     #[test]
     fn late_entrants_retain_only_their_visible_history_and_receive_live_chat_after_entry() {
         use ChatPresence::{Absent, Entered, Loading};
-        let mut late_ally = ParticipantChat::default();
-        let mut other_unit = ParticipantChat::default();
-        let mut opponent = ParticipantChat::default();
+        let mut late_ally = participant("Late ally");
+        let mut other_unit = participant("Other unit");
+        let mut opponent = participant("Opponent");
         let unit = NonZeroU8::MIN;
         let message = |audience, index: usize| {
             Arc::new(ChatMessage {
@@ -305,31 +358,76 @@ mod tests {
         for index in 0..30 {
             for audience in [ChatAudience::Team(1), ChatAudience::TacticalUnit(1, unit)] {
                 let message = message(audience, index);
-                assert!(!late_ally.receive_broadcast(&message, 1, Some(unit), Loading));
+                assert!(!late_ally.attempts_to(receive(&message, 1, Some(unit), Loading)));
                 assert_eq!(
-                    other_unit.receive_broadcast(&message, 1, None, Entered),
+                    other_unit.attempts_to(receive(&message, 1, None, Entered)),
                     audience == ChatAudience::Team(1)
                 );
-                assert!(!opponent.receive_broadcast(&message, 2, Some(unit), Loading));
+                assert!(!opponent.attempts_to(receive(&message, 2, Some(unit), Loading)));
             }
         }
-        assert!(opponent.arena_history().next().is_none());
-        assert!(opponent.unit_history().next().is_none());
-        assert!(other_unit.unit_history().next().is_none());
+        assert!(
+            opponent
+                .asks(ParticipantChat::arena_history)
+                .next()
+                .is_none()
+        );
+        assert!(
+            opponent
+                .asks(ParticipantChat::unit_history)
+                .next()
+                .is_none()
+        );
+        assert!(
+            other_unit
+                .asks(ParticipantChat::unit_history)
+                .next()
+                .is_none()
+        );
         fn texts<'a>(messages: impl Iterator<Item = &'a ChatMessage>) -> Vec<&'a str> {
             messages.map(|message| message.text.as_str()).collect()
         }
         let range = |start| (start..30).map(|i| i.to_string()).collect::<Vec<_>>();
-        assert_eq!(texts(late_ally.arena_history()), range(20));
-        assert_eq!(texts(other_unit.arena_history()), range(20));
-        assert_eq!(texts(late_ally.unit_history()), range(10));
+        assert_eq!(
+            texts(late_ally.asks(ParticipantChat::arena_history)),
+            range(20)
+        );
+        assert_eq!(
+            texts(other_unit.asks(ParticipantChat::arena_history)),
+            range(20)
+        );
+        assert_eq!(
+            texts(late_ally.asks(ParticipantChat::unit_history)),
+            range(10)
+        );
         let global = message(ChatAudience::Global, 30);
-        assert!(late_ally.receive_broadcast(&global, 1, Some(unit), Entered));
-        assert_eq!(late_ally.arena_history().last().unwrap().text, "30");
-        assert!(opponent.receive_broadcast(&global, 2, Some(unit), Entered));
-        assert_eq!(opponent.arena_history().next().unwrap().text, "30");
+        assert!(late_ally.attempts_to(receive(&global, 1, Some(unit), Entered)));
+        assert_eq!(
+            late_ally
+                .asks(ParticipantChat::arena_history)
+                .last()
+                .unwrap()
+                .text,
+            "30"
+        );
+        assert!(opponent.attempts_to(receive(&global, 2, Some(unit), Entered)));
+        assert_eq!(
+            opponent
+                .asks(ParticipantChat::arena_history)
+                .next()
+                .unwrap()
+                .text,
+            "30"
+        );
         let after_departure = message(ChatAudience::Global, 31);
-        assert!(!late_ally.receive_broadcast(&after_departure, 1, Some(unit), Absent));
-        assert_eq!(late_ally.arena_history().last().unwrap().text, "30");
+        assert!(!late_ally.attempts_to(receive(&after_departure, 1, Some(unit), Absent)));
+        assert_eq!(
+            late_ally
+                .asks(ParticipantChat::arena_history)
+                .last()
+                .unwrap()
+                .text,
+            "30"
+        );
     }
 }

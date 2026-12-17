@@ -14,3 +14,6 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["process"] }
+
+[dev-dependencies]
+wot-screenplay.workspace = true

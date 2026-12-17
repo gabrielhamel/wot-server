@@ -24,3 +24,6 @@ unicode-properties.workspace = true
 wot-platform.workspace = true
 wot-resources = { workspace = true, features = ["catalog"] }
 wot-shared-kernel.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

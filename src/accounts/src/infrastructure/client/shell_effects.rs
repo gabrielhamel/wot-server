@@ -104,10 +104,11 @@ fn damage_log_type(kind: &str, shot: Option<&Element>, shell: &Element) -> Optio
 mod tests {
     use super::*;
     use wot_resources::pxml::Value;
+    use wot_screenplay::Actor;
 
     #[test]
     fn resolves_damage_log_types_independently_of_projectile_types() {
-        let effects = ShellEffectCatalog::default();
+        let observer = Actor::named("Observer").who_can(ShellEffectCatalog::default());
         for (kind, projectile_type, log_type) in [
             ("HOLLOW_CHARGE", 0, 0),
             ("HIGH_EXPLOSIVE", 1, 7),
@@ -120,7 +121,9 @@ mod tests {
             shell.add_children("kind", Value::String(kind.into()));
             shell.add_children("caliber", Value::Integer(100));
             shell.add_children("effects", Value::String("example".into()));
-            let resolved = effects.resolve(None, &shell).unwrap();
+            let resolved = observer
+                .asks(|effects| effects.resolve(None, &shell))
+                .unwrap();
             assert_eq!(
                 (resolved.kind, resolved.damage_log_type),
                 (projectile_type, Some(log_type))
@@ -131,16 +134,23 @@ mod tests {
 
     #[test]
     fn resolves_he_mechanics_and_uses_local_stun_override() {
+        let observer = Actor::named("Observer").who_can(damage_log_type);
         let mut shell = Element::new();
         shell.add_children("hasStun", Value::Boolean(true));
         let mut shot = Element::new();
         shot.add_children("hasStun", Value::Boolean(false));
-        assert_eq!(damage_log_type("HIGH_EXPLOSIVE", None, &shell), Some(6));
         assert_eq!(
-            damage_log_type("HIGH_EXPLOSIVE", Some(&shot), &shell),
+            observer.asks(|damage_type| damage_type("HIGH_EXPLOSIVE", None, &shell)),
+            Some(6)
+        );
+        assert_eq!(
+            observer.asks(|damage_type| damage_type("HIGH_EXPLOSIVE", Some(&shot), &shell)),
             Some(7)
         );
         shell.add_children("mechanics", Value::String("MODERN".into()));
-        assert_eq!(damage_log_type("HIGH_EXPLOSIVE", None, &shell), Some(5));
+        assert_eq!(
+            observer.asks(|damage_type| damage_type("HIGH_EXPLOSIVE", None, &shell)),
+            Some(5)
+        );
     }
 }

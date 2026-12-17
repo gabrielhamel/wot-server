@@ -1,0 +1,6 @@
+[package]
+name = "wot-screenplay"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false

@@ -26,27 +26,29 @@ fn install_scenery(scene: &mut Fixture, scenery: &Scenery) {
     );
 }
 
-fn cross_wall(mut scene: Fixture, heading: f32, reverse: bool) -> (bool, f32, f32) {
-    let yaw = if reverse {
-        std::f32::consts::PI + heading
-    } else {
-        heading
-    };
-    scene.physics.world.bodies[scene.chassis.body]
-        .set_rotation(Rotation::from_rotation_y(yaw), true);
-    scene.physics.world.detect_collisions(&(), &());
-    scene.tank.drive(if reverse { 2 } else { 1 });
-    let mut climbed = false;
-    let mut peak = 0.0_f32;
-    for _ in 0..600 {
-        climbed |= scene.step().climbing;
-        peak = peak.max(scene.body().translation().y);
-        assert!(scene.physics.world.quarantine().is_empty());
-        if scene.body().translation().z > 12.0 {
-            break;
+fn cross_wall(heading: f32, reverse: bool) -> impl FnOnce(&mut Fixture) -> (bool, f32, f32) {
+    move |scene| {
+        let yaw = if reverse {
+            std::f32::consts::PI + heading
+        } else {
+            heading
+        };
+        scene.physics.world.bodies[scene.chassis.body]
+            .set_rotation(Rotation::from_rotation_y(yaw), true);
+        scene.physics.world.detect_collisions(&(), &());
+        scene.tank.drive(if reverse { 2 } else { 1 });
+        let mut climbed = false;
+        let mut peak = 0.0_f32;
+        for _ in 0..600 {
+            climbed |= scene.step().climbing;
+            peak = peak.max(scene.body().translation().y);
+            assert!(scene.physics.world.quarantine().is_empty());
+            if scene.body().translation().z > 12.0 {
+                break;
+            }
         }
+        (climbed, scene.body().translation().z, peak)
     }
-    (climbed, scene.body().translation().z, peak)
 }
 
 #[test]
@@ -59,7 +61,8 @@ fn driven_tracks_cross_a_solid_low_wall_in_both_directions() {
     ] {
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile()));
         install_wall(&mut scene, 0.9, depth, None);
-        let (engaged, distance, peak) = cross_wall(scene, heading, reverse);
+        let mut driver = test_driver(scene);
+        let (engaged, distance, peak) = driver.attempts_to(cross_wall(heading, reverse));
         assert!(
             engaged && distance > 12. && (0.3..3.0).contains(&peak),
             "depth={depth}, heading={heading}, reverse={reverse}, engaged={engaged}, distance={distance}, peak={peak}"
@@ -77,7 +80,8 @@ fn taller_walls_fractures_and_disabled_step_assistance_keep_the_regular_contact(
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile()));
         install_wall(&mut scene, height, 1.0, fragment);
         scene.physics.parameters.track_step_height_scale = scale;
-        let (engaged, distance, peak) = cross_wall(scene, 0.0, false);
+        let mut driver = test_driver(scene);
+        let (engaged, distance, peak) = driver.attempts_to(cross_wall(0.0, false));
         assert!(
             !engaged && distance < 5.0,
             "height={height}, scale={scale}, engaged={engaged}, distance={distance}, peak={peak}"
@@ -106,7 +110,8 @@ fn a_stationary_vehicle_can_mount_a_wall_with_a_hull_overhang_at_either_end() {
         let start = 5.0 - end - scene.chassis.contact_hull.border_radius;
         scene.physics.world.bodies[scene.chassis.body].set_translation(Vector::Z * start, true);
         install_wall(&mut scene, 0.9, 1.0, None);
-        let (engaged, distance, peak) = cross_wall(scene, 0.0, reverse);
+        let mut driver = test_driver(scene);
+        let (engaged, distance, peak) = driver.attempts_to(cross_wall(0.0, reverse));
         assert!(
             engaged && distance > 12.0 && (0.3..3.0).contains(&peak),
             "reverse={reverse} engaged={engaged} distance={distance} peak={peak}"
@@ -123,7 +128,8 @@ fn low_overhead_clearance_keeps_the_hull_from_climbing_through_a_ceiling() {
         .world
         .colliders
         .insert(ColliderBuilder::cuboid(8.0, 0.2, 8.0).translation(Vector::new(0.0, 2.4, 4.0)));
-    let (engaged, distance, peak) = cross_wall(scene, 0.0, false);
+    let mut driver = test_driver(scene);
+    let (engaged, distance, peak) = driver.attempts_to(cross_wall(0.0, false));
     assert!(
         engaged && distance < 5.0 && peak < 0.3,
         "engaged={engaged} distance={distance} peak={peak}"
@@ -150,8 +156,9 @@ fn track_shoulders_can_engage_a_low_lip_while_a_free_falling_tank_cannot() {
             }
         }
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.drive(1);
-        let support = scene.step();
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
+        let support = driver.attempts_to(Fixture::step);
         assert_eq!(
             support.running_gear_contacts,
             if shoulders_supported { 2 } else { 0 }
@@ -177,7 +184,8 @@ fn the_leading_tread_face_detects_narrow_posts_and_elevated_rails() {
             .collect();
         let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile()));
         install_scenery(&mut scene, &Scenery::test_mesh(faces));
-        let (engaged, distance, peak) = cross_wall(scene, 0.0, false);
+        let mut driver = test_driver(scene);
+        let (engaged, distance, peak) = driver.attempts_to(cross_wall(0.0, false));
         assert_eq!(
             engaged, expected_climb,
             "bottom={bottom}, top={top}, distance={distance}, peak={peak}"
@@ -200,7 +208,8 @@ fn a_continuous_scenery_incline_carries_the_tracks_without_engaging_a_ledge() {
         &mut scene,
         &Scenery::test_mesh(vec![([a, c, b], None), ([a, d, c], None)]),
     );
-    let (engaged, distance, peak) = cross_wall(scene, 0.0, false);
+    let mut driver = test_driver(scene);
+    let (engaged, distance, peak) = driver.attempts_to(cross_wall(0.0, false));
     assert!(
         !engaged && distance > 12.0 && (0.6..2.0).contains(&peak),
         "engaged={engaged}, distance={distance}, peak={peak}"

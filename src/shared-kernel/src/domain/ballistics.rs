@@ -130,17 +130,32 @@ pub fn gun_aim_angles(
 mod tests {
     use super::{AimTrajectory, projectile_elevation as elevation};
     use glam::Vec3;
+    use wot_screenplay::Actor;
+
+    fn gunner_with_speed(speed: f32) -> Actor<f32> {
+        Actor::named("Gunner").who_can(speed)
+    }
+
+    fn trajectory_to(target: Vec3, gravity: f32) -> impl FnOnce(&f32) -> Option<AimTrajectory> {
+        move |&speed| AimTrajectory::to_point(target, speed, gravity)
+    }
+
+    fn elevation_to(distance: f32, height: f32, gravity: f32) -> impl FnOnce(&f32) -> f32 {
+        move |&speed| elevation(distance, height, speed, gravity)
+    }
 
     #[test]
     fn reachable_arc_reaches_the_world_point_with_a_descending_arrival() {
+        let gunner = gunner_with_speed(45.0);
         let target = Vec3::new(0.0, 0.0, 180.0);
-        let arc = AimTrajectory::to_point(target, 45.0, 10.0).unwrap();
+        let arc = gunner.asks(trajectory_to(target, 10.0)).unwrap();
         assert!(arc.displacement_at(1.0).abs_diff_eq(target, 0.001));
         assert!(arc.displacement_at(0.5).y > 5.0);
         assert!(arc.impact_direction().y < 0.0);
         assert!(arc.travel_distance() > target.length());
-        assert!(AimTrajectory::to_point(Vec3::Z * 300.0, 45.0, 10.0).is_none());
-        let direct = AimTrajectory::to_point(target, 45.0, 0.0).unwrap();
+        assert!(gunner.asks(trajectory_to(Vec3::Z * 300.0, 10.0)).is_none());
+
+        let direct = gunner.asks(trajectory_to(target, 0.0)).unwrap();
         assert_eq!(direct.travel_distance(), target.length());
         assert_eq!(direct.impact_direction(), Vec3::Z);
     }
@@ -148,10 +163,11 @@ mod tests {
     #[test]
     fn angle_intersects_target_after_gravity_drop() {
         let (distance, height, speed, gravity) = (300.0, 15.0, 200.0, 9.81);
-        let pitch = elevation(distance, height, speed, gravity);
+        let gunner = gunner_with_speed(speed);
+        let pitch = gunner.asks(elevation_to(distance, height, gravity));
         let seconds = distance / (speed * pitch.cos());
         let impact = speed * pitch.sin() * seconds - 0.5 * gravity * seconds * seconds;
         assert!((impact - height).abs() < 0.001);
-        assert!(pitch > elevation(distance, height, speed, 0.0));
+        assert!(pitch > gunner.asks(elevation_to(distance, height, 0.0)));
     }
 }

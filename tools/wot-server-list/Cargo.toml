@@ -9,3 +9,6 @@ anyhow.workspace = true
 clap.workspace = true
 tempfile = "3.27.0"
 wot-resources.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

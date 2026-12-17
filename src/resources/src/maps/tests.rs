@@ -3,6 +3,25 @@ use anyhow::Result;
 use glam::Affine3A;
 use std::fs;
 use std::io::Write;
+use wot_screenplay::Actor;
+
+fn line_of_fire(
+    origin: Vec3,
+    target: Vec3,
+    destroyed: impl Fn(collision::Fragment) -> bool,
+) -> impl FnOnce(&MapGeometry) -> ShotPath {
+    move |map| map.shot_path(origin, target, destroyed)
+}
+
+fn route(
+    origin: Vec2,
+    target: Vec2,
+    max_grade: f32,
+    half_width: f32,
+    destroyed: impl Fn(collision::Fragment) -> bool,
+) -> impl FnOnce(&MapGeometry) -> VehiclePath {
+    move |map| map.vehicle_path(origin, target, max_grade, half_width, destroyed)
+}
 
 fn flat_map() -> Result<tempfile::TempDir> {
     let directory = tempfile::tempdir()?;
@@ -39,14 +58,22 @@ fn flat_map() -> Result<tempfile::TempDir> {
 fn long_sightlines_test_only_loaded_terrain_and_preserve_cover() -> Result<()> {
     let directory = flat_map()?;
     let bundle = ResourceBundle::open(directory.path())?;
-    let ground = terrain::Terrain::load(&bundle, "spaces/test")?;
+    let scout = Actor::named("Scout").who_can(terrain::Terrain::load(&bundle, "spaces/test")?);
     let from = Vec3::new(-2000.0, 20.0, 20.0);
-    assert!(!ground.blocks_sight(from, Vec3::X, 1.0e18));
+    assert!(!scout.asks(|ground| ground.blocks_sight(from, Vec3::X, 1.0e18)));
     let end = Vec3::new(2000.0, -21.0, 20.0);
     let ray = end - from;
-    assert!(ground.blocks_sight(from, ray.normalize(), ray.length()));
-    assert!(ground.blocks_sight(Vec3::new(20.0, 1000.0, 20.0), -Vec3::Y, 1.0e18));
-    assert!(!ground.blocks_sight(Vec3::new(20.0, 1000.0, 20.0), Vec3::Y, 1.0e18));
+    assert!(scout.asks(|ground| ground.blocks_sight(from, ray.normalize(), ray.length())));
+    assert!(scout.asks(|ground| ground.blocks_sight(
+        Vec3::new(20.0, 1000.0, 20.0),
+        -Vec3::Y,
+        1.0e18
+    )));
+    assert!(!scout.asks(|ground| ground.blocks_sight(
+        Vec3::new(20.0, 1000.0, 20.0),
+        Vec3::Y,
+        1.0e18
+    )));
     Ok(())
 }
 
@@ -77,23 +104,46 @@ fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Re
     let resources = ResourceBundle::open(directory.path())?;
     assert!(resources.has_terrain("spaces/test"));
     assert!(resources.has_scenery_collisions("spaces/test"));
-    let standard = MapGeometry::load(&resources, "spaces/test", 7)?;
-    let encounter = MapGeometry::load(&resources, "spaces/test", (1 << 16) | 7)?;
+    let standard_scout =
+        Actor::named("Standard scout").who_can(MapGeometry::load(&resources, "spaces/test", 7)?);
+    let encounter_scout = Actor::named("Encounter scout").who_can(MapGeometry::load(
+        &resources,
+        "spaces/test",
+        (1 << 16) | 7,
+    )?);
     let start = Vec2::new(10.0, 20.0);
     let end = Vec2::new(10.0, 40.0);
     let origin = Vec3::new(start.x, 2.0, start.y);
     let target = Vec3::new(end.x, 2.0, end.y);
 
-    assert_eq!(standard.height_at(start), Some(0.0));
-    assert_eq!(standard.height_at(Vec2::new(-25.0, 25.0)), Some(0.0));
-    assert!(!standard.path_clear(start, end, 0.65, 1.25));
-    assert!(!standard.shot_clear(origin, target));
-    assert!(encounter.path_clear(start, end, 0.65, 1.25));
-    assert!(encounter.shot_clear(origin, target));
-    assert!(!encounter.shot_clear(origin, Vec3::splat(1.0e16)));
-    assert!(!encounter.path_clear(start, Vec2::splat(f32::NAN), 0.65, 1.25));
-    assert!(!encounter.shot_clear(origin, origin - Vec3::Y * 4.0));
-    assert!(!encounter.path_clear(start, Vec2::new(-1.0, -1.0), 0.65, 1.25));
+    assert_eq!(
+        standard_scout.asks(|standard| standard.height_at(start)),
+        Some(0.0)
+    );
+    assert_eq!(
+        standard_scout.asks(|standard| standard.height_at(Vec2::new(-25.0, 25.0))),
+        Some(0.0)
+    );
+    assert!(!standard_scout.asks(|standard| standard.path_clear(start, end, 0.65, 1.25)));
+    assert!(!standard_scout.asks(|standard| standard.shot_clear(origin, target)));
+    assert!(encounter_scout.asks(|encounter| encounter.path_clear(start, end, 0.65, 1.25)));
+    assert!(encounter_scout.asks(|encounter| encounter.shot_clear(origin, target)));
+    assert!(!encounter_scout.asks(|encounter| encounter.shot_clear(origin, Vec3::splat(1.0e16))));
+    assert!(!encounter_scout.asks(|encounter| encounter.path_clear(
+        start,
+        Vec2::splat(f32::NAN),
+        0.65,
+        1.25
+    )));
+    assert!(
+        !encounter_scout.asks(|encounter| encounter.shot_clear(origin, origin - Vec3::Y * 4.0))
+    );
+    assert!(!encounter_scout.asks(|encounter| encounter.path_clear(
+        start,
+        Vec2::new(-1.0, -1.0),
+        0.65,
+        1.25
+    )));
 
     fs::write(map.join("terrain/00000000.mat"), b"invalid surface")?;
     fs::write(map.join("foliage.bin"), b"invalid foliage")?;
@@ -138,20 +188,21 @@ fn layered_map(walls: &[(f32, u32, u32, u32)]) -> Result<MapGeometry> {
 #[test]
 fn shots_and_driving_distinguish_breakable_scenery_from_a_solid_wall_behind_it() -> Result<()> {
     use collision::{Object, RETAIN_VEHICLE_WALL, SHELLS_PASS, VEHICLES_PASS};
-    let map = layered_map(&[
+    let commander = Actor::named("Commander").who_can(layered_map(&[
         (20.0, 0, 211, 2),
         (16.0, 0, 147, 1),
         (15.0, 0, 147, 1),
         (25.0, VEHICLES_PASS, 300, 0),
         (30.0, SHELLS_PASS | RETAIN_VEHICLE_WALL, 400, 1),
         (40.0, 0, 500, 0),
-    ])?;
+    ])?);
     let origin = Vec3::new(10.0, 1.0, 10.0);
     let at = |z| Vec3::new(10.0, 1.0, z);
     let drive = |end: Vec3, all_destroyed: bool| {
-        map.vehicle_path(origin.xz(), end.xz(), 0.5, 1.0, |_| all_destroyed)
+        commander.asks(route(origin.xz(), end.xz(), 0.5, 1.0, |_| all_destroyed))
     };
-    let ShotPath::Breakable(hits) = map.shot_path(origin, at(21.0), |_| false) else {
+    let ShotPath::Breakable(hits) = commander.asks(line_of_fire(origin, at(21.0), |_| false))
+    else {
         panic!("expected both doors, with repeated faces deduplicated")
     };
     assert_eq!(
@@ -170,17 +221,17 @@ fn shots_and_driving_distinguish_breakable_scenery_from_a_solid_wall_behind_it()
     );
     let skip_first = |fragment: collision::Fragment| fragment.same_part(hits[0].fragment);
     assert_eq!(
-        map.shot_path(origin, at(21.0), skip_first),
+        commander.asks(line_of_fire(origin, at(21.0), skip_first)),
         ShotPath::Breakable(vec![hits[1]])
     );
     assert_eq!(
-        map.vehicle_path(origin.xz(), at(21.0).xz(), 0.5, 1.0, skip_first),
+        commander.asks(route(origin.xz(), at(21.0).xz(), 0.5, 1.0, skip_first)),
         VehiclePath::Breakable(hits[1])
     );
     assert_eq!(drive(at(21.0), false), VehiclePath::Breakable(hits[0]));
     assert_eq!(drive(at(26.0), true), VehiclePath::Clear);
     assert_eq!(
-        map.shot_path(origin, at(25.0), |_| false),
+        commander.asks(line_of_fire(origin, at(25.0), |_| false)),
         ShotPath::Blocked,
         "a solid at an arc segment endpoint blocks the entire shot"
     );
@@ -191,16 +242,19 @@ fn shots_and_driving_distinguish_breakable_scenery_from_a_solid_wall_behind_it()
         "vehicle walls survive destruction"
     );
     assert_eq!(
-        map.shot_path(at(26.0), at(35.0), |_| false),
+        commander.asks(line_of_fire(at(26.0), at(35.0), |_| false)),
         ShotPath::Clear
     );
-    assert_eq!(map.shot_path(origin, at(43.0), |_| true), ShotPath::Blocked);
     assert_eq!(
-        map.shot_path(origin, Vec3::new(10.0, -0.5, 23.0), |_| false),
+        commander.asks(line_of_fire(origin, at(43.0), |_| true)),
         ShotPath::Blocked
     );
     assert_eq!(
-        map.shot_path(at(99.0), at(103.0), |_| true),
+        commander.asks(line_of_fire(origin, Vec3::new(10.0, -0.5, 23.0), |_| false)),
+        ShotPath::Blocked
+    );
+    assert_eq!(
+        commander.asks(line_of_fire(at(99.0), at(103.0), |_| true)),
         ShotPath::Blocked,
         "unknown terrain"
     );
@@ -213,9 +267,10 @@ fn fragment_budget_counts_distinct_objects_across_the_whole_segment() -> Result<
         .rev()
         .map(|i| (10.0 + i as f32, 0, i, 1))
         .collect::<Vec<_>>();
-    let map = layered_map(&walls)?;
+    let commander = Actor::named("Commander").who_can(layered_map(&walls)?);
     let origin = Vec3::new(10.0, 2.0, 10.0);
-    let shot = |distance| map.shot_path(origin, origin + Vec3::Z * distance, |_| false);
+    let shot =
+        |distance| commander.asks(line_of_fire(origin, origin + Vec3::Z * distance, |_| false));
     for n in [9, 32] {
         assert!(
             matches!(shot(n as f32 + 0.1), ShotPath::Breakable(hits) if hits.len() == n && hits.windows(2).all(|pair| pair[0].distance < pair[1].distance))
@@ -239,12 +294,16 @@ fn verified_standing_tree_blocks_only_the_driving_probe_until_it_falls() -> Resu
     }
     fs::write(map.join("trees.bin"), trees)?;
     let bundle = ResourceBundle::open(directory.path())?;
-    let geometry = MapGeometry::load(&bundle, "spaces/test", 7)?;
+    let commander =
+        Actor::named("Commander").who_can(MapGeometry::load(&bundle, "spaces/test", 7)?);
     let start = Vec3::new(10.0, 1.0, 10.0);
     let end = Vec3::new(10.0, 1.0, 20.0);
-    assert_eq!(geometry.shot_path(start, end, |_| false), ShotPath::Clear);
+    assert_eq!(
+        commander.asks(line_of_fire(start, end, |_| false)),
+        ShotPath::Clear
+    );
     let VehiclePath::Breakable(tree) =
-        geometry.vehicle_path(start.xz(), end.xz(), 0.5, 1.0, |_| false)
+        commander.asks(route(start.xz(), end.xz(), 0.5, 1.0, |_| false))
     else {
         panic!("standing trunk must be a vehicle contact")
     };
@@ -257,9 +316,9 @@ fn verified_standing_tree_blocks_only_the_driving_probe_until_it_falls() -> Resu
         (Object::Native(123), TREE_PART, 6)
     );
     assert_eq!(
-        geometry.vehicle_path(start.xz(), end.xz(), 0.5, 1.0, |part| tree
+        commander.asks(route(start.xz(), end.xz(), 0.5, 1.0, |part| tree
             .fragment
-            .same_part(part)),
+            .same_part(part))),
         VehiclePath::Clear
     );
     Ok(())
@@ -270,16 +329,18 @@ fn verified_standing_tree_blocks_only_the_driving_probe_until_it_falls() -> Resu
 fn munich_replay_fragile_is_a_driving_contact_in_the_resource_map() -> Result<()> {
     let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let bundle = ResourceBundle::open(std::path::Path::new(&root))?;
-    let map = MapGeometry::load(&bundle, "spaces/17_munchen", 17)?;
+    let commander =
+        Actor::named("Commander").who_can(MapGeometry::load(&bundle, "spaces/17_munchen", 17)?);
     let start = Vec2::new(-44.44263, -89.506325);
     let (sin, cos) = 0.5797657_f32.sin_cos();
     let end = start + Vec2::new(sin, cos) * 9.0;
-    let VehiclePath::Breakable(hit) = map.vehicle_path(start, end, 0.65, 1.25, |_| false) else {
+    let VehiclePath::Breakable(hit) = commander.asks(route(start, end, 0.65, 1.25, |_| false))
+    else {
         panic!("expected a breakable obstruction on the Munich replay approach");
     };
     assert_eq!(hit.fragment.part, 1);
     assert!(matches!(
-        map.vehicle_path(start, end, 0.65, 1.25, |_| true),
+        commander.asks(route(start, end, 0.65, 1.25, |_| true)),
         VehiclePath::Clear
     ));
     Ok(())
@@ -289,9 +350,12 @@ fn munich_replay_fragile_is_a_driving_contact_in_the_resource_map() -> Result<()
 fn prebattle_waypoints_follow_the_gameplay_mask_and_authored_team() -> Result<()> {
     use crate::pxml::{Element, Value, Vector};
     let directory = flat_map()?;
-    let bundle = ResourceBundle::open(directory.path())?;
+    let host = Actor::named("Host").who_can(ResourceBundle::open(directory.path())?);
     let geometry = "spaces/test";
-    assert!(bundle.prebattle_markers(geometry, 7)?.is_empty());
+    assert!(
+        host.asks(|bundle| bundle.prebattle_markers(geometry, 7))?
+            .is_empty()
+    );
     let mut objects = Element::new();
     let position = Vec3::new(-350.00644, 1.982673, -43.315254);
     let matrix = Affine3A::from_translation(position).to_cols_array();
@@ -318,12 +382,12 @@ fn prebattle_waypoints_follow_the_gameplay_mask_and_authored_team() -> Result<()
         )?,
         &objects,
     )?;
-    let standard = bundle.prebattle_markers(geometry, 7)?;
+    let standard = host.asks(|bundle| bundle.prebattle_markers(geometry, 7))?;
     assert_eq!(standard.len(), 1);
     assert_eq!(standard[0].teams, [true, true]);
     assert_eq!(standard[0].position, position);
     assert_eq!(standard[0].name, "Location");
-    let encounter = bundle.prebattle_markers(geometry, (1 << 16) | 7)?;
+    let encounter = host.asks(|bundle| bundle.prebattle_markers(geometry, (1 << 16) | 7))?;
     assert_eq!(
         encounter
             .iter()

@@ -3,6 +3,56 @@ use crate::application::{BattleParticipant, VehicleCommand, VehicleControl};
 use delivery::QueuedDelivery;
 use glam::Vec3Swizzles;
 use projectile_tests::profile;
+use wot_screenplay::Actor;
+
+type LaunchArena = fn(u32) -> (u32, BattleSimulation);
+
+fn arena_host() -> Actor<LaunchArena> {
+    Actor::named("Arena host").who_can(prepare)
+}
+
+struct DriverSeat<'a> {
+    battle: &'a mut Battle,
+    driver: ParticipantId,
+}
+
+fn take_control(battle: &mut Battle, driver: ParticipantId) -> Actor<DriverSeat<'_>> {
+    Actor::named("Test driver").who_can(DriverSeat { battle, driver })
+}
+
+fn drive_for(ticks: std::ops::RangeInclusive<u32>) -> impl FnOnce(&mut DriverSeat) {
+    move |seat| {
+        for tick in ticks {
+            seat.battle.advance_world(0.1, f64::from(tick) / 10.0);
+        }
+    }
+}
+
+fn control(flags: u8) -> impl FnOnce(&mut DriverSeat) -> bool {
+    move |seat| {
+        seat.battle
+            .players
+            .get_mut(&seat.driver)
+            .unwrap()
+            .tank
+            .drive(flags)
+    }
+}
+
+fn set_velocity(velocity: Vec3, yaw_rate: f32) -> impl FnOnce(&mut DriverSeat) {
+    move |seat| {
+        seat.battle.physics.seed_vehicle_velocity(
+            &mut seat.battle.players,
+            seat.driver,
+            velocity,
+            yaw_rate,
+        );
+    }
+}
+
+fn vehicle_position(seat: &DriverSeat) -> Vec3 {
+    seat.battle.players[&seat.driver].vehicle.position
+}
 
 fn prepare(count: u32) -> (u32, BattleSimulation) {
     prepare_on("47_canada_a", count)
@@ -112,9 +162,7 @@ mod acceptance {
     mod pushing;
     mod westfield;
     use super::*;
-    use opentelemetry::trace::TracerProvider;
-    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-    use tracing_subscriber::prelude::*;
+    use crate::infrastructure::test_telemetry::*;
 
     use opentelemetry_sdk::trace::SpanData;
 
@@ -152,23 +200,16 @@ mod acceptance {
             entrant.vehicle.performance = Some(profile());
             driver.tank = entrant.tank();
             place(driver, Vec3::ZERO, 0.0);
-            for tick in 1..=10 {
-                battle.advance_world(0.1, f64::from(tick) / 10.0);
-            }
-            battle.players.get_mut(&id).unwrap().tank.drive(1);
-            for tick in 11..=30 {
-                battle.advance_world(0.1, f64::from(tick) / 10.0);
-            }
-            let at_speed = battle.players[&id].vehicle.position.z;
-            battle.players.get_mut(&id).unwrap().tank.drive(64);
-            for tick in 31..=40 {
-                battle.advance_world(0.1, f64::from(tick) / 10.0);
-            }
-            let stopped = battle.players[&id].vehicle.position;
-            battle.players.get_mut(&id).unwrap().tank.drive(8);
-            for tick in 41..=50 {
-                battle.advance_world(0.1, f64::from(tick) / 10.0);
-            }
+            let mut crew = take_control(battle, id);
+            crew.attempts_to(drive_for(1..=10));
+            crew.attempts_to(control(1));
+            crew.attempts_to(drive_for(11..=30));
+            let at_speed = crew.asks(vehicle_position).z;
+            crew.attempts_to(control(64));
+            crew.attempts_to(drive_for(31..=40));
+            let stopped = crew.asks(vehicle_position);
+            crew.attempts_to(control(8));
+            crew.attempts_to(drive_for(41..=50));
             let player = &battle.players[&id];
             let braking = stopped.z - at_speed;
             let rotation = player.vehicle.direction.z;
@@ -228,14 +269,9 @@ mod acceptance {
         let start = battle.started_at;
         let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("hull-physics")));
         let mut delivered = Vec::new();
-        tracing::subscriber::with_default(subscriber, || {
+        let analyst = telemetry_analyst("hull-physics");
+        {
             for tick in 1..=95 {
                 if tick == 6 {
                     for participant in [1, 2] {
@@ -250,7 +286,7 @@ mod acceptance {
                     }
                 }
             }
-        });
+        }
         let players = &simulation.active[&id].players;
         let top = players[&ParticipantId(1)].vehicle.position;
         let below = players[&ParticipantId(2)].vehicle.position;
@@ -301,8 +337,7 @@ mod acceptance {
         );
         drop(delivered);
         drop(simulation);
-        provider.force_flush().unwrap();
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         for entity in ["12", "22"] {
             assert!(spans.iter().any(|motion| {
                 motion.name == "battles.world_motion"
@@ -333,87 +368,95 @@ mod acceptance {
 #[test]
 #[ignore = "Local release benchmark with WOT_RESOURCE_DIR"]
 fn measure_thirty_driver_arena_ticks() {
-    benchmark_arena_ticks(false);
+    arena_host().attempts_to(benchmark_ticks(Deployment::AtSpawn));
 }
 
 #[test]
 #[ignore = "Local release benchmark with WOT_RESOURCE_DIR"]
 fn measure_thirty_dispersed_driver_arena_ticks() {
-    benchmark_arena_ticks(true);
+    arena_host().attempts_to(benchmark_ticks(Deployment::Dispersed));
 }
 
-fn benchmark_arena_ticks(dispersed: bool) {
-    let (id, mut simulation) = prepare(30);
-    for player in simulation.active.get_mut(&id).unwrap().players.values_mut() {
-        let vehicle = player.tank.performance.as_mut().unwrap();
-        vehicle.turret_bounds = Some([Vec3::new(-1.0, 0.0, -1.25), Vec3::new(1.0, 1.0, 1.5)]);
-    }
-    if dispersed {
-        let battle = simulation.active.get_mut(&id).unwrap();
-        for i in 0..30 {
-            let [min, max] = battle.map.bounds;
-            let location = min
-                + (max - min)
-                    * Vec2::new(((i % 6) as f32 + 0.5) / 6.0, ((i / 6) as f32 + 0.5) / 5.0);
-            let yaw = if i % 2 == 0 { 0.7 } else { -0.7 };
-            let (position, direction) = battle.ground.vehicle_pose(location, yaw).unwrap();
-            let player = battle.players.get_mut(&ParticipantId(i + 1)).unwrap();
-            place(player, position, yaw);
-            player.tank.set_hull_tilt(direction);
-            player.vehicle.direction = direction;
+enum Deployment {
+    AtSpawn,
+    Dispersed,
+}
+
+fn benchmark_ticks(deployment: Deployment) -> impl FnOnce(&mut LaunchArena) {
+    move |launch| {
+        let (id, mut simulation) = launch(30);
+        let dispersed = matches!(deployment, Deployment::Dispersed);
+        for player in simulation.active.get_mut(&id).unwrap().players.values_mut() {
+            let vehicle = player.tank.performance.as_mut().unwrap();
+            vehicle.turret_bounds = Some([Vec3::new(-1.0, 0.0, -1.25), Vec3::new(1.0, 1.0, 1.5)]);
         }
-    }
-    let start = simulation.active[&id].started_at;
-    let (outbox, mut rx) = tokio::sync::mpsc::channel(2048);
-    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    for id in 1..=30 {
-        drive(&mut simulation, &mut delivery, id, 1);
-    }
-    let mut samples = Vec::new();
-    let mut snapshots = 0;
-    for tick in 1..=320 {
-        if tick % 50 == 0 {
-            for id in 1..=30 {
-                simulation.vehicle_control_with_delivery(
-                    &mut delivery,
-                    VehicleControl {
-                        participant: ParticipantId(u64::from(id)),
-                        entity_id: id * 10 + 1,
-                        method: "vehicle_stopTrackingWithGun".into(),
-                        argument_count: 2,
-                        command: VehicleCommand::AimAngles {
-                            yaw: if tick % 100 == 0 { 1.5 } else { -1.5 },
-                            pitch: 0.0,
+        if dispersed {
+            let battle = simulation.active.get_mut(&id).unwrap();
+            for i in 0..30 {
+                let [min, max] = battle.map.bounds;
+                let location = min
+                    + (max - min)
+                        * Vec2::new(((i % 6) as f32 + 0.5) / 6.0, ((i / 6) as f32 + 0.5) / 5.0);
+                let yaw = if i % 2 == 0 { 0.7 } else { -0.7 };
+                let (position, direction) = battle.ground.vehicle_pose(location, yaw).unwrap();
+                let player = battle.players.get_mut(&ParticipantId(i + 1)).unwrap();
+                place(player, position, yaw);
+                player.tank.set_hull_tilt(direction);
+                player.vehicle.direction = direction;
+            }
+        }
+        let start = simulation.active[&id].started_at;
+        let (outbox, mut rx) = tokio::sync::mpsc::channel(2048);
+        let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        for id in 1..=30 {
+            drive(&mut simulation, &mut delivery, id, 1);
+        }
+        let mut samples = Vec::new();
+        let mut snapshots = 0;
+        for tick in 1..=320 {
+            if tick % 50 == 0 {
+                for id in 1..=30 {
+                    simulation.vehicle_control_with_delivery(
+                        &mut delivery,
+                        VehicleControl {
+                            participant: ParticipantId(u64::from(id)),
+                            entity_id: id * 10 + 1,
+                            method: "vehicle_stopTrackingWithGun".into(),
+                            argument_count: 2,
+                            command: VehicleCommand::AimAngles {
+                                yaw: if tick % 100 == 0 { 1.5 } else { -1.5 },
+                                pitch: 0.0,
+                            },
                         },
-                    },
-                );
-                drive(
-                    &mut simulation,
-                    &mut delivery,
-                    id,
-                    if tick % 100 == 0 { 1 } else { 1 | 8 },
-                );
+                    );
+                    drive(
+                        &mut simulation,
+                        &mut delivery,
+                        id,
+                        if tick % 100 == 0 { 1 } else { 1 | 8 },
+                    );
+                }
+            }
+            let now = Instant::now();
+            simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
+            if tick > 20 {
+                samples.push(now.elapsed());
+            }
+            while let Ok(message) = rx.try_recv() {
+                if let BattleOutput::Positions(snapshot) = message {
+                    assert_eq!(snapshot.recipients.len(), 30);
+                    snapshots += 1;
+                }
             }
         }
-        let now = Instant::now();
-        simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
-        if tick > 20 {
-            samples.push(now.elapsed());
-        }
-        while let Ok(message) = rx.try_recv() {
-            if let BattleOutput::Positions(snapshot) = message {
-                assert_eq!(snapshot.recipients.len(), 30);
-                snapshots += 1;
-            }
-        }
+        assert_eq!(snapshots, 320);
+        samples.sort_unstable();
+        eprintln!(
+            "30 drivers, dispersed={dispersed}, {} arena ticks: p50 {:?}, p95 {:?}, max {:?}",
+            samples.len(),
+            samples[150],
+            samples[284],
+            samples.last().unwrap()
+        );
     }
-    assert_eq!(snapshots, 320);
-    samples.sort_unstable();
-    eprintln!(
-        "30 drivers, dispersed={dispersed}, {} arena ticks: p50 {:?}, p95 {:?}, max {:?}",
-        samples.len(),
-        samples[150],
-        samples[284],
-        samples.last().unwrap()
-    );
 }

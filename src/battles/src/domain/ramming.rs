@@ -110,6 +110,7 @@ pub(crate) fn critical_strikes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn vehicle(mass_kg: f32, armor_mm: f32) -> RammingVehicle {
         RammingVehicle {
@@ -119,38 +120,59 @@ mod tests {
         }
     }
 
+    fn driver_with(settings: BattleParameters) -> Actor<BattleParameters> {
+        Actor::named("Driver").who_can(settings)
+    }
+
+    fn collision_at(
+        speed: f32,
+        vehicles: [RammingVehicle; 2],
+    ) -> impl FnOnce(&BattleParameters) -> RammingDamage {
+        move |settings| resolve(speed, vehicles, settings)
+    }
+
     #[test]
     fn supported_weight_costs_equal_hull_hp_and_uses_each_suspension_factor() {
-        let modifiers = [
+        let driver = Actor::named("Driver").who_can([
             RammingModifiers::default(),
             RammingModifiers {
                 damage_received_factor: 0.75,
                 suspension_damage_received_factor: 0.5,
                 ..Default::default()
             },
-        ];
+        ]);
         let parameters = BattleParameters::default();
-        let damage = pressure(40.0, modifiers, &parameters);
+        let damage = driver.asks(|modifiers| pressure(40.0, *modifiers, &parameters));
         assert_eq!(damage.hp, [20, 20]);
         assert_eq!(damage.suspension_hp, [20, 10]);
         let disabled = BattleParameters {
             pressure_damage_per_kns: 0.0,
             ..parameters
         };
-        assert_eq!(pressure(40.0, modifiers, &disabled).hp, [0; 2]);
-        assert_eq!(pressure(f32::MAX, modifiers, &parameters).hp, [u16::MAX; 2]);
+        assert_eq!(
+            driver
+                .asks(|modifiers| pressure(40.0, *modifiers, &disabled))
+                .hp,
+            [0; 2]
+        );
+        assert_eq!(
+            driver
+                .asks(|modifiers| pressure(f32::MAX, *modifiers, &parameters))
+                .hp,
+            [u16::MAX; 2]
+        );
     }
 
     #[test]
     fn opposite_mass_share_and_squared_approach_speed() {
         let pair = [vehicle(75_000.0, 0.0), vehicle(25_000.0, 0.0)];
-        let parameters = BattleParameters::default();
-        let impact = resolve(10.0, pair, &parameters);
+        let driver = driver_with(BattleParameters::default());
+        let impact = driver.asks(collision_at(10.0, pair));
         assert_eq!(impact.energy_kilojoules, 5000.0);
         assert_eq!(impact.hp, [125, 375]);
-        assert_eq!(resolve(20.0, pair, &parameters).hp, [500, 1500]);
+        assert_eq!(driver.asks(collision_at(20.0, pair)).hp, [500, 1500]);
         assert_eq!(
-            resolve(10.0, [pair[1], pair[0]], &parameters).hp,
+            driver.asks(collision_at(10.0, [pair[1], pair[0]])).hp,
             [375, 125]
         );
     }
@@ -158,40 +180,40 @@ mod tests {
     #[test]
     fn local_armor_and_liner_can_absorb_all_incoming_hp() {
         let pair = [vehicle(30_000.0, 100.0), vehicle(30_000.0, 30.0)];
-        let parameters = BattleParameters::default();
-        assert_eq!(resolve(10.0, pair, &parameters).hp, [40, 117]);
+        let driver = driver_with(BattleParameters::default());
+        assert_eq!(driver.asks(collision_at(10.0, pair)).hp, [40, 117]);
         let mut equipped = pair;
         equipped[0].modifiers.armor_protection_factor = 1.5;
-        assert_eq!(resolve(10.0, equipped, &parameters).hp, [0, 117]);
+        assert_eq!(driver.asks(collision_at(10.0, equipped)).hp, [0, 117]);
     }
 
     #[test]
     fn controlled_impact_modifies_its_owner_in_both_directions() {
+        let driver = driver_with(BattleParameters::default());
         let mut pair = [vehicle(30_000.0, 0.0); 2];
         pair[0].modifiers.damage_dealt_factor = 1.2;
         pair[0].modifiers.damage_received_factor = 0.75;
         pair[0].modifiers.suspension_damage_received_factor = 0.5;
         assert_eq!(
-            resolve(10.0, pair, &BattleParameters::default()).suspension_hp,
+            driver.asks(collision_at(10.0, pair)).suspension_hp,
             [75, 180]
         );
-        assert_eq!(
-            resolve(10.0, pair, &BattleParameters::default()).hp,
-            [113, 180]
-        );
+        assert_eq!(driver.asks(collision_at(10.0, pair)).hp, [113, 180]);
     }
 
     #[test]
     fn only_closing_vehicles_with_valid_mass_can_take_damage() {
         let pair = [vehicle(30_000.0, 0.0); 2];
-        let parameters = BattleParameters::default();
+        let driver = driver_with(BattleParameters::default());
         for speed in [-1.0, 0.0, f32::NAN, f32::INFINITY] {
-            let impact = resolve(speed, pair, &parameters);
+            let impact = driver.asks(collision_at(speed, pair));
             assert_eq!((impact.hp, impact.energy_kilojoules), ([0; 2], 0.0));
         }
         for mass in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert_eq!(
-                resolve(10.0, [vehicle(mass, 0.0), pair[1]], &parameters).hp,
+                driver
+                    .asks(collision_at(10.0, [vehicle(mass, 0.0), pair[1]]))
+                    .hp,
                 [0; 2]
             );
         }
@@ -200,13 +222,13 @@ mod tests {
     #[test]
     fn tuning_zero_disables_hp_and_extremes_stay_representable() {
         let pair = [vehicle(f32::MAX, 0.0); 2];
-        let mut parameters = BattleParameters {
+        let mut driver = Actor::named("Driver").who_can(BattleParameters {
             ramming_damage_per_kilojoule: 0.0,
             ..BattleParameters::default()
-        };
-        assert_eq!(resolve(f32::MAX, pair, &parameters).hp, [0; 2]);
-        parameters.ramming_damage_per_kilojoule = f32::MAX;
-        let impact = resolve(f32::MAX, pair, &parameters);
+        });
+        assert_eq!(driver.asks(collision_at(f32::MAX, pair)).hp, [0; 2]);
+        driver.attempts_to(|settings| settings.ramming_damage_per_kilojoule = f32::MAX);
+        let impact = driver.asks(collision_at(f32::MAX, pair));
         assert_eq!(impact.hp, [u16::MAX; 2]);
         assert_eq!(impact.energy_kilojoules, f32::MAX);
     }

@@ -292,9 +292,11 @@ impl PlayerPagination {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn registration_email_contract() {
+        let mut player = Actor::named("Player").who_can(NewPlayer::from_registration);
         #[derive(Deserialize)]
         struct Example {
             email: String,
@@ -306,12 +308,14 @@ mod tests {
         ))
         .unwrap();
         for Example { email, accepted } in examples {
-            let result = NewPlayer::from_registration(
-                email.clone(),
-                "Commander".into(),
-                "Tank123!".into(),
-                "Tank123!",
-            );
+            let result = player.attempts_to(|register| {
+                register(
+                    email.clone(),
+                    "Commander".into(),
+                    "Tank123!".into(),
+                    "Tank123!",
+                )
+            });
             if accepted {
                 assert!(result.is_ok(), "{email} should be accepted");
             } else {

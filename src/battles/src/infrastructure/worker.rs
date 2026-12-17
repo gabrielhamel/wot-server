@@ -527,7 +527,7 @@ mod tests {
         let (commands, mut inbox) = mpsc::channel(1);
         let (bot_commands, _bot_inbox) = mpsc::channel(1);
         let (_outbox, outputs) = mpsc::channel(1);
-        let worker = BattleWorker {
+        let mut host = wot_screenplay::Actor::named("Arena host").who_can(BattleWorker {
             commands,
             bot_commands,
             connectors: BotConnectors::default(),
@@ -540,25 +540,26 @@ mod tests {
             active: Arc::new(AtomicUsize::new(0)),
             maps: BTreeMap::new(),
             task: tokio::spawn(async {}),
-        };
+        });
         let participant = ParticipantId(3);
-        let reservation = worker.reserve_start().unwrap();
+        let reservation = host.attempts_to(|worker| worker.reserve_start()).unwrap();
         assert!(matches!(
-            worker.enter(participant),
+            host.attempts_to(|worker| worker.enter(participant)),
             Err(BattleQueueError::Full)
         ));
 
         drop(reservation);
-        worker.enter(participant).unwrap();
+        host.attempts_to(|worker| worker.enter(participant))
+            .unwrap();
         assert!(matches!(
-            worker.reserve_start(),
+            host.attempts_to(|worker| worker.reserve_start()),
             Err(BattleQueueError::Full)
         ));
         assert!(matches!(inbox.try_recv(), Ok((_, BattleCommand::Enter(id))) if id == participant));
 
         drop(inbox);
         assert!(matches!(
-            worker.disconnect(participant),
+            host.attempts_to(|worker| worker.disconnect(participant)),
             Err(BattleQueueError::Closed)
         ));
     }
@@ -579,7 +580,7 @@ mod tests {
                 BattleLaunchRejection::ArenaUnavailable,
             ))
         });
-        let mut worker = BattleWorker::spawn(
+        let worker = BattleWorker::spawn(
             &handle,
             SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
             None,
@@ -587,81 +588,94 @@ mod tests {
             preparation,
         );
         let now = Instant::now();
-        worker.reserve_start().unwrap().start(PreparedBattle {
-            id: 1,
-            battle: Battle {
-                scenery_shot_rules: Default::default(),
-                parameters: Default::default(),
-                map: ArenaMap {
-                    season: Default::default(),
-                    name: "Test Map".into(),
-                    random_duration: None,
-                    geometry: String::new(),
-                    spawns: [Vec2::ZERO; 2],
-                    bounds: [Vec2::ZERO; 2],
-                    base_ids: Vec::new(),
+        let mut host = wot_screenplay::Actor::named("Arena host").who_can(worker);
+        host.attempts_to(|worker| worker.reserve_start())
+            .unwrap()
+            .start(PreparedBattle {
+                id: 1,
+                battle: Battle {
+                    scenery_shot_rules: Default::default(),
+                    parameters: Default::default(),
+                    map: ArenaMap {
+                        season: Default::default(),
+                        name: "Test Map".into(),
+                        random_duration: None,
+                        geometry: String::new(),
+                        spawns: [Vec2::ZERO; 2],
+                        bounds: [Vec2::ZERO; 2],
+                        base_ids: Vec::new(),
+                    },
+                    ground: Arc::new(Terrain::empty()),
+                    obstacles: Scenery::default(),
+                    physics: crate::infrastructure::physics::ArenaPhysics::new(
+                        &Terrain::empty(),
+                        &Scenery::default(),
+                        [Vec2::splat(-1.0), Vec2::ONE],
+                        Default::default(),
+                    )
+                    .unwrap(),
+                    areas: Default::default(),
+                    spotting: Default::default(),
+                    pending_spotting_alerts: Default::default(),
+                    ramming_feedback: Default::default(),
+                    arena_type: 1,
+                    players: Default::default(),
+                    started_at: now,
+                    last_snapshot_tick: None,
+                    round: Round::new(now, Duration::from_secs(300), &Default::default()),
+                    launch: None,
+                    pings: Default::default(),
+                    prebattle_markers: Vec::new(),
+                    shot_sequence: 0,
+                    projectiles: Default::default(),
+                    finish_span: None,
+                    roster_count: 0,
                 },
-                ground: Arc::new(Terrain::empty()),
-                obstacles: Scenery::default(),
-                physics: crate::infrastructure::physics::ArenaPhysics::new(
-                    &Terrain::empty(),
-                    &Scenery::default(),
-                    [Vec2::splat(-1.0), Vec2::ONE],
-                    Default::default(),
-                )
-                .unwrap(),
-                areas: Default::default(),
-                spotting: Default::default(),
-                pending_spotting_alerts: Default::default(),
-                ramming_feedback: Default::default(),
-                arena_type: 1,
-                players: Default::default(),
-                started_at: now,
-                last_snapshot_tick: None,
-                round: Round::new(now, Duration::from_secs(300), &Default::default()),
-                launch: None,
-                pings: Default::default(),
-                prebattle_markers: Vec::new(),
-                shot_sequence: 0,
-                projectiles: Default::default(),
-                finish_span: None,
-                roster_count: 0,
-            },
-        });
+            });
 
         let timeout = Duration::from_secs(3);
         assert!(matches!(
-            tokio::time::timeout(timeout, worker.outputs.recv()).await,
+            tokio::time::timeout(
+                timeout,
+                host.attempts_to_async(async |worker| worker.outputs.recv().await)
+            )
+            .await,
             Ok(Some(BattleOutput::Tick { .. }))
         ));
-        let request = worker
-            .prepare(
-                BattleLaunch {
-                    parameters: Default::default(),
-                    arena_type: 2,
-                    duration: Duration::from_secs(300),
-                    mode: BattleMode::Training,
-                    participants: Vec::new(),
-                },
-                Vec::new(),
-            )
+        let request = host
+            .attempts_to(|worker| {
+                worker.prepare(
+                    BattleLaunch {
+                        parameters: Default::default(),
+                        arena_type: 2,
+                        duration: Duration::from_secs(300),
+                        mode: BattleMode::Training,
+                        participants: Vec::new(),
+                    },
+                    Vec::new(),
+                )
+            })
             .unwrap();
         assert_eq!(
             tokio::time::timeout(timeout, loading.recv()).await.unwrap(),
             Some(())
         );
-        while worker.try_output().is_some() {}
+        while host.attempts_to(|worker| worker.try_output()).is_some() {}
         for _ in 0..2 {
             assert!(matches!(
-                tokio::time::timeout(timeout, worker.outputs.recv()).await,
+                tokio::time::timeout(
+                    timeout,
+                    host.attempts_to_async(async |worker| worker.outputs.recv().await)
+                )
+                .await,
                 Ok(Some(BattleOutput::Tick { .. }))
             ));
         }
-        assert!(worker.try_prepared().is_none());
+        assert!(host.attempts_to(|worker| worker.try_prepared()).is_none());
         resume.send(()).unwrap();
         let prepared = tokio::time::timeout(timeout, async {
             loop {
-                if let Some(prepared) = worker.try_prepared() {
+                if let Some(prepared) = host.attempts_to(|worker| worker.try_prepared()) {
                     break prepared;
                 }
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -675,7 +689,7 @@ mod tests {
             BattlePreparation::Rejected(BattleLaunchRejection::ArenaUnavailable)
         ));
 
-        tokio::task::spawn_blocking(move || worker.shutdown(&handle))
+        tokio::task::spawn_blocking(move || host.into_ability().shutdown(&handle))
             .await
             .unwrap()
             .unwrap();

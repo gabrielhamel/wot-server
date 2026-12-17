@@ -1,29 +1,23 @@
-use wot_accounts::test_support::*;
+#[path = "support/garage_account.rs"]
+mod garage_account;
 
-fn snapshot() -> AccountSnapshot {
-    AccountSnapshot {
-        crew: None,
-        id: 1,
-        display_name: "Player".into(),
-        revision: 1,
-        balances: Balances {
+use garage_account::{driver_of, wallet};
+use wot_accounts::test_support::*;
+use wot_screenplay::Actor;
+
+fn buyer() -> Actor<AccountSnapshot> {
+    driver_of(
+        "test:starter",
+        Balances {
             credits: 10_000,
             gold: 1_000,
             slots: 2,
             ..Default::default()
         },
-        vehicles: vec![OwnedVehicle {
-            inventory_id: 42,
-            catalog_key: "test:starter".into(),
-            ammunition: None,
-            has_crew: true,
-        }],
-        depot_shells: Default::default(),
-        progression: Default::default(),
-        settings: Default::default(),
-    }
+    )
 }
-fn rules() -> VehiclePurchaseRules {
+
+fn standard_vehicle() -> VehiclePurchaseRules {
     VehiclePurchaseRules {
         catalog_key: "test:next".into(),
         price: Some(VehicleCost {
@@ -39,90 +33,108 @@ fn rules() -> VehiclePurchaseRules {
         }),
     }
 }
-fn options() -> VehiclePurchaseOptions {
+
+fn with_crew_and_shells() -> VehiclePurchaseOptions {
     VehiclePurchaseOptions {
         crew: Some(CrewRecruitment::Free),
         ammunition: true,
     }
 }
 
+fn empty_vehicle() -> VehiclePurchaseOptions {
+    VehiclePurchaseOptions {
+        crew: None,
+        ammunition: false,
+    }
+}
+
+fn buy(
+    vehicle: &VehiclePurchaseRules,
+    options: VehiclePurchaseOptions,
+    researched: bool,
+) -> impl FnOnce(&mut AccountSnapshot) -> Result<i64, ProgressionError> {
+    move |account| vehicle.buy(account, options, researched)
+}
+
+fn buy_standard(account: &mut AccountSnapshot) -> Result<i64, ProgressionError> {
+    buy(&standard_vehicle(), with_crew_and_shells(), true)(account)
+}
+
+fn vehicles(account: &AccountSnapshot) -> &[OwnedVehicle] {
+    &account.vehicles
+}
+
 #[test]
 fn purchase_adds_stable_ownership_and_charges_requested_options() {
-    let mut s = snapshot();
-    let id = rules().buy(&mut s, options(), true).unwrap();
+    let mut player = buyer();
+    let id = player.attempts_to(buy_standard).unwrap();
+
     assert_eq!(id, 43);
-    assert_eq!(s.balances.credits, 6_940);
-    assert_eq!(s.balances.slots, 2);
-    assert_eq!(s.vehicles[0].inventory_id, 42);
-    let vehicle = &s.vehicles[1];
+    assert_eq!(player.asks(wallet).credits, 6_940);
+    assert_eq!(player.asks(wallet).slots, 2);
+    assert_eq!(player.asks(vehicles)[0].inventory_id, 42);
+    let vehicle = &player.asks(vehicles)[1];
     assert!(vehicle.has_crew);
     assert_eq!(
         vehicle.ammunition.as_ref().unwrap().loaded,
         vec![(100, 20), (200, 0)]
     );
+
     assert_eq!(
-        rules().buy(&mut s, options(), true).err(),
-        Some(ProgressionError::VehicleAlreadyOwned)
+        player.attempts_to(buy_standard),
+        Err(ProgressionError::VehicleAlreadyOwned)
     );
-    assert_eq!(s.balances.credits, 6_940);
+    assert_eq!(player.asks(wallet).credits, 6_940);
 }
 
 #[test]
 fn buying_without_crew_or_shells_is_persistable_and_does_not_grant_ammunition() {
-    let mut s = snapshot();
-    rules()
-        .buy(
-            &mut s,
-            VehiclePurchaseOptions {
-                crew: None,
-                ammunition: false,
-            },
-            true,
-        )
+    let mut player = buyer();
+    player
+        .attempts_to(buy(&standard_vehicle(), empty_vehicle(), true))
         .unwrap();
-    assert_eq!(s.balances.credits, 7_000);
-    assert!(!s.vehicles[1].has_crew);
+
+    assert_eq!(player.asks(wallet).credits, 7_000);
+    let vehicle = &player.asks(vehicles)[1];
+    assert!(!vehicle.has_crew);
     assert_eq!(
-        s.vehicles[1].ammunition.as_ref().unwrap().loaded,
+        vehicle.ammunition.as_ref().unwrap().loaded,
         vec![(100, 0), (200, 0)]
     );
 }
 
 #[test]
 fn crew_and_premium_prices_use_the_correct_wallet_currency() {
-    let mut s = snapshot();
-    s.balances.credits = 100_000;
-    rules()
-        .buy(
-            &mut s,
-            VehiclePurchaseOptions {
-                crew: Some(CrewRecruitment::Credits),
-                ammunition: false,
-            },
-            true,
-        )
+    let mut player = buyer();
+    player.attempts_to(|account| account.balances.credits = 100_000);
+    let paid_crew = VehiclePurchaseOptions {
+        crew: Some(CrewRecruitment::Credits),
+        ammunition: false,
+    };
+    player
+        .attempts_to(buy(&standard_vehicle(), paid_crew, true))
         .unwrap();
-    assert_eq!(s.balances.credits, 37_000);
-    assert_eq!(s.balances.gold, 1_000);
-    let mut s = snapshot();
-    let mut premium = rules();
-    premium.requires_research = false;
-    premium.price = Some(VehicleCost {
-        credits: 0,
-        gold: 100,
-    });
-    premium
-        .buy(
-            &mut s,
-            VehiclePurchaseOptions {
-                crew: Some(CrewRecruitment::Gold),
-                ammunition: false,
-            },
-            false,
-        )
+    assert_eq!(player.asks(wallet).credits, 37_000);
+    assert_eq!(player.asks(wallet).gold, 1_000);
+
+    let mut premium_buyer = buyer();
+    let premium = VehiclePurchaseRules {
+        requires_research: false,
+        price: Some(VehicleCost {
+            credits: 0,
+            gold: 100,
+        }),
+        ..standard_vehicle()
+    };
+    let gold_crew = VehiclePurchaseOptions {
+        crew: Some(CrewRecruitment::Gold),
+        ammunition: false,
+    };
+    premium_buyer
+        .attempts_to(buy(&premium, gold_crew, false))
         .unwrap();
-    assert_eq!(s.balances.gold, 300);
-    assert_eq!(s.balances.credits, 10_000);
+    assert_eq!(premium_buyer.asks(wallet).gold, 300);
+    assert_eq!(premium_buyer.asks(wallet).credits, 10_000);
 }
 
 #[test]
@@ -133,62 +145,70 @@ fn unavailable_research_slots_and_money_never_change_ownership_or_balances() {
         (true, 0, 10_000, ProgressionError::NoFreeSlot),
         (true, 2, 3_000, ProgressionError::NotEnoughMoney),
     ] {
-        let mut s = snapshot();
-        s.balances.slots = slots;
-        s.balances.credits = credits;
-        let before = s.balances.clone();
-        assert_eq!(
-            rules().buy(&mut s, options(), researched).err(),
-            Some(expected)
-        );
-        assert_eq!(s.vehicles.len(), 1);
-        assert_eq!(s.balances, before);
+        let mut player = buyer();
+        player.attempts_to(|account| {
+            account.balances.slots = slots;
+            account.balances.credits = credits;
+        });
+        let before = player.asks(wallet);
+        let vehicle = standard_vehicle();
+        let purchase = buy(&vehicle, with_crew_and_shells(), researched);
+        assert_eq!(player.attempts_to(purchase), Err(expected));
+        assert_eq!(player.asks(vehicles).len(), 1);
+        assert_eq!(player.asks(wallet), before);
     }
-    let mut s = snapshot();
-    let mut r = rules();
-    r.price = None;
+
+    let mut player = buyer();
+    let unavailable = VehiclePurchaseRules {
+        price: None,
+        ..standard_vehicle()
+    };
     assert_eq!(
-        r.buy(&mut s, options(), true).err(),
-        Some(ProgressionError::NotForSale)
+        player.attempts_to(buy(&unavailable, with_crew_and_shells(), true)),
+        Err(ProgressionError::NotForSale)
     );
-    assert_eq!(s.vehicles.len(), 1);
+    assert_eq!(player.asks(vehicles).len(), 1);
 }
 
 #[test]
 fn inventory_and_cost_overflow_are_rejected_before_charging() {
-    let mut s = snapshot();
-    s.vehicles[0].inventory_id = i64::MAX;
-    assert!(rules().buy(&mut s, options(), true).is_err());
-    assert_eq!(s.balances.credits, 10_000);
-    let mut s = snapshot();
-    let mut r = rules();
-    r.price = Some(VehicleCost {
-        credits: i64::MAX,
-        gold: 0,
-    });
-    assert!(r.buy(&mut s, options(), true).is_err());
-    assert_eq!(s.balances.credits, 10_000);
-    assert_eq!(s.vehicles.len(), 1);
+    let mut player = buyer();
+    player.attempts_to(|account| account.vehicles[0].inventory_id = i64::MAX);
+    assert!(player.attempts_to(buy_standard).is_err());
+    assert_eq!(player.asks(wallet).credits, 10_000);
+
+    let mut player = buyer();
+    let expensive = VehiclePurchaseRules {
+        price: Some(VehicleCost {
+            credits: i64::MAX,
+            gold: 0,
+        }),
+        ..standard_vehicle()
+    };
+    assert!(
+        player
+            .attempts_to(buy(&expensive, with_crew_and_shells(), true))
+            .is_err()
+    );
+    assert_eq!(player.asks(wallet).credits, 10_000);
+    assert_eq!(player.asks(vehicles).len(), 1);
 }
 
 #[test]
 fn unavailable_shell_bundle_does_not_prevent_buying_an_empty_vehicle() {
-    let mut s = snapshot();
-    let mut r = rules();
-    r.ammunition_cost = None;
+    let mut player = buyer();
+    let vehicle = VehiclePurchaseRules {
+        ammunition_cost: None,
+        ..standard_vehicle()
+    };
     assert_eq!(
-        r.buy(&mut s, options(), true).err(),
-        Some(ProgressionError::NotForSale)
+        player.attempts_to(buy(&vehicle, with_crew_and_shells(), true)),
+        Err(ProgressionError::NotForSale)
     );
-    assert_eq!(s.vehicles.len(), 1);
-    r.buy(
-        &mut s,
-        VehiclePurchaseOptions {
-            crew: None,
-            ammunition: false,
-        },
-        true,
-    )
-    .unwrap();
-    assert_eq!(s.balances.credits, 7_000);
+    assert_eq!(player.asks(vehicles).len(), 1);
+
+    player
+        .attempts_to(buy(&vehicle, empty_vehicle(), true))
+        .unwrap();
+    assert_eq!(player.asks(wallet).credits, 7_000);
 }

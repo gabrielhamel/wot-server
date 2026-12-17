@@ -140,13 +140,11 @@ fn fire_and_check_hull(
 ) -> u16 {
     let before = battle.players[&VICTIM].tank.health;
     let mut delivery = ImpactDelivery::default();
-    launch_from_control(battle, wire, id, &mut delivery);
-    battle.advance_projectiles(
-        &mut delivery,
-        wire,
-        id,
-        battle.started_at + Duration::from_secs(2),
-    );
+    let mut official = referee(id, wire, battle, &mut delivery);
+    official.attempts_to(launch_from_control);
+    official.attempts_to(advance_shells_to(
+        official.asks(battle_start) + Duration::from_secs(2),
+    ));
     assert!(matches!(delivery.tracers.as_slice(), [(_, false, _)]));
     assert_eq!(delivery.stops, [delivery.tracers[0].0]);
     assert!(delivery.ground_impacts.is_empty());
@@ -204,19 +202,21 @@ fn fire_and_check_hull(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Himmelsdorf scenery and the EU vehicle armor catalog"]
 fn himmelsdorf_he_breaks_metal_and_spalls_the_t100_lt_hull_behind_it() {
-    let launch = RecordedLaunch {
+    let mut gunner = Actor::named("Replay gunner").who_can(RecordedLaunch {
         muzzle: Vec3::new(-185.22615, 3.0157237, -268.93893),
         velocity: Vec3::new(-25.524948, -5.2543163, 676.202),
         gravity: 7.7774873,
-    };
+    });
     let (id, mut battle, wire, resources) = replay_scene(("spaces/04_himmelsdorf", 4));
-    let compact = launch.load(
-        &resources,
-        &mut battle,
-        "ussr",
-        "R88_Object268",
-        "_152mm_53_OF_551M_268",
-    );
+    let compact = gunner.attempts_to(|launch| {
+        launch.load(
+            &resources,
+            &mut battle,
+            "ussr",
+            "R88_Object268",
+            "_152mm_53_OF_551M_268",
+        )
+    });
     assert_eq!(compact, 0x1a00a);
     mount_hull(
         &resources,
@@ -228,7 +228,7 @@ fn himmelsdorf_he_breaks_metal_and_spalls_the_t100_lt_hull_behind_it() {
         461,
     );
     let cover = Vec3::new(-187.65944, 2.4792097, -204.47643);
-    let direction = launch.velocity.normalize();
+    let direction = gunner.ability().velocity.normalize();
     let hit = battle
         .obstacles
         .intersect(cover - direction, direction, 2.0)
@@ -255,18 +255,24 @@ fn himmelsdorf_he_breaks_metal_and_spalls_the_t100_lt_hull_behind_it() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Cliff scenery and the EU vehicle armor catalog"]
 fn cliff_fv215b_hesh_pierces_where_its_standard_he_spalls_the_same_wz113g_ft_hull() {
-    let launch = RecordedLaunch {
+    let mut gunner = Actor::named("Replay gunner").who_can(RecordedLaunch {
         muzzle: Vec3::new(-445.91534, -11.811888, -309.6431),
         velocity: Vec3::new(586.9023, 21.270483, 309.82138),
         gravity: 6.2784,
-    };
+    });
     for (shell, compact, effects, flag) in [
         ("_183mm_HESH", 0x525a, &[4][..], 0x10),
         ("_183mm_HE_Mk1", 0x535a, &[3, 4][..], 0x20),
     ] {
         let (id, mut battle, wire, resources) = replay_scene(("spaces/18_cliff", 18));
         assert_eq!(
-            launch.load(&resources, &mut battle, "uk", "GB48_FV215b_183", shell),
+            gunner.attempts_to(|launch| launch.load(
+                &resources,
+                &mut battle,
+                "uk",
+                "GB48_FV215b_183",
+                shell
+            )),
             compact
         );
         mount_hull(
@@ -313,10 +319,11 @@ fn nebelburg_fv4005_ground_burst_replica_breaks_the_recorded_fences_and_column()
     );
     let mut delivery = ImpactDelivery::default();
     let spans = record_flight(|| {
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        let end = battle.started_at + Duration::from_secs(2);
-        battle.advance_projectiles(&mut delivery, &wire, id, end);
-        assert_eq!(battle.players[&VICTIM].tank.health, 100);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        let end = official.asks(battle_start) + Duration::from_secs(2);
+        official.attempts_to(advance_shells_to(end));
+        assert_eq!(official.asks(health_of(VICTIM)), 100);
         drop(battle);
     });
     let [(shot, _, objects)] = delivery.scene_impact_details.as_slice() else {
@@ -421,9 +428,10 @@ fn mines_he_resists_at_a_gun_screen_and_a_pierced_screen_without_hull_costs_no_h
             triangle.plate.once = true;
         }
         let mut delivery = ImpactDelivery::default();
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        let end = battle.started_at + Duration::from_secs(2);
-        battle.advance_projectiles(&mut delivery, &wire, id, end);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        let end = official.asks(battle_start) + Duration::from_secs(2);
+        official.attempts_to(advance_shells_to(end));
         let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
             panic!("expected one private screen result")
         };

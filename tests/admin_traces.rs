@@ -25,6 +25,7 @@ use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{
     GatewayAccounts, contract::GrantRequestError, test_support::grant_channel,
 };
+use wot_screenplay::Actor;
 use wot_server_runtime::test_support::connect_database;
 
 fn attribute(span: &SpanData, key: &str) -> Option<String> {
@@ -32,6 +33,75 @@ fn attribute(span: &SpanData, key: &str) -> Option<String> {
         .iter()
         .find(|attribute| attribute.key.as_str() == key)
         .map(|attribute| attribute.value.to_string())
+}
+
+struct Dashboard<'a> {
+    service: &'a TowerToHyperService<axum::Router>,
+    cookie: &'a str,
+    through_proxy: bool,
+}
+
+fn dashboard_user<'a>(
+    name: &'static str,
+    service: &'a TowerToHyperService<axum::Router>,
+    cookie: &'a str,
+) -> Actor<Dashboard<'a>> {
+    Actor::named(name).who_can(Dashboard {
+        service,
+        cookie,
+        through_proxy: false,
+    })
+}
+
+fn admin_request(method: &str, path: &str, cookie: &str) -> axum::http::request::Builder {
+    Request::builder()
+        .method(method)
+        .uri(format!("/api/admin{path}"))
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-wot-admin", "1")
+}
+
+fn request(method: &str, path: &str, cookie: &str, body: &str) -> Request {
+    admin_request(method, path, cookie)
+        .header(
+            "traceparent",
+            "00-abcdef0123456789abcdef0123456789-1234567890abcdef-01",
+        )
+        .body(Body::from(body.to_owned()))
+        .unwrap()
+}
+
+impl Dashboard<'_> {
+    async fn send(&self, method: &str, path: &str, body: &str) -> Response {
+        let request = if self.through_proxy {
+            admin_request(method, path, self.cookie)
+                .extension("192.0.2.10:2345".parse::<SocketAddr>().unwrap())
+                .header("x-forwarded-for", "198.51.100.7")
+                .header(header::CONTENT_LENGTH, body.len().to_string())
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        } else {
+            request(method, path, self.cookie, body)
+        };
+        self.service.call(request).await.unwrap()
+    }
+}
+
+fn get(path: &str) -> impl AsyncFnOnce(&Dashboard<'_>) -> Response {
+    async move |dashboard: &Dashboard<'_>| dashboard.send("GET", path, "").await
+}
+
+fn post(path: &str, body: &str) -> impl AsyncFnOnce(&mut Dashboard<'_>) -> Response {
+    submit("POST", path, body)
+}
+
+fn submit(
+    method: &str,
+    path: &str,
+    body: &str,
+) -> impl AsyncFnOnce(&mut Dashboard<'_>) -> Response {
+    async move |dashboard: &mut Dashboard<'_>| dashboard.send(method, path, body).await
 }
 
 #[tokio::test]
@@ -84,21 +154,14 @@ async fn exports_admin_http_request_inputs() {
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("admin-http-test")));
     // This test uses the current-thread runtime, including the spawned creation task.
     let subscriber_guard = tracing::subscriber::set_default(subscriber);
-    let send = |method, uri, cookie, body: &str| {
-        let request = Request::builder()
-            .extension("192.0.2.10:2345".parse::<SocketAddr>().unwrap())
-            .header("x-forwarded-for", "198.51.100.7")
-            .method(method)
-            .uri(uri)
-            .header(header::COOKIE, cookie)
-            .header("x-wot-admin", "1")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::CONTENT_LENGTH, body.len().to_string())
-            .body(Body::from(body.to_owned()))
-            .unwrap();
-        service.call(request)
-    };
-    let session_cookie = cookie.as_str();
+    let mut administrator = dashboard_user("Administrator", &service, &cookie);
+    administrator.ability_mut().through_proxy = true;
+    let mut outsider = dashboard_user(
+        "Unauthenticated visitor",
+        &service,
+        "wot_admin_session=unauthorized-secret",
+    );
+    outsider.ability_mut().through_proxy = true;
     const PLAYER: &str = r#"{"username":"private-login@example.test","display_name":"Private_Display","password":"test-password-secret\n"}"#;
     const PASSWORD: &str = "Test-valid-password-7!";
     let username = format!(
@@ -106,47 +169,31 @@ async fn exports_admin_http_request_inputs() {
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
     );
     {
-        for (method, uri, token, body, status) in [
-            (
-                "GET",
-                "/api/admin/players?page=2&per_page=7",
-                session_cookie,
-                "",
-                200,
-            ),
-            ("GET", "/api/admin/players?page=3", session_cookie, "", 200),
-            (
-                "GET",
-                "/api/admin/players?page=query-secret",
-                session_cookie,
-                "",
-                400,
-            ),
-            (
-                "GET",
-                "/api/admin/players?page=9",
-                "wot_admin_session=unauthorized-secret",
-                "",
-                401,
-            ),
-            ("POST", "/api/admin/players", session_cookie, PLAYER, 422),
+        for (method, uri, authenticated, body, status) in [
+            ("GET", "/players?page=2&per_page=7", true, "", 200),
+            ("GET", "/players?page=3", true, "", 200),
+            ("GET", "/players?page=query-secret", true, "", 400),
+            ("GET", "/players?page=9", false, "", 401),
+            ("POST", "/players", true, PLAYER, 422),
             (
                 "POST",
-                "/api/admin/players",
-                session_cookie,
+                "/players",
+                true,
                 r#"{"password":"malformed-body-secret"}"#,
                 422,
             ),
-            (
-                "GET",
-                "/api/admin/players/0/garage",
-                session_cookie,
-                "",
-                404,
-            ),
+            ("GET", "/players/0/garage", true, "", 404),
         ] {
+            let client = if authenticated {
+                &mut administrator
+            } else {
+                &mut outsider
+            };
             assert_eq!(
-                send(method, uri, token, body).await.unwrap().status(),
+                client
+                    .attempts_to_async(submit(method, uri, body))
+                    .await
+                    .status(),
                 status
             );
         }
@@ -155,7 +202,7 @@ async fn exports_admin_http_request_inputs() {
             r#"{"kind":"vehicle","vehicle":123}"#,
             r#"{"kind":"attachment","id":2033,"count":1}"#,
         ] {
-            let response = send("POST", "/api/admin/players/17/grants", session_cookie, body);
+            let response = administrator.attempts_to_async(post("/players/17/grants", body));
             let (response, ()) = tokio::join!(response, async {
                 let request =
                     tokio::time::timeout(std::time::Duration::from_secs(5), queued.recv())
@@ -164,7 +211,7 @@ async fn exports_admin_http_request_inputs() {
                         .unwrap();
                 assert!(request.reply.send(Err(GrantRequestError::NotFound)).is_ok());
             });
-            assert_eq!(response.unwrap().status(), 404);
+            assert_eq!(response.status(), 404);
         }
     }
     let body = serde_json::json!({
@@ -173,25 +220,16 @@ async fn exports_admin_http_request_inputs() {
         "password": PASSWORD,
     })
     .to_string();
-    let response = send("POST", "/api/admin/players", session_cookie, &body)
-        .await
-        .unwrap();
+    let response = administrator
+        .attempts_to_async(post("/players", &body))
+        .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let created: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 8 * 1024).await.unwrap()).unwrap();
 
-    let response = send(
-        "GET",
-        "/api/admin/attachments",
-        "wot_admin_session=unauthorized-secret",
-        "",
-    )
-    .await
-    .unwrap();
+    let response = outsider.asks_async(get("/attachments")).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let response = send("GET", "/api/admin/attachments", session_cookie, "")
-        .await
-        .unwrap();
+    let response = administrator.asks_async(get("/attachments")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let attachments: Vec<serde_json::Value> =
         serde_json::from_slice(&to_bytes(response.into_body(), 256 * 1024).await.unwrap()).unwrap();
@@ -205,21 +243,14 @@ async fn exports_admin_http_request_inputs() {
         assert!(boat.get("max_owned").is_some());
         assert!(!attachments.iter().any(|entry| entry["id"] == 0));
     }
-    let garage_path = format!(
-        "/api/admin/players/{}/garage",
-        created["id"].as_str().unwrap()
-    );
-    let response = send("GET", garage_path.as_str(), session_cookie, "")
-        .await
-        .unwrap();
+    let garage_path = format!("/players/{}/garage", created["id"].as_str().unwrap());
+    let response = administrator.asks_async(get(garage_path.as_str())).await;
     assert_eq!(response.status(), StatusCode::OK);
     let garage: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 32 * 1024).await.unwrap()).unwrap();
     assert_eq!(garage["attachments"], serde_json::json!({}));
 
-    let response = send("GET", "/api/admin/stat-trackers", session_cookie, "")
-        .await
-        .unwrap();
+    let response = administrator.asks_async(get("/stat-trackers")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let trackers: Vec<serde_json::Value> =
         serde_json::from_slice(&to_bytes(response.into_body(), 32 * 1024).await.unwrap()).unwrap();
@@ -230,12 +261,10 @@ async fn exports_admin_http_request_inputs() {
                 && item["name"].as_str().is_some_and(|name| !name.is_empty()))
         );
     }
-    let response = send(
-        "POST",
-        "/api/admin/players/17/grants",
-        session_cookie,
+    let response = administrator.attempts_to_async(post(
+        "/players/17/grants",
         r#"{"kind":"stat_tracker","vehicle":43,"id":1,"count":1}"#,
-    );
+    ));
     let (response, ()) = tokio::join!(response, async {
         let request = tokio::time::timeout(std::time::Duration::from_secs(5), queued.recv())
             .await
@@ -251,7 +280,7 @@ async fn exports_admin_http_request_inputs() {
         ));
         assert!(request.reply.send(Err(GrantRequestError::NotFound)).is_ok());
     });
-    assert_eq!(response.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let duplicate_body = serde_json::json!({
         "username": username.to_ascii_uppercase(),
@@ -259,14 +288,9 @@ async fn exports_admin_http_request_inputs() {
         "password": PASSWORD,
     })
     .to_string();
-    let duplicate = send(
-        "POST",
-        "/api/admin/players",
-        session_cookie,
-        &duplicate_body,
-    )
-    .await
-    .unwrap();
+    let duplicate = administrator
+        .attempts_to_async(post("/players", &duplicate_body))
+        .await;
     assert_eq!(duplicate.status(), StatusCode::CONFLICT);
 
     let spans = exporter.get_finished_spans().unwrap();
@@ -696,23 +720,8 @@ async fn exports_admin_http_access_lifecycle() {
     let stop = StopGateway(Arc::new(AtomicBool::new(false)));
     let worker_stop = stop.0.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
-    let request = |method, path: &str, cookie: &str, body: &str| {
-        Request::builder()
-            .method(method)
-            .uri(format!("/api/admin{path}"))
-            .header(header::COOKIE, cookie)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header("x-wot-admin", "1")
-            .header(
-                "traceparent",
-                "00-abcdef0123456789abcdef0123456789-1234567890abcdef-01",
-            )
-            .body(Body::from(body.to_owned()))
-            .unwrap()
-    };
-    let send = |method, path: &str, cookie: &str, body: &str| {
-        service.call(request(method, path, cookie, body))
-    };
+    let mut visitor = dashboard_user("Visitor", &service, "");
+    let mut competitor = dashboard_user("Concurrent visitor", &service, "");
     // The losing setup candidate is later created through the managed player endpoint.
     const OWNER: &str = r#"{"username":"owner@example.test","display_name":"Owner_One","password":"First-admin-password1!"}"#;
     const OWNER_LOGIN: &str =
@@ -721,32 +730,24 @@ async fn exports_admin_http_access_lifecycle() {
     const SECOND_LOGIN: &str =
         r#"{"email":"recruit@example.test","password":"Other-player-password2!"}"#;
     assert_eq!(
-        json(send("GET", "/session", "", "").await.unwrap()).await["status"],
+        json(visitor.asks_async(get("/session")).await).await["status"],
         "setup_required"
     );
-    assert_eq!(send("GET", "/players", "", "").await.unwrap().status(), 401);
-    assert_eq!(
-        send("GET", "/me/garage", "", "").await.unwrap().status(),
-        401
-    );
+    assert_eq!(visitor.asks_async(get("/players")).await.status(), 401);
+    assert_eq!(visitor.asks_async(get("/me/garage")).await.status(), 401);
     const REGISTRATION: &str = r#"{"email":"signup@example.test","username":"NewCadet","password":"Tank123!","confirm_password":"Tank123!"}"#;
     assert_eq!(
-        send("POST", "/registration", "", REGISTRATION)
+        visitor
+            .attempts_to_async(post("/registration", REGISTRATION))
             .await
-            .unwrap()
             .status(),
         409
     );
     assert_eq!(
-        send(
-            "POST",
-            "/registration/username",
-            "",
-            r#"{"username":"NewCadet"}"#
-        )
-        .await
-        .unwrap()
-        .status(),
+        visitor
+            .attempts_to_async(post("/registration/username", r#"{"username":"NewCadet"}"#))
+            .await
+            .status(),
         409
     );
 
@@ -756,18 +757,17 @@ async fn exports_admin_http_access_lifecycle() {
         ("First-admin-password1!", "weak-setup-password", "password"),
     ];
     for (valid, invalid, field) in setup_rejections {
-        let response = send("POST", "/setup", "", &OWNER.replace(valid, invalid))
-            .await
-            .unwrap();
+        let response = visitor
+            .attempts_to_async(post("/setup", &OWNER.replace(valid, invalid)))
+            .await;
         assert_eq!(response.status(), 422);
         assert!(json(response).await["errors"][field].is_string());
     }
 
     let (first, second) = tokio::join!(
-        send("POST", "/setup", "", OWNER),
-        send("POST", "/setup", "", SECOND)
+        visitor.attempts_to_async(post("/setup", OWNER)),
+        competitor.attempts_to_async(post("/setup", SECOND))
     );
-    let (first, second) = (first.unwrap(), second.unwrap());
     let (created, conflict, first_login, second_account, second_login) = if first.status() == 201 {
         (first, second, OWNER_LOGIN, SECOND, SECOND_LOGIN)
     } else {
@@ -781,13 +781,13 @@ async fn exports_admin_http_access_lifecycle() {
     let wrong_login =
         serde_json::json!({"email": owner["username"], "password": "wrong-password"}).to_string();
     assert_eq!(
-        json(send("GET", "/session", "", "").await.unwrap()).await["status"],
+        json(visitor.asks_async(get("/session")).await).await["status"],
         "signed_out"
     );
     assert_eq!(
-        send("POST", "/session", "", &wrong_login)
+        visitor
+            .attempts_to_async(post("/session", &wrong_login))
             .await
-            .unwrap()
             .status(),
         401
     );
@@ -808,7 +808,12 @@ async fn exports_admin_http_access_lifecycle() {
         }
         cookie.split(';').next().unwrap().to_owned()
     };
-    let owner_cookie = session_cookie(send("POST", "/session", "", first_login).await.unwrap());
+    let owner_cookie = session_cookie(
+        visitor
+            .attempts_to_async(post("/session", first_login))
+            .await,
+    );
+    let mut admin = dashboard_user("Owner", &service, &owner_cookie);
     let restarted = PostgresAccounts::new(connect_database(&scoped_url, 2).await.unwrap());
     let persisted = build_router(&restarted)
         .call(request("GET", "/session", &owner_cookie, ""))
@@ -838,7 +843,9 @@ async fn exports_admin_http_access_lifecycle() {
         ["Tank1!", "TankTest!", "tank123!", "TANK123!", "Tank1234"]
             .map(|password| (REGISTRATION.replace("Tank123!", password), "password")),
     ) {
-        let response = send("POST", "/registration", "", &body).await.unwrap();
+        let response = visitor
+            .attempts_to_async(post("/registration", &body))
+            .await;
         assert_eq!(response.status(), 422);
         assert!(json(response).await["errors"][field].is_string());
     }
@@ -878,7 +885,10 @@ async fn exports_admin_http_access_lifecycle() {
                 "display_name",
             ),
         ] {
-            let response = send("POST", path, cookie, &body.to_string()).await.unwrap();
+            let mut client = dashboard_user("Registration applicant", &service, cookie);
+            let response = client
+                .attempts_to_async(post(path, &body.to_string()))
+                .await;
             assert_eq!(response.status(), 422);
             assert!(json(response).await["errors"][field].is_string());
         }
@@ -886,9 +896,9 @@ async fn exports_admin_http_access_lifecycle() {
     let availability = r#"{"username":"newcadet"}"#;
     assert_eq!(
         json(
-            send("POST", "/registration/username", "", availability)
+            visitor
+                .attempts_to_async(post("/registration/username", availability))
                 .await
-                .unwrap()
         )
         .await["available"],
         true
@@ -897,10 +907,10 @@ async fn exports_admin_http_access_lifecycle() {
         .replace("signup@example.test", "rival@example.test")
         .replace("NewCadet", "newcadet");
     let (registered, rival) = tokio::join!(
-        send("POST", "/registration", "", REGISTRATION),
-        send("POST", "/registration", "", &rival)
+        visitor.attempts_to_async(post("/registration", REGISTRATION)),
+        competitor.attempts_to_async(post("/registration", &rival))
     );
-    let (first, second) = (registered.unwrap(), rival.unwrap());
+    let (first, second) = (registered, rival);
     let (registered, conflict) = if first.status() == 201 {
         (first, second)
     } else {
@@ -916,28 +926,33 @@ async fn exports_admin_http_access_lifecycle() {
     let duplicate_email = REGISTRATION
         .replace("signup@example.test", &claimed_email.to_ascii_uppercase())
         .replace("NewCadet", "AnotherCadet");
-    let conflict = send("POST", "/registration", "", &duplicate_email)
-        .await
-        .unwrap();
+    let conflict = visitor
+        .attempts_to_async(post("/registration", &duplicate_email))
+        .await;
     assert_eq!(conflict.status(), 409);
     assert!(json(conflict).await["errors"]["email"].is_string());
     assert_eq!(
         json(
-            send("POST", "/registration/username", "", availability)
+            visitor
+                .attempts_to_async(post("/registration/username", availability))
                 .await
-                .unwrap()
         )
         .await["available"],
         false
     );
     let player_login =
         serde_json::json!({"email": claimed_email, "password": "Tank123!"}).to_string();
-    let player_cookie = session_cookie(send("POST", "/session", "", &player_login).await.unwrap());
+    let player_cookie = session_cookie(
+        visitor
+            .attempts_to_async(post("/session", &player_login))
+            .await,
+    );
+    let mut player = dashboard_user("Registered player", &service, &player_cookie);
     assert_eq!(
-        json(send("GET", "/session", &player_cookie, "").await.unwrap()).await["player"],
+        json(player.asks_async(get("/session")).await).await["player"],
         registered
     );
-    let own_garage = json(send("GET", "/me/garage", &player_cookie, "").await.unwrap()).await;
+    let own_garage = json(player.asks_async(get("/me/garage")).await).await;
     assert_eq!(own_garage["display_name"], registered["display_name"]);
     assert_eq!(own_garage["bonds"], "0");
     assert_eq!(own_garage["free_xp"], "0");
@@ -946,11 +961,14 @@ async fn exports_admin_http_access_lifecycle() {
     assert_eq!(own_garage["gold"], "500");
     const CATALOG: &str = "/me/shop/catalog";
     const ORDERS: &str = "/me/shop/orders";
-    assert_eq!(send("GET", CATALOG, "", "").await.unwrap().status(), 401);
-    assert_eq!(send("POST", ORDERS, "", "{}").await.unwrap().status(), 401);
-    let session = json(send("GET", "/session", &player_cookie, "").await.unwrap()).await;
+    assert_eq!(visitor.asks_async(get(CATALOG)).await.status(), 401);
+    assert_eq!(
+        visitor.attempts_to_async(post(ORDERS, "{}")).await.status(),
+        401
+    );
+    let session = json(player.asks_async(get("/session")).await).await;
     assert_eq!(session["store_enabled"], true);
-    let listing = send("GET", CATALOG, &player_cookie, "").await.unwrap();
+    let listing = player.asks_async(get(CATALOG)).await;
     assert_eq!(listing.status(), 200);
     assert_eq!(listing.headers()[header::CACHE_CONTROL], "no-store");
     let listing = json(listing).await;
@@ -966,25 +984,25 @@ async fn exports_admin_http_access_lifecycle() {
     assert_eq!(service.call(unprotected).await.unwrap().status(), 403);
     payload["account_id"] = owner["id"].clone();
     assert_eq!(
-        send("POST", ORDERS, &player_cookie, &payload.to_string())
+        player
+            .attempts_to_async(post(ORDERS, &payload.to_string()))
             .await
-            .unwrap()
             .status(),
         400
     );
-    let purchased = send("POST", ORDERS, &player_cookie, &order).await.unwrap();
+    let purchased = player.attempts_to_async(post(ORDERS, &order)).await;
     assert_eq!(purchased.status(), 200);
     let purchased = json(purchased).await;
     assert!(purchased["premium_expires_at"].is_u64());
     assert_ne!(purchased["revision"], listing["revision"]);
     assert_eq!(
-        send("POST", ORDERS, &player_cookie, &order)
+        player
+            .attempts_to_async(post(ORDERS, &order))
             .await
-            .unwrap()
             .status(),
         409
     );
-    let updated_garage = json(send("GET", "/me/garage", &player_cookie, "").await.unwrap()).await;
+    let updated_garage = json(player.asks_async(get("/me/garage")).await).await;
     assert_eq!(updated_garage["gold"], "250");
 
     let mut depot_ids = Vec::new();
@@ -994,15 +1012,9 @@ async fn exports_admin_http_access_lifecycle() {
         ("/bounty-equipment", " · Upgraded"),
         ("/improved-equipment", "Improved Compressor"),
     ] {
-        assert_eq!(send("GET", path, "", "").await.unwrap().status(), 401);
-        assert_eq!(
-            send("GET", path, &player_cookie, "")
-                .await
-                .unwrap()
-                .status(),
-            401
-        );
-        let response = send("GET", path, &owner_cookie, "").await.unwrap();
+        assert_eq!(visitor.asks_async(get(path)).await.status(), 401);
+        assert_eq!(player.asks_async(get(path)).await.status(), 401);
+        let response = admin.asks_async(get(path)).await;
         assert_eq!(response.status(), 200);
         let items = json(response).await;
         let item = items
@@ -1026,14 +1038,8 @@ async fn exports_admin_http_access_lifecycle() {
         ("/styles-3d", "Proserpina ("),
         ("/crew-skins", "Birthday Skill4ltu"),
     ] {
-        assert_eq!(
-            send("GET", path, &player_cookie, "")
-                .await
-                .unwrap()
-                .status(),
-            401
-        );
-        let response = send("GET", path, &owner_cookie, "").await.unwrap();
+        assert_eq!(player.asks_async(get(path)).await.status(), 401);
+        let response = admin.asks_async(get(path)).await;
         assert_eq!(response.status(), 200);
         let entries = json(response).await;
         let item = entries
@@ -1085,14 +1091,8 @@ async fn exports_admin_http_access_lifecycle() {
         panic!("Expected new cosmetic grant catalogs");
     };
     let path = "/special-recruits";
-    assert_eq!(
-        send("GET", path, &player_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    let response = send("GET", path, &owner_cookie, "").await.unwrap();
+    assert_eq!(player.asks_async(get(path)).await.status(), 401);
+    let response = admin.asks_async(get(path)).await;
     assert_eq!(response.status(), 200);
     let entries = json(response).await;
     let nation_group = |nation: &str, group| {
@@ -1127,9 +1127,9 @@ async fn exports_admin_http_access_lifecycle() {
     let grant_path = format!("/players/{player_id}/grants");
     let components = r#"{"kind":"currency","currency":"equipment_components","amount":71}"#;
     assert_eq!(
-        send("POST", &grant_path, &player_cookie, components)
+        player
+            .attempts_to_async(post(&grant_path, components))
             .await
-            .unwrap()
             .status(),
         401
     );
@@ -1210,9 +1210,9 @@ async fn exports_admin_http_access_lifecycle() {
             serde_json::json!({"message": "The player already has this special recruit."}),
         ),
     ] {
-        let response = send("POST", &grant_path, &owner_cookie, &body.to_string())
-            .await
-            .unwrap();
+        let response = admin
+            .attempts_to_async(post(&grant_path, &body.to_string()))
+            .await;
         assert_eq!(response.status(), status);
         let response = json(response).await;
         if status == 200 {
@@ -1225,14 +1225,9 @@ async fn exports_admin_http_access_lifecycle() {
         }
     }
     let garage = json(
-        send(
-            "GET",
-            &format!("/players/{player_id}/garage"),
-            &owner_cookie,
-            "",
-        )
-        .await
-        .unwrap(),
+        admin
+            .asks_async(get(&format!("/players/{player_id}/garage")))
+            .await,
     )
     .await;
     assert_eq!(garage["equipment_components"], "71");
@@ -1261,81 +1256,55 @@ async fn exports_admin_http_access_lifecycle() {
     );
     let other_garage = format!("/players/{}/garage", owner["id"].as_str().unwrap());
     let other_grants = format!("/players/{}/grants", owner["id"].as_str().unwrap());
+    assert_eq!(player.asks_async(get("/players")).await.status(), 401);
+    assert_eq!(player.asks_async(get(&other_garage)).await.status(), 401);
     assert_eq!(
-        send("GET", "/players", &player_cookie, "")
+        player
+            .attempts_to_async(post(
+                &other_grants,
+                r#"{"kind":"currency","currency":"gold","amount":1}"#
+            ))
             .await
-            .unwrap()
             .status(),
-        401
-    );
-    assert_eq!(
-        send("GET", &other_garage, &player_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        send(
-            "POST",
-            &other_grants,
-            &player_cookie,
-            r#"{"kind":"currency","currency":"gold","amount":1}"#
-        )
-        .await
-        .unwrap()
-        .status(),
         401,
     );
     let player_role = format!("/players/{}/role", registered["id"].as_str().unwrap());
     assert_eq!(
-        send("POST", &player_role, &owner_cookie, r#"{"role":"admin"}"#)
+        admin
+            .attempts_to_async(post(&player_role, r#"{"role":"admin"}"#))
             .await
-            .unwrap()
             .status(),
         204
     );
+    assert_eq!(player.asks_async(get("/players")).await.status(), 401);
+    assert_eq!(player.asks_async(get("/me/garage")).await.status(), 401);
     assert_eq!(
-        send("GET", "/players", &player_cookie, "")
+        admin
+            .attempts_to_async(post(&player_role, r#"{"role":"player"}"#))
             .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        send("GET", "/me/garage", &player_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        send("POST", &player_role, &owner_cookie, r#"{"role":"player"}"#)
-            .await
-            .unwrap()
             .status(),
         204
     );
 
     let owner_role = format!("/players/{}/role", owner["id"].as_str().unwrap());
     assert_eq!(
-        send("POST", &owner_role, &owner_cookie, r#"{"role":"player"}"#)
+        admin
+            .attempts_to_async(post(&owner_role, r#"{"role":"player"}"#))
             .await
-            .unwrap()
             .status(),
         403
     );
 
-    let created = send("POST", "/players", &owner_cookie, second_account)
-        .await
-        .unwrap();
+    let created = admin
+        .attempts_to_async(post("/players", second_account))
+        .await;
     assert_eq!(created.status(), 201);
     let second = json(created).await;
     assert_eq!(second["role"], "player");
     assert_eq!(
-        send("POST", "/session", "", second_login)
+        visitor
+            .attempts_to_async(post("/session", second_login))
             .await
-            .unwrap()
             .status(),
         204
     );
@@ -1344,36 +1313,37 @@ async fn exports_admin_http_access_lifecycle() {
     without_header.headers_mut().remove("x-wot-admin");
     assert_eq!(service.call(without_header).await.unwrap().status(), 403);
     assert_eq!(
-        send("POST", &second_role, &owner_cookie, r#"{"role":"admin"}"#)
+        admin
+            .attempts_to_async(post(&second_role, r#"{"role":"admin"}"#))
             .await
-            .unwrap()
             .status(),
         204
     );
-    let second_cookie = session_cookie(send("POST", "/session", "", second_login).await.unwrap());
+    let second_cookie = session_cookie(
+        visitor
+            .attempts_to_async(post("/session", second_login))
+            .await,
+    );
+    let mut second_admin = dashboard_user("Second administrator", &service, &second_cookie);
 
     let (first, second) = tokio::join!(
-        send("POST", &second_role, &owner_cookie, r#"{"role":"player"}"#),
-        send("POST", &owner_role, &second_cookie, r#"{"role":"player"}"#),
+        admin.attempts_to_async(post(&second_role, r#"{"role":"player"}"#)),
+        second_admin.attempts_to_async(post(&owner_role, r#"{"role":"player"}"#)),
     );
-    let (first, second) = (first.unwrap().status(), second.unwrap().status());
+    let (first, second) = (first.status(), second.status());
     let (active_cookie, revoked_cookie, revoked_role, revoked_login) =
         match (first.as_u16(), second.as_u16()) {
             (204, 401) => (&owner_cookie, &second_cookie, &second_role, second_login),
             (401, 204) => (&second_cookie, &owner_cookie, &owner_role, first_login),
             result => panic!("unexpected concurrent demotion results: {result:?}"),
         };
+    let mut active = dashboard_user("Remaining administrator", &service, active_cookie);
+    let revoked = dashboard_user("Demoted administrator", &service, revoked_cookie);
+    assert_eq!(revoked.asks_async(get("/players")).await.status(), 401);
     assert_eq!(
-        send("GET", "/players", revoked_cookie, "")
+        visitor
+            .attempts_to_async(post("/session", revoked_login))
             .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        send("POST", "/session", "", revoked_login)
-            .await
-            .unwrap()
             .status(),
         204
     );
@@ -1384,21 +1354,15 @@ async fn exports_admin_http_access_lifecycle() {
             .unwrap();
     assert_eq!(count, 1);
     assert_eq!(
-        send("POST", revoked_role, active_cookie, r#"{"role":"admin"}"#)
+        active
+            .attempts_to_async(post(revoked_role, r#"{"role":"admin"}"#))
             .await
-            .unwrap()
             .status(),
         204
     );
-    assert_eq!(
-        send("GET", "/players", revoked_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
+    assert_eq!(revoked.asks_async(get("/players")).await.status(), 401);
 
-    let logout = send("POST", "/logout", active_cookie, "{}").await.unwrap();
+    let logout = active.attempts_to_async(post("/logout", "{}")).await;
     assert_eq!(logout.status(), 204);
     assert!(
         logout.headers()[header::SET_COOKIE]
@@ -1406,37 +1370,24 @@ async fn exports_admin_http_access_lifecycle() {
             .unwrap()
             .contains("Max-Age=0")
     );
+    assert_eq!(active.asks_async(get("/players")).await.status(), 401);
     assert_eq!(
-        send("GET", "/players", active_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        json(send("GET", "/session", active_cookie, "").await.unwrap()).await["status"],
+        json(active.asks_async(get("/session")).await).await["status"],
         "signed_out"
     );
-    let expired_cookie = session_cookie(send("POST", "/session", "", first_login).await.unwrap());
+    let expired_cookie = session_cookie(
+        visitor
+            .attempts_to_async(post("/session", first_login))
+            .await,
+    );
+    let expired = dashboard_user("Expired session", &service, &expired_cookie);
     sqlx::query("UPDATE accounts.web_sessions SET expires_at = now() - interval '1 second'")
         .execute(&repository.connection_pool())
         .await
         .unwrap();
-    assert_eq!(
-        send("GET", "/players", &expired_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
+    assert_eq!(expired.asks_async(get("/players")).await.status(), 401);
 
-    assert_eq!(
-        send("GET", CATALOG, &expired_cookie, "")
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
+    assert_eq!(expired.asks_async(get(CATALOG)).await.status(), 401);
 
     let mut wrong_case: serde_json::Value = serde_json::from_str(first_login).unwrap();
     wrong_case["email"] = owner["username"]
@@ -1446,9 +1397,9 @@ async fn exports_admin_http_access_lifecycle() {
         .into();
     let wrong_case = wrong_case.to_string();
     assert_eq!(
-        send("POST", "/session", "", &wrong_case)
+        visitor
+            .attempts_to_async(post("/session", &wrong_case))
             .await
-            .unwrap()
             .status(),
         401
     );
@@ -1457,11 +1408,14 @@ async fn exports_admin_http_access_lifecycle() {
         .await
         .unwrap();
     assert_eq!(
-        json(send("GET", "/session", "", "").await.unwrap()).await["status"],
+        json(visitor.asks_async(get("/session")).await).await["status"],
         "signed_out"
     );
     assert_eq!(
-        send("POST", "/setup", "", OWNER).await.unwrap().status(),
+        visitor
+            .attempts_to_async(post("/setup", OWNER))
+            .await
+            .status(),
         409
     );
 

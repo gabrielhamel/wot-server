@@ -236,13 +236,6 @@ impl Peer {
         reply.read::<LoginResponse, _>(&*self.cipher).unwrap()
     }
 
-    pub fn connect(&mut self, login: SocketAddr, username: &str, password: &str) {
-        let LoginResponse::Success(success) = self.authenticate(login, username, password) else {
-            panic!("Login failed")
-        };
-        self.handoff(success);
-    }
-
     pub fn handoff(&mut self, success: wot_platform::mercury::app::login::element::LoginSuccess) {
         self.request_handoff(&success);
         let (packet, addr) = self.socket.recv().unwrap();

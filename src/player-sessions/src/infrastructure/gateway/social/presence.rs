@@ -94,6 +94,7 @@ pub(super) async fn refresh_presence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
     use wot_social::contract::{Friendship, Player};
 
     fn contact(id: i64) -> Contact {
@@ -107,31 +108,47 @@ mod tests {
         }
     }
 
+    fn edit_friend(
+        peer: i64,
+        friend: bool,
+    ) -> impl FnOnce(&mut PresenceRoster) -> oneshot::Sender<Vec<Contact>> {
+        move |roster| {
+            let (pending, reply) = oneshot::channel();
+            roster.apply_edit(peer, friend, reply);
+            pending
+        }
+    }
+
     #[test]
     fn tracks_committed_edits_before_initial_roster_and_through_refresh_failures() {
-        let mut presence = PresenceRoster::default();
-        let (first, rx) = oneshot::channel();
-        presence.apply_edit(1, true, rx);
+        let mut player = Actor::named("Player").who_can(PresenceRoster::default());
+        let first = player.attempts_to(edit_friend(1, true));
         drop(first);
-        assert_eq!(presence.friends(), &BTreeSet::from([1]));
+        assert_eq!(
+            player.attempts_to(PresenceRoster::friends),
+            &BTreeSet::from([1])
+        );
 
-        let (second, rx) = oneshot::channel();
-        presence.apply_edit(1, false, rx);
-        assert!(presence.friends().is_empty());
+        let second = player.attempts_to(edit_friend(1, false));
+        assert!(player.attempts_to(PresenceRoster::friends).is_empty());
         second.send(vec![contact(2)]).unwrap();
-        assert_eq!(presence.friends(), &BTreeSet::from([2]));
+        assert_eq!(
+            player.attempts_to(PresenceRoster::friends),
+            &BTreeSet::from([2])
+        );
     }
 
     #[test]
     fn stale_refresh_cannot_override_a_new_edit_or_explicit_roster() {
-        let mut presence = PresenceRoster::default();
-        let (old, rx) = oneshot::channel();
-        presence.apply_edit(1, true, rx);
-        let (current, rx) = oneshot::channel();
-        presence.apply_edit(1, false, rx);
+        let mut player = Actor::named("Player").who_can(PresenceRoster::default());
+        let old = player.attempts_to(edit_friend(1, true));
+        let current = player.attempts_to(edit_friend(1, false));
         assert!(old.send(vec![contact(1)]).is_err());
-        presence.replace(&[contact(3)]);
+        player.attempts_to(|presence| presence.replace(&[contact(3)]));
         assert!(current.send(vec![contact(1), contact(2)]).is_err());
-        assert_eq!(presence.friends(), &BTreeSet::from([3]));
+        assert_eq!(
+            player.attempts_to(PresenceRoster::friends),
+            &BTreeSet::from([3])
+        );
     }
 }

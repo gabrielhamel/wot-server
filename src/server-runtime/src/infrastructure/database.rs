@@ -69,6 +69,7 @@ async fn migrate_context(
 mod tests {
     use super::*;
     use sqlx::{ConnectOptions, postgres::PgConnectOptions};
+    use wot_screenplay::Actor;
     use wot_social::contract::{ContactChange, ContactEdit, FriendshipRejection};
 
     #[tokio::test]
@@ -92,51 +93,93 @@ mod tests {
         let [alice, bob] = ids.as_slice() else {
             panic!("Expected two accounts")
         };
-        let social = wot_social::postgres::service(
+        let mut player = Actor::named("Chat participant").who_can(wot_social::postgres::service(
             initialized.clone(),
             wot_accounts::postgres::directory(initialized.clone()),
-        );
-        social
-            .change(*alice, *bob, ContactChange::Friend)
+        ));
+        player
+            .attempts_to_async(async |social| {
+                social.change(*alice, *bob, ContactChange::Friend).await
+            })
             .await
             .unwrap();
-        assert!(social.history(*alice, *bob).await.unwrap().is_empty());
+        assert!(
+            player
+                .asks_async(async |social| social.history(*alice, *bob).await)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let saved_pairs: i64 =
             sqlx::query_scalar("SELECT count(*) FROM social.private_conversations")
                 .fetch_one(&initialized)
                 .await
                 .unwrap();
         assert_eq!(saved_pairs, 0);
-        let room = social.open(*alice, *bob).await.unwrap();
-        let sent = social
-            .send(*alice, room.id, "Saved before restart")
+        let room = player
+            .attempts_to_async(async |social| social.open(*alice, *bob).await)
+            .await
+            .unwrap();
+        let sent = player
+            .attempts_to_async(async |social| {
+                social.send(*alice, room.id, "Saved before restart").await
+            })
             .await
             .unwrap();
         let message = sent.history.last().unwrap().id;
-        social.close(*alice, room.id).await.unwrap();
-        assert_eq!(social.history(*alice, *bob).await.unwrap()[0].id, message);
+        player
+            .attempts_to_async(async |social| social.close(*alice, room.id).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            player
+                .asks_async(async |social| social.history(*alice, *bob).await)
+                .await
+                .unwrap()[0]
+                .id,
+            message
+        );
         initialized.close().await;
 
         let restarted = connect_database(&database_url, 1).await.unwrap();
-        let social = wot_social::postgres::service(
+        let mut player = Actor::named("Chat participant").who_can(wot_social::postgres::service(
             restarted.clone(),
             wot_accounts::postgres::directory(restarted.clone()),
-        );
-        let roster = social.roster(*alice).await.unwrap();
+        ));
+        let roster = player
+            .asks_async(async |social| social.roster(*alice).await)
+            .await
+            .unwrap();
         assert_eq!(roster[0].player.name, "Bob");
-        assert!(social.restore(*alice).await.unwrap().is_empty());
-        let rooms = social.restore(*bob).await.unwrap();
+        assert!(
+            player
+                .asks_async(async |social| social.restore(*alice).await)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let rooms = player
+            .asks_async(async |social| social.restore(*bob).await)
+            .await
+            .unwrap();
         assert_eq!(rooms[0].id, room.id);
         assert_eq!(rooms[0].history[0].id, message);
         assert_eq!(rooms[0].history[0].text, "Saved before restart");
         assert_eq!(
-            social
-                .change(*alice, i64::MAX, ContactChange::Friend)
+            player
+                .attempts_to_async(async |social| social
+                    .change(*alice, i64::MAX, ContactChange::Friend)
+                    .await)
                 .await
                 .unwrap(),
             ContactEdit::Rejected(FriendshipRejection::UnknownPlayer)
         );
-        assert!(social.open(*alice, i64::MAX).await.is_err());
+        assert!(
+            player
+                .attempts_to_async(async |social| social.open(*alice, i64::MAX).await)
+                .await
+                .is_err()
+        );
 
         let cross_context_keys: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid JOIN pg_class dst ON dst.oid=c.confrelid WHERE c.contype='f' AND src.relnamespace IN ('accounts'::regnamespace, 'social'::regnamespace) AND src.relnamespace<>dst.relnamespace",

@@ -169,12 +169,13 @@ fn assemble_teams(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn numbers_are_per_controller_and_include_stationary_seats() {
-        let mut counts = HashMap::new();
+        let mut matchmaker = Actor::named("Matchmaker").who_can(HashMap::new());
         let names = ["Quickybaby", "Other", "Quickybaby", "Stationary", "Other"]
-            .map(|name| numbered_name(&mut counts, name.into()));
+            .map(|name| matchmaker.attempts_to(|counts| numbered_name(counts, name.into())));
         assert_eq!(
             names,
             [

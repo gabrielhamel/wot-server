@@ -97,37 +97,46 @@ impl<Member: Eq, Selection: Clone> RandomQueue<Member, Selection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn enqueue<T: Clone>(
+        player: i32,
+        selection: T,
+        at: Instant,
+    ) -> impl FnOnce(&mut RandomQueue<i32, T>) -> bool {
+        move |queue| queue.join(player, selection, at)
+    }
 
     #[test]
     fn oldest_deadline_groups_later_players_and_leaves_overflow_in_order() {
         let start = Instant::now();
         let later = start + Duration::from_secs(10);
-        let mut queue = RandomQueue::new(32);
+        let mut matchmaker = Actor::named("Matchmaker").who_can(RandomQueue::new(32));
         for id in 0..32 {
-            assert!(queue.join(id, id, if id < 29 { start } else { later }));
+            assert!(matchmaker.attempts_to(enqueue(id, id, if id < 29 { start } else { later })));
         }
-        assert!(!queue.join(32, 32, later));
-        assert!(!queue.join(0, 100, later));
+        assert!(!matchmaker.attempts_to(enqueue(32, 32, later)));
+        assert!(!matchmaker.attempts_to(enqueue(0, 100, later)));
         assert!(
-            queue
-                .take_due(
+            matchmaker
+                .attempts_to(|queue| queue.take_due(
                     start + MATCHMAKING_WAIT - Duration::from_millis(1),
                     30,
                     |_| true
-                )
+                ))
                 .is_empty()
         );
         assert_eq!(
-            queue.take_due(start + MATCHMAKING_WAIT, 30, |_| true),
+            matchmaker.attempts_to(|queue| queue.take_due(start + MATCHMAKING_WAIT, 30, |_| true)),
             (0..30).collect::<Vec<_>>()
         );
         assert!(
-            queue
-                .take_due(start + MATCHMAKING_WAIT, 30, |_| true)
+            matchmaker
+                .attempts_to(|queue| queue.take_due(start + MATCHMAKING_WAIT, 30, |_| true))
                 .is_empty()
         );
         assert_eq!(
-            queue.take_due(later + MATCHMAKING_WAIT, 30, |_| true),
+            matchmaker.attempts_to(|queue| queue.take_due(later + MATCHMAKING_WAIT, 30, |_| true)),
             [30, 31]
         );
     }
@@ -135,14 +144,17 @@ mod tests {
     #[test]
     fn busy_garages_cannot_block_ready_players_or_reset_their_own_deadlines() {
         let start = Instant::now();
-        let mut queue = RandomQueue::new(31);
+        let mut matchmaker = Actor::named("Matchmaker").who_can(RandomQueue::new(31));
         for id in 0..31 {
-            assert!(queue.join(id, id, start));
+            assert!(matchmaker.attempts_to(enqueue(id, id, start)));
         }
         let deadline = start + MATCHMAKING_WAIT;
-        assert_eq!(queue.take_due(deadline, 30, |id| *id == 30), [30]);
         assert_eq!(
-            queue.take_due(deadline, 30, |_| true),
+            matchmaker.attempts_to(|queue| queue.take_due(deadline, 30, |id| *id == 30)),
+            [30]
+        );
+        assert_eq!(
+            matchmaker.attempts_to(|queue| queue.take_due(deadline, 30, |_| true)),
             (0..30).collect::<Vec<_>>()
         );
     }
@@ -151,20 +163,36 @@ mod tests {
     fn cancel_rejoin_and_retry_cannot_duplicate_or_reset_waiting_matches() {
         let start = Instant::now();
         let deadline = start + MATCHMAKING_WAIT;
-        let mut queue = RandomQueue::new(3);
-        assert!(queue.join(1, 'a', start));
-        assert!(queue.join(2, 'b', start));
-        assert!(!queue.join(2, 'x', deadline));
-        assert_eq!(queue.get(&2), Some(&'b'));
-        assert_eq!(queue.leave(&1), Some('a'));
-        assert!(queue.join(1, 'c', deadline));
-        assert_eq!(queue.take_due(deadline, 30, |_| true), ['b', 'c']);
-        assert_eq!(queue.players().copied().collect::<Vec<_>>(), ['b', 'c']);
-        assert_eq!(queue.leave(&1), Some('c'));
-        queue.retry(&2);
-        assert_eq!(queue.take_due(deadline, 30, |_| true), ['b']);
-        assert!(queue.take_due(deadline, 30, |_| true).is_empty());
-        assert_eq!(queue.leave(&2), Some('b'));
-        assert_eq!(queue.players().count(), 0);
+        let mut matchmaker = Actor::named("Matchmaker").who_can(RandomQueue::new(3));
+        assert!(matchmaker.attempts_to(enqueue(1, 'a', start)));
+        assert!(matchmaker.attempts_to(enqueue(2, 'b', start)));
+        assert!(!matchmaker.attempts_to(enqueue(2, 'x', deadline)));
+        assert_eq!(matchmaker.asks(|queue| queue.get(&2)), Some(&'b'));
+        assert_eq!(matchmaker.attempts_to(|queue| queue.leave(&1)), Some('a'));
+        assert!(matchmaker.attempts_to(enqueue(1, 'c', deadline)));
+        assert_eq!(
+            matchmaker.attempts_to(|queue| queue.take_due(deadline, 30, |_| true)),
+            ['b', 'c']
+        );
+        assert_eq!(
+            matchmaker
+                .asks(|queue| queue.players())
+                .copied()
+                .collect::<Vec<_>>(),
+            ['b', 'c']
+        );
+        assert_eq!(matchmaker.attempts_to(|queue| queue.leave(&1)), Some('c'));
+        matchmaker.attempts_to(|queue| queue.retry(&2));
+        assert_eq!(
+            matchmaker.attempts_to(|queue| queue.take_due(deadline, 30, |_| true)),
+            ['b']
+        );
+        assert!(
+            matchmaker
+                .attempts_to(|queue| queue.take_due(deadline, 30, |_| true))
+                .is_empty()
+        );
+        assert_eq!(matchmaker.attempts_to(|queue| queue.leave(&2)), Some('b'));
+        assert_eq!(matchmaker.asks(|queue| queue.players()).count(), 0);
     }
 }

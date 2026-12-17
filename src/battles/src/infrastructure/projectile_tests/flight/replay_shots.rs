@@ -90,9 +90,10 @@ fn ruinberg_apcr_replay_bounces_off_a_turret_and_hits_stone() {
     mount_test_plate(&mut battle, VICTIM, 2, contact, normal, true);
 
     let mut delivery = ImpactDelivery::default();
-    launch_from_control(&mut battle, &wire, id, &mut delivery);
-    let end = battle.started_at + Duration::from_secs(1);
-    battle.advance_projectiles(&mut delivery, &wire, id, end);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(launch_from_control);
+    let end = official.asks(battle_start) + Duration::from_secs(1);
+    official.attempts_to(advance_shells_to(end));
 
     let [(id, false, _), (reflected_id, true, remaining)] = delivery.tracers.as_slice() else {
         panic!(
@@ -195,9 +196,10 @@ fn ap_replays_break_cover_and_strike_the_hull_behind_it() {
         assert_eq!(battle.obstacles.remaining_health(fragment), 10);
 
         let mut delivery = ImpactDelivery::default();
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        let end = battle.started_at + Duration::from_secs(1);
-        battle.advance_projectiles(&mut delivery, &wire, id, end);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        let end = official.asks(battle_start) + Duration::from_secs(1);
+        official.attempts_to(advance_shells_to(end));
 
         assert_eq!(battle.obstacles.remaining_health(fragment), 0);
         assert_eq!(

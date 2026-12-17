@@ -869,7 +869,8 @@ mod tests {
         let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
         let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
         let dispatch = Arc::new(ScriptDispatch::new(script::load(&resources).unwrap()));
-        let wire = ArenaWire::bind(dispatch.clone(), &resources).unwrap();
+        let client = wot_screenplay::Actor::named("Arena client")
+            .who_can(ArenaWire::bind(dispatch.clone(), &resources).unwrap());
         let entrants = [(1, 0), (1, 1), (1, 1), (2, 1), (1, 2)].map(|(team, unit)| {
             let mut entrant = Entrant::sample();
             entrant.team = team;
@@ -877,8 +878,12 @@ mod tests {
             entrant
         });
         let peers = entrants.iter().collect::<Vec<_>>();
-        let node = wire.roster(&dispatch, 3, &peers).unwrap();
-        let schema = dispatch.entity_from_id(wire.roster_component).unwrap();
+        let node = client
+            .asks(|wire| wire.roster(&dispatch, 3, &peers))
+            .unwrap();
+        let schema = dispatch
+            .entity_from_id(client.asks(|wire| wire.roster_component))
+            .unwrap();
         let children = schema.properties.len() + schema.client_methods.len() + 1;
         // Two create-node headers, child presence bytes, marker and initial-property mask.
         let mut properties = &node.0[19 + children + children.div_ceil(8)..];
@@ -912,11 +917,12 @@ mod tests {
         let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
         let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
         let dispatch = Arc::new(ScriptDispatch::new(script::load(&resources).unwrap()));
-        let wire = ArenaWire::bind(dispatch.clone(), &resources).unwrap();
+        let client = wot_screenplay::Actor::named("Arena client")
+            .who_can(ArenaWire::bind(dispatch.clone(), &resources).unwrap());
         let mut player = Entrant::sample();
         // CustomizationOutfit with the First Warrior style marker.
         player.vehicle.outfits.summer = vec![4, 16, 0xda, 7];
-        let vehicle = wire.vehicle(&player).unwrap();
+        let vehicle = client.asks(|wire| wire.vehicle(&player)).unwrap();
         let schema = dispatch.entity_from_id(vehicle.type_id).unwrap();
         let mut properties = &vehicle.properties[1..];
         let property_id = u8::read(&mut properties, &()).unwrap();

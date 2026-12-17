@@ -2,9 +2,7 @@ use super::*;
 use crate::infrastructure::projectile_tests::{
     prepare_projectile_battle, prepare_spotting_vehicle,
 };
-use opentelemetry::trace::TracerProvider;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-use tracing_subscriber::prelude::*;
+use crate::infrastructure::test_telemetry::*;
 
 async fn target_ribbons(session: &mut BotSession, target: u32) -> Vec<BotCombatEvent> {
     assert!(matches!(session.recv().await, Some(BotEvent::Snapshot(_))));
@@ -32,13 +30,7 @@ fn native_spotting_ribbons_follow_the_credited_seat_and_its_attachment() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("spotting_ribbons")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let analyst = telemetry_analyst("spotting_ribbons");
     let (worker, _) = mpsc::channel(1);
     let (commands, _) = mpsc::channel(1);
     let control = BotControl(worker.downgrade(), commands.downgrade());
@@ -164,7 +156,7 @@ fn native_spotting_ribbons_follow_the_credited_seat_and_its_attachment() {
             assert!(observed.is_empty());
         }
     }
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let target_feedback = spans
         .iter()
         .filter(|s| {

@@ -105,6 +105,7 @@ impl Team {
 mod tests {
     use super::*;
     use wot_battles::contract::RANDOM_TEAM_SIZE;
+    use wot_screenplay::Actor;
 
     fn tank(tier: u8, class_tag: &'static str) -> MatchmakingVehicle {
         MatchmakingVehicle {
@@ -119,22 +120,22 @@ mod tests {
         let classes = ["lightTank", "mediumTank", "heavyTank", "AT-SPG", "SPG"];
         let mut rng = fastrand::Rng::with_seed(11);
         for human_count in [1, 2, 7, 29, 30] {
-            let mut teams = Teams::default();
+            let mut matchmaker = Actor::named("Matchmaker").who_can(Teams::default());
             let human_tank = tank(5, "lightTank");
             for _ in 0..human_count {
-                teams
-                    .next(Some(human_tank.class_tag), &mut rng)
+                matchmaker
+                    .attempts_to(|teams| teams.next(Some(human_tank.class_tag), &mut rng))
                     .add(human_tank);
             }
-            assert!(teams.first.size.abs_diff(teams.second.size) <= 1);
+            assert!(matchmaker.asks(|teams| teams.first.size.abs_diff(teams.second.size)) <= 1);
             let mut candidates = classes.map(|class| tank(5, class));
             let tiers = TierWindow::from_players(std::iter::repeat_n(human_tank.tier, human_count));
             for _ in human_count..2 * RANDOM_TEAM_SIZE {
-                let team = teams.next(None, &mut rng);
+                let team = matchmaker.attempts_to(|teams| teams.next(None, &mut rng));
                 let choice = team.choose_bot(&mut candidates, tiers, &mut rng).unwrap();
                 team.add(choice);
             }
-            for team in [&teams.first, &teams.second] {
+            for team in matchmaker.asks(|teams| [&teams.first, &teams.second]) {
                 assert_eq!(team.size, RANDOM_TEAM_SIZE);
                 if human_count <= 2 {
                     assert!(classes.iter().all(|class| team.class_count(class) == 3));
@@ -148,16 +149,24 @@ mod tests {
         let tiers = TierWindow::from_players([4, 7].into_iter());
         let mut rng = fastrand::Rng::with_seed(17);
         let mut candidates = [3, 4, 5, 6, 7, 8].map(|tier| tank(tier, "lightTank"));
-        let team = Teams::default().first;
+        let matchmaker = Actor::named("Matchmaker").who_can(Teams::default().first);
         let mut chosen = std::collections::BTreeSet::new();
         for _ in 0..80 {
-            let tank = team.choose_bot(&mut candidates, tiers, &mut rng).unwrap();
+            let tank = matchmaker
+                .asks(|team| team.choose_bot(&mut candidates, tiers, &mut rng))
+                .unwrap();
             chosen.insert(tank.tier);
         }
         assert_eq!(chosen, [4, 5, 6, 7].into_iter().collect());
         let mut distant = [tank(1, "SPG"), tank(8, "mediumTank")];
-        let tank = team.choose_bot(&mut distant, tiers, &mut rng).unwrap();
+        let tank = matchmaker
+            .asks(|team| team.choose_bot(&mut distant, tiers, &mut rng))
+            .unwrap();
         assert_eq!(tank.tier, 8);
-        assert!(team.choose_bot(&mut [], tiers, &mut rng).is_none());
+        assert!(
+            matchmaker
+                .asks(|team| team.choose_bot(&mut [], tiers, &mut rng))
+                .is_none()
+        );
     }
 }

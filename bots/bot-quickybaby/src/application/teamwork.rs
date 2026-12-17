@@ -71,6 +71,7 @@ mod tests {
     };
     use glam::Vec2;
     use wot_bot_protocol as api;
+    use wot_screenplay::Actor;
 
     fn assigned(entity: u32, team: u32, tick: u32, visible: u32) -> Bot {
         let state = api::State {
@@ -108,6 +109,10 @@ mod tests {
             rotation: glam::Quat::IDENTITY,
         });
         bot
+    }
+
+    fn available_sightings(bots: &HashMap<(u32, u32), Bot>) -> TeamView {
+        team_view(bots, (1, 10), 50)
     }
 
     #[test]
@@ -159,19 +164,22 @@ mod tests {
                 health: 1,
                 ..Default::default()
             });
-        let view = team_view(&bots, (1, 10), 50);
+        let mut viewer = Actor::named("Vehicle 10").who_can(bots);
+        let view = viewer.asks(available_sightings);
         assert_eq!(view.members, 1);
         assert_eq!(view.sightings, HashMap::from([(91, 1)]));
-        bots.get_mut(&(1, 11))
-            .unwrap()
-            .assignment
-            .state
-            .own
-            .as_mut()
-            .unwrap()
-            .health = 0;
-        assert!(team_view(&bots, (1, 10), 50).sightings.is_empty());
-        bots.remove(&(1, 11));
-        assert_eq!(team_view(&bots, (1, 10), 50).members, 0);
+        viewer.attempts_to(|bots| {
+            bots.get_mut(&(1, 11))
+                .unwrap()
+                .assignment
+                .state
+                .own
+                .as_mut()
+                .unwrap()
+                .health = 0
+        });
+        assert!(viewer.asks(available_sightings).sightings.is_empty());
+        viewer.attempts_to(|bots| bots.remove(&(1, 11)));
+        assert_eq!(viewer.asks(available_sightings).members, 0);
     }
 }

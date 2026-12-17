@@ -354,11 +354,9 @@ mod tests {
 
     #[test]
     fn arena_load_omits_unverified_tree_colliders_and_preserves_verified_falls() {
-        use opentelemetry::trace::TracerProvider as _;
-        use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+        use crate::infrastructure::test_telemetry::*;
         use rapier3d::prelude::PhysicsWorld;
         use std::fs;
-        use tracing_subscriber::prelude::*;
 
         let root = std::env::temp_dir().join(format!("wot-trees-{:016x}", fastrand::u64(..)));
         let map = root.join("res/spaces/test");
@@ -369,14 +367,8 @@ mod tests {
         let settings = fs::File::create(map.join("space.settings")).unwrap();
         pxml::to_writer(settings, &pxml::Element::new()).unwrap();
 
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("tree-catalog-test")));
-
-        tracing::subscriber::with_default(subscriber, || {
+        let analyst = telemetry_analyst("tree-catalog-test");
+        {
             let launch = tracing::info_span!("test_arena_launch");
             launch.in_scope(|| {
                 for (header, expected_count) in [(b"WCT1", 0), (b"WCT2", 1)] {
@@ -405,10 +397,10 @@ mod tests {
                     }
                 }
             });
-        });
+        }
         fs::remove_dir_all(root).unwrap();
 
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         let launch = spans
             .iter()
             .find(|span| span.name == "test_arena_launch")
@@ -452,22 +444,22 @@ mod tests {
                     let [a, b, c] = triangle.vertices.map(|point| transform.transform_point3(point));
                     let normal = (b - a).cross(c - a).try_normalize()?;
                     let origin = (a + b + c) / 3.0 + normal * 0.01;
-                    let mut scene = Scenery::new(geometry.clone());
+                    let mut gunner = wot_screenplay::Actor::named("Gunner").who_can(Scenery::new(geometry.clone()));
                     let masked = (fragment.object, fragment.part);
                     let hits_fragment = |scene: &Scenery| {
                         scene.intersect(origin, -normal, 0.02).and_then(|hit| hit.fragment)
                             .is_some_and(|part| (part.object, part.part) == masked)
                     };
-                    if !hits_fragment(&scene) {
+                    if !gunner.asks(hits_fragment) {
                         return None;
                     }
-                    let broken = scene.damage(fragment, fragment.health, BreakageCause::Shot { yaw: 0.0 });
-                    assert!(!hits_fragment(&scene));
+                    let broken = gunner.attempts_to(|scene| scene.damage(fragment, fragment.health, BreakageCause::Shot { yaw: 0.0 }));
+                    assert!(!gunner.asks(hits_fragment));
                     assert_eq!(broken.len(), 1 + fragment.cascade.count_ones() as usize);
                     for broken in broken {
                         assert!(matches!(fragment.object, Object::Native(id) if Some(id) == broken.native));
-                        assert!(scene.damage.destroyed(Fragment { part: broken.part, ..fragment }));
-                        assert!(scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX, BreakageCause::Shot { yaw: 0.0 }).is_empty());
+                        assert!(gunner.asks(|scene| scene.damage.destroyed(Fragment { part: broken.part, ..fragment })));
+                        assert!(gunner.attempts_to(|scene| scene.damage(Fragment { part: broken.part, ..fragment }, u32::MAX, BreakageCause::Shot { yaw: 0.0 })).is_empty());
                     }
                     Some((origin, -normal, fragment))
                 })
@@ -521,23 +513,32 @@ mod tests {
         };
         let mut instances = vec![place(0.0, 20.0, 0), place(0.0, 5.0, 1)];
         instances.extend((0..8).map(|z| place(20.0, z as f32, 0)));
-        let obstacles = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_meshes(
-            vec![mesh(40), mesh(111)],
-            instances,
-        ))));
+        let gunner =
+            wot_screenplay::Actor::named("Gunner").who_can(Scenery::new(Arc::new(Obstacles::new(
+                ObstacleGeometry::with_meshes(vec![mesh(40), mesh(111)], instances),
+            ))));
         let origin = Vec3::new(2.5, 0.5, 0.0);
-        let hit = obstacles.intersect(origin, Vec3::Z, 30.0).unwrap();
+        let hit = gunner
+            .asks(|obstacles| obstacles.intersect(origin, Vec3::Z, 30.0))
+            .unwrap();
         assert_eq!(hit.distance, 5.0);
         assert_eq!(hit.material, 111);
         assert_eq!(
-            obstacles.intersect(origin, Vec3::Z, 5.0).unwrap().material,
+            gunner
+                .asks(|obstacles| obstacles.intersect(origin, Vec3::Z, 5.0))
+                .unwrap()
+                .material,
             111
         );
-        assert!(!obstacles.blocks_sight(origin, Vec3::Z, 5.0));
-        assert!(obstacles.intersect(origin, Vec3::Z, 4.0).is_none());
+        assert!(!gunner.asks(|obstacles| obstacles.blocks_sight(origin, Vec3::Z, 5.0)));
         assert!(
-            obstacles
-                .intersect(origin + Vec3::Y * 3.0, Vec3::Z, 30.0)
+            gunner
+                .asks(|obstacles| obstacles.intersect(origin, Vec3::Z, 4.0))
+                .is_none()
+        );
+        assert!(
+            gunner
+                .asks(|obstacles| obstacles.intersect(origin + Vec3::Y * 3.0, Vec3::Z, 30.0))
                 .is_none()
         );
     }

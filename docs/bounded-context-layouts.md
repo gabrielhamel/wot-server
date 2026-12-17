@@ -36,7 +36,7 @@ contexts and the reasons for keeping their layouts appear below.
   shells and verify the replacement rounds shown, saved and submitted.
   [Loadout rule](../src/player-administration/src/battle_setup/application/battle-weapon-loadout.ts) ·
   [HTTP handlers](../src/player-administration/src/battle_setup/presentation/mod.rs) ·
-  [Dashboard tests](../src/player-administration/src/presentation/web/admin.web.test.tsx) ·
+  [Battle setup tests](../src/player-administration/src/presentation/web/battle-setup.web.test.tsx) ·
   [Launch flow](../tests/support/admin_battle_flow.rs)
 
 - **Accounts — Store offer fulfillment.** The garage evaluates an offer

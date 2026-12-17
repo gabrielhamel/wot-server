@@ -1,23 +1,15 @@
-use rsa::{RsaPrivateKey, RsaPublicKey, rand_core::OsRng};
-use std::{
-    io,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-use wot_platform::mercury::app::login::{App, Event, element::LoginRequest};
-use wot_platform::mercury::net::{bundle::Bundle, proto::Protocol, socket::PacketSocket};
+#[path = "support/login_link.rs"]
+mod login_link;
 
-#[test]
-fn wrong_key_login_is_rejected_and_next_encrypted_login_still_works() {
-    let private = Arc::new(RsaPrivateKey::new(&mut OsRng, 1024).unwrap());
-    let public = RsaPublicKey::from(&*private);
-    let wrong_public = RsaPublicKey::from(&RsaPrivateKey::new(&mut OsRng, 1024).unwrap());
-    let mut server = App::new("127.0.0.1:0".parse().unwrap()).unwrap();
-    server.set_encryption(private);
-    let address = server.addr().unwrap();
-    let socket = PacketSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let mut protocol = Protocol::new();
-    for (key, valid) in [(&wrong_public, false), (&public, true)] {
+use login_link::LoginLink;
+use rsa::{RsaPrivateKey, RsaPublicKey, rand_core::OsRng};
+use std::{io, sync::Arc, time::Duration};
+use wot_platform::mercury::app::login::{Event, element::LoginRequest};
+use wot_platform::mercury::net::bundle::Bundle;
+use wot_screenplay::Actor;
+
+fn sign_in_with(key: &RsaPublicKey) -> impl FnOnce(&mut LoginLink) -> Event {
+    move |link| {
         let mut bundle = Bundle::new();
         bundle
             .element_writer()
@@ -32,25 +24,39 @@ fn wrong_key_login_is_rejected_and_next_encrypted_login_still_works() {
                 key,
             )
             .unwrap();
-        protocol.off_channel(address).prepare(&mut bundle, false);
-        socket.send_bundle(&bundle, address).unwrap();
-        let event = server.poll_until(Instant::now() + Duration::from_secs(3));
-        match (valid, event) {
-            (false, Event::IoError(error)) => {
-                assert_eq!(error.error.kind(), io::ErrorKind::InvalidData);
-                assert!(
-                    error
-                        .error
-                        .to_string()
-                        .contains("RSA login decryption failed")
-                );
-                assert_eq!(error.addr, Some(socket.addr().unwrap()));
-            }
-            (true, Event::Login(event)) => {
-                assert_eq!(event.request.username, "test@example.test");
-                assert_eq!(event.request.password, "fixture");
-            }
-            (_, event) => panic!("Unexpected login event: {event:?}"),
-        }
+        link.send(bundle)
     }
+}
+
+#[test]
+fn wrong_key_login_is_rejected_and_next_encrypted_login_still_works() {
+    let private = Arc::new(RsaPrivateKey::new(&mut OsRng, 1024).unwrap());
+    let public = RsaPublicKey::from(&*private);
+    let wrong_public = RsaPublicKey::from(&RsaPrivateKey::new(&mut OsRng, 1024).unwrap());
+    let mut link = LoginLink::local(Duration::from_secs(3));
+    link.server.set_encryption(private);
+    let mut player = Actor::named("Returning player").who_can(link);
+
+    let rejected = player.attempts_to(sign_in_with(&wrong_public));
+    let Event::IoError(error) = rejected else {
+        panic!("Expected an invalid key error, got {rejected:?}");
+    };
+    assert_eq!(error.error.kind(), io::ErrorKind::InvalidData);
+    assert!(
+        error
+            .error
+            .to_string()
+            .contains("RSA login decryption failed")
+    );
+    assert_eq!(
+        error.addr,
+        Some(player.asks(|link| link.socket.addr().unwrap()))
+    );
+
+    let accepted = player.attempts_to(sign_in_with(&public));
+    let Event::Login(event) = accepted else {
+        panic!("Expected login after rejection, got {accepted:?}");
+    };
+    assert_eq!(event.request.username, "test@example.test");
+    assert_eq!(event.request.password, "fixture");
 }

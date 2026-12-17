@@ -2,6 +2,17 @@ use super::*;
 use crate::domain::devices::DeviceEvent;
 use wot_platform::mercury::app::client::element::arena::{AvatarPosition, SetVehicle};
 
+fn follow(vehicle: u32) -> impl FnOnce(&mut Arena) {
+    move |arena| {
+        assert_eq!(
+            arena
+                .battle
+                .spectate(arena.delivery, arena.wire, SHOOTER, vehicle, "requested"),
+            "spectating"
+        );
+    }
+}
+
 fn observed_values(
     wire: &ArenaWire,
     delivery: &ImpactDelivery,
@@ -32,16 +43,10 @@ fn observed_values(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn postmortem_attachment_and_hud_follow_only_the_selected_tank() {
-    let (_, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
+    let (id, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
     let mut delivery = ImpactDelivery::default();
-    let follow = |battle: &mut Battle, delivery: &mut ImpactDelivery, vehicle| {
-        assert_eq!(
-            battle.spectate(delivery, &wire, SHOOTER, vehicle, "requested"),
-            "spectating"
-        );
-    };
-    follow(&mut battle, &mut delivery, 22);
+    referee(id, &wire, &mut battle, &mut delivery).attempts_to(follow(22));
     let by_kind = |kind| {
         delivery
             .track_updates
@@ -121,21 +126,47 @@ fn postmortem_attachment_and_hud_follow_only_the_selected_tank() {
     }
 
     delivery.track_updates.clear();
-    follow(&mut battle, &mut delivery, 32);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(follow(32));
     assert!(
-        delivery
+        official
+            .asks(feedback)
             .track_updates
             .iter()
             .any(|(peer, kind, data)| *peer == SHOOTER
                 && *kind == NrlData::ID
                 && data == &observed_root.to_be_bytes())
     );
-    assert!(delivery.observer_huds.following(VICTIM).is_empty());
-    assert_eq!(delivery.observer_huds.following(NEARBY_VICTIM), [SHOOTER]);
-    follow(&mut battle, &mut delivery, 32);
-    assert_eq!(delivery.observer_huds.following(NEARBY_VICTIM), [SHOOTER]);
-    follow(&mut battle, &mut delivery, 0);
-    assert!(delivery.observer_huds.following(NEARBY_VICTIM).is_empty());
+    assert!(
+        official
+            .asks(feedback)
+            .observer_huds
+            .following(VICTIM)
+            .is_empty()
+    );
+    assert_eq!(
+        official
+            .asks(feedback)
+            .observer_huds
+            .following(NEARBY_VICTIM),
+        [SHOOTER]
+    );
+    official.attempts_to(follow(32));
+    assert_eq!(
+        official
+            .asks(feedback)
+            .observer_huds
+            .following(NEARBY_VICTIM),
+        [SHOOTER]
+    );
+    official.attempts_to(follow(0));
+    assert!(
+        official
+            .asks(feedback)
+            .observer_huds
+            .following(NEARBY_VICTIM)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -144,20 +175,11 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
     use wot_shared_kernel::{Device, DeviceHealth};
 
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("parked-hud")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let analyst = telemetry_analyst("parked-hud");
     let (id, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
     let mut delivery = ImpactDelivery::default();
-    assert_eq!(
-        battle.spectate(&mut delivery, &wire, SHOOTER, 22, "requested"),
-        "spectating"
-    );
+    referee(id, &wire, &mut battle, &mut delivery).attempts_to(follow(22));
     let hud = delivery
         .track_updates
         .iter()
@@ -233,10 +255,7 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         now,
         &tracing::Span::none(),
     );
-    assert_eq!(
-        battle.spectate(&mut delivery, &wire, SHOOTER, 22, "requested"),
-        "spectating"
-    );
+    referee(id, &wire, battle, &mut delivery).attempts_to(follow(22));
     tick(battle, &mut delivery, 1);
     let health = observed(&delivery, "vehicleHealthInfo");
     let [ScriptValue::Dict(state)] = health.as_slice() else {
@@ -256,7 +275,8 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         .tank
         .condition
         .restore(true);
-    battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(5));
+    let mut official = referee(id, &wire, battle, &mut delivery);
+    official.attempts_to(resolve_damage_at(now + Duration::from_secs(5)));
     tick(battle, &mut delivery, 5);
     assert_eq!(damage_codes(&delivery), [15, 19]);
     assert!(
@@ -294,10 +314,7 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     delivery.track_updates.clear();
     tick(battle, &mut delivery, 6);
     assert!(observed(&delivery, "vehicleDamageInfoList").is_empty());
-    assert_eq!(
-        battle.spectate(&mut delivery, &wire, SHOOTER, 32, "requested"),
-        "spectating"
-    );
+    referee(id, &wire, battle, &mut delivery).attempts_to(follow(32));
     delivery.track_updates.clear();
     battle
         .players
@@ -306,7 +323,7 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
         .apply_damage(10, now, &tracing::Span::none());
     tick(battle, &mut delivery, 6);
     assert!(observed(&delivery, "vehicleHealthInfo").is_empty());
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let updates: Vec<_> = spans
         .iter()
         .filter(|span| span.name == "battles.parked_vehicle_hud")
@@ -359,10 +376,7 @@ fn parked_vehicle_death_cancels_the_watched_repair_before_switching_to_a_living_
     };
     simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
     let battle = simulation.active.get_mut(&id).unwrap();
-    assert_eq!(
-        battle.spectate(&mut delivery, &wire, SHOOTER, 22, "requested"),
-        "spectating"
-    );
+    referee(id, &wire, battle, &mut delivery).attempts_to(follow(22));
     assert!(battle.players[&SHOOTER].parked_hud.is_some());
     let root = delivery
         .track_updates
@@ -436,7 +450,8 @@ fn parked_vehicle_death_cancels_the_watched_repair_before_switching_to_a_living_
         avatar::DROWNING_ATTACK_REASON,
     );
     assert!(delivery.track_updates.is_empty());
-    battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(11));
+    let mut official = referee(id, &wire, battle, &mut delivery);
+    official.attempts_to(resolve_damage_at(now + Duration::from_secs(11)));
     assert!(
         battle.players[&NEARBY_VICTIM]
             .tank

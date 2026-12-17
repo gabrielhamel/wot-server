@@ -1,29 +1,23 @@
+#[path = "support/garage_account.rs"]
+mod garage_account;
+
 use ModuleKind::{Chassis, Gun, Turret};
+use garage_account::{STARTER_ID, driver_of, wallet};
 use std::collections::{BTreeMap, BTreeSet};
 use wot_accounts::test_support::*;
+use wot_screenplay::Actor;
 
-fn snapshot() -> AccountSnapshot {
-    AccountSnapshot {
-        crew: None,
-        id: 1,
-        display_name: "Player".into(),
-        revision: 1,
-        balances: Balances {
+fn driver() -> Actor<AccountSnapshot> {
+    driver_of(
+        "test:tank",
+        Balances {
             credits: 100,
             free_xp: 50,
-            ..Default::default()
+            ..Balances::default()
         },
-        vehicles: vec![OwnedVehicle {
-            inventory_id: 42,
-            catalog_key: "test:tank".into(),
-            ammunition: None,
-            has_crew: true,
-        }],
-        depot_shells: Default::default(),
-        progression: Default::default(),
-        settings: Default::default(),
-    }
+    )
 }
+
 fn rules() -> ModuleRules {
     ModuleRules {
         vehicle: 1,
@@ -73,65 +67,102 @@ fn defaults() -> BTreeSet<i32> {
     BTreeSet::from([1, 20, 30, 40])
 }
 
+fn progress(account: &AccountSnapshot) -> &ProgressionState {
+    &account.progression
+}
+
+fn unlock(items: impl IntoIterator<Item = i32>) -> impl FnOnce(&mut AccountSnapshot) {
+    move |account| account.progression.unlocks.extend(items)
+}
+
+fn research(
+    rules: &ModuleRules,
+    index: usize,
+) -> impl FnOnce(&mut AccountSnapshot) -> Result<(), ProgressionError> {
+    move |account| rules.research(account, index, &defaults())
+}
+
+fn equip(
+    rules: &ModuleRules,
+    item: i32,
+    gun: i32,
+    buy: bool,
+) -> impl FnOnce(&mut AccountSnapshot) -> Result<ModuleInstallation, ProgressionError> {
+    move |account| rules.equip(account, STARTER_ID, item, gun, buy, &defaults())
+}
+
+fn buy_and_fit(
+    item: i32,
+) -> impl FnOnce(&mut AccountSnapshot) -> Result<ModuleInstallation, ProgressionError> {
+    move |account| equip(&rules(), item, 0, true)(account)
+}
+
+fn fit_from_depot(
+    item: i32,
+) -> impl FnOnce(&mut AccountSnapshot) -> Result<ModuleInstallation, ProgressionError> {
+    move |account| equip(&rules(), item, 0, false)(account)
+}
+
 #[test]
 fn research_uses_vehicle_xp_then_free_xp_and_checks_prerequisites() {
     let rules = rules();
-    let mut s = snapshot();
-    assert!(rules.research(&mut s, 1, &defaults()).is_err());
-    assert!(rules.research(&mut s, usize::MAX, &defaults()).is_err());
-    s.progression.vehicle_xp.insert(1, 10);
-    rules.research(&mut s, 0, &defaults()).unwrap();
-    assert_eq!(s.balances.free_xp, 25);
-    assert_eq!(s.progression.vehicle_xp[&1], 0);
-    assert!(s.progression.unlocks.contains(&41));
-    assert!(rules.research(&mut s, 0, &defaults()).is_err());
-    s.progression.unlocks.insert(31);
-    rules.research(&mut s, 1, &defaults()).unwrap();
-    assert_eq!(s.balances.free_xp, 15);
+    let mut player = driver();
+    assert!(player.attempts_to(research(&rules, 1)).is_err());
+    assert!(player.attempts_to(research(&rules, usize::MAX)).is_err());
+    player.attempts_to(|account| {
+        account.progression.vehicle_xp.insert(1, 10);
+    });
+    player.attempts_to(research(&rules, 0)).unwrap();
+    assert_eq!(player.asks(wallet).free_xp, 25);
+    assert_eq!(player.asks(progress).vehicle_xp[&1], 0);
+    assert!(player.asks(progress).unlocks.contains(&41));
+    assert!(player.attempts_to(research(&rules, 0)).is_err());
+    player.attempts_to(unlock([31]));
+    player.attempts_to(research(&rules, 1)).unwrap();
+    assert_eq!(player.asks(wallet).free_xp, 15);
 }
 
 #[test]
 fn purchase_install_and_depot_swap_conserve_modules_and_money() {
-    let rules = rules();
-    let mut s = snapshot();
-    s.progression.unlocks.insert(41);
-    rules.equip(&mut s, 42, 41, 0, true, &defaults()).unwrap();
-    assert_eq!(s.balances.credits, 70);
-    assert_eq!(s.progression.depot, BTreeMap::from([(40, 1)]));
-    rules.equip(&mut s, 42, 40, 0, false, &defaults()).unwrap();
-    assert_eq!(s.balances.credits, 70);
-    assert_eq!(s.progression.depot, BTreeMap::from([(41, 1)]));
-    rules.equip(&mut s, 42, 41, 0, true, &defaults()).unwrap();
-    assert_eq!(s.balances.credits, 70);
-    assert_eq!(s.progression.depot, BTreeMap::from([(40, 1)]));
+    let mut player = driver();
+    player.attempts_to(unlock([41]));
+    player.attempts_to(buy_and_fit(41)).unwrap();
+    assert_eq!(player.asks(wallet).credits, 70);
+    assert_eq!(player.asks(progress).depot, BTreeMap::from([(40, 1)]));
+    player.attempts_to(fit_from_depot(40)).unwrap();
+    assert_eq!(player.asks(wallet).credits, 70);
+    assert_eq!(player.asks(progress).depot, BTreeMap::from([(41, 1)]));
+    player.attempts_to(buy_and_fit(41)).unwrap();
+    assert_eq!(player.asks(wallet).credits, 70);
+    assert_eq!(player.asks(progress).depot, BTreeMap::from([(40, 1)]));
 }
 
 #[test]
 fn equipping_the_current_module_preserves_both_implicit_stock_and_saved_loadouts() {
     let rules = rules();
-    let mut account = snapshot();
-    let original = account.progression.clone();
+    let mut player = driver();
+    let original = player.asks(progress).clone();
     assert_eq!(
-        rules.equip(&mut account, 42, 40, 0, false, &defaults()),
+        player.attempts_to(fit_from_depot(40)),
         Ok(ModuleInstallation::Unchanged)
     );
-    assert_eq!(account.progression, original);
+    assert_eq!(player.asks(progress), &original);
 
-    account.progression.unlocks.insert(41);
+    player.attempts_to(unlock([41]));
     assert_eq!(
-        rules.equip(&mut account, 42, 41, 0, true, &defaults()),
+        player.attempts_to(buy_and_fit(41)),
         Ok(ModuleInstallation::WeaponChanged {
             previous: rules.stock.clone()
         })
     );
-    let saved = account.progression.clone();
-    let balances = account.balances.clone();
+    let saved = player.asks(progress).clone();
+    let balances = player.asks(wallet);
     assert_eq!(
-        rules.equip(&mut account, 42, 41, 0, false, &defaults()),
+        player.attempts_to(fit_from_depot(41)),
         Ok(ModuleInstallation::Unchanged)
     );
-    assert_eq!(account.progression, saved);
-    assert_eq!(account.balances, balances);
+    assert_eq!(player.asks(progress), &saved);
+    assert_eq!(player.asks(wallet), balances);
 }
 
 #[test]
@@ -139,16 +170,18 @@ fn equipping_the_current_module_preserves_both_implicit_stock_and_saved_loadouts
 fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
     let directory = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let bundle = wot_resources::ResourceBundle::open(std::path::Path::new(&directory)).unwrap();
-    let mut account = snapshot();
+    let mut player = driver();
     let key = "germany:G12_Ltraktor".to_owned();
     let catalog = GarageCatalog::load(bundle, std::slice::from_ref(&key)).unwrap();
-    account.vehicles[0].catalog_key = key;
-    account.balances = Balances::default();
-    account.progression.unlocks.insert(515604);
-    let equip = |account| {
+    player.attempts_to(|account| {
+        account.vehicles[0].catalog_key = key;
+        account.balances = Balances::default();
+        account.progression.unlocks.insert(515604);
+    });
+    let fit_gun = |account: &mut AccountSnapshot| {
         catalog
             .plan_progression(
-                account,
+                account.clone(),
                 ProgressionCommand::Equip {
                     inventory_id: 42,
                     item: 515604,
@@ -160,21 +193,24 @@ fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
             .snapshot
     };
 
-    let legacy = equip(account.clone());
-    assert_eq!(legacy.revision, account.revision + 1);
+    let legacy = player.attempts_to(fit_gun);
+    assert_eq!(legacy.revision, player.asks(|account| account.revision) + 1);
     assert!(!legacy.depot_shells.is_empty());
     let shell = *legacy.depot_shells.keys().next().unwrap();
-    account.depot_shells.insert(shell, 2);
-    account.vehicles[0].ammunition = Some(VehicleAmmunition {
-        loaded: vec![(shell, 3)],
+    player.attempts_to(|account| {
+        account.depot_shells.insert(shell, 2);
+        account.vehicles[0].ammunition = Some(VehicleAmmunition {
+            loaded: vec![(shell, 3)],
+        });
     });
-    let mut fitted = equip(account);
+    let fitted = player.attempts_to(fit_gun);
     assert_eq!(fitted.depot_shells, BTreeMap::from([(shell, 5)]));
     let unloaded = &fitted.vehicles[0].ammunition.as_ref().unwrap().loaded;
     assert!(!unloaded.is_empty());
     assert!(unloaded.iter().all(|(_, count)| *count == 0));
 
-    let repeated = equip(fitted.clone());
+    player.attempts_to(|account| *account = fitted.clone());
+    let repeated = player.attempts_to(fit_gun);
     assert_eq!(repeated.revision, fitted.revision);
     assert_eq!(repeated.balances, fitted.balances);
     assert_eq!(repeated.vehicles, fitted.vehicles);
@@ -188,12 +224,14 @@ fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
         }),
         ..Default::default()
     };
-    fitted
-        .progression
-        .cosmetics
-        .outfits
-        .insert(42, BTreeMap::from([(OutfitSeason::Common, unsupported)]));
-    let cleaned = equip(fitted);
+    player.attempts_to(|account| {
+        account
+            .progression
+            .cosmetics
+            .outfits
+            .insert(42, BTreeMap::from([(OutfitSeason::Common, unsupported)]));
+    });
+    let cleaned = player.attempts_to(fit_gun);
     assert_eq!(cleaned.revision, repeated.revision + 1);
     assert_eq!(cleaned.progression, repeated.progression);
     assert_eq!(cleaned.vehicles, repeated.vehicles);
@@ -203,17 +241,20 @@ fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
 #[test]
 fn turret_and_gun_change_is_atomic_and_checks_both_unlocks() {
     let rules = rules();
-    let mut s = snapshot();
-    s.progression.unlocks.insert(31);
-    let before = s.progression.clone();
-    assert!(rules.equip(&mut s, 42, 31, 41, true, &defaults()).is_err());
-    assert_eq!(s.progression, before);
-    assert_eq!(s.balances.credits, 100);
-    s.progression.unlocks.insert(41);
-    rules.equip(&mut s, 42, 31, 41, true, &defaults()).unwrap();
-    assert_eq!(s.balances.credits, 50);
-    assert_eq!(s.progression.depot, BTreeMap::from([(30, 1), (40, 1)]));
-    assert_eq!(s.progression.installed[&42].get(&Gun), Some(&41));
+    let mut player = driver();
+    player.attempts_to(unlock([31]));
+    let before = player.asks(progress).clone();
+    assert!(player.attempts_to(equip(&rules, 31, 41, true)).is_err());
+    assert_eq!(player.asks(progress), &before);
+    assert_eq!(player.asks(wallet).credits, 100);
+    player.attempts_to(unlock([41]));
+    player.attempts_to(equip(&rules, 31, 41, true)).unwrap();
+    assert_eq!(player.asks(wallet).credits, 50);
+    assert_eq!(
+        player.asks(progress).depot,
+        BTreeMap::from([(30, 1), (40, 1)])
+    );
+    assert_eq!(player.asks(progress).installed[&42].get(&Gun), Some(&41));
 }
 
 #[test]
@@ -233,22 +274,18 @@ fn heavier_turret_requires_suspension_with_enough_capacity() {
     }
     rules.modules.get_mut(&20).unwrap().max_weight = Some(500.0);
     rules.modules.get_mut(&21).unwrap().max_weight = Some(600.0);
-    let mut account = snapshot();
-    account.progression.unlocks.extend([21, 31, 41]);
+    let mut player = driver();
+    player.attempts_to(unlock([21, 31, 41]));
     assert_eq!(
-        rules.equip(&mut account, 42, 31, 41, true, &defaults()),
+        player.attempts_to(equip(&rules, 31, 41, true)),
         Err(ProgressionError::InvalidRequest),
     );
-    assert!(account.progression.installed.is_empty());
-    assert_eq!(account.balances.credits, 100);
-    rules
-        .equip(&mut account, 42, 21, 0, true, &defaults())
-        .unwrap();
-    rules
-        .equip(&mut account, 42, 31, 41, true, &defaults())
-        .unwrap();
+    assert!(player.asks(progress).installed.is_empty());
+    assert_eq!(player.asks(wallet).credits, 100);
+    player.attempts_to(equip(&rules, 21, 0, true)).unwrap();
+    player.attempts_to(equip(&rules, 31, 41, true)).unwrap();
     assert_eq!(
-        account.progression.installed[&42],
+        player.asks(progress).installed[&42],
         BTreeMap::from([(Chassis, 21), (Turret, 31), (Gun, 41)])
     );
 }
@@ -262,46 +299,52 @@ fn invalid_and_unaffordable_changes_leave_money_and_inventory_unchanged() {
         (41, 42, true),
         (41, 0, false),
     ] {
-        let mut s = snapshot();
-        let before = s.progression.clone();
-        assert!(
-            rules()
-                .equip(&mut s, 42, item, gun, buy, &defaults())
-                .is_err()
-        );
-        assert_eq!(s.progression, before);
-        assert_eq!(s.balances.credits, 100);
+        let mut player = driver();
+        let before = player.asks(progress).clone();
+        assert!(player.attempts_to(equip(&rules(), item, gun, buy)).is_err());
+        assert_eq!(player.asks(progress), &before);
+        assert_eq!(player.asks(wallet).credits, 100);
     }
-    let mut s = snapshot();
-    s.progression.unlocks.insert(41);
-    s.balances.credits = 0;
-    assert!(rules().equip(&mut s, 42, 41, 0, true, &defaults()).is_err());
-    assert!(s.progression.installed.is_empty());
-    let mut r = rules();
-    r.modules.get_mut(&20).unwrap().max_weight = Some(12.0);
-    assert!(r.equip(&mut s, 42, 41, 0, true, &defaults()).is_err());
-    let mut s = snapshot();
-    s.balances.free_xp = 0;
-    assert!(r.research(&mut s, 0, &defaults()).is_err());
-    assert!(s.progression.unlocks.is_empty());
-    s.balances.free_xp = 50;
-    r.research(&mut s, 0, &defaults()).unwrap();
+    let mut player = driver();
+    player.attempts_to(unlock([41]));
+    player.attempts_to(|account| {
+        account.balances.credits = 0;
+    });
+    assert!(player.attempts_to(buy_and_fit(41)).is_err());
+    assert!(player.asks(progress).installed.is_empty());
+    let mut limited = rules();
+    limited.modules.get_mut(&20).unwrap().max_weight = Some(12.0);
+    assert!(player.attempts_to(equip(&limited, 41, 0, true)).is_err());
+    let mut player = driver();
+    player.attempts_to(|account| {
+        account.balances.free_xp = 0;
+    });
+    assert!(player.attempts_to(research(&limited, 0)).is_err());
+    assert!(player.asks(progress).unlocks.is_empty());
+    player.attempts_to(|account| {
+        account.balances.free_xp = 50;
+    });
+    player.attempts_to(research(&limited, 0)).unwrap();
 }
 
 #[test]
 fn overflowing_depot_and_combined_prices_are_rejected_atomically() {
-    let mut s = snapshot();
-    s.progression.unlocks.extend([31, 41]);
-    s.progression.depot.insert(40, u32::MAX);
-    let before = s.progression.clone();
-    assert!(rules().equip(&mut s, 42, 41, 0, true, &defaults()).is_err());
-    assert_eq!(s.progression, before);
-    assert_eq!(s.balances.credits, 100);
-    let mut r = rules();
-    r.modules.get_mut(&31).unwrap().price = Some(i64::MAX);
-    s.progression.depot.clear();
-    assert!(r.equip(&mut s, 42, 31, 41, true, &defaults()).is_err());
-    assert!(s.progression.installed.is_empty());
-    assert!(s.progression.depot.is_empty());
-    assert_eq!(s.balances.credits, 100);
+    let mut player = driver();
+    player.attempts_to(unlock([31, 41]));
+    player.attempts_to(|account| {
+        account.progression.depot.insert(40, u32::MAX);
+    });
+    let before = player.asks(progress).clone();
+    assert!(player.attempts_to(buy_and_fit(41)).is_err());
+    assert_eq!(player.asks(progress), &before);
+    assert_eq!(player.asks(wallet).credits, 100);
+    let mut limited = rules();
+    limited.modules.get_mut(&31).unwrap().price = Some(i64::MAX);
+    player.attempts_to(|account| {
+        account.progression.depot.clear();
+    });
+    assert!(player.attempts_to(equip(&limited, 31, 41, true)).is_err());
+    assert!(player.asks(progress).installed.is_empty());
+    assert!(player.asks(progress).depot.is_empty());
+    assert_eq!(player.asks(wallet).credits, 100);
 }

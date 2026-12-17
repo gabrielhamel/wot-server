@@ -202,8 +202,8 @@ impl Drop for ClientOutbox {
 
 #[cfg(test)]
 mod tests {
-
     use crate::mercury::net::bundle::NextElementReader;
+    use wot_screenplay::Actor;
 
     use super::super::client::element::{TickSync, id};
     use super::*;
@@ -229,16 +229,19 @@ mod tests {
     }
 
     /// A selection is written only when it changes, and any other element forgets it.
+
     #[test]
     fn selection_is_written_once_until_another_element() {
-        let mut client = ClientOutbox::new();
-        client.select_player().unwrap();
-        client.select_player().unwrap();
-        client.write_simple(TickSync { tick: 0 }).unwrap();
-        client.select_player().unwrap();
+        let mut sender = Actor::named("Sender").who_can(ClientOutbox::new());
+        sender.attempts_to(ClientOutbox::select_player).unwrap();
+        sender.attempts_to(ClientOutbox::select_player).unwrap();
+        sender
+            .attempts_to(|client| client.write_simple(TickSync { tick: 0 }))
+            .unwrap();
+        sender.attempts_to(ClientOutbox::select_player).unwrap();
 
         assert_eq!(
-            ids(&client),
+            sender.asks(ids),
             [
                 id::SELECT_PLAYER_ENTITY,
                 id::TICK_SYNC,

@@ -327,13 +327,12 @@ fn package_paths(game_dir: &Path, packages_dir: &Path) -> Result<Vec<PathBuf>> {
         .with_context(|| format!("Read client packages in {}", packages_dir.display()))?
     {
         let entry = entry?;
-        if entry
-            .path()
-            .extension()
-            .is_some_and(|extension| extension == "pkg")
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "pkg")
+            && entry.file_name() != "shaders.pkg"
             && entry.file_type()?.is_file()
         {
-            installed.insert(entry.path());
+            installed.insert(path);
         }
     }
     let paths_file = game_dir.join("paths.xml");
@@ -390,6 +389,59 @@ pub fn game_version(game_dir: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
+    use wot_screenplay::Actor;
+
+    fn install_invalid_directory(name: &str) -> impl FnOnce(&mut TempDir) + '_ {
+        move |game| {
+            let packages = game.path().join("res/packages");
+            fs::create_dir_all(&packages).unwrap();
+            let invalid_directory = [0; 46];
+            let mut archive = invalid_directory.to_vec();
+            archive.extend_from_slice(b"PK\x05\x06");
+            let disk = 0u16;
+            let entries = 1u16;
+            for field in [disk, disk, entries, entries] {
+                archive.extend_from_slice(&field.to_le_bytes());
+            }
+            archive.extend_from_slice(&(invalid_directory.len() as u32).to_le_bytes());
+            archive.extend_from_slice(&0u32.to_le_bytes());
+            archive.extend_from_slice(&0u16.to_le_bytes());
+            fs::write(packages.join(name), archive).unwrap();
+        }
+    }
+
+    fn index(game: &TempDir) -> Result<ClientResources> {
+        ClientResources::open(game.path())
+    }
+
+    #[test]
+    fn skips_shaders_but_rejects_an_invalid_script_package() {
+        let mut extractor =
+            Actor::named("Resource extractor").who_can(tempfile::tempdir().unwrap());
+        extractor.attempts_to(install_invalid_directory("shaders.pkg"));
+        extractor.asks(index).unwrap();
+
+        extractor.attempts_to(|game| {
+            fs::write(
+                game.path().join("paths.xml"),
+                r#"<Paths>
+                <Package>./res/packages/shaders.pkg</Package>
+                <Package>./res/packages/scripts.pkg</Package>
+            </Paths>"#,
+            )
+            .unwrap();
+        });
+        extractor.asks(index).unwrap();
+
+        extractor.attempts_to(install_invalid_directory("scripts.pkg"));
+        let error = extractor.asks(index).err().unwrap();
+        assert!(error.to_string().ends_with("scripts.pkg"));
+        assert_eq!(
+            error.root_cause().to_string(),
+            "invalid central directory header signature"
+        );
+    }
 
     #[test]
     fn package_manifest_excludes_stale_installed_packages_and_preserves_order() {
@@ -404,9 +456,11 @@ mod tests {
             <Package type="sd,hd">./res/packages/b.pkg</Package>
         </Packages></Paths></root>"#;
 
-        assert_eq!(
-            listed_packages(order, directory, installed).unwrap(),
-            [directory.join("b.pkg"), directory.join("a.pkg")]
-        );
+        let extractor = Actor::named("Resource extractor").who_can(listed_packages);
+        let packages = extractor
+            .asks(|list| list(order, directory, installed))
+            .unwrap();
+
+        assert_eq!(packages, [directory.join("b.pkg"), directory.join("a.pkg")]);
     }
 }

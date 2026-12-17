@@ -95,8 +95,8 @@ mod op {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn round_trip() {
@@ -127,7 +127,11 @@ mod tests {
                 ),
             ),
         ]);
-        assert_eq!(from_bytes(to_bytes(&value)).unwrap(), value);
+        let client = Actor::named("Client").who_can(to_bytes(&value));
+        assert_eq!(
+            client.asks(|bytes| from_bytes(bytes.as_slice())).unwrap(),
+            value
+        );
     }
 
     #[test]
@@ -148,6 +152,7 @@ mod tests {
             ]),
             list,
         ]);
-        assert_eq!(from_bytes(data).unwrap(), expected);
+        let client = Actor::named("Client").who_can(data.as_slice());
+        assert_eq!(client.asks(|&bytes| from_bytes(bytes)).unwrap(), expected);
     }
 }

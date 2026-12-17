@@ -58,6 +58,7 @@ pub(super) fn clear_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
     use wot_shared_kernel::ballistics::projectile_elevation;
 
     struct Cover(f32);
@@ -72,11 +73,28 @@ mod tests {
         }
     }
 
+    fn arc_over(
+        height: f32,
+        origin: Vec3,
+        target: Vec3,
+        direction: Vec3,
+    ) -> impl FnOnce(&ShellRange) -> bool {
+        move |shell| {
+            clear_path(
+                |a, b| Cover(height).shot_clear(a, b),
+                origin,
+                target,
+                shell,
+                direction,
+            )
+        }
+    }
+
     #[test]
     fn strategic_aim_clears_low_cover_and_rejects_blocked_or_unreachable_arcs() {
         let origin = Vec3::Y;
         let target = origin + Vec3::Z * 100.0;
-        let mut shell = ShellRange {
+        let shell = ShellRange {
             metres: 200.0,
             speed_mps: 50.0,
             gravity_mps2: 20.0,
@@ -84,37 +102,14 @@ mod tests {
         };
         let elevation = projectile_elevation(100.0, 0.0, shell.speed_mps, shell.gravity_mps2);
         let direction = Vec3::new(0.0, elevation.sin(), elevation.cos());
+        let mut gunner = Actor::named("Artillery gunner").who_can(shell);
         assert!(!Cover(3.0).shot_clear(origin, target));
-        assert!(clear_path(
-            |a, b| Cover(3.0).shot_clear(a, b),
-            origin,
-            target,
-            &shell,
-            direction
-        ));
-        assert!(!clear_path(
-            |a, b| Cover(20.0).shot_clear(a, b),
-            origin,
-            target,
-            &shell,
-            direction
-        ));
-        shell.metres = 100.0;
-        assert!(!clear_path(
-            |a, b| Cover(0.0).shot_clear(a, b),
-            origin,
-            target,
-            &shell,
-            direction
-        ));
-        shell.metres = 200.0;
-        shell.speed_mps = 5.0;
-        assert!(!clear_path(
-            |a, b| Cover(0.0).shot_clear(a, b),
-            origin,
-            target,
-            &shell,
-            direction
-        ));
+        assert!(gunner.asks(arc_over(3.0, origin, target, direction)));
+        assert!(!gunner.asks(arc_over(20.0, origin, target, direction)));
+        gunner.attempts_to(|shell| shell.metres = 100.0);
+        assert!(!gunner.asks(arc_over(0.0, origin, target, direction)));
+        gunner.attempts_to(|shell| shell.metres = 200.0);
+        gunner.attempts_to(|shell| shell.speed_mps = 5.0);
+        assert!(!gunner.asks(arc_over(0.0, origin, target, direction)));
     }
 }

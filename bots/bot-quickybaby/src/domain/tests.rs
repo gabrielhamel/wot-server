@@ -1,6 +1,19 @@
 use super::*;
 use crate::Options;
 use clap::Parser;
+use wot_screenplay::Actor;
+
+fn commander() -> Actor<Controller> {
+    Actor::named("QuickyBaby").who_can(Controller::default())
+}
+
+fn respond_to(
+    environment: &Environment<'_>,
+    state: &State,
+    poses: &Poses,
+) -> impl FnOnce(&mut Controller) -> Option<Decision> {
+    move |controller| controller.decide(environment, state, poses)
+}
 
 struct GeometryFixture {
     wall: bool,
@@ -100,15 +113,15 @@ fn patrol_turns_when_the_direct_route_is_blocked() {
     };
     let open = GeometryFixture { wall: false };
     let blocked = GeometryFixture { wall: true };
-    let mut bot = Controller::default();
-    let straight = bot
-        .decide(&make_environment(&open), &state, &poses)
+    let mut driver = commander();
+    let straight = driver
+        .attempts_to(respond_to(&make_environment(&open), &state, &poses))
         .unwrap();
     assert_eq!(straight.outcome, "searching");
     assert_eq!(straight.drive.throttle, Throttle::Forward);
     assert_eq!(straight.drive.steering, Steering::Straight);
-    let detour = bot
-        .decide(&make_environment(&blocked), &state, &poses)
+    let detour = driver
+        .attempts_to(respond_to(&make_environment(&blocked), &state, &poses))
         .unwrap();
     assert_eq!(detour.drive.steering, Steering::Right);
 }
@@ -136,17 +149,29 @@ fn aims_and_fires_only_after_the_vehicle_settles() {
         ..Default::default()
     });
     poses.motion.as_mut().unwrap().speed_mps = 3.0;
-    let mut bot = Controller::default();
-    let moving = bot.decide(&environment, &state, &poses).unwrap();
+    let mut driver = commander();
+    let moving = driver
+        .attempts_to(respond_to(&environment, &state, &poses))
+        .unwrap();
     assert_eq!(moving.target, Some(11));
     assert_eq!(moving.aim, Some(target));
     assert!(moving.drive.brake);
     assert!(!moving.fire);
     poses.motion.as_mut().unwrap().speed_mps = 0.0;
-    assert!(bot.decide(&environment, &state, &poses).unwrap().fire);
+    assert!(
+        driver
+            .attempts_to(respond_to(&environment, &state, &poses))
+            .unwrap()
+            .fire
+    );
     state.own.as_mut().unwrap().loaded_shells.clear();
-    assert!(!bot.decide(&environment, &state, &poses).unwrap().fire);
-    assert_eq!(bot.focus.unwrap().entity, 11);
+    assert!(
+        !driver
+            .attempts_to(respond_to(&environment, &state, &poses))
+            .unwrap()
+            .fire
+    );
+    assert_eq!(driver.asks(|bot| bot.focus.as_ref().unwrap().entity), 11);
 }
 
 #[test]
@@ -163,12 +188,15 @@ fn connector_waypoint_override_advances_patrol_at_the_configured_distance() {
             loadout: &loadout,
             map: &map,
         };
-        let mut bot = Controller::default();
+        let mut driver = commander();
         assert_eq!(
-            bot.decide(&environment, &state, &poses).unwrap().outcome,
+            driver
+                .attempts_to(respond_to(&environment, &state, &poses))
+                .unwrap()
+                .outcome,
             "searching"
         );
-        bot.patrol
+        driver.asks(|bot| bot.patrol)
     };
 
     assert_eq!(patrol_step(default), 0);
@@ -185,21 +213,23 @@ mod steering;
 
 #[test]
 fn observed_muzzle_uses_the_rendered_hull_turret_and_own_gun_mount() {
-    let own = Pose {
+    let gunner = Actor::named("Gunner").who_can(Pose {
         position: Some(Vec3::new(4.0, 1.0, 2.0)),
         yaw: std::f32::consts::FRAC_PI_2,
         gun_yaw: std::f32::consts::FRAC_PI_2,
         ..Default::default()
-    };
+    });
     let pivot = Vec3::new(0.0, 2.0, 1.0);
     let offset = Vec3::Z * 3.0;
     assert!(
-        own.muzzle(pivot, offset, own.gun_yaw)
+        gunner
+            .asks(|own| own.muzzle(pivot, offset, own.gun_yaw))
             .unwrap()
             .abs_diff_eq(Vec3::new(5.0, 3.0, -1.0), 0.0001)
     );
     assert!(
-        own.muzzle(pivot, offset, 0.0)
+        gunner
+            .asks(|own| own.muzzle(pivot, offset, 0.0))
             .unwrap()
             .abs_diff_eq(Vec3::new(8.0, 3.0, 2.0), 0.0001)
     );

@@ -193,6 +193,7 @@ mod tests {
     use super::*;
     use crate::pxml::{self, Value};
     use std::{fs, path::Path};
+    use wot_screenplay::Actor;
 
     fn document(root: &Path, path: &str, values: &[(&str, Value)]) -> io::Result<()> {
         let path = root.join("res").join(path);
@@ -234,19 +235,22 @@ mod tests {
                 &[("tank", Value::Element(Box::new(vehicle)))],
             )?;
         }
-        let resources = ResourceBundle::open(root)?;
-        let ids = resources
-            .vehicle_catalogs("usa")
+        let mechanic = Actor::named("Mechanic").who_can(ResourceBundle::open(root)?);
+        let ids = mechanic
+            .asks(|resources| resources.vehicle_catalogs("usa"))
             .into_iter()
             .map(|catalog| Ok(catalog.listed_vehicles()?.remove(0).id))
             .collect::<anyhow::Result<Vec<_>>>()?;
         assert_eq!(ids, [1, 2, 4]);
         assert_eq!(
-            resources.vehicle_catalog_with_id("usa", "tank").unwrap().1,
+            mechanic
+                .asks(|resources| resources.vehicle_catalog_with_id("usa", "tank"))
+                .unwrap()
+                .1,
             1
         );
-        let extensions: Vec<_> = resources
-            .customization_extensions()
+        let extensions: Vec<_> = mechanic
+            .asks(|resources| resources.customization_extensions())
             .filter_map(|catalog| catalog.extension().map(str::to_owned))
             .collect();
         assert_eq!(extensions, ["a", "hidden", "z"]);

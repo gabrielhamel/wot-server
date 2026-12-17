@@ -18,6 +18,8 @@ mod directives_flow;
 mod equipment_flow;
 #[path = "support/garage_peer.rs"]
 mod garage_peer;
+#[path = "support/garage_persistence.rs"]
+mod garage_persistence;
 #[path = "support/grants_flow.rs"]
 mod grants_flow;
 #[path = "support/messenger_flow.rs"]
@@ -29,6 +31,10 @@ mod vehicle_sales_flow;
 #[path = "support/vehicles_flow.rs"]
 mod vehicles_flow;
 use garage_peer::Peer;
+#[path = "support/player_actions.rs"]
+mod player_actions;
+use player_actions::{enter_garage, refresh_cache, request_ticket, sync_garage, update_garage};
+use wot_screenplay::Actor;
 #[path = "support/player_fixture.rs"]
 mod player_fixture;
 #[path = "support/random_battle_flow.rs"]
@@ -47,15 +53,12 @@ mod training_room_flow;
 mod web_flow;
 #[path = "support/xmpp_flow.rs"]
 mod xmpp_flow;
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
-use wot_accounts::contract::SettingsOutcome;
-use wot_accounts::test_support::{AccountRepository, Accounts, GarageCatalog, PostgresAccounts};
+
+use wot_accounts::test_support::{AccountRepository, Accounts, GarageCatalog};
 use wot_platform::client_formats::pickle::Value as Pickle;
 use wot_platform::mercury::app::{
     dispatch::ScriptDispatch,
@@ -89,22 +92,28 @@ fn account_version(script: &ScriptDispatch) -> (&str, &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
 async fn postgres_to_encrypted_garage_with_isolated_clients() {
-    exercise_garage(false, false).await;
-    exercise_garage(true, true).await;
+    let mut operator = player_fixture::server_operator();
+    operator
+        .attempts_to_async(async |server| exercise_garage(server, LoginMode::Plaintext).await)
+        .await;
+    operator
+        .attempts_to_async(async |server| {
+            exercise_garage(server, LoginMode::EncryptedWithTraining).await
+        })
+        .await;
 }
 
-async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
+enum LoginMode {
+    Plaintext,
+    EncryptedWithTraining,
+}
+
+async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
+    let encrypted_login = matches!(mode, LoginMode::EncryptedWithTraining);
+    let training_room_visible = matches!(mode, LoginMode::EncryptedWithTraining);
     telemetry_capture::exporter();
-    let url = std::env::var("WOT_TEST_DATABASE_URL").expect("WOT_TEST_DATABASE_URL");
-    let resources = wot_resources::ResourceBundle::open(std::path::Path::new(
-        &std::env::var("WOT_RESOURCE_DIR").expect("WOT_RESOURCE_DIR"),
-    ))
-    .unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(&url, 8)
-            .await
-            .unwrap(),
-    );
+    let resources = server.resources();
+    let repository = server.repository(8).await;
     let prefix = format!(
         "test_{}",
         std::time::SystemTime::now()
@@ -118,52 +127,12 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         format!("{prefix}_a@example.test")
     };
     let second = format!("{prefix}_b@example.test");
-    let has_exterior_styles = resources
-        .customization()
-        .contains(CustomizationTable::Styles);
     let training_room_available = training_room_visible && resources.has_arena_definitions();
     let training_battle_available =
         training_room_available && resources.has_terrain(training_room_flow::BATTLE_GEOMETRY);
     let training_fixture =
         training_battle_available.then(|| training_room_flow::battle_fixture(&resources));
-    let has_extension_styles = resources.customization_extensions().any(|extension| {
-        extension.extension() == Some("last_stand")
-            && extension.contains(CustomizationTable::Styles)
-    });
-    let has_inscriptions = has_extension_styles
-        && resources
-            .customization()
-            .contains(CustomizationTable::PersonalNumbers);
-    let has_effects = has_inscriptions
-        && resources
-            .customization()
-            .contains(CustomizationTable::Modifications);
-    let has_decals = has_effects
-        && resources
-            .customization()
-            .contains(CustomizationTable::ProjectionDecals);
-    let has_paints = has_decals
-        && resources
-            .customization()
-            .contains(CustomizationTable::Paints);
-    let has_attachments = has_extension_styles
-        && resources
-            .customization()
-            .contains(CustomizationTable::Attachments);
-    let has_stat_trackers = has_attachments
-        && resources
-            .customization()
-            .contains(CustomizationTable::StatTrackers);
-    let cosmetic_fixtures = camouflage_flow::CosmeticFixtures {
-        has_exterior_styles,
-        has_extension_styles,
-        has_inscriptions,
-        has_effects,
-        has_decals,
-        has_paints,
-        has_attachments,
-        has_stat_trackers,
-    };
+    let cosmetic_fixtures = camouflage_flow::CosmeticFixtures::from_resources(&resources);
     let tank_a = "usa:A01_T1_Cunningham".to_string();
     let tank_b = "germany:G12_Ltraktor".to_string();
     player_fixture::insert_player(
@@ -255,7 +224,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         .unwrap();
     assert_ne!(a.id, b.id);
     assert_eq!(a.vehicles[0].catalog_key, tank_a);
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&server.database_url).await.unwrap();
     sqlx::query("UPDATE accounts.accounts SET progression = jsonb_set(progression, '{depot}', $2), equipment_components = 150, bonds = 10000 WHERE id=$1")
         .bind(equipment_account)
         .bind(sqlx::types::Json(equipment_flow::reward_stock()))
@@ -278,7 +247,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         .execute(&pool)
         .await
         .unwrap();
-    if has_extension_styles {
+    if cosmetic_fixtures.has_extension_styles {
         sqlx::query("INSERT INTO accounts.owned_vehicles (account_id, inventory_id, catalog_key) VALUES ($1, 43, 'uk:GB158_Executor')")
             .bind(a.id)
             .execute(&pool)
@@ -294,54 +263,9 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             .1
             .starts_with("$argon2id$")
     );
-    let repeated_settings = BTreeMap::from([(10, 20), (102, 4 | 16)]);
-    let (r1, r2, replay) = tokio::join!(
-        accounts.save_settings(a.id, repeated_settings.clone()),
-        accounts.save_settings(a.id, BTreeMap::from([(11, 21)])),
-        accounts.save_settings(a.id, repeated_settings)
-    );
-    let mut commits = Vec::new();
-    let mut unchanged = Vec::new();
-    for result in [r1, r2, replay] {
-        match result.unwrap() {
-            SettingsOutcome::Unchanged { revision } => unchanged.push(revision),
-            SettingsOutcome::Committed {
-                previous_revision,
-                snapshot,
-            } => commits.push((previous_revision, snapshot)),
-        }
-    }
-    commits.sort_by_key(|(previous, _)| *previous);
-    let transitions: Vec<_> = commits
-        .iter()
-        .map(|(previous, snapshot)| (*previous, snapshot.revision()))
-        .collect();
-    assert_eq!(transitions, [(1, 2), (2, 3)]);
-    let setting_count = |view| {
-        wot_accounts::test_support::account_snapshot(view)
-            .settings
-            .len()
-    };
-    assert!(setting_count(&commits[0].1) < setting_count(&commits[1].1));
-    assert!(matches!(unchanged.as_slice(), [2] | [3]));
-    let stored = repository.snapshot(a.id).await.unwrap();
-    let training_vehicle_id = stored.vehicles[0].inventory_id;
-    let guest_vehicle_id = repository.snapshot(b.id).await.unwrap().vehicles[0].inventory_id;
-    assert_eq!(stored.revision, 3);
-    assert_eq!(
-        stored.settings,
-        BTreeMap::from([(10, 20), (11, 21), (102, 4 | 16)])
-    );
-    assert!(repository.snapshot(b.id).await.unwrap().settings.is_empty());
-    let reconnected = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(&url, 2)
-            .await
-            .unwrap(),
-    );
-    assert_eq!(
-        reconnected.snapshot(a.id).await.unwrap().settings,
-        stored.settings
-    );
+    let (training_vehicle_id, guest_vehicle_id) =
+        garage_persistence::verify_concurrent_settings(server, &accounts, &repository, a.id, b.id)
+            .await;
     let mut catalog = GarageCatalog::load_with_store_terms(
         resources.clone(),
         &[tank_a.clone(), tank_b],
@@ -427,9 +351,12 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             Peer::login(login, &first_peer_name, "wrong", public_key.clone()),
             LoginResponse::Error(LoginError::InvalidPassword, _)
         ));
-        let mut first_peer = Peer::new(public_key.clone());
-        first_peer.connect(login, &first_peer_name, "password-a");
-        first_peer.until(&script, |p| p.created && p.shown);
+        let sign_in = |name, username: &str, password: &str| {
+            let mut player = Actor::named(name).who_can(Peer::new(public_key.clone()));
+            player.attempts_to(enter_garage(&script, login, username, password));
+            player
+        };
+        let mut first_peer = sign_in("Host", &first_peer_name, "password-a").into_ability();
         metrics.assert_snapshot(1, 0, false);
         assert_eq!(
             first_peer.training_room_visible,
@@ -456,13 +383,10 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             training_vehicle_id,
             training_room_available,
         );
-        let mut second_peer = Peer::new(public_key.clone());
-        second_peer.connect(login, &second, "password-b");
-        second_peer.until(&script, |p| p.created && p.shown);
+        let mut second_peer = sign_in("Guest", &second, "password-b").into_ability();
         let mut invite_peer = if training_room_available {
-            let mut peer = Peer::new(public_key.clone());
-            peer.connect(login, &equipment_player, "password-equipment");
-            peer.until(&script, |p| p.created && p.shown);
+            let mut peer =
+                sign_in("Invitee", &equipment_player, "password-equipment").into_ability();
             training_room_flow::exercise_shared(
                 &mut first_peer,
                 &mut second_peer,
@@ -517,21 +441,15 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             ],
         );
         first_peer.until(&script, |p| p.has_resource(220));
-        let mut pending_peer = Peer::new(public_key.clone());
-        let LoginResponse::Success(superseded) =
-            pending_peer.authenticate(login, &first_peer_name, "password-a")
-        else {
-            panic!("The second login must succeed at capacity");
-        };
+        let mut pending = Actor::named("Superseded host").who_can(Peer::new(public_key.clone()));
+        let superseded = pending.attempts_to(request_ticket(login, &first_peer_name, "password-a"));
         session_flow::assert_kicked(&mut first_peer, &script);
-        let mut replacement = Peer::new(public_key.clone());
-        replacement.connect(login, &first_peer_name, "password-a");
-        replacement.until(&script, |p| p.created && p.shown);
-        pending_peer.assert_handoff_rejected(&superseded);
+        let replacement = sign_in("Replacement host", &first_peer_name, "password-a");
+        pending.attempts_to(|peer| peer.assert_handoff_rejected(&superseded));
         if let Some(peer) = &mut invite_peer {
             peer.disconnect();
         }
-        let mut first_peer = replacement;
+        let mut first_peer = replacement.into_ability();
         if training_room_available {
             training_room_flow::assert_room_gone(&mut first_peer, &script, training_vehicle_id);
             training_room_flow::assert_room_gone(&mut second_peer, &script, training_vehicle_id);
@@ -561,9 +479,9 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
                     |room_id| {
                         metrics.assert_snapshot(2, 1, true);
                         check_store(2, axum::http::StatusCode::UNAUTHORIZED);
-                        let mut visitor = Peer::new(public_key.clone());
-                        visitor.connect(login, &visitor_name, "password-visitor");
-                        visitor.until(&script, |p| p.created && p.shown);
+                        let mut visitor =
+                            sign_in("Training visitor", &visitor_name, "password-visitor")
+                                .into_ability();
                         training_room_flow::join_during_battle(
                             &mut visitor,
                             &script,
@@ -678,25 +596,25 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
         first_peer.command(&script, "doCmdInt3", sync(202, 12345));
         first_peer.command(&script, "doCmdInt3", sync(227, 12345));
         first_peer.until(&script, |p| p.responses.contains(&(227, -1)));
-        let module_cache = modules_flow::exercise(&mut second_peer, &script);
-        let module_cache = vehicles_flow::exercise(&mut second_peer, &script, &module_cache);
-        let module_cache = crew_flow::exercise(&mut second_peer, &script, &module_cache);
-        let module_cache = vehicles_flow::buy_slot(
-            &mut first_peer,
-            &mut second_peer,
+        let mut buyer = Actor::named("Vehicle buyer").who_can(second_peer);
+        let module_cache = buyer.attempts_to(update_garage(
             &script,
-            &module_cache,
-            &shop,
-        );
-        let module_cache =
-            vehicles_flow::buy_with_consumables(&mut second_peer, &script, &module_cache);
+            modules_flow::exercise,
+            &[vehicles_flow::exercise, crew_flow::exercise],
+        ));
+        let module_cache = buyer.attempts_to(|peer| {
+            vehicles_flow::buy_slot(&mut first_peer, peer, &script, &module_cache, &shop)
+        });
+        let module_cache = buyer
+            .attempts_to(|peer| vehicles_flow::buy_with_consumables(peer, &script, &module_cache));
+
         let mut last_cache =
             ammunition_flow::exercise(&mut first_peer, &script, a.id, &roster_pool);
         if has_camouflage {
             last_cache =
                 camouflage_flow::exercise(&mut first_peer, &script, &last_cache, cosmetic_fixtures);
         }
-        if has_attachments {
+        if cosmetic_fixtures.has_attachments {
             last_cache = camouflage_flow::exercise_attachments(
                 &mut first_peer,
                 &script,
@@ -704,7 +622,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
                 |grant| runtime.block_on(grants.grant(a.id, grant)),
             );
         }
-        if has_stat_trackers {
+        if cosmetic_fixtures.has_stat_trackers {
             last_cache = camouflage_flow::exercise_stat_tracker(
                 &mut first_peer,
                 &script,
@@ -713,69 +631,56 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             );
         }
         xmpp_flow::exercise_game_disconnect(&mut first_peer, &script, chat_address, a.id);
-        social_flow::wait_presence(&mut second_peer, &script, a.id, false);
+        buyer.attempts_to(|peer| social_flow::wait_presence(peer, &script, a.id, false));
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let mut reconnect = Peer::new(public_key.clone());
-        reconnect.connect(login, &first_peer_name, "password-a");
-        reconnect.until(&script, |p| p.created && p.shown);
-        social_flow::wait_presence(&mut second_peer, &script, a.id, true);
-        second_peer.disconnect();
+        let mut host = sign_in("Returning host", &first_peer_name, "password-a");
+        buyer.attempts_to(|peer| social_flow::wait_presence(peer, &script, a.id, true));
+        buyer.attempts_to(Peer::disconnect);
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let mut module_reconnect = Peer::new(public_key.clone());
-        module_reconnect.connect(login, &second, "password-b");
-        module_reconnect.until(&script, |p| p.created && p.shown);
-        module_reconnect.command(&script, "doCmdInt3", sync(415, 100));
-        module_reconnect.until(&script, |p| p.has_resource(415));
-        assert_eq!(module_reconnect.resource(415), module_cache);
-        reconnect.command(&script, "doCmdInt3", sync(221, 100));
-        reconnect.until(&script, |p| p.has_resource(221));
-        assert_eq!(reconnect.resource(221), last_cache);
+        let mut guest = sign_in("Returning guest", &second, "password-b");
+        assert_eq!(guest.attempts_to(refresh_cache(&script, 415)), module_cache);
+        assert_eq!(host.attempts_to(refresh_cache(&script, 221)), last_cache);
         if training_battle_available {
             handoff_disconnects.disconnect_next(a.id);
             handoff_disconnects.disconnect_next(b.id);
             training_room_flow::retry_training_battle_after_garage_change(
-                &mut reconnect,
-                &mut module_reconnect,
+                host.ability_mut(),
+                guest.ability_mut(),
                 &script,
                 training_vehicle_id,
                 guest_vehicle_id,
             );
             metrics.assert_snapshot(0, 0, true);
         } else {
-            module_reconnect.disconnect();
-            reconnect.disconnect();
+            guest.attempts_to(Peer::disconnect);
+            host.attempts_to(Peer::disconnect);
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let mut equipment_peer = Peer::new(public_key.clone());
-        equipment_peer.connect(login, &equipment_player, "password-equipment");
-        equipment_peer.until(&script, |p| p.created && p.shown);
-        let equipment_cache = equipment_flow::exercise(&mut equipment_peer, &script);
-        let depot_cache = depot_flow::exercise(&mut equipment_peer, &script, &equipment_cache);
-        let directive_cache = directives_flow::exercise(&mut equipment_peer, &script, &depot_cache);
-        let consumable_cache =
-            consumables_flow::exercise(&mut equipment_peer, &script, &directive_cache);
-        let consumable_cache =
-            crew_flow::accelerated_training(&mut equipment_peer, &script, &consumable_cache);
-        let sold_cache =
-            vehicle_sales_flow::exercise(&mut equipment_peer, &script, &consumable_cache);
-        let special_cache =
-            equipment_flow::exercise_special_equipment(&mut equipment_peer, &script, &sold_cache);
-        let disassembled =
-            equipment_flow::exercise_disassembly(&mut equipment_peer, &script, &special_cache);
-        let bounty =
-            equipment_flow::exercise_bounty_upgrade(&mut equipment_peer, &script, &disassembled);
-        let final_cache =
-            equipment_flow::exercise_experimental_upgrade(&mut equipment_peer, &script, &bounty);
-        equipment_peer.disconnect();
+        let mut mechanic = sign_in("Equipment player", &equipment_player, "password-equipment");
+        let final_cache = mechanic.attempts_to(update_garage(
+            &script,
+            equipment_flow::exercise,
+            &[
+                depot_flow::exercise,
+                directives_flow::exercise,
+                consumables_flow::exercise,
+                crew_flow::accelerated_training,
+                vehicle_sales_flow::exercise,
+                equipment_flow::exercise_special_equipment,
+                equipment_flow::exercise_disassembly,
+                equipment_flow::exercise_bounty_upgrade,
+                equipment_flow::exercise_experimental_upgrade,
+            ],
+        ));
+        mechanic.attempts_to(Peer::disconnect);
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let mut equipment_reconnect = Peer::new(public_key);
-        equipment_reconnect.connect(login, &equipment_player, "password-equipment");
-        equipment_reconnect.until(&script, |p| p.created && p.shown);
-        assert_eq!(
-            equipment_flow::full_cache(&mut equipment_reconnect, &script),
-            final_cache
+        let mut returning = sign_in(
+            "Returning equipment player",
+            &equipment_player,
+            "password-equipment",
         );
-        equipment_reconnect.disconnect();
+        assert_eq!(returning.attempts_to(sync_garage(&script)), final_cache);
+        returning.attempts_to(Peer::disconnect);
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -804,7 +709,7 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             camouflage_flow::assert_traces(a.id, cosmetic_fixtures);
         }
     }
-    let fresh_pool = wot_server_runtime::test_support::connect_database(&url, 2)
+    let fresh_pool = wot_server_runtime::test_support::connect_database(&server.database_url, 2)
         .await
         .unwrap();
     let fresh_social = wot_social::postgres::service(
@@ -817,299 +722,30 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
             repository.snapshot(equipment_account).await.unwrap(),
         );
         vehicle_sales_flow::verify_storage(&repository, &catalog, equipment_account).await;
-        let stored = repository.snapshot(a.id).await.unwrap();
-        assert_eq!(
-            stored.revision,
-            if has_camouflage {
-                11 + i64::from(has_extension_styles)
-                    + 5 * i64::from(has_inscriptions)
-                    + 3 * i64::from(has_effects)
-                    + 4 * i64::from(has_decals)
-                    + 3 * i64::from(has_paints)
-                    + 4 * i64::from(has_attachments)
-                    + 4 * i64::from(has_stat_trackers)
-            } else {
-                7
-            }
-        );
-        assert_eq!(
-            PostgresAccounts::new(
-                wot_server_runtime::test_support::connect_database(&url, 2)
+        let mut operator =
+            Actor::named("Garage operator").who_can(garage_persistence::StoredGarages {
+                server,
+                repository: &repository,
+                pool: &pool,
+                catalog: &catalog,
+            });
+        let expected_revision = cosmetic_fixtures.expected_revision(has_camouflage);
+        let stored = operator
+            .asks_async(async |storage| storage.restore_host(a.id, expected_revision).await)
+            .await;
+        operator
+            .attempts_to_async(async |storage| {
+                storage
+                    .verify_vehicle_progression(b.id, &resources, training_battle_available)
                     .await
-                    .unwrap()
-            )
-            .snapshot(a.id)
-            .await
-            .unwrap()
-            .vehicles,
-            stored.vehicles
-        );
-        let modules = repository.snapshot(b.id).await.unwrap();
-        assert_eq!(modules.revision, 37 + i64::from(training_battle_available));
-        assert_eq!(modules.balances.slots, 101);
-        assert_eq!(modules.vehicles.len(), 3);
-        assert_eq!(modules.vehicles[1].catalog_key, "germany:G06_PzII");
-        assert!(modules.vehicles[1].has_crew);
-        assert_eq!(modules.vehicles[2].catalog_key, "italy:It06_M14_41");
-        assert_eq!(
-            modules.progression.vehicle_consumables(3).layout,
-            [vehicles_flow::SMALL_REPAIR_KIT, 0, 0],
-        );
-        let reloaded_catalog =
-            GarageCatalog::load(resources.clone(), &["germany:G12_Ltraktor".into()]).unwrap();
-        assert_eq!(
-            reloaded_catalog.prepare(modules.clone()).unwrap().cache,
-            catalog.prepare(modules.clone()).unwrap().cache
-        );
-        assert!(modules.progression.unlocks.contains(&515604));
-        assert_eq!(
-            modules.progression.installed[&1][&wot_accounts::test_support::ModuleKind::Gun],
-            515604
-        );
-        assert!(
-            modules.vehicles[0]
-                .ammunition
-                .as_ref()
-                .unwrap()
-                .loaded
-                .iter()
-                .all(|&(_, n)| n == 0)
-        );
-        let mut full_barracks = modules.clone();
-        full_barracks.balances.berths = 0;
-        assert!(matches!(
-            catalog.plan_progression(
-                full_barracks,
-                wot_accounts::test_support::ProgressionCommand::Crew(
-                    wot_accounts::test_support::CrewCommand::Hire {
-                        vehicle: 3089,
-                        role: 1,
-                        course: wot_accounts::test_support::CrewRecruitment::Gold,
-                    },
-                ),
-            ),
-            Err(wot_accounts::test_support::ProgressionError::NoFreeBerth)
-        ));
-        use wot_accounts::test_support::{ProgressionCommand, ProgressionError};
-        let mut free_slot = modules.clone();
-        free_slot.balances.slots = 11;
-        free_slot.balances.credits = 0;
-        let free_slot = catalog
-            .plan_progression(free_slot, ProgressionCommand::BuyVehicleSlot)
-            .unwrap()
-            .snapshot;
-        assert_eq!(free_slot.balances.slots, 12);
-        assert_eq!(free_slot.balances.credits, 0);
-        for slots in [1024, i64::MAX] {
-            let mut full_garage = modules.clone();
-            full_garage.balances.slots = slots;
-            assert!(matches!(
-                catalog.plan_progression(full_garage, ProgressionCommand::BuyVehicleSlot),
-                Err(ProgressionError::VehicleSlotLimit)
-            ));
-        }
-        let module_change = catalog
-            .plan_progression(
-                modules,
-                wot_accounts::test_support::ProgressionCommand::Buy {
-                    item: 515604,
-                    count: 1,
-                },
-            )
-            .unwrap();
-        let (first_commit, second_commit) = tokio::join!(
-            repository.save_progression(&module_change),
-            repository.save_progression(&module_change)
-        );
-        assert_ne!(first_commit.unwrap(), second_commit.unwrap());
-        let fresh = PostgresAccounts::new(
-            wot_server_runtime::test_support::connect_database(&url, 2)
-                .await
-                .unwrap(),
-        )
-        .snapshot(b.id)
-        .await
-        .unwrap();
-        assert_eq!(fresh.progression, module_change.snapshot.progression);
-        assert_eq!(fresh.balances, module_change.snapshot.balances);
-        // Simulate an ownership insert conflict after the account debit.
-        let mut conflicting_source = fresh.clone();
-        conflicting_source
-            .vehicles
-            .retain(|v| v.catalog_key != "germany:G06_PzII");
-        conflicting_source
-            .crew
-            .as_mut()
-            .unwrap()
-            .members
-            .retain(|_, member| member.seat.is_none_or(|seat| seat.vehicle != 2));
-        let conflicting_purchase = catalog
-            .plan_progression(
-                conflicting_source.clone(),
-                wot_accounts::test_support::ProgressionCommand::BuyVehicle {
-                    vehicle: 2065,
-                    options: wot_accounts::test_support::VehiclePurchaseOptions {
-                        crew: None,
-                        ammunition: false,
-                    },
-                    consumables: Vec::new(),
-                },
-            )
-            .unwrap();
-        let diff = catalog
-            .progression_diff(&conflicting_source, &conflicting_purchase)
-            .unwrap();
-        let Pickle::Dict(inventory) = dict(&diff, "inventory") else {
-            panic!("Expected purchased vehicle inventory");
-        };
-        let Pickle::Dict(crew) = dict(&inventory[&Pickle::from(1)], "crew") else {
-            panic!("Expected purchased vehicle crew slots");
-        };
-        assert_eq!(
-            crew[&Pickle::from(conflicting_purchase.acquired_vehicle().unwrap())],
-            wot_platform::pickle!([None, None, None])
-        );
-        assert!(
-            repository
-                .save_progression(&conflicting_purchase)
-                .await
-                .is_err()
-        );
-        let unchanged = repository.snapshot(b.id).await.unwrap();
-        assert_eq!(unchanged.balances, fresh.balances);
-        assert_eq!(unchanged.revision, fresh.revision);
-        assert_eq!(unchanged.vehicles, fresh.vehicles);
-
-        let lost_ownership = catalog
-            .plan_progression(
-                fresh.clone(),
-                wot_accounts::test_support::ProgressionCommand::Buy {
-                    item: 515604,
-                    count: 1,
-                },
-            )
-            .unwrap();
-        sqlx::query("DELETE FROM accounts.owned_vehicles WHERE account_id=$1")
-            .bind(b.id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(repository.save_progression(&lost_ownership).await.is_err());
-        let rejected = repository.snapshot(b.id).await.unwrap();
-        assert_eq!(rejected.revision, fresh.revision);
-        assert_eq!(rejected.progression, fresh.progression);
-        assert_eq!(rejected.balances, fresh.balances);
-
-        let ammunition = stored.vehicles[0].ammunition.as_ref().unwrap();
-        let mut desired: Vec<_> = ammunition
-            .loaded
-            .iter()
-            .map(|&(id, count)| wot_accounts::test_support::ShellSelection {
-                id,
-                count,
-                alternate_price: false,
             })
-            .collect();
-        desired
-            .iter_mut()
-            .find(|shell| shell.count > 0)
-            .unwrap()
-            .count -= 1;
-        let change = catalog.plan_ammunition(stored, 42, &desired).unwrap();
-        let (first_commit, repeated_commit) = tokio::join!(
-            repository.save_ammunition(&change),
-            repository.save_ammunition(&change),
-        );
-        assert_ne!(first_commit.unwrap(), repeated_commit.unwrap());
-        let committed = repository.snapshot(a.id).await.unwrap();
-        assert_eq!(committed.revision, change.previous_revision + 1);
-        assert_eq!(committed.vehicles, change.snapshot.vehicles);
-        assert_eq!(committed.depot_shells, change.snapshot.depot_shells);
-        assert_eq!(committed.balances, change.snapshot.balances);
-
-        // A lost ownership row must roll back the preceding account update.
-        desired
-            .iter_mut()
-            .find(|shell| shell.count > 0)
-            .unwrap()
-            .count -= 1;
-        let orphaned_change = catalog
-            .plan_ammunition(committed.clone(), 42, &desired)
-            .unwrap();
-        sqlx::query("DELETE FROM accounts.owned_vehicles WHERE account_id=$1")
-            .bind(a.id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(repository.save_ammunition(&orphaned_change).await.is_err());
-        let after_rejection = repository.snapshot(a.id).await.unwrap();
-        assert_eq!(after_rejection.revision, committed.revision);
-        assert_eq!(after_rejection.balances, committed.balances);
-        assert_eq!(after_rejection.depot_shells, committed.depot_shells);
-
-        assert!(fresh_social.roster(a.id).await.unwrap().is_empty());
-        let contacts = fresh_social.roster(b.id).await.unwrap();
-        assert_eq!(contacts.len(), 1);
-        assert_eq!(contacts[0].player.id, a.id);
-        assert!(!contacts[0].ignored);
-        let conversations = fresh_social.restore(a.id).await.unwrap();
-        assert_eq!(conversations.len(), 1);
-        assert_eq!(conversations[0].peer(a.id).unwrap().id, b.id);
-        assert_eq!(conversations[0].history.len(), 3);
-        assert_eq!(conversations[0].history[0].sender.id, a.id);
-        assert_eq!(conversations[0].history[1].text, "Online reply");
-        assert_eq!(conversations[0].history[2].sender.id, b.id);
-        assert_eq!(conversations[0].history[2].text, "Offline reply");
-        assert!(
-            fresh_social
-                .send(a.id, conversations[0].id, " ")
-                .await
-                .is_err()
-        );
-        assert!(
-            fresh_social
-                .send(a.id, conversations[0].id, &"x".repeat(2049))
-                .await
-                .is_err()
-        );
-        for index in 0..105 {
-            fresh_social
-                .send(a.id, conversations[0].id, &format!("retained-{index}"))
-                .await
-                .unwrap();
-        }
-        let stored = fresh_social.restore(b.id).await.unwrap();
-        assert_eq!(stored[0].history.len(), 100);
-        assert_eq!(stored[0].history[0].text, "retained-5");
-        fresh_social
-            .change(b.id, a.id, wot_social::contract::ContactChange::Ignore)
-            .await
-            .unwrap();
-        assert!(
-            fresh_social
-                .send(a.id, conversations[0].id, "Must not persist")
-                .await
-                .is_err()
-        );
-        assert!(fresh_social.restore(b.id).await.unwrap().is_empty());
-        fresh_social
-            .change(
-                b.id,
-                a.id,
-                wot_social::contract::ContactChange::RemoveIgnored,
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            fresh_social.restore(b.id).await.unwrap()[0]
-                .history
-                .last()
-                .unwrap()
-                .text,
-            "retained-104"
-        );
+            .await;
+        operator
+            .attempts_to_async(async |storage| storage.verify_ammunition_writes(stored).await)
+            .await;
+        garage_persistence::verify_conversation_history(&fresh_social, a.id, b.id).await;
     }
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&server.database_url).await.unwrap();
     let mut fixture_accounts = vec![a.id, b.id, equipment_account];
     fixture_accounts.extend(visitor_account);
     sqlx::query("DELETE FROM accounts.accounts WHERE id = ANY($1)")
@@ -1124,6 +760,9 @@ async fn exercise_garage(encrypted_login: bool, training_room_visible: bool) {
 #[ignore = "Requires WOT_TEST_DATABASE_URL; closes an isolated pool to verify database error telemetry"]
 async fn database_failure_records_sql_error_status_and_metrics() {
     telemetry_capture::exporter();
-    telemetry_capture::assert_database_failure(&std::env::var("WOT_TEST_DATABASE_URL").unwrap())
+    let mut operator =
+        Actor::named("Database operator").who_can(std::env::var("WOT_TEST_DATABASE_URL").unwrap());
+    operator
+        .attempts_to_async(async |url| telemetry_capture::assert_database_failure(url).await)
         .await;
 }

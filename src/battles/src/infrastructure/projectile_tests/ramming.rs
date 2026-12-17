@@ -2,81 +2,77 @@ use super::*;
 use crate::application::{VehicleCommand, VehicleControl};
 
 fn collision(
-    teams: &[u8],
     shooter_health: i16,
     reject: Option<ParticipantId>,
     configure: impl FnOnce(&mut Battle, &ArenaWire),
-) -> (Battle, ImpactDelivery, Arc<ArenaWire>) {
-    let parameters = BattleParameters {
-        spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
-        gravity_mps2: 0.0,
-        ..Default::default()
-    };
-    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
-    battle.physics = physics::ArenaPhysics::new(
-        &battle.ground,
-        &battle.obstacles,
-        [Vec2::splat(-100.0), Vec2::splat(100.0)],
-        parameters,
-    )
-    .unwrap();
-    for (&peer, player) in &mut battle.players {
-        let z = match peer {
-            SHOOTER => 0.0,
-            VICTIM => 7.0,
-            _ => 50.0,
+) -> impl FnOnce(&mut &[u8]) -> (Battle, ImpactDelivery, Arc<ArenaWire>) {
+    move |&mut teams| {
+        let parameters = BattleParameters {
+            spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
+            gravity_mps2: 0.0,
+            ..Default::default()
         };
-        let position = Vec3::new(0.0, 5.0, z);
-        player.vehicle.position = position;
-        player.vehicle.direction = Vec3::ZERO;
-        player
-            .tank
-            .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
+        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            [Vec2::splat(-100.0), Vec2::splat(100.0)],
+            parameters,
+        )
+        .unwrap();
+        for (&peer, player) in &mut battle.players {
+            let z = match peer {
+                SHOOTER => 0.0,
+                VICTIM => 7.0,
+                _ => 50.0,
+            };
+            let position = Vec3::new(0.0, 5.0, z);
+            player.vehicle.position = position;
+            player.vehicle.direction = Vec3::ZERO;
+            player
+                .tank
+                .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
+        }
+        battle.players.get_mut(&SHOOTER).unwrap().tank.health = shooter_health;
+        configure(&mut battle, &wire);
+        battle
+            .physics
+            .seed_vehicle_velocity(&mut battle.players, SHOOTER, Vec3::Z * 15.0, 0.0);
+        let started = battle.started_at;
+        let mut simulation = BattleSimulation {
+            active: [(id, battle)].into(),
+            engagements: [(SHOOTER, id)].into(),
+            wire: Some(wire.clone()),
+        };
+        let mut delivery = ImpactDelivery {
+            reject_ramming_effect: reject,
+            ..Default::default()
+        };
+        tracing::info_span!("test.drive_request").in_scope(|| {
+            simulation.vehicle_control_with_delivery(
+                &mut delivery,
+                VehicleControl {
+                    participant: SHOOTER,
+                    entity_id: 11,
+                    method: "vehicle_moveWith".into(),
+                    argument_count: 1,
+                    command: VehicleCommand::Drive(1),
+                },
+            );
+        });
+        for tick in 1..=12 {
+            simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
+        }
+        (simulation.active.remove(&id).unwrap(), delivery, wire)
     }
-    battle.players.get_mut(&SHOOTER).unwrap().tank.health = shooter_health;
-    configure(&mut battle, &wire);
-    battle
-        .physics
-        .seed_vehicle_velocity(&mut battle.players, SHOOTER, Vec3::Z * 15.0, 0.0);
-    let started = battle.started_at;
-    let mut simulation = BattleSimulation {
-        active: [(id, battle)].into(),
-        engagements: [(SHOOTER, id)].into(),
-        wire: Some(wire.clone()),
-    };
-    let mut delivery = ImpactDelivery {
-        reject_ramming_effect: reject,
-        ..Default::default()
-    };
-    tracing::info_span!("test.drive_request").in_scope(|| {
-        simulation.vehicle_control_with_delivery(
-            &mut delivery,
-            VehicleControl {
-                participant: SHOOTER,
-                entity_id: 11,
-                method: "vehicle_moveWith".into(),
-                argument_count: 1,
-                command: VehicleCommand::Drive(1),
-            },
-        );
-    });
-    for tick in 1..=12 {
-        simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
-    }
-    (simulation.active.remove(&id).unwrap(), delivery, wire)
 }
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming")));
-    tracing::subscriber::with_default(subscriber, || {
-        let (battle, delivery, _) = collision(&[1, 2], 42, None, |_, _| {});
+    let analyst = telemetry_analyst("ramming");
+    {
+        let (battle, delivery, _) = host(&[1, 2]).attempts_to(collision(42, None, |_, _| {}));
         assert_eq!(
             battle.round.outcome(),
             Some(RoundOutcome::Elimination(RoundWinner::Draw))
@@ -126,8 +122,8 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
             };
             assert!(*energy > 0.0 && *speed > 10.0 && point.is_finite());
         }
-    });
-    let spans = exporter.get_finished_spans().unwrap();
+    }
+    let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     assert!(
         ram.attributes
@@ -179,22 +175,18 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn allied_contact_preserves_health_and_delivery_failure_is_isolated() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("allied_ramming")));
-    tracing::subscriber::with_default(subscriber, || {
-        let (battle, delivery, _) = collision(&[1, 1, 2], 42, Some(SHOOTER), |_, _| {});
+    let analyst = telemetry_analyst("allied_ramming");
+    {
+        let (battle, delivery, _) =
+            host(&[1, 1, 2]).attempts_to(collision(42, Some(SHOOTER), |_, _| {}));
         assert_eq!(battle.round.outcome(), None);
         assert_eq!(battle.players[&SHOOTER].tank.health, 42);
         assert_eq!(battle.players[&VICTIM].tank.health, 100);
         assert!(delivery.ramming_health.is_empty() && delivery.ramming_logs.is_empty());
         assert_eq!(delivery.disconnected, [SHOOTER]);
         assert_eq!(delivery.ramming_effects.len(), 2);
-    });
-    let spans = exporter.get_finished_spans().unwrap();
+    }
+    let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     assert!(matches!(
         ram.status,
@@ -256,7 +248,9 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
         )),
         None,
     ];
-    let armor = crate::domain::armor::ImpactArmor::prepare(Some(&performance));
+    let inspector = Actor::named("Armor inspector").who_can(
+        crate::domain::armor::ImpactArmor::prepare(Some(&performance)),
+    );
     let tank = Tank::new(
         BattleParameters::default(),
         Vec3::ZERO,
@@ -279,7 +273,7 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
         (Vec3::new(2.0, 1.0, 0.0), Vec3::X, false, 0.0, 0.0),
     ] {
         assert_eq!(
-            armor.thickness_mm(&tank, point, normal, turret, yaw),
+            inspector.asks(|armor| armor.thickness_mm(&tank, point, normal, turret, yaw)),
             nominal_mm
         );
     }
@@ -289,14 +283,9 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member() {
     use wot_shared_kernel::{ArmorDevice, Device, DeviceHealth};
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming_criticals")));
-    let (mut battle, mut delivery, wire) = tracing::subscriber::with_default(subscriber, || {
-        collision(&[1, 2], 100, None, |battle, wire| {
+    let analyst = telemetry_analyst("ramming_criticals");
+    let (mut battle, mut delivery, wire) = {
+        host(&[1, 2]).attempts_to(collision(100, None, |battle, wire| {
             battle.parameters.ramming_damage_per_kilojoule = 0.02;
             let victim = battle.players.get_mut(&VICTIM).unwrap();
             victim.vehicle.direction = Vec3::Z * std::f32::consts::PI;
@@ -333,8 +322,8 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
                 .triangles
                 .push(triangle);
             victim.impact_armor = crate::domain::armor::ImpactArmor::prepare(Some(profile));
-        })
-    });
+        }))
+    };
     let victim = battle.players.get_mut(&VICTIM).unwrap();
     assert!(victim.tank.health > 0 && victim.tank.health <= 80);
     assert!(victim.tank.condition.immobilized());
@@ -352,7 +341,7 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
     victim.tank.advance_gun(0.5);
     assert!((victim.tank.turret_yaw() - yaw - 0.425).abs() < 1e-5);
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     for (key, expected) in [
         ("output.devices.destroyed", "2"),
@@ -393,18 +382,13 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn ramming_an_enemy_wreck_moves_it_and_only_damages_the_live_vehicle() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("wreck-ramming")));
-    let (battle, delivery, _) = tracing::subscriber::with_default(subscriber, || {
-        collision(&[1, 2, 2], 100, None, |battle, _| {
+    let analyst = telemetry_analyst("wreck-ramming");
+    let (battle, delivery, _) = {
+        host(&[1, 2, 2]).attempts_to(collision(100, None, |battle, _| {
             battle.parameters.ramming_damage_per_kilojoule = 0.02;
             battle.players.get_mut(&VICTIM).unwrap().tank.health = 0;
-        })
-    });
+        }))
+    };
     let wreck = &battle.players[&VICTIM];
     assert!(wreck.vehicle.position.z > 8.0);
     assert_eq!(wreck.tank.health, 0);
@@ -418,7 +402,7 @@ fn ramming_an_enemy_wreck_moves_it_and_only_damages_the_live_vehicle() {
             .all(|(_, entity, _)| *entity == 12)
     );
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     assert!(
         ram.attributes.iter().any(
@@ -433,10 +417,10 @@ fn ramming_an_enemy_wreck_moves_it_and_only_damages_the_live_vehicle() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn friendly_fire_enables_reciprocal_damage_from_an_allied_ram() {
-    let (battle, delivery, _) = collision(&[1, 1, 2], 100, None, |battle, _| {
+    let (battle, delivery, _) = host(&[1, 1, 2]).attempts_to(collision(100, None, |battle, _| {
         battle.parameters.friendly_fire = true;
         battle.parameters.ramming_damage_per_kilojoule = 0.02;
-    });
+    }));
     for peer in [SHOOTER, VICTIM] {
         assert!((1..100).contains(&battle.players[&peer].tank.health));
         assert!(
@@ -478,14 +462,9 @@ fn a_driver_can_drive_clear_of_a_stationary_vehicle_beneath_the_tracks() {
         engagements: [(VICTIM, id)].into(),
         wire: Some(wire.clone()),
     };
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("driving-clear")));
     let mut delivery = ImpactDelivery::default();
-    tracing::subscriber::with_default(subscriber, || {
+    let analyst = telemetry_analyst("driving-clear");
+    {
         let mut lower_recoil: f32 = 0.0;
         for tick in 1..=90 {
             if tick == 16 {
@@ -526,8 +505,8 @@ fn a_driver_can_drive_clear_of_a_stationary_vehicle_beneath_the_tracks() {
         );
         drop(simulation);
         drop(delivery);
-    });
-    let spans = exporter.get_finished_spans().unwrap();
+    }
+    let spans = analyst.asks(finished_spans);
     let control = spans.iter().find(|s| s.name == "battles.control").unwrap();
     assert!(spans.iter().any(|s| s.name == "test.drive_off_vehicle"
         && s.span_context.span_id() == control.parent_span_id));
@@ -570,16 +549,19 @@ fn repeated_enemy_pressure_restarts_overturned_recovery_while_the_tank_is_statio
         player.vehicle.direction = direction;
     }
     let started = battle.started_at;
-    let mut simulation = BattleSimulation {
+    let simulation = BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id)].into(),
         wire: Some(wire.clone()),
     };
+    let mut referee = Actor::named("Arena referee").who_can(simulation);
     let mut delivery = ImpactDelivery::default();
     for tick in 1..=35 {
-        simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
+        referee.attempts_to(|simulation| {
+            simulation.tick_with_delivery(&mut delivery, started + TICK * tick)
+        });
     }
-    let lower = &simulation.active[&id].players[&SHOOTER].tank;
+    let lower = &referee.ability().active[&id].players[&SHOOTER].tank;
     assert!(
         lower.is_tipped() && (1..80).contains(&lower.health),
         "{}",
@@ -620,32 +602,40 @@ fn an_allied_driver_can_interrupt_recovery_with_a_slow_push() {
         }
     }
     let started = battle.started_at;
-    let mut simulation = BattleSimulation {
+    let simulation = BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id)].into(),
         wire: Some(wire),
     };
+    let mut referee = Actor::named("Arena referee").who_can(simulation);
     let mut delivery = ImpactDelivery::default();
     for tick in 1..=60 {
         if tick == 16 {
             assert!(matches!(
-                simulation.active[&id].players[&VICTIM].tank.recovery.status,
+                referee.ability().active[&id].players[&VICTIM]
+                    .tank
+                    .recovery
+                    .status,
                 OverturnStatus::Countdown { .. }
             ));
-            simulation.vehicle_control_with_delivery(
-                &mut delivery,
-                VehicleControl {
-                    participant: SHOOTER,
-                    entity_id: 11,
-                    method: "vehicle_moveWith".into(),
-                    argument_count: 1,
-                    command: VehicleCommand::Drive(1),
-                },
-            );
+            referee.attempts_to(|simulation| {
+                simulation.vehicle_control_with_delivery(
+                    &mut delivery,
+                    VehicleControl {
+                        participant: SHOOTER,
+                        entity_id: 11,
+                        method: "vehicle_moveWith".into(),
+                        argument_count: 1,
+                        command: VehicleCommand::Drive(1),
+                    },
+                )
+            });
         }
-        simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
+        referee.attempts_to(|simulation| {
+            simulation.tick_with_delivery(&mut delivery, started + TICK * tick)
+        });
     }
-    let battle = &simulation.active[&id];
+    let battle = &referee.ability().active[&id];
     let victim = &battle.players[&VICTIM].tank;
     assert!(victim.is_tipped() && victim.health == 100);
     assert_eq!(
@@ -655,21 +645,25 @@ fn an_allied_driver_can_interrupt_recovery_with_a_slow_push() {
         battle.players[&SHOOTER].tank.position,
         victim.position
     );
-    simulation.vehicle_control_with_delivery(
-        &mut delivery,
-        VehicleControl {
-            participant: SHOOTER,
-            entity_id: 11,
-            method: "vehicle_moveWith".into(),
-            argument_count: 1,
-            command: VehicleCommand::Drive(0),
-        },
-    );
+    referee.attempts_to(|simulation| {
+        simulation.vehicle_control_with_delivery(
+            &mut delivery,
+            VehicleControl {
+                participant: SHOOTER,
+                entity_id: 11,
+                method: "vehicle_moveWith".into(),
+                argument_count: 1,
+                command: VehicleCommand::Drive(0),
+            },
+        )
+    });
     for tick in 61..=70 {
-        simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
+        referee.attempts_to(|simulation| {
+            simulation.tick_with_delivery(&mut delivery, started + TICK * tick)
+        });
     }
     assert!(
-        matches!(simulation.active[&id].players[&VICTIM].tank.recovery.status, OverturnStatus::Countdown { start, .. } if start >= 6.0)
+        matches!(referee.ability().active[&id].players[&VICTIM].tank.recovery.status, OverturnStatus::Countdown { start, .. } if start >= 6.0)
     );
 }
 
@@ -736,21 +730,15 @@ fn pressure_at_recovery_expiry_only_allows_an_unharmed_vehicle_to_stand_up() {
                 .placement_due(true, 1.5, &lower.tank.parameters)
         );
 
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("recovery-expiry")));
-        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        tracing::subscriber::with_default(subscriber, || {
+        let analyst = telemetry_analyst("recovery-expiry");
+        {
             battle
                 .players
                 .get_mut(&SHOOTER)
                 .unwrap()
                 .publish_overturn_if_changed(&mut delivery, &wire, SHOOTER, 1.5, false, None);
             battle.advance_vehicles(&mut delivery, &wire, id, started + TICK * 16);
-        });
+        }
         let lower = &battle.players[&SHOOTER].tank;
         assert_eq!(lower.health < previous, damaged);
         assert_eq!(
@@ -761,7 +749,7 @@ fn pressure_at_recovery_expiry_only_allows_an_unharmed_vehicle_to_stand_up() {
             battle.players[&SHOOTER].vehicle.direction
         );
         drop(battle);
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         let expected = if damaged { "cancelled" } else { "recovered" };
         let hud = spans
             .iter()

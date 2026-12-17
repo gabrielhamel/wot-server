@@ -6,3 +6,6 @@ license = "MIT"
 
 [dependencies]
 glam.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

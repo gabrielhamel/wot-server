@@ -34,14 +34,13 @@ fn the_same_powered_hull_slows_uphill_and_can_exceed_its_governor_downhill() {
                 *body.rotation() * Vector::Z * transmission_limit * direction,
                 true,
             );
-            scene.tank.drive(flags);
-            for _ in 0..120 {
-                assert!(scene.step().grounded);
-            }
-            scene
-                .body()
+            let mut driver = test_driver(scene);
+            driver.attempts_to(drive(flags));
+            driver.attempts_to(check_ground_contact(120, true));
+            driver
+                .asks(Fixture::body)
                 .linvel()
-                .dot(*scene.body().rotation() * Vector::Z)
+                .dot(*driver.asks(Fixture::body).rotation() * Vector::Z)
                 * direction
         });
         let [downhill, flat, uphill] = speeds;
@@ -74,11 +73,10 @@ fn one_track_on_a_paved_deck_accelerates_between_soft_ground_and_a_full_deck() {
             [(Vec3::splat(-10.), Vec3::splat(20.))],
         );
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.drive(1);
-        for _ in 0..60 {
-            scene.step();
-        }
-        scene.body().translation().z
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
+        driver.attempts_to(advance_steps(60));
+        driver.asks(Fixture::body).translation().z
     }
     let [soft, split, paved] = [-5., 0., 5.].map(travel);
     eprintln!("one second forward: soft={soft:.3}, split={split:.3}, paved={paved:.3} m");
@@ -94,14 +92,14 @@ fn modest_grades_hold_a_parked_vehicle_across_along_and_diagonally_to_the_slope(
         .into_iter()
         .flat_map(|yaw| [0, 64].map(|flags| (yaw, flags)))
     {
-        let mut scene = bank(0.20, yaw);
-        scene.tank.drive(flags);
-        let initial = scene.body().translation();
-        for _ in 0..240 {
-            scene.step();
-        }
-        let shift = game_vec(scene.body().translation() - initial).xz().length();
-        let speed = scene.body().linvel().length();
+        let mut driver = test_driver(bank(0.20, yaw));
+        driver.attempts_to(drive(flags));
+        let initial = driver.asks(Fixture::body).translation();
+        driver.attempts_to(advance_steps(240));
+        let shift = game_vec(driver.asks(Fixture::body).translation() - initial)
+            .xz()
+            .length();
+        let speed = driver.asks(Fixture::body).linvel().length();
         eprintln!(
             "moderate bank yaw {yaw} flags {flags}: drift {shift:.3} m in 4 s, speed {speed:.3} m/s"
         );
@@ -116,20 +114,18 @@ fn steep_banks_overcome_the_authored_surface_grip() {
         .into_iter()
         .flat_map(|yaw| [0, 64].map(|flags| (yaw, flags)))
     {
-        let mut scene = bank(incline, yaw);
-        scene.tank.drive(flags);
-        let initial = scene.body().translation();
-        for _ in 0..100 {
-            scene.step();
-        }
-        let delta = scene.body().translation() - initial;
+        let mut driver = test_driver(bank(incline, yaw));
+        driver.attempts_to(drive(flags));
+        let initial = driver.asks(Fixture::body).translation();
+        driver.attempts_to(advance_steps(100));
+        let delta = driver.asks(Fixture::body).translation() - initial;
         let normal = Rotation::from_rotation_z(incline) * Vector::Y;
         eprintln!(
             "steep bank yaw {yaw} flags {flags}: downhill {:.3} m, speed {:.3} m/s",
             -delta.x,
-            scene.body().linvel().length()
+            driver.asks(Fixture::body).linvel().length()
         );
-        assert!(delta.x < -0.5 && scene.body().linvel().x < -0.6);
+        assert!(delta.x < -0.5 && driver.asks(Fixture::body).linvel().x < -0.6);
         assert!(normal.dot(delta).abs() < 0.20);
     }
 }
@@ -139,15 +135,16 @@ fn moving_hard_ground_tracks_arrest_a_lateral_impulse_and_keep_forward_momentum(
     let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile()));
     scene.terrain = Terrain::flat_with_material(0);
     scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::new(2.0, 0.0, 5.0), true);
-    scene.tank.drive(1);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
     let mut stopped_at = None;
     for step in 1..=120 {
-        scene.step();
-        if stopped_at.is_none() && scene.body().linvel().x.abs() < 0.10 {
+        driver.attempts_to(Fixture::step);
+        if stopped_at.is_none() && driver.asks(Fixture::body).linvel().x.abs() < 0.10 {
             stopped_at = Some(step as f32 * STEP_SECONDS);
         }
     }
-    let displacement = scene.body().translation();
+    let displacement = driver.asks(Fixture::body).translation();
     eprintln!(
         "2 m/s lateral slip on hard ground: stopped at {stopped_at:?} s, drift {:.3} m, forward {:.3} m",
         displacement.x, displacement.z
@@ -163,15 +160,14 @@ fn a_moving_turn_follows_the_hull_heading_without_suppressing_the_commanded_yaw(
     let mut scene = Fixture::with_profile(Vec3::ZERO, Some(profile));
     scene.terrain = Terrain::flat_with_material(0);
     scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::Z * 5.0, true);
-    scene.tank.drive(1 | 8);
-    for _ in 0..60 {
-        scene.step();
-    }
-    let heading = game_direction(scene.body()).z;
-    let side = scene
-        .body()
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1 | 8));
+    driver.attempts_to(advance_steps(60));
+    let heading = game_direction(driver.asks(Fixture::body)).z;
+    let side = driver
+        .asks(Fixture::body)
         .linvel()
-        .dot(*scene.body().rotation() * Vector::X)
+        .dot(*driver.asks(Fixture::body).rotation() * Vector::X)
         .abs();
     eprintln!("5 m/s powered turn: heading {heading:.3} rad in 1 s, lateral slip {side:.3} m/s");
     assert!(heading > 0.55 && side < 0.25);
@@ -183,10 +179,9 @@ fn twenty_six_degree_bank_holds_on_hard_ground_and_slips_on_soft_ground() {
     for material in [0, 2] {
         let mut scene = bank(26_f32.to_radians(), 0.0);
         scene.terrain = Terrain::flat_with_material(material);
-        for _ in 0..120 {
-            scene.step();
-        }
-        shifts.push(-scene.body().translation().x);
+        let mut driver = test_driver(scene);
+        driver.attempts_to(advance_steps(120));
+        shifts.push(-driver.asks(Fixture::body).translation().x);
     }
     eprintln!("26 degree bank, two seconds: hard/soft downhill displacement {shifts:?}");
     assert!(shifts[0].abs() < 0.12 && shifts[1] > 0.50);
@@ -202,11 +197,10 @@ fn brake_drift_allows_bounded_sideslip_in_both_directions() {
         scene.physics.parameters.brake_drift_grip_scale = grip_scale;
         scene.terrain = Terrain::flat_with_material(0);
         scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::Z * 5.0, true);
-        scene.tank.drive(flags);
-        for _ in 0..21 {
-            scene.step();
-        }
-        let body = scene.body();
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(flags));
+        driver.attempts_to(advance_steps(21));
+        let body = driver.asks(Fixture::body);
         (
             game_direction(body).z,
             body.linvel().dot(*body.rotation() * Vector::X),
@@ -230,19 +224,20 @@ fn brake_drift_allows_bounded_sideslip_in_both_directions() {
 fn zero_surface_grip_has_no_hill_hold_or_lateral_force() {
     let mut scene = bank(0.20, 0.0);
     scene.physics.parameters.hard_surface_grip = 0.0;
-    scene.tank.drive(64);
-    for _ in 0..90 {
-        scene.step();
-    }
-    assert!(scene.body().position().is_finite() && scene.body().translation().x < -1.0);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(64));
+    driver.attempts_to(advance_steps(90));
+    assert!(
+        driver.asks(Fixture::body).position().is_finite()
+            && driver.asks(Fixture::body).translation().x < -1.0
+    );
     let mut flat = Fixture::new(Vec3::ZERO);
     flat.terrain = Terrain::flat_with_material(0);
     flat.physics.parameters.hard_surface_grip = 0.0;
     flat.physics.world.bodies[flat.chassis.body].set_linvel(Vector::X, true);
-    for _ in 0..30 {
-        flat.step();
-    }
-    assert!(flat.body().linvel().x > 0.98);
+    let mut driver = test_driver(flat);
+    driver.attempts_to(advance_steps(30));
+    assert!(driver.asks(Fixture::body).linvel().x > 0.98);
 }
 
 #[test]
@@ -252,15 +247,14 @@ fn centered_pivot_and_speed_modifiers_hold_the_hull_on_an_incline() {
         let mut scene = bank(10_f32.to_radians(), uphill);
         // Isolate the passive hold from the configurable drive coast deceleration.
         scene.tank.parameters.coast_deceleration_mps2 = 0.0;
-        scene.tank.drive(flags);
-        let start = scene.body().center_of_mass();
-        for _ in 0..90 {
-            scene.step();
-        }
-        let displacement = game_vec(scene.body().center_of_mass() - start)
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(flags));
+        let start = driver.asks(Fixture::body).center_of_mass();
+        driver.attempts_to(advance_steps(90));
+        let displacement = game_vec(driver.asks(Fixture::body).center_of_mass() - start)
             .xz()
             .length();
-        let yaw = game_direction(scene.body()).z;
+        let yaw = game_direction(driver.asks(Fixture::body)).z;
         eprintln!(
             "10-degree uphill control {flags} COM displacement {displacement:.3} m, heading {yaw:.3} rad"
         );
@@ -297,31 +291,35 @@ fn a_broken_track_holds_a_modest_grade_even_with_throttle_held() {
         std::time::Instant::now(),
     );
     assert!(scene.tank.condition.immobilized());
-    scene.tank.drive(1);
-    let start = scene.body().center_of_mass();
-    for _ in 0..180 {
-        scene.step();
-    }
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
+    let start = driver.asks(Fixture::body).center_of_mass();
+    driver.attempts_to(advance_steps(180));
     assert!(
-        game_vec(scene.body().center_of_mass() - start)
+        game_vec(driver.asks(Fixture::body).center_of_mass() - start)
             .xz()
             .length()
             < 0.03
     );
-    assert!(scene.body().linvel().length() < 0.03);
+    assert!(driver.asks(Fixture::body).linvel().length() < 0.03);
     for speed in [-12.0, 12.0] {
-        let rotation = *scene.body().rotation();
+        let rotation = *driver.asks(Fixture::body).rotation();
+        let scene = driver.ability_mut();
         scene.physics.world.bodies[scene.chassis.body]
             .set_linvel(rotation * Vector::Z * speed, true);
         scene.physics.world.bodies[scene.chassis.body].set_angvel(rotation * Vector::Y * 0.5, true);
-        let start = scene.body().translation();
-        for _ in 0..120 {
-            scene.step();
-        }
-        assert!(scene.body().linvel().length() < 0.05, "speed={speed}");
-        assert!(scene.body().angvel().length() < 0.05, "speed={speed}");
+        let start = driver.asks(Fixture::body).translation();
+        driver.attempts_to(advance_steps(120));
         assert!(
-            (scene.body().translation() - start).length() < 8.0,
+            driver.asks(Fixture::body).linvel().length() < 0.05,
+            "speed={speed}"
+        );
+        assert!(
+            driver.asks(Fixture::body).angvel().length() < 0.05,
+            "speed={speed}"
+        );
+        assert!(
+            (driver.asks(Fixture::body).translation() - start).length() < 8.0,
             "speed={speed}"
         );
     }
@@ -330,13 +328,11 @@ fn a_broken_track_holds_a_modest_grade_even_with_throttle_held() {
 #[test]
 fn powered_traverse_holds_a_modest_sidehill_and_loses_height_beyond_grip() {
     for (angle, steep) in [(0.20, false), (0.65, true)] {
-        let mut scene = bank(angle, 0.0);
-        scene.tank.drive(1);
-        let start = scene.body().center_of_mass();
-        for _ in 0..100 {
-            scene.step();
-        }
-        let path = scene.body().center_of_mass() - start;
+        let mut driver = test_driver(bank(angle, 0.0));
+        driver.attempts_to(drive(1));
+        let start = driver.asks(Fixture::body).center_of_mass();
+        driver.attempts_to(advance_steps(100));
+        let path = driver.asks(Fixture::body).center_of_mass() - start;
         eprintln!(
             "powered sidehill {angle:.2} rad, dx={:.3} m, dy={:.3} m, dz={:.3} m",
             path.x, path.y, path.z
@@ -370,12 +366,13 @@ fn full_speed_turns_hold_both_tracks_in_forward_and_reverse() {
             let mut scene = at_speed(speed, 0.0);
             scene.physics.world.bodies[scene.chassis.body]
                 .set_translation(Vector::Z * (-12.0 * speed.signum()), true);
-            scene.tank.drive(if speed > 0.0 { 1 } else { 2 } | steering);
+            let mut driver = test_driver(scene);
+            driver.attempts_to(drive(if speed > 0.0 { 1 } else { 2 } | steering));
             let mut peak_slip = 0.0_f32;
             let mut peak_roll = 0.0_f32;
             for step in 0..90 {
-                let support = scene.step();
-                let body = scene.body();
+                let support = driver.attempts_to(Fixture::step);
+                let body = driver.asks(Fixture::body);
                 let rotation = *body.rotation();
                 let slip = body.linvel().dot(rotation * Vector::X).abs();
                 peak_slip = peak_slip.max(slip);
@@ -388,7 +385,7 @@ fn full_speed_turns_hold_both_tracks_in_forward_and_reverse() {
             eprintln!(
                 "turn {speed} m/s, steer {steering}: peak slip {peak_slip:.3} m/s, peak roll {peak_roll:.3} rad"
             );
-            assert!(game_direction(scene.body()).z.abs() > 0.9);
+            assert!(game_direction(driver.asks(Fixture::body)).z.abs() > 0.9);
             assert!(
                 peak_slip < 0.10,
                 "speed {speed}, steering {steering}, peak slip {peak_slip}"
@@ -404,12 +401,12 @@ fn full_speed_turns_hold_both_tracks_in_forward_and_reverse() {
 #[test]
 fn service_and_parking_brakes_keep_both_tracks_on_flat_ground() {
     for flags in [0, 64, 64 | 8] {
-        let mut scene = at_speed(18.0, 0.0);
-        scene.tank.drive(flags);
+        let mut driver = test_driver(at_speed(18.0, 0.0));
+        driver.attempts_to(drive(flags));
         let mut peak_pitch = 0.0_f32;
         for step in 0..220 {
-            let support = scene.step();
-            let body = scene.body();
+            let support = driver.attempts_to(Fixture::step);
+            let body = driver.asks(Fixture::body);
             peak_pitch = peak_pitch.max(game_direction(body).y.abs());
             assert!(
                 support.planted && support.tracks == 2,
@@ -417,7 +414,10 @@ fn service_and_parking_brakes_keep_both_tracks_on_flat_ground() {
             );
         }
         eprintln!("brake {flags} at 18 m/s: peak pitch {peak_pitch:.3} rad");
-        assert!(scene.body().linvel().length() < 0.1, "brake {flags}");
+        assert!(
+            driver.asks(Fixture::body).linvel().length() < 0.1,
+            "brake {flags}"
+        );
         assert!(
             (0.001..0.08).contains(&peak_pitch),
             "brake {flags}, peak pitch {peak_pitch}"
@@ -437,11 +437,12 @@ fn head_on_and_glancing_wall_impacts_keep_both_tracks_on_the_ground() {
             )),
         );
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.drive(1);
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
         let mut collided = false;
         for step in 0..90 {
-            let support = scene.step();
-            let body = scene.body();
+            let support = driver.attempts_to(Fixture::step);
+            let body = driver.asks(Fixture::body);
             let attitude = game_direction(body);
             assert!(
                 support.planted && support.tracks == 2,
@@ -454,12 +455,7 @@ fn head_on_and_glancing_wall_impacts_keep_both_tracks_on_the_ground() {
                 "yaw {yaw}, attitude {attitude:?}"
             );
             assert!(body.translation().z < 6.0);
-            collided |= scene
-                .physics
-                .world
-                .narrow_phase
-                .contact_pairs_with(wall)
-                .any(|pair| pair.has_any_active_contact());
+            collided |= driver.asks(touching(wall));
         }
         assert!(collided);
     }
@@ -476,17 +472,18 @@ fn crossing_a_side_ledge_releases_roll_as_soon_as_a_track_loses_support() {
     scene.physics.world.bodies[scene.chassis.body]
         .set_translation(Vector::new(3.6, 8.0, -10.0), true);
     scene.physics.world.detect_collisions(&(), &());
-    scene.tank.drive(1);
-    assert!(scene.step().planted);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
+    assert!(driver.attempts_to(Fixture::step).planted);
     let mut lost_contact = false;
     let mut peak_roll = 0.0_f32;
     for _ in 0..240 {
-        let support = scene.step();
+        let support = driver.attempts_to(Fixture::step);
         if support.tracks == 1 {
             lost_contact = true;
             assert!(!support.planted);
         }
-        peak_roll = peak_roll.max(game_direction(scene.body()).x.abs());
+        peak_roll = peak_roll.max(game_direction(driver.asks(Fixture::body)).x.abs());
     }
     eprintln!("side ledge: peak roll {peak_roll:.3} rad");
     assert!(lost_contact && peak_roll > 2.8, "peak roll {peak_roll}");
@@ -505,21 +502,20 @@ fn climbing_off_a_ramp_carries_upward_velocity_past_the_lip() {
     body.set_position(Pose::from_parts(lip - slope * Vector::Z * 7.0, slope), true);
     body.set_linvel(slope * Vector::Z * 18.0, true);
     scene.physics.world.detect_collisions(&(), &());
-    scene.tank.drive(1);
-    assert!(scene.step().planted);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
+    assert!(driver.attempts_to(Fixture::step).planted);
     for _ in 0..90 {
-        if !scene.step().grounded {
-            let body = scene.body();
+        if !driver.attempts_to(Fixture::step).grounded {
+            let body = driver.asks(Fixture::body);
             let takeoff = body.translation();
             assert!(
                 takeoff.z > 0.0 && body.linvel().y > 1.5,
                 "takeoff {takeoff:?}, velocity {:?}",
                 body.linvel()
             );
-            for _ in 0..6 {
-                assert!(!scene.step().grounded);
-            }
-            assert!(scene.body().translation().y > takeoff.y + 0.08);
+            driver.attempts_to(check_ground_contact(6, false));
+            assert!(driver.asks(Fixture::body).translation().y > takeoff.y + 0.08);
             return;
         }
     }
@@ -572,19 +568,20 @@ fn track_and_wheel_ends_can_drive_out_of_a_dip_with_the_underside_stations_clear
                 );
             }
             scene.physics.world.detect_collisions(&(), &());
-            scene.tank.drive(flags);
-            let support = scene.step();
+            let mut driver = test_driver(scene);
+            driver.attempts_to(drive(flags));
+            let support = driver.attempts_to(Fixture::step);
             assert!(support.grounded && !support.planted);
             assert_eq!(support.running_gear_contacts, 4, "wheeled={wheeled}");
             for _ in 0..240 {
-                scene.step();
-                if sign * scene.body().translation().z > 4.0 {
+                driver.attempts_to(Fixture::step);
+                if sign * driver.asks(Fixture::body).translation().z > 4.0 {
                     break;
                 }
             }
-            let progress = sign * scene.body().translation().z;
+            let progress = sign * driver.asks(Fixture::body).translation().z;
             assert!(
-                progress > 4.0 && scene.body().translation().y > origin.y + 0.3,
+                progress > 4.0 && driver.asks(Fixture::body).translation().y > origin.y + 0.3,
                 "wheeled={wheeled}, flags={flags}, progress={progress}"
             );
         }
@@ -599,12 +596,13 @@ fn a_hull_balanced_on_a_post_between_the_tracks_has_no_traction() {
         ColliderBuilder::cuboid(0.1, 0.5, 1.0).translation(Vector::new(0.0, 4.0 + base - 0.5, 0.0)),
     );
     scene.physics.world.detect_collisions(&(), &());
-    scene.tank.drive(1);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
     for _ in 0..30 {
-        let support = scene.step();
+        let support = driver.attempts_to(Fixture::step);
         assert!(!support.grounded && support.running_gear_contacts == 0);
     }
-    assert!(scene.body().translation().z.abs() < 0.005);
+    assert!(driver.asks(Fixture::body).translation().z.abs() < 0.005);
 }
 
 #[test]
@@ -616,7 +614,9 @@ fn a_track_shoulder_carries_load_above_an_extended_suspension_probe() {
         .colliders
         .insert(ColliderBuilder::cuboid(4.0, 0.2, 5.0).translation(Vector::new(0.0, 3.8, 0.0)));
     scene.physics.world.detect_collisions(&(), &());
-    assert!(scene.step().planted);
+    let mut driver = test_driver(scene);
+    assert!(driver.attempts_to(Fixture::step).planted);
+    let scene = driver.ability_mut();
     scene.physics.world.remove_collider(deck);
     let width = scene.chassis.track_half_width;
     for (x, top) in [(-width, 4.0), (width, 3.85)] {
@@ -631,7 +631,7 @@ fn a_track_shoulder_carries_load_above_an_extended_suspension_probe() {
         );
     }
     scene.physics.world.detect_collisions(&(), &());
-    let support = scene.step();
+    let support = driver.attempts_to(Fixture::step);
     assert_eq!(support.running_gear_contacts, 3);
     assert!(support.planted && support.tracks == 2);
 }

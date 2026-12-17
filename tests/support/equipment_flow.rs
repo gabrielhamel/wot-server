@@ -616,7 +616,7 @@ pub fn verify_unaffordable_upgrade(
     }
 }
 
-fn sync(peer: &mut Peer, dispatch: &ScriptDispatch, id: u16) -> Pickle {
+pub(super) fn sync(peer: &mut Peer, dispatch: &ScriptDispatch, id: u16) -> Pickle {
     peer.command(
         dispatch,
         "doCmdInt3",

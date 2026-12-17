@@ -15,6 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::TcpListener, sync::mpsc};
+use wot_screenplay::Actor;
 
 struct ServerHome(PathBuf);
 
@@ -84,18 +85,31 @@ impl Drop for ServerHome {
     }
 }
 
-#[test]
-fn cli_requires_startup_inputs_and_hides_the_database_environment_value() {
-    let execute = |args: &[&str], database_url: Option<&str>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_wot-server"));
+fn execute<'a>(
+    args: &'a [&str],
+    database_url: Option<&'a str>,
+) -> impl FnOnce(&mut &str) -> Output {
+    move |executable| {
+        let mut command = Command::new(*executable);
         command.args(args).env_remove("WOT_DATABASE_URL");
         if let Some(url) = database_url {
             command.env("WOT_DATABASE_URL", url);
         }
         command.output().unwrap()
-    };
+    }
+}
 
-    let missing = execute(&[], None);
+fn start_with(
+    level: &str,
+    endpoint: Option<String>,
+) -> impl AsyncFnOnce(&mut ServerHome) -> Output {
+    async move |home| home.run(&["--log-level", level], endpoint).await
+}
+
+#[test]
+fn cli_requires_startup_inputs_and_hides_the_database_environment_value() {
+    let mut operator = Actor::named("Server operator").who_can(env!("CARGO_BIN_EXE_wot-server"));
+    let missing = operator.attempts_to(execute(&[], None));
     assert_eq!(missing.status.code(), Some(2));
     let diagnostics = String::from_utf8(missing.stderr).unwrap();
     for flag in ["--resource-dir", "--database-url", "--private-key"] {
@@ -103,7 +117,7 @@ fn cli_requires_startup_inputs_and_hides_the_database_environment_value() {
     }
 
     let credential = "postgresql://example:private-password@localhost/example";
-    let help = execute(&["--help"], Some(credential));
+    let help = operator.attempts_to(execute(&["--help"], Some(credential)));
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("WOT_DATABASE_URL"));
@@ -112,11 +126,11 @@ fn cli_requires_startup_inputs_and_hides_the_database_environment_value() {
 
 #[tokio::test]
 async fn console_filter_is_independent_of_otlp() {
-    let home = ServerHome::new();
-    let info = home.run(&["--log-level", "info"], None).await;
+    let mut operator = Actor::named("Server operator").who_can(ServerHome::new());
+    let info = operator.attempts_to_async(start_with("info", None)).await;
     assert!(String::from_utf8_lossy(&info.stderr).contains("Starting server"));
-    let invalid = home
-        .run(&["--log-level", "warn"], Some("invalid endpoint".into()))
+    let invalid = operator
+        .attempts_to_async(start_with("warn", Some("invalid endpoint".into())))
         .await;
     let stderr = String::from_utf8_lossy(&invalid.stderr);
     assert!(stderr.contains("OpenTelemetry export disabled"), "{stderr}");
@@ -136,7 +150,9 @@ async fn console_filter_is_independent_of_otlp() {
             )
             .with_state(send);
     let collector = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let exported = home.run(&["--log-level", "warn"], Some(endpoint)).await;
+    let exported = operator
+        .attempts_to_async(start_with("warn", Some(endpoint)))
+        .await;
     assert!(!String::from_utf8_lossy(&exported.stderr).contains("Starting server"));
 
     collector.abort();
@@ -186,39 +202,50 @@ async fn console_filter_is_independent_of_otlp() {
 
 #[test]
 fn resource_bundle_preserves_source_version_and_reads_legacy_manifests() {
-    let home = ServerHome::new();
-    let root = home.0.join("resources");
+    let mut publisher = Actor::named("Resource publisher").who_can(ServerHome::new());
     assert_eq!(
-        wot_resources::ResourceBundle::open(&root)
-            .unwrap()
-            .game_version(),
+        publisher.asks(game_version_in("resources")).as_deref(),
         Some("synthetic-client-build")
     );
+
+    publisher.attempts_to(write_legacy_manifest);
+    assert_eq!(publisher.asks(game_version_in("resources")), None);
+
+    publisher.attempts_to(publish_bundle("new-bundle", "source-version"));
+    assert_eq!(
+        publisher.asks(game_version_in("new-bundle")).as_deref(),
+        Some("source-version")
+    );
+}
+
+fn game_version_in(directory: &str) -> impl FnOnce(&ServerHome) -> Option<String> {
+    move |home| {
+        wot_resources::ResourceBundle::open(&home.0.join(directory))
+            .unwrap()
+            .game_version()
+            .map(str::to_owned)
+    }
+}
+
+fn write_legacy_manifest(home: &mut ServerHome) {
     fs::write(
-        root.join("manifest.json"),
+        home.0.join("resources/manifest.json"),
         r#"{"format_version":1,"component_client_classes":[]}"#,
     )
     .unwrap();
-    assert_eq!(
-        wot_resources::ResourceBundle::open(&root)
-            .unwrap()
-            .game_version(),
-        None
-    );
-    let output = home.0.join("new-bundle");
-    fs::create_dir(&output).unwrap();
-    wot_resources::ResourceBundle::write_manifest_with_version(
-        &output,
-        Default::default(),
-        Some("source-version".into()),
-    )
-    .unwrap();
-    assert_eq!(
-        wot_resources::ResourceBundle::open(&output)
-            .unwrap()
-            .game_version(),
-        Some("source-version")
-    );
+}
+
+fn publish_bundle(directory: &str, version: &str) -> impl FnOnce(&mut ServerHome) {
+    move |home| {
+        let output = home.0.join(directory);
+        fs::create_dir(&output).unwrap();
+        wot_resources::ResourceBundle::write_manifest_with_version(
+            &output,
+            Default::default(),
+            Some(version.into()),
+        )
+        .unwrap();
+    }
 }
 
 fn assert_resource(resource: Option<Resource>) {

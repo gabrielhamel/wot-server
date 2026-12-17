@@ -116,6 +116,7 @@ impl DirectiveRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn snapshot() -> AccountSnapshot {
         AccountSnapshot {
@@ -137,33 +138,44 @@ mod tests {
 
     #[test]
     fn failed_replacement_preserves_stock_slot_and_money() {
-        let rules = DirectiveRules {
+        let dealer = Actor::named("Dealer").who_can(DirectiveRules {
             items: BTreeMap::from([
                 (1, Some(DirectivePrice::Credits(10))),
                 (2, Some(DirectivePrice::Bonds(6))),
                 (3, None),
             ]),
-        };
+        });
         let mut account = snapshot();
-        rules.install(&mut account, 42, Some(1)).unwrap();
+        dealer
+            .asks(|rules| rules.install(&mut account, 42, Some(1)))
+            .unwrap();
         let old_state = account.progression.clone();
         let old_balances = account.balances.clone();
         for (item, error) in [
             (2, ProgressionError::NotEnoughMoney),
             (3, ProgressionError::NotForSale),
         ] {
-            assert_eq!(rules.install(&mut account, 42, Some(item)), Err(error));
+            assert_eq!(
+                dealer.asks(|rules| rules.install(&mut account, 42, Some(item))),
+                Err(error)
+            );
             assert_eq!(account.progression, old_state);
             assert_eq!(account.balances, old_balances);
         }
         account.progression.depot.insert(3, 1);
-        rules.install(&mut account, 42, Some(3)).unwrap();
+        dealer
+            .asks(|rules| rules.install(&mut account, 42, Some(3)))
+            .unwrap();
         assert_eq!(account.progression.depot, BTreeMap::from([(1, 1)]));
         assert_eq!(account.balances, old_balances);
 
         account.progression.depot.insert(3, u32::MAX);
         let old_state = account.progression.clone();
-        assert!(rules.install(&mut account, 42, Some(1)).is_err());
+        assert!(
+            dealer
+                .asks(|rules| rules.install(&mut account, 42, Some(1)))
+                .is_err()
+        );
         assert_eq!(account.progression, old_state);
         assert_eq!(account.balances, old_balances);
     }

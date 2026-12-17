@@ -298,6 +298,7 @@ dependencies = [
  "tracing-subscriber",
  "wot-bot-protocol",
  "wot-resources",
+ "wot-screenplay",
  "wot-shared-kernel",
  "wot-telemetry",
 ]
@@ -4090,6 +4091,7 @@ dependencies = [
  "unicode-properties",
  "wot-platform",
  "wot-resources",
+ "wot-screenplay",
  "wot-shared-kernel",
 ]
 
@@ -4117,6 +4119,7 @@ dependencies = [
  "wot-bot-protocol",
  "wot-platform",
  "wot-resources",
+ "wot-screenplay",
  "wot-shared-kernel",
 ]
 
@@ -4131,6 +4134,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4156,6 +4160,7 @@ dependencies = [
  "sha2 0.11.1",
  "tar",
  "tempfile",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4171,6 +4176,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "wot-resources",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4182,8 +4188,10 @@ dependencies = [
  "clap",
  "glam 0.29.3",
  "roxmltree",
+ "tempfile",
  "thiserror 1.0.69",
  "wot-resources",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4198,6 +4206,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4208,6 +4217,7 @@ dependencies = [
  "clap",
  "rsa 0.8.2",
  "tempfile",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4237,6 +4247,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "wot-resources",
+ "wot-screenplay",
  "wot-telemetry",
 ]
 
@@ -4262,6 +4273,7 @@ dependencies = [
  "wot-accounts",
  "wot-platform",
  "wot-player-sessions",
+ "wot-screenplay",
  "wot-shared-kernel",
  "wot-store",
 ]
@@ -4296,6 +4308,7 @@ dependencies = [
  "wot-battles",
  "wot-platform",
  "wot-resources",
+ "wot-screenplay",
  "wot-shared-kernel",
  "wot-social",
  "wot-training-rooms",
@@ -4311,6 +4324,7 @@ dependencies = [
  "flate2",
  "serde",
  "serde_json",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4329,8 +4343,13 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "wot-screenplay",
  "wot-shared-kernel",
 ]
+
+[[package]]
+name = "wot-screenplay"
+version = "0.54.1"
 
 [[package]]
 name = "wot-server"
@@ -4370,6 +4389,7 @@ dependencies = [
  "wot-player-administration",
  "wot-player-sessions",
  "wot-resources",
+ "wot-screenplay",
  "wot-server-runtime",
  "wot-shared-kernel",
  "wot-social",
@@ -4384,6 +4404,7 @@ dependencies = [
  "clap",
  "tempfile",
  "wot-resources",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4414,6 +4435,7 @@ dependencies = [
  "wot-player-administration",
  "wot-player-sessions",
  "wot-resources",
+ "wot-screenplay",
  "wot-social",
  "wot-store",
  "wot-web-build",
@@ -4424,6 +4446,7 @@ name = "wot-shared-kernel"
 version = "0.54.1"
 dependencies = [
  "glam 0.29.3",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4437,6 +4460,7 @@ dependencies = [
  "tracing",
  "wot-accounts",
  "wot-platform",
+ "wot-screenplay",
  "wot-shared-kernel",
 ]
 
@@ -4451,6 +4475,7 @@ dependencies = [
  "wot-accounts",
  "wot-platform",
  "wot-player-sessions",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4470,6 +4495,7 @@ name = "wot-training-rooms"
 version = "0.54.1"
 dependencies = [
  "tracing",
+ "wot-screenplay",
 ]
 
 [[package]]

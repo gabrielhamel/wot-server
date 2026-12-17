@@ -155,9 +155,11 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn depot_grants_encode_committed_stock_in_the_native_item_table() {
+        let gateway = Actor::named("Gateway").who_can(native_depot_inventory);
         for (item, expected) in [
             (
                 DepotStockItem::Equipment(265),
@@ -172,12 +174,13 @@ mod tests {
                 wot_platform::pickle!({13: {1: {197: 5}}}),
             ),
         ] {
-            assert_eq!(native_depot_inventory(item, 5), expected);
+            assert_eq!(gateway.asks(|encode| encode(item, 5)), expected);
         }
     }
 
     #[test]
     fn currency_updates_encode_the_committed_balance_and_revisions() {
+        let gateway = Actor::named("Gateway").who_can(native_garage_diff);
         for (currency, key) in [
             (GrantCurrency::Credits, "credits"),
             (GrantCurrency::Gold, "gold"),
@@ -190,7 +193,7 @@ mod tests {
                 balance: 12_345,
             };
             assert_eq!(
-                native_garage_diff(delta, 8, 9),
+                gateway.asks(|encode| encode(delta, 8, 9)),
                 wot_platform::pickle!({"prevRev": 8, "rev": 9, "stats": {(key): 12_345}})
             );
         }

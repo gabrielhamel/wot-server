@@ -181,11 +181,13 @@ fn parse_trusted_proxy_ips(value: &str) -> Result<Vec<std::net::IpAddr>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn trusted_proxy_configuration_requires_explicit_ip_addresses() {
-        assert!(parse_trusted_proxy_ips("").unwrap().is_empty());
-        assert_eq!(parse_trusted_proxy_ips("192.0.2.1, ::1").unwrap().len(), 2);
+        let operator = Actor::named("Operator").who_can(parse_trusted_proxy_ips);
+        assert!(operator.reads("").unwrap().is_empty());
+        assert_eq!(operator.reads("192.0.2.1, ::1").unwrap().len(), 2);
         for invalid in [
             "*",
             "10.0.0.0/8",
@@ -193,7 +195,7 @@ mod tests {
             "192.0.2.1,",
             &"x".repeat(1025),
         ] {
-            assert!(parse_trusted_proxy_ips(invalid).is_err());
+            assert!(operator.reads(invalid).is_err());
         }
     }
 
@@ -207,9 +209,9 @@ mod tests {
             "http://[::1]:8080",
             "https://store.example.test",
         ] {
-            let mut configured = format!("{origin}/");
-            validate_store_origin(&mut configured).unwrap();
-            assert_eq!(configured, origin);
+            let mut operator = Actor::named("Operator").who_can(format!("{origin}/"));
+            operator.attempts_to(validate_store_origin).unwrap();
+            assert_eq!(operator.ability(), origin);
         }
 
         for origin in [
@@ -222,7 +224,10 @@ mod tests {
             "http://user@192.168.1.3:8080",
         ] {
             assert!(
-                validate_store_origin(&mut origin.to_owned()).is_err(),
+                Actor::named("Operator")
+                    .who_can(origin.to_owned())
+                    .attempts_to(validate_store_origin)
+                    .is_err(),
                 "{origin}"
             );
         }
@@ -230,7 +235,7 @@ mod tests {
 
     #[test]
     fn command_line_defaults_and_overrides() {
-        let args = [
+        let operator = Actor::named("Operator").who_can([
             "wot-server",
             "--resource-dir",
             "resources",
@@ -238,8 +243,10 @@ mod tests {
             "postgresql://localhost/wot_server",
             "--private-key",
             "state/login.pem",
-        ];
-        let mut defaults = Configuration::try_parse_from(args).unwrap();
+        ]);
+        let mut defaults = operator
+            .asks(|&args| Configuration::try_parse_from(args))
+            .unwrap();
         defaults.validate().unwrap();
         assert_eq!(defaults.resource_dir, PathBuf::from("resources"));
         assert_eq!(defaults.private_key, PathBuf::from("state/login.pem"));
@@ -263,17 +270,20 @@ mod tests {
         assert!(!defaults.disable_store);
         assert!(!defaults.disable_training_room);
 
-        let mut config = Configuration::try_parse_from(args.into_iter().chain([
-            "--web-bind",
-            "127.0.0.1:9090",
-            "--web-ui-dir",
-            "dist",
-            "--secure-cookies",
-            "--disable-admin",
-            "--disable-store",
-            "--disable-training-room",
-        ]))
-        .unwrap();
+        let mut config = operator
+            .asks(|&args| {
+                Configuration::try_parse_from(args.into_iter().chain([
+                    "--web-bind",
+                    "127.0.0.1:9090",
+                    "--web-ui-dir",
+                    "dist",
+                    "--secure-cookies",
+                    "--disable-admin",
+                    "--disable-store",
+                    "--disable-training-room",
+                ]))
+            })
+            .unwrap();
         config.validate().unwrap();
         assert_eq!(config.web_bind, "127.0.0.1:9090".parse().unwrap());
         assert_eq!(config.web_ui_dir, Some(PathBuf::from("dist")));
@@ -290,7 +300,8 @@ mod tests {
             ["--advertised-base", "0.0.0.0:20017"],
             ["--store-origin", "http://example.test"],
         ] {
-            let rejected = Configuration::try_parse_from(args.into_iter().chain(invalid))
+            let rejected = operator
+                .asks(|&args| Configuration::try_parse_from(args.into_iter().chain(invalid)))
                 .map_or(true, |mut config| config.validate().is_err());
             assert!(rejected, "accepted {invalid:?}");
         }

@@ -16,7 +16,8 @@ fn only_the_spotters_radio_peers_receive_entity_and_minimap_updates() {
     let enemy = 42_u32;
     let now = battle.started_at;
     let mut delivery = ImpactDelivery::default();
-    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_visibility_at(now));
     for (peer, expected) in [(SHOOTER, false), (VICTIM, true), (NEARBY_VICTIM, true)] {
         assert_eq!(
             delivery
@@ -34,7 +35,8 @@ fn only_the_spotters_radio_peers_receive_entity_and_minimap_updates() {
         );
     }
     battle.parameters.spotting_draw_metres = 100.0;
-    battle.advance_spotting(&mut delivery, &wire, id, now + TICK, &[]);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_visibility_at(now + TICK));
     let viewer = &battle.players[&VICTIM];
     assert!(!viewer.visible_vehicles.contains(&enemy));
     assert_eq!(viewer.minimap_positions[&enemy].position, [335, 0]);
@@ -80,7 +82,8 @@ fn sixth_sense_starts_threat_search_for_its_trained_owner_and_expires_on_time() 
         (80, 300, false, true),
     ] {
         let mut delivery = ImpactDelivery::default();
-        battle.advance_spotting(&mut delivery, &wire, id, now + TICK * tick, &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + TICK * tick));
         let player = &battle.players[&SHOOTER];
         assert_eq!(player.tank.view_range() as u16, expected_range);
         assert_eq!(player.visible_vehicles.contains(&enemy), sees_enemy);
@@ -107,7 +110,8 @@ fn custom_spotting_distance_reveals_vehicles_beyond_five_hundred_metres() {
     prepare_spotting_vehicle(battle.players.get_mut(&VICTIM).unwrap(), 615.0, 500.0, 0.0);
     let start = battle.started_at;
     let mut delivery = ImpactDelivery::default();
-    battle.advance_spotting(&mut delivery, &wire, id, start, &[]);
-    assert!(battle.players[&SHOOTER].visible_vehicles.contains(&22));
-    assert!(!battle.players[&VICTIM].visible_vehicles.contains(&12));
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_visibility_at(start));
+    assert!(official.asks(sees(SHOOTER, 22)));
+    assert!(!official.asks(sees(VICTIM, 12)));
 }

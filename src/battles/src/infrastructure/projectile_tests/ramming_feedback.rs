@@ -13,13 +13,7 @@ fn hit(other_vehicle: u32, amount: u16, received: bool) -> DamageFeedback {
 
 #[test]
 fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming-hud")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let analyst = telemetry_analyst("ramming-hud");
     let mut pending = super::super::ramming::RammingFeedback::default();
     let mut delivery = ImpactDelivery::default();
     let start = Instant::now();
@@ -76,8 +70,7 @@ fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() 
     pending.deliver_due(&mut delivery, at(3000));
     assert_eq!(delivery.disconnected, [VICTIM]);
     assert_eq!(entries(&delivery)[3], (SHOOTER, 7, 32, 1, 1));
-    provider.force_flush().unwrap();
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     let aggregates: Vec<_> = spans
         .iter()
@@ -114,24 +107,27 @@ fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() 
 
 #[test]
 fn full_damage_fields_split_before_the_next_hit_without_losing_hp_or_count() {
-    let mut pending = super::super::ramming::RammingFeedback::default();
+    let mut referee = wot_screenplay::Actor::named("Ramming referee")
+        .who_can(super::super::ramming::RammingFeedback::default());
     let mut delivery = ImpactDelivery::default();
     let now = Instant::now();
     for (amount, count) in [(u16::MAX, 1), (1, u16::MAX), (1, 1)] {
-        pending
-            .record(
-                &mut delivery,
-                SHOOTER,
-                DamageFeedback {
-                    count,
-                    ..hit(22, amount, false)
-                },
-                now,
-                true,
-            )
+        referee
+            .attempts_to(|pending| {
+                pending.record(
+                    &mut delivery,
+                    SHOOTER,
+                    DamageFeedback {
+                        count,
+                        ..hit(22, amount, false)
+                    },
+                    now,
+                    true,
+                )
+            })
             .unwrap();
     }
-    pending.deliver_due(&mut delivery, now + Duration::from_secs(1));
+    referee.attempts_to(|pending| pending.deliver_due(&mut delivery, now + Duration::from_secs(1)));
     let totals: Vec<_> = delivery
         .ramming_logs
         .iter()

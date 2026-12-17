@@ -116,30 +116,39 @@ fn split(bytes: &[u8]) -> Result<Option<(usize, Option<Frame>)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
     #[test]
     fn splits_streams_partial_stanzas_and_coalesced_messages_with_bounded_depth() {
+        let reader = Actor::named("XMPP reader").who_can(split);
         assert!(matches!(
-            split(b"<stream:stream xmlns:stream='http://etherx.jabber.org/streams'>").unwrap(),
+            reader
+                .reads(b"<stream:stream xmlns:stream='http://etherx.jabber.org/streams'>")
+                .unwrap(),
             Some((_, Some(Frame::Stream)))
         ));
-        assert!(split(b"<message><body>partial").unwrap().is_none());
+        assert!(reader.reads(b"<message><body>partial").unwrap().is_none());
         let xml = b"<message><body>a &amp; b</body></message><presence/>";
-        let (end, Some(Frame::Stanza(stanza))) = split(xml).unwrap().unwrap() else {
+        let (end, Some(Frame::Stanza(stanza))) = reader.reads(xml).unwrap().unwrap() else {
             panic!()
         };
         assert_eq!(stanza, "<message><body>a &amp; b</body></message>");
         assert!(matches!(
-            split(&xml[end..]).unwrap(),
+            reader.reads(&xml[end..]).unwrap(),
             Some((_, Some(Frame::Stanza(_))))
         ));
-        assert!(split(format!("{}{}", "<x>".repeat(17), "</x>".repeat(17)).as_bytes()).is_err());
-        assert!(split(b"<!DOCTYPE a [<!ENTITY b 'x'>]><a/>").is_err());
-        assert!(split(b"<a></b>").is_err());
-        assert!(split(b"</message>").is_err());
+        assert!(
+            reader
+                .reads(format!("{}{}", "<x>".repeat(17), "</x>".repeat(17)).as_bytes())
+                .is_err()
+        );
+        assert!(reader.reads(b"<!DOCTYPE a [<!ENTITY b 'x'>]><a/>").is_err());
+        assert!(reader.reads(b"<a></b>").is_err());
+        assert!(reader.reads(b"</message>").is_err());
         assert!(matches!(
-            split(b"</stream:stream>").unwrap(),
+            reader.reads(b"</stream:stream>").unwrap(),
             Some((16, Some(Frame::End)))
         ));
-        assert!(matches!(split(b" \n ").unwrap(), Some((_, None))));
+        assert!(matches!(reader.reads(b" \n ").unwrap(), Some((_, None))));
     }
 }

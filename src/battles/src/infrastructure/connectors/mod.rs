@@ -188,21 +188,40 @@ mod tests {
 
     #[test]
     fn random_reservations_try_every_available_controller_before_stationary_fallback() {
-        let registry = BotConnectors::default();
-        assert!(registry.reserve_random(BotId(1)).is_none());
-        let (_first, _first_inbox) = registry.register("Alpha").unwrap();
-        let (_second, _second_inbox) = registry.register("Bravo").unwrap();
+        let mut dispatcher =
+            wot_screenplay::Actor::named("Bot dispatcher").who_can(BotConnectors::default());
+        assert!(
+            dispatcher
+                .attempts_to(|registry| registry.reserve_random(BotId(1)))
+                .is_none()
+        );
+        let (_first, _first_inbox) = dispatcher
+            .attempts_to(|registry| registry.register("Alpha"))
+            .unwrap();
+        let (_second, _second_inbox) = dispatcher
+            .attempts_to(|registry| registry.register("Bravo"))
+            .unwrap();
         let mut assignments = Vec::new();
         let mut counts = BTreeMap::new();
         for bot in 0..(2 * MAX_SEATS_PER_CONNECTOR) {
-            let (name, assignment) = registry.reserve_random(BotId(bot as u32)).unwrap();
+            let (name, assignment) = dispatcher
+                .attempts_to(|registry| registry.reserve_random(BotId(bot as u32)))
+                .unwrap();
             *counts.entry(name).or_insert(0) += 1;
             assignments.push(assignment);
         }
         assert_eq!(counts.get("Alpha"), Some(&MAX_SEATS_PER_CONNECTOR));
         assert_eq!(counts.get("Bravo"), Some(&MAX_SEATS_PER_CONNECTOR));
-        assert!(registry.reserve_random(BotId(100)).is_none());
+        assert!(
+            dispatcher
+                .attempts_to(|registry| registry.reserve_random(BotId(100)))
+                .is_none()
+        );
         assignments.pop();
-        assert!(registry.reserve_random(BotId(100)).is_some());
+        assert!(
+            dispatcher
+                .attempts_to(|registry| registry.reserve_random(BotId(100)))
+                .is_some()
+        );
     }
 }

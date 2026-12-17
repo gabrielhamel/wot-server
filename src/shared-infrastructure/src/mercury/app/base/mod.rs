@@ -1364,38 +1364,59 @@ mod transport_tests;
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn login(
+        addr: SocketAddr,
+        request: u32,
+        cipher: Arc<Blowfish>,
+    ) -> impl FnOnce(&mut App) -> ClientKey {
+        move |app| {
+            app.pending_clients.insert(addr, (request, Instant::now()));
+            app.answer_login_success(addr, cipher).unwrap()
+        }
+    }
 
     #[test]
     fn disconnect_reclaims_peer_and_idle_expiry_preserves_live_clients() {
         use blowfish::cipher::KeyInit;
 
         let _idle_disconnect = IDLE_DISCONNECT_TEST_LOCK.lock().unwrap();
-        let mut app = App::new("127.0.0.1:0".parse().unwrap(), Script::default()).unwrap();
+        let mut server = Actor::named("Server")
+            .who_can(App::new("127.0.0.1:0".parse().unwrap(), Script::default()).unwrap());
         let peer = PacketSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let addr = peer.addr().unwrap();
         let cipher = Arc::new(Blowfish::new_from_slice(&[42; 56]).unwrap());
-        app.pending_clients.insert(addr, (1, Instant::now()));
-        let first = app.answer_login_success(addr, cipher.clone()).unwrap();
-        app.disconnect_idle_clients(Duration::from_secs(120));
-        assert!(app.client(first).is_ok());
-        app.clients.get_mut(first.slot).unwrap().last_received =
-            Instant::now() - Duration::from_secs(121);
-        app.disconnect_idle_clients(Duration::from_secs(120));
-        assert!(app.client(first).is_err());
-        assert!(!app.client_keys.contains_key(&addr));
-        assert_eq!(app.take_disconnected_clients(), vec![first]);
-        assert!(app.take_disconnected_clients().is_empty());
-        app.pending_clients.insert(addr, (2, Instant::now()));
-        let second = app.answer_login_success(addr, cipher.clone()).unwrap();
-        app.disconnect_client(first);
-        assert!(app.client(second).is_ok());
-        app.pending_clients.insert(addr, (3, Instant::now()));
-        let third = app.answer_login_success(addr, cipher).unwrap();
-        assert!(app.client(second).is_err());
-        assert!(app.client(third).is_ok());
-        assert_eq!(app.take_disconnected_clients(), vec![second]);
+        let first = server.attempts_to(login(addr, 1, cipher.clone()));
+        server.attempts_to(|app| app.disconnect_idle_clients(Duration::from_secs(120)));
+        assert!(server.asks(|app| app.client(first)).is_ok());
+        server.attempts_to(|app| {
+            app.clients.get_mut(first.slot).unwrap().last_received =
+                Instant::now() - Duration::from_secs(121)
+        });
+        server.attempts_to(|app| app.disconnect_idle_clients(Duration::from_secs(120)));
+        assert!(server.asks(|app| app.client(first)).is_err());
+        assert!(!server.asks(|app| app.client_keys.contains_key(&addr)));
+        assert_eq!(
+            server.attempts_to(App::take_disconnected_clients),
+            vec![first]
+        );
+        assert!(
+            server
+                .attempts_to(App::take_disconnected_clients)
+                .is_empty()
+        );
+        let second = server.attempts_to(login(addr, 2, cipher.clone()));
+        server.attempts_to(|app| app.disconnect_client(first));
+        assert!(server.asks(|app| app.client(second)).is_ok());
+        let third = server.attempts_to(login(addr, 3, cipher));
+        assert!(server.asks(|app| app.client(second)).is_err());
+        assert!(server.asks(|app| app.client(third)).is_ok());
+        assert_eq!(
+            server.attempts_to(App::take_disconnected_clients),
+            vec![second]
+        );
     }
 }
 

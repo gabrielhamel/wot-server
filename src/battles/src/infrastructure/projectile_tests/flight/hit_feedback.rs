@@ -87,16 +87,14 @@ fn protected_ap_ricochet_and_zero_damage_he_have_distinct_feedback() {
                 }
             }
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
-            assert_eq!(battle.players[&VICTIM].tank.health, 100);
-            assert!(delivery.health_changes.is_empty());
-            assert!(delivery.feedback_events.is_empty());
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
+            assert_eq!(official.asks(health_of(VICTIM)), 100);
+            assert!(official.asks(feedback).health_changes.is_empty());
+            assert!(official.asks(feedback).feedback_events.is_empty());
             assert_eq!(delivery.damage_logs, 0);
             assert_eq!(delivery.stops.len(), 1);
             assert!(delivery.tracers.iter().all(|(_, reflected, _)| !reflected));
@@ -247,13 +245,11 @@ fn damaging_he_nonpenetration_sends_one_direct_result_with_resisted_and_damaged_
             }
 
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             let victim = &battle.players[&VICTIM];
             assert_eq!(victim.tank.health, 100 - damage);
             let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
@@ -351,20 +347,11 @@ fn direct_artillery_stun_follows_a_protected_teammate_through_a_swept_hit() {
             });
 
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                start + Duration::from_millis(245),
-            );
-            move_target(&mut battle, 30.0);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                start + Duration::from_millis(345),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(start + Duration::from_millis(245)));
+            official.attempts_to(move_target_to(30.0));
+            official.attempts_to(advance_shells_to(start + Duration::from_millis(345)));
             let ally = &battle.players[&VICTIM];
             assert_eq!(ally.tank.health, 100);
             let ally_id = ally.vehicle.entity_id;
@@ -538,30 +525,21 @@ fn he_passes_through_only_a_living_protected_teammates_gun() {
                 false,
             );
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            let start = battle.started_at;
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                start + Duration::from_millis(350),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            let start = official.asks(battle_start);
+            official.attempts_to(advance_shells_to(start + Duration::from_millis(350)));
             let bypasses_gun = !friendly_fire && !wreck;
-            assert_eq!(delivery.stops.is_empty(), bypasses_gun);
-            assert_eq!(delivery.impacts.is_empty(), bypasses_gun);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                start + Duration::from_millis(450),
-            );
-            assert_eq!(delivery.stops.len(), 1);
+            assert_eq!(official.asks(feedback).stops.is_empty(), bypasses_gun);
+            assert_eq!(official.asks(feedback).impacts.is_empty(), bypasses_gun);
+            official.attempts_to(advance_shells_to(start + Duration::from_millis(450)));
+            assert_eq!(official.asks(feedback).stops.len(), 1);
             assert_eq!(
-                battle.players[&VICTIM].tank.health,
+                official.asks(health_of(VICTIM)),
                 if wreck { 0 } else { 100 }
             );
             assert_eq!(
-                battle.players[&NEARBY_VICTIM].tank.health,
+                official.asks(health_of(NEARBY_VICTIM)),
                 if bypasses_gun { 90 } else { 100 }
             );
         });
@@ -679,13 +657,11 @@ fn a_shell_piercing_a_gun_and_turret_reports_both_contacts_to_visible_witnesses(
                     .device_damage = [55.0; 2];
             }
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
                 panic!("expected one shooter result")
             };
@@ -781,13 +757,11 @@ fn the_drivers_critical_indicator_names_the_module_or_injured_crew_role() {
                 },
             );
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
                 panic!("expected direct shot result")
             };
@@ -899,13 +873,11 @@ fn a_blocked_device_sets_its_own_shooter_flag_after_screen_or_hull_penetration()
                 }
             }
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             let [(SHOOTER, result)] = delivery.shot_results.as_slice() else {
                 panic!("expected one private result")
             };

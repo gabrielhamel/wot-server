@@ -47,13 +47,7 @@ fn hazard_levels(
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overturn() {
     let (id, mut battle, wire) = engine_fire_battle();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("death-hazards")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let analyst = telemetry_analyst("death-hazards");
     battle
         .players
         .get_mut(&NEARBY_VICTIM)
@@ -62,11 +56,12 @@ fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overtu
         .remove(&22);
     let mut delivery = ImpactDelivery::default();
     let now = battle.started_at;
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
     assert_eq!(
-        battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
+        official.attempts_to(fire_as(SHOOTER, now)).unwrap(),
         "launched"
     );
-    battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_millis(100));
+    official.attempts_to(advance_shells_to(now + Duration::from_millis(100)));
     let target = battle.players.get_mut(&VICTIM).unwrap();
     assert!(target.active_fire.is_some());
     target.tank.health = 1;
@@ -86,7 +81,8 @@ fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overtu
     target.tank.set_stun_traverse(Some(0.25));
     delivery.track_updates.clear();
     delivery.reject_nrl_node = Some(hazard_node(&wire, false, "overturnLevel"));
-    battle.advance_damage(&mut delivery, &wire, id, now + Duration::from_secs(1));
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(resolve_damage_at(now + Duration::from_secs(1)));
     let target = battle.players.get_mut(&VICTIM).unwrap();
     assert_eq!(target.tank.health, 0);
     assert_eq!(target.tank.recovery.status, OverturnStatus::Safe);
@@ -137,7 +133,7 @@ fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overtu
     battle.publish_death(&mut delivery, &wire, VICTIM, 12, 1, 1);
     assert!(delivery.track_updates.is_empty());
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let death = spans
         .iter()
         .find(|s| s.name == "battles.vehicle_death")
@@ -216,8 +212,9 @@ fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
     );
     delivery.track_updates.clear();
     let now = battle.started_at + Duration::from_secs(1);
-    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
-    assert_eq!(battle.players[&bot].tank.health, 0);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_hazards_at(now));
+    assert_eq!(official.asks(health_of(bot)), 0);
     assert_eq!(
         hazard_levels(&delivery, &wire, true, "drownLevel"),
         [(SHOOTER, 0)]
@@ -356,7 +353,8 @@ fn abbey_drowning_replay_warns_the_driver_and_follower_until_the_leo_surfaces() 
             0.0,
             true,
         );
-        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_hazards_at(now));
     }
     let updates = owner_hud_updates(&delivery, &wire, VICTIM, "drownLevel");
     assert_eq!(updates.len(), 6);
@@ -384,7 +382,8 @@ fn abbey_drowning_replay_warns_the_driver_and_follower_until_the_leo_surfaces() 
     assert!(battle.players[&VICTIM].death.is_none());
     let now = battle.started_at + Duration::from_secs(410);
     battle.players.get_mut(&VICTIM).unwrap().tank.position = Vec3::new(-268., -9., -37.8);
-    battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_hazards_at(now));
     assert!(matches!(
         battle.players[&VICTIM].drown_warning(),
         Some(DrownWarning::Danger { .. })
@@ -441,8 +440,9 @@ fn drowning_credits_the_shooter_only_while_the_shot_keeps_the_track_broken() {
             terrain::Terrain::flat().with_water(Vec3::new(1., 10., -10.), Vec3::new(10., 10., 10.)),
         );
         let mut delivery = ImpactDelivery::default();
-        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now, &[]);
-        battle.advance_vehicle_hazards(&mut delivery, &wire, id, now + Duration::from_secs(1), &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_hazards_at(now));
+        official.attempts_to(update_hazards_at(now + Duration::from_secs(1)));
         assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, attacker);
     }
 }
@@ -465,14 +465,9 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
         std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
     );
     let mut delivery = ImpactDelivery::default();
-    battle.advance_vehicle_hazards(
-        &mut delivery,
-        &wire,
-        id,
-        start + Duration::from_secs(3),
-        &[],
-    );
-    assert!(delivery.track_updates.is_empty());
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_hazards_at(start + Duration::from_secs(3)));
+    assert!(official.asks(feedback).track_updates.is_empty());
     let mut simulation = BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(VICTIM, id)].into(),
@@ -504,13 +499,7 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn simultaneous_fire_deaths_reach_both_rosters_before_the_draw() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("simultaneous-fire")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let analyst = telemetry_analyst("simultaneous-fire");
     let mut delivery = ImpactDelivery::default();
     let now = battle.started_at;
     for (peer, attacker) in [(SHOOTER, 22), (VICTIM, 12)] {
@@ -532,7 +521,8 @@ fn simultaneous_fire_deaths_reach_both_rosters_before_the_draw() {
         player.tank.health = 1;
     }
     let due = now + Duration::from_secs_f32(battle.parameters.fire_tick_seconds);
-    battle.advance_damage(&mut delivery, &wire, id, due);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(resolve_damage_at(due));
     assert_eq!(
         battle.round.outcome(),
         Some(RoundOutcome::Elimination(RoundWinner::Draw))
@@ -563,7 +553,7 @@ fn simultaneous_fire_deaths_reach_both_rosters_before_the_draw() {
     }
 
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let finish = spans.iter().find(|s| s.name == "battles.period").unwrap();
     let ticks: Vec<_> = spans
         .iter()

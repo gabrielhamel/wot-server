@@ -208,6 +208,7 @@ fn take<'a>(input: &mut Cursor<&'a [u8]>, length: usize) -> Result<&'a [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn position_keeps_coordinates_distinct_from_position_error() -> Result<()> {
@@ -225,7 +226,9 @@ mod tests {
             payload: &payload,
         };
 
-        let position = record.position()?;
+        let analyst = Actor::named("Replay analyst").who_can(record);
+        let position = analyst.asks(Record::position)?;
+
         assert_eq!(position.entity_id, 17);
         assert_eq!(position.secondary_id, 42);
         assert_eq!(position.position_xyz, [12.0, 3.0, -27.0]);
@@ -247,7 +250,9 @@ mod tests {
             metadata: serde_json::from_str("{}")?,
             stream,
         };
-        let mut records = replay.records();
+        let analyst = Actor::named("Replay analyst").who_can(replay);
+        let mut records = analyst.asks(Replay::records);
+
         assert!(matches!(records.next(), Some(Ok(record)) if record.offset == 0));
         assert!(
             matches!(records.next(), Some(Err(error)) if error.to_string().contains("byte 12"))

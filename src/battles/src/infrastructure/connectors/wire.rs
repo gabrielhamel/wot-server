@@ -405,7 +405,12 @@ mod tests {
                 .visible_vehicles
                 .insert(entity);
         }
-        let public_state = viewers.map(|peer| battle.bot_state(&battle.players[&peer], None));
+        let referee = wot_screenplay::Actor::named("Battle referee").who_can(
+            |arena: &crate::infrastructure::Battle, peer| {
+                arena.bot_state(&arena.players[&peer], None)
+            },
+        );
+        let public_state = viewers.map(|peer| referee.asks(|state_for| state_for(&battle, peer)));
 
         let deadline = Duration::from_millis(12_300);
         let stages = [
@@ -427,13 +432,13 @@ mod tests {
                 span: tracing::Span::none(),
             });
             driver_state.last_gun_locked = warning.is_some();
-            let own = state_message(battle.bot_state(&battle.players[&driver], None))
+            let own = state_message(referee.asks(|state_for| state_for(&battle, driver)))
                 .own
                 .unwrap();
             assert_eq!(own.drown_warning, expected);
             assert_eq!(own.gun_locked, warning.is_some());
             assert_eq!(
-                viewers.map(|peer| battle.bot_state(&battle.players[&peer], None)),
+                viewers.map(|peer| referee.asks(|state_for| state_for(&battle, peer))),
                 public_state
             );
         }
@@ -445,7 +450,7 @@ mod tests {
             hull_health: 320,
         });
         for peer in [driver, viewers[0], viewers[1]] {
-            let state = state_message(battle.bot_state(&battle.players[&peer], None));
+            let state = state_message(referee.asks(|state_for| state_for(&battle, peer)));
             assert!(
                 state
                     .roster
@@ -483,15 +488,17 @@ mod tests {
                 }),
             ),
         ];
+        let connector = wot_screenplay::Actor::named("Bot connector").who_can(combat);
         for (ribbon, expected) in cases {
-            assert_eq!(combat(ribbon), expected);
+            assert_eq!(connector.reads(ribbon), expected);
         }
     }
 
     #[test]
     fn connector_critical_hit_preserves_the_hud_count_direction_and_redacted_vehicle() {
+        let connector = wot_screenplay::Actor::named("Bot connector").who_can(event);
         for (vehicle, received, reason) in [(0, true, 2), (31, false, 0)] {
-            let envelope = event(bot::BotEvent::Combat {
+            let envelope = connector.reads(bot::BotEvent::Combat {
                 tick: 47,
                 event: bot::BotCombatEvent::CriticalHit {
                     vehicle,
@@ -517,7 +524,7 @@ mod tests {
 
     #[test]
     fn strategic_aim_requires_a_finite_point_and_a_native_zoom_byte() {
-        let decode = |point, zoom| {
+        let gunner = wot_screenplay::Actor::named("Artillery gunner").who_can(|point, zoom| {
             command(api::Command {
                 request_id: 5,
                 action: Some(api::command::Action::AimStrategic(api::StrategicAim {
@@ -527,30 +534,31 @@ mod tests {
                 ..Default::default()
             })
             .map(|command| command.action)
-        };
+        });
         let point = api::Vector3 {
             x: 5.0,
             y: 1.0,
             z: 71.0,
         };
         assert_eq!(
-            decode(Some(point), 255),
+            gunner.asks(|decode| decode(Some(point), 255)),
             Some(bot::BotAction::AimStrategic {
                 point: [5.0, 1.0, 71.0],
                 zoom: 255,
             })
         );
-        assert!(decode(None, 40).is_none());
+        assert!(gunner.asks(|decode| decode(None, 40)).is_none());
         assert!(
-            decode(
-                Some(api::Vector3 {
-                    y: f32::NAN,
-                    ..point
-                }),
-                40
-            )
-            .is_none()
+            gunner
+                .asks(|decode| decode(
+                    Some(api::Vector3 {
+                        y: f32::NAN,
+                        ..point
+                    }),
+                    40
+                ))
+                .is_none()
         );
-        assert!(decode(Some(point), 256).is_none());
+        assert!(gunner.asks(|decode| decode(Some(point), 256)).is_none());
     }
 }

@@ -26,6 +26,7 @@ wot-resources = { workspace = true, features = ["maps","catalog"] }
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 wot-resources = { workspace = true, features = ["script","map-test-support"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-subscriber.workspace = true

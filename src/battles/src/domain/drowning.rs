@@ -54,38 +54,69 @@ pub(crate) fn advance(
 mod tests {
     use super::{DrownWarning::*, DrowningTransition::*, Immersion::*, *};
 
+    use wot_screenplay::Actor;
+
+    fn immersion_at(
+        warning: Option<DrownWarning>,
+        depth: Immersion,
+        time: Duration,
+    ) -> impl FnOnce(&Duration) -> DrowningTransition {
+        move |&delay| advance(warning, depth, time, delay)
+    }
+
     #[test]
     fn the_clock_runs_only_during_continuous_deep_immersion() {
         let delay = Duration::from_secs(3);
         let start = Duration::from_secs(8);
         let deadline = start + delay;
         let danger = Some(Danger { deadline });
-        assert_eq!(advance(None, Dry, start, delay), Unchanged);
-        assert_eq!(advance(None, Shallow, start, delay), Changed(Some(Caution)));
-        assert_eq!(advance(Some(Caution), Shallow, deadline, delay), Unchanged);
-        assert_eq!(advance(Some(Caution), Deep, start, delay), Changed(danger));
+        let driver = Actor::named("Driver").who_can(delay);
+        assert_eq!(driver.asks(immersion_at(None, Dry, start)), Unchanged);
         assert_eq!(
-            advance(danger, Deep, deadline - Duration::from_nanos(1), delay),
-            Unchanged
-        );
-        assert_eq!(advance(danger, Deep, deadline, delay), Drowned { deadline });
-        assert_eq!(
-            advance(danger, Shallow, deadline, delay),
+            driver.asks(immersion_at(None, Shallow, start)),
             Changed(Some(Caution))
         );
-        assert_eq!(advance(danger, Dry, deadline, delay), Changed(None));
         assert_eq!(
-            advance(Some(Caution), Deep, deadline, delay),
+            driver.asks(immersion_at(Some(Caution), Shallow, deadline)),
+            Unchanged
+        );
+        assert_eq!(
+            driver.asks(immersion_at(Some(Caution), Deep, start)),
+            Changed(danger)
+        );
+        assert_eq!(
+            driver.asks(immersion_at(
+                danger,
+                Deep,
+                deadline - Duration::from_nanos(1)
+            )),
+            Unchanged
+        );
+        assert_eq!(
+            driver.asks(immersion_at(danger, Deep, deadline)),
+            Drowned { deadline }
+        );
+        assert_eq!(
+            driver.asks(immersion_at(danger, Shallow, deadline)),
+            Changed(Some(Caution))
+        );
+        assert_eq!(
+            driver.asks(immersion_at(danger, Dry, deadline)),
+            Changed(None)
+        );
+        assert_eq!(
+            driver.asks(immersion_at(Some(Caution), Deep, deadline)),
             Changed(Some(Danger {
                 deadline: deadline + delay
             }))
         );
+        let submerged = Actor::named("Driver without a grace period").who_can(Duration::ZERO);
         assert_eq!(
-            advance(None, Deep, start, Duration::ZERO),
+            submerged.asks(immersion_at(None, Deep, start)),
             Drowned { deadline: start }
         );
         assert_eq!(
-            advance(None, Shallow, start, Duration::ZERO),
+            submerged.asks(immersion_at(None, Shallow, start)),
             Changed(Some(Caution))
         );
     }

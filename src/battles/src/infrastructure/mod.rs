@@ -72,6 +72,8 @@ mod siege;
 mod spotting;
 mod tactical_pings;
 mod terrain;
+#[cfg(test)]
+mod test_telemetry;
 mod vehicle_damage;
 mod wire;
 mod worker;

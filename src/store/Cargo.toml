@@ -12,3 +12,6 @@ tracing.workspace = true
 wot-accounts.workspace = true
 wot-platform.workspace = true
 wot-player-sessions.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

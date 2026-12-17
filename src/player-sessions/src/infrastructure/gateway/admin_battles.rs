@@ -440,6 +440,7 @@ fn record_launch_failure(error: TrainingBattleError) {
 mod tests {
     use super::*;
     use crate::infrastructure::gateway::battles::take_preparation;
+    use wot_screenplay::Actor;
 
     #[test]
     fn unknown_and_duplicate_preparation_results_leave_other_replies_pending() {
@@ -473,6 +474,7 @@ mod tests {
             );
             result
         });
+        let mut gateway = Actor::named("Battle gateway").who_can(pending);
         let log = bundle.path().join("preparation.log");
         let subscriber = tracing_subscriber::fmt()
             .without_time()
@@ -480,8 +482,14 @@ mod tests {
             .with_writer(std::fs::File::create(&log).unwrap())
             .finish();
         let _capture = tracing::subscriber::set_default(subscriber);
-        assert!(take_preparation(&mut pending, unknown).is_none());
-        let Some(PendingBattle::Admin(battle)) = take_preparation(&mut pending, first) else {
+        assert!(
+            gateway
+                .attempts_to(|pending| take_preparation(pending, unknown))
+                .is_none()
+        );
+        let Some(PendingBattle::Admin(battle)) =
+            gateway.attempts_to(|pending| take_preparation(pending, first))
+        else {
             panic!("missing pending dashboard launch");
         };
         assert!(
@@ -494,13 +502,17 @@ mod tests {
             first_reply.blocking_recv(),
             Ok(Err(TrainingBattleError::PreparationFailed))
         ));
-        assert!(take_preparation(&mut pending, first).is_none());
+        assert!(
+            gateway
+                .attempts_to(|pending| take_preparation(pending, first))
+                .is_none()
+        );
         assert!(matches!(
             second_reply.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
         ));
         assert!(matches!(
-            take_preparation(&mut pending, second),
+            gateway.attempts_to(|pending| take_preparation(pending, second)),
             Some(PendingBattle::Admin(_))
         ));
         let warnings = std::fs::read_to_string(log).unwrap();

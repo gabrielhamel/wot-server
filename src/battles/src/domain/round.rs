@@ -140,6 +140,7 @@ impl Round {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn round_starts_on_readiness_or_timeout_and_ends_after_selected_duration() {
@@ -148,25 +149,39 @@ mod tests {
         let parameters = BattleParameters::default();
         let load_timeout = Duration::from_secs(parameters.load_timeout_seconds);
         for (ready, loaded) in [(true, now), (false, now + load_timeout)] {
-            let mut round = Round::new(now, duration, &parameters);
-            assert!(!round.advance(now, false));
-            assert!(round.advance(loaded, ready));
-            assert!(matches!(round.phase, RoundPhase::Countdown));
+            let mut referee =
+                Actor::named("Referee").who_can(Round::new(now, duration, &parameters));
+            assert!(!referee.attempts_to(|round| round.advance(now, false)));
+            assert!(referee.attempts_to(|round| round.advance(loaded, ready)));
+            assert!(matches!(
+                referee.asks(|round| round.phase),
+                RoundPhase::Countdown
+            ));
             assert_eq!(
-                round.deadline,
+                referee.asks(|round| round.deadline),
                 loaded + Duration::from_secs(parameters.countdown_seconds)
             );
-            let start = round.deadline;
-            assert!(round.advance(start, false));
-            assert!(matches!(round.phase, RoundPhase::Battle));
-            assert_eq!(round.outcome(), None);
-            assert_eq!(round.deadline, start + duration);
-            assert!(!round.advance(round.deadline - Duration::from_secs(1), true));
-            assert!(round.advance(round.deadline, false));
-            assert!(matches!(round.phase, RoundPhase::Finished));
-            assert_eq!(round.outcome(), Some(RoundOutcome::TimeLimit));
-            assert!(!round.ended(round.deadline - Duration::from_secs(1)));
-            assert!(round.ended(round.deadline));
+            let start = referee.asks(|round| round.deadline);
+            assert!(referee.attempts_to(|round| round.advance(start, false)));
+            assert!(matches!(
+                referee.asks(|round| round.phase),
+                RoundPhase::Battle
+            ));
+            assert_eq!(referee.asks(Round::outcome), None);
+            assert_eq!(referee.asks(|round| round.deadline), start + duration);
+            assert!(
+                !referee.attempts_to(
+                    |round| round.advance(round.deadline - Duration::from_secs(1), true)
+                )
+            );
+            assert!(referee.attempts_to(|round| round.advance(round.deadline, false)));
+            assert!(matches!(
+                referee.asks(|round| round.phase),
+                RoundPhase::Finished
+            ));
+            assert_eq!(referee.asks(Round::outcome), Some(RoundOutcome::TimeLimit));
+            assert!(!referee.asks(|round| round.ended(round.deadline - Duration::from_secs(1))));
+            assert!(referee.asks(|round| round.ended(round.deadline)));
         }
     }
 
@@ -174,41 +189,61 @@ mod tests {
     fn departures_can_end_a_loading_round_and_its_result_is_final() {
         let now = Instant::now();
         let parameters = BattleParameters::default();
-        let mut round = Round::new(now, Duration::from_secs(300), &parameters);
+        let mut referee =
+            Actor::named("Referee").who_can(Round::new(now, Duration::from_secs(300), &parameters));
         let outcome = RoundOutcome::Elimination(RoundWinner::TeamTwo);
-        assert_eq!(round.outcome_on_last_departure(), RoundOutcome::Technical);
-        assert!(!round.finish_if_decided(now, RoundEvent::VehicleDestroyed, [2].into_iter()));
-        assert!(round.finish_if_decided(now, RoundEvent::ParticipantDeparted, [2].into_iter()));
-        assert!(!round.finish_if_decided(now, RoundEvent::ParticipantDeparted, [].into_iter()));
-        assert_eq!(round.outcome(), Some(outcome));
-        assert_eq!(round.outcome_on_last_departure(), outcome);
         assert_eq!(
-            round.deadline,
+            referee.asks(Round::outcome_on_last_departure),
+            RoundOutcome::Technical
+        );
+        assert!(!referee.attempts_to(|round| round.finish_if_decided(
+            now,
+            RoundEvent::VehicleDestroyed,
+            [2].into_iter()
+        )));
+        assert!(referee.attempts_to(|round| round.finish_if_decided(
+            now,
+            RoundEvent::ParticipantDeparted,
+            [2].into_iter()
+        )));
+        assert!(!referee.attempts_to(|round| round.finish_if_decided(
+            now,
+            RoundEvent::ParticipantDeparted,
+            [].into_iter()
+        )));
+        assert_eq!(referee.asks(Round::outcome), Some(outcome));
+        assert_eq!(referee.asks(Round::outcome_on_last_departure), outcome);
+        assert_eq!(
+            referee.asks(|round| round.deadline),
             now + Duration::from_secs(parameters.results_seconds)
         );
-        assert!(!round.advance(round.deadline, true));
-        assert!(round.ended(round.deadline));
-        assert_eq!(round.outcome(), Some(outcome));
+        assert!(!referee.attempts_to(|round| round.advance(round.deadline, true)));
+        assert!(referee.asks(|round| round.ended(round.deadline)));
+        assert_eq!(referee.asks(Round::outcome), Some(outcome));
+    }
+
+    fn standings(teams: &[u8]) -> impl FnOnce(&RoundEvent) -> Option<RoundOutcome> {
+        move |cause| cause.outcome(teams.iter().copied())
     }
 
     #[test]
     fn combat_and_departure_resolve_the_same_standings_according_to_their_cause() {
-        let destruction = RoundEvent::VehicleDestroyed;
-        let departure = RoundEvent::ParticipantDeparted;
+        let destruction = Actor::named("Destruction referee").who_can(RoundEvent::VehicleDestroyed);
+        let departure = Actor::named("Departure referee").who_can(RoundEvent::ParticipantDeparted);
         let team_one = Some(RoundOutcome::Elimination(RoundWinner::TeamOne));
         let team_two = Some(RoundOutcome::Elimination(RoundWinner::TeamTwo));
-        for cause in [destruction, departure] {
-            assert_eq!(cause.outcome([1, 2].into_iter()), None);
-            assert_eq!(cause.outcome([1].into_iter()), team_one);
+        for cause in [&destruction, &departure] {
+            assert_eq!(cause.asks(standings(&[1, 2])), None);
+            assert_eq!(cause.asks(standings(&[1])), team_one);
         }
-        assert_eq!(destruction.outcome([2].into_iter()), team_two);
-        assert_eq!(departure.outcome([2].into_iter()), team_two);
+        assert_eq!(destruction.asks(standings(&[2])), team_two);
+        assert_eq!(departure.asks(standings(&[2])), team_two);
         assert_eq!(
-            destruction.outcome([].into_iter()),
+            destruction.asks(standings(&[])),
             Some(RoundOutcome::Elimination(RoundWinner::Draw))
         );
         assert_eq!(
-            departure.outcome([].into_iter()),
+            departure.asks(standings(&[])),
             Some(RoundOutcome::Technical)
         );
     }

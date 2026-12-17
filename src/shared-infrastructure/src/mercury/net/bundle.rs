@@ -956,9 +956,9 @@ impl fmt::Debug for ReplyReader<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::mercury::net::element::{DebugElementFixed, DebugElementVariable8};
+    use wot_screenplay::Actor;
 
     /// Fails to encode after writing some bytes, like a value that doesn't fit its type.
     struct Failing;
@@ -1014,8 +1014,8 @@ mod tests {
         // Past Variable8's 0xFF, so the length takes the oversize path.
         let oversized: Vec<u8> = (0..300).map(|i| i as u8).collect();
 
-        let mut bundle = Bundle::new();
-        let mut writer = bundle.element_writer();
+        let mut sender = Actor::named("Sender").who_can(Bundle::new());
+        let mut writer = sender.attempts_to(Bundle::element_writer);
         writer
             .write_simple(DebugElementVariable8::<0x10> {
                 data: small.clone(),
@@ -1030,7 +1030,7 @@ mod tests {
             .write_simple_request(DebugElementFixed::<0x12, 2> { data: [7, 8] }, 42)
             .unwrap();
 
-        let mut reader = bundle.element_reader();
+        let mut reader = sender.asks(Bundle::element_reader);
 
         let Some(NextElementReader::Element(elt)) = reader.next_element() else {
             panic!("expected an element")
@@ -1066,33 +1066,33 @@ mod tests {
 
     #[test]
     fn failed_element_leaves_bundle_untouched() {
-        let mut bundle = Bundle::new();
-        bundle
-            .element_writer()
+        let mut sender = Actor::named("Sender").who_can(Bundle::new());
+        sender
+            .attempts_to(Bundle::element_writer)
             .write_simple_request(DebugElementFixed::<0x10, 1> { data: [5] }, 1)
             .unwrap();
-        let before = content(&bundle);
+        let before = sender.asks(content);
 
         assert!(
-            bundle
-                .element_writer()
+            sender
+                .attempts_to(Bundle::element_writer)
                 .write_request(Failing, 2, &())
                 .is_err()
         );
         assert!(
-            bundle
-                .element_writer()
+            sender
+                .attempts_to(Bundle::element_writer)
                 .write(WrongFixedLength, &())
                 .is_err()
         );
-        assert_eq!(content(&bundle), before);
+        assert_eq!(sender.asks(content), before);
 
         // The request chain must be intact too: a later request still links from the first.
-        bundle
-            .element_writer()
+        sender
+            .attempts_to(Bundle::element_writer)
             .write_simple_request(DebugElementFixed::<0x11, 1> { data: [6] }, 3)
             .unwrap();
-        let mut reader = bundle.element_reader();
+        let mut reader = sender.asks(Bundle::element_reader);
         let Some(NextElementReader::Element(elt)) = reader.next_element() else {
             panic!("expected an element")
         };

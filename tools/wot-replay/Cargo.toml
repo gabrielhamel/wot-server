@@ -11,3 +11,6 @@ clap = { version = "4.6.7", features = ["derive"] }
 flate2 = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+wot-screenplay.workspace = true

@@ -40,10 +40,11 @@ pub(super) fn launch_direction(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn shots_stay_inside_the_reticle_and_cluster_toward_the_center() {
-        let parameters = BattleParameters::default();
+        let gunner = Actor::named("Gunner").who_can(BattleParameters::default());
         let dispersion = 0.02;
         fastrand::seed(3767);
         for center in [Vec3::Y, -Vec3::Y, Vec3::new(1.0, -0.5, 0.3).normalize()] {
@@ -51,7 +52,8 @@ mod tests {
             let mut inside_bullseye = 0;
             let mut average_offset = Vec3::ZERO;
             for _ in 0..4096 {
-                let direction = launch_direction(center, dispersion, &parameters);
+                let direction =
+                    gunner.asks(|settings| launch_direction(center, dispersion, settings));
                 assert!(direction.is_normalized());
                 let forward = center.dot(direction);
                 assert!(forward > 0.0);
@@ -70,15 +72,18 @@ mod tests {
 
     #[test]
     fn disabling_rng_returns_the_exact_center_without_consuming_a_random_draw() {
-        let parameters = BattleParameters {
+        let gunner = Actor::named("Gunner").who_can(BattleParameters {
             combat_rng: false,
             ..Default::default()
-        };
+        });
         let center = Vec3::new(1.0, -0.2, 0.45).normalize();
         fastrand::seed(5);
         let first = fastrand::u64(..);
         fastrand::seed(5);
-        assert_eq!(launch_direction(center, 0.35, &parameters), center);
+        assert_eq!(
+            gunner.asks(|settings| launch_direction(center, 0.35, settings)),
+            center
+        );
         assert_eq!(fastrand::u64(..), first);
     }
 }

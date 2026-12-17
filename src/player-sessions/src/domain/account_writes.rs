@@ -22,16 +22,17 @@ impl AccountWrites {
 #[cfg(test)]
 mod tests {
     use super::AccountWrites;
+    use wot_screenplay::Actor;
 
     #[test]
     fn only_a_reserved_account_can_complete_a_write() {
-        let mut writes = AccountWrites::default();
-        assert!(writes.reserve(1));
-        assert!(!writes.reserve(1));
-        assert!(writes.reserve(2));
-        assert!(writes.release(1));
-        assert!(!writes.release(1));
-        assert!(writes.is_pending(2));
-        assert!(writes.reserve(1));
+        let mut gateway = Actor::named("Gateway").who_can(AccountWrites::default());
+        assert!(gateway.attempts_to(|writes| writes.reserve(1)));
+        assert!(!gateway.attempts_to(|writes| writes.reserve(1)));
+        assert!(gateway.attempts_to(|writes| writes.reserve(2)));
+        assert!(gateway.attempts_to(|writes| writes.release(1)));
+        assert!(!gateway.attempts_to(|writes| writes.release(1)));
+        assert!(gateway.asks(|writes| writes.is_pending(2)));
+        assert!(gateway.attempts_to(|writes| writes.reserve(1)));
     }
 }

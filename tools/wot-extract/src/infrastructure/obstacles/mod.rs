@@ -246,12 +246,20 @@ pub(crate) fn extract_vehicle_collision(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn load_collision(
+        path: &str,
+    ) -> impl FnOnce(&mut ClientResources) -> Vec<collision::Triangle> + '_ {
+        move |client| read_collision(client, path, None).unwrap().expect(path)
+    }
 
     #[test]
     #[ignore = "Requires WOT_GAME_DIR with the installed EU client"]
     fn eu_bbox_assets_and_buildings_decode_without_skipping_collision() {
         let root = std::env::var_os("WOT_GAME_DIR").unwrap();
-        let mut client = ClientResources::open(Path::new(&root)).unwrap();
+        let mut extractor = Actor::named("Resource extractor")
+            .who_can(ClientResources::open(Path::new(&root)).unwrap());
         for path in [
             "objects/misc/bbox/building_cylinder.havok",
             "objects/misc/bbox/building_wall1.havok",
@@ -263,14 +271,10 @@ mod tests {
             "content/Buildings/hd_bld_SU_013_Thouse_01/normal/lod0/hd_bld_SU_013_Thouse_01.havok",
             "content/Buildings/hd_bld_SU_029_MinskConstructor/normal/lod0/hd_bld_SU_029_MinskConstructor_Wall_01.havok",
         ] {
-            let triangles = read_collision(&mut client, path, None)
-                .unwrap()
-                .expect(path);
+            let triangles = extractor.attempts_to(load_collision(path));
             assert!(!triangles.is_empty(), "{path} has no active triangles");
         }
-        let camera = read_collision(&mut client, "objects/misc/bbox/no_camera_box.havok", None)
-            .unwrap()
-            .unwrap();
+        let camera = extractor.attempts_to(load_collision("objects/misc/bbox/no_camera_box.havok"));
         assert!(camera.is_empty());
     }
 }

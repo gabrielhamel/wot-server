@@ -61,6 +61,16 @@ mod tests {
         }
     }
 
+    use wot_screenplay::Actor;
+
+    fn death_of(
+        vehicle: u32,
+        drowning: Option<&DrowningExpiry>,
+        overturned: Option<RoofCountdown>,
+    ) -> impl FnOnce(&Duration) -> Option<HazardDeath> {
+        move |&now| HazardDeath::resolve(vehicle, now, drowning, overturned)
+    }
+
     #[test]
     fn earlier_hazard_wins_and_drowning_wins_a_tie() {
         let drowning = DrowningExpiry {
@@ -69,9 +79,9 @@ mod tests {
             pusher: Some(13),
         };
         let now = Duration::from_secs(3);
-        let decide = |deadline| {
-            HazardDeath::resolve(5, now, Some(&drowning), Some(roof(deadline, Some(21))))
-        };
+        let referee = Actor::named("Referee").who_can(now);
+        let decide =
+            |deadline| referee.asks(death_of(5, Some(&drowning), Some(roof(deadline, Some(21)))));
         assert_eq!(
             decide(1.0),
             Some(HazardDeath::Overturn {
@@ -86,26 +96,24 @@ mod tests {
     #[test]
     fn a_single_hazard_uses_its_own_credit_and_deadline() {
         let now = Duration::from_secs(2);
+        let referee = Actor::named("Referee").who_can(now);
         let mut drowning = DrowningExpiry {
             deadline: now,
             track_attacker: None,
             pusher: Some(13),
         };
         assert_eq!(
-            HazardDeath::resolve(5, now, Some(&drowning), None),
+            referee.asks(death_of(5, Some(&drowning), None)),
             Some(HazardDeath::Drowning { attacker: 13 })
         );
         drowning.pusher = None;
         assert_eq!(
-            HazardDeath::resolve(5, now, Some(&drowning), None),
+            referee.asks(death_of(5, Some(&drowning), None)),
             Some(HazardDeath::Drowning { attacker: 5 })
         );
+        assert_eq!(referee.asks(death_of(5, None, Some(roof(3.0, None)))), None);
         assert_eq!(
-            HazardDeath::resolve(5, now, None, Some(roof(3.0, None))),
-            None
-        );
-        assert_eq!(
-            HazardDeath::resolve(5, now, None, Some(roof(2.0, None))),
+            referee.asks(death_of(5, None, Some(roof(2.0, None)))),
             Some(HazardDeath::Overturn {
                 attacker: 5,
                 duration_seconds: 2.0

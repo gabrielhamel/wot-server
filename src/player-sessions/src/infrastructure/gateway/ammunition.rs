@@ -135,9 +135,11 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn rejects_malformed_and_mixed_equipment_requests() {
+        let gateway = Actor::named("Gateway").who_can(Request::decode);
         for args in [
             vec![],
             vec![1, 42],
@@ -153,9 +155,9 @@ mod tests {
             vec![1, 42, 2, 10, 1, 0, 2, 0, 0],
             vec![1, 42, 2, 10, 1, 0, 0, 0],
         ] {
-            assert!(Request::decode(&args).is_none(), "{args:?}");
+            assert!(gateway.reads(&args).is_none(), "{args:?}");
         }
-        let valid = Request::decode(&[1, 42, 2, -20, 3, 0, 0]).unwrap();
+        let valid = gateway.reads(&[1, 42, 2, -20, 3, 0, 0]).unwrap();
         assert_eq!(valid.shells[0].id, 20);
         assert_eq!(valid.shells[0].count, 3);
         assert!(valid.shells[0].alternate_price);

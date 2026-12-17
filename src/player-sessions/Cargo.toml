@@ -35,6 +35,7 @@ wot-social.workspace = true
 wot-training-rooms.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tracing-opentelemetry.workspace = true

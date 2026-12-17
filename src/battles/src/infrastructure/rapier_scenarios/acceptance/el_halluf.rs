@@ -14,7 +14,9 @@ fn verified_tree_break_keeps_the_hull_on_its_downhill_course() {
             assert_eq!(removed.len(), 1);
             assert_eq!(removed[0].native, Some(TREE_ID));
         }
-        drive_approach(battle, start, std::f32::consts::PI, TREE_ID)
+        Actor::named("Driver")
+            .who_can(battle)
+            .attempts_to(drive_approach(start, std::f32::consts::PI, TREE_ID))
     };
     let (clear, _) = run_approach(false);
     let (intact, impact) = run_approach(true);
@@ -42,7 +44,9 @@ fn driving_through_the_recorded_bush_emits_no_tree_fall() {
     let start = Vec2::new(225.056, 248.522);
     let (id, mut simulation) = prepare_on("29_el_hallouf", 2);
     let battle = simulation.active.get_mut(&id).unwrap();
-    let (samples, impact) = drive_approach(battle, start, -2.563, 0x8181_0024);
+    let (samples, impact) = Actor::named("Driver")
+        .who_can(battle)
+        .attempts_to(drive_approach(start, -2.563, 0x8181_0024));
 
     assert!(
         samples
@@ -55,40 +59,41 @@ fn driving_through_the_recorded_bush_emits_no_tree_fall() {
 }
 
 fn drive_approach(
-    battle: &mut Battle,
     start: Vec2,
     yaw: f32,
     object: u32,
-) -> (Vec<(Vec3, Vec3)>, Option<usize>) {
-    let driver = ParticipantId(1);
-    let player = battle.players.get_mut(&driver).unwrap();
-    let height = |p| battle.ground.height_at(p).unwrap();
-    let (position, direction) = terrain::pose_from_samples(
-        start,
-        yaw,
-        player.tank.collision_extents().0.xz(),
-        height(start),
-        height,
-    );
-    place(player, position, yaw);
-    player.tank.set_hull_tilt(direction);
-    player.vehicle.direction = direction;
-    player.tank.drive(1);
+) -> impl FnOnce(&mut &mut Battle) -> (Vec<(Vec3, Vec3)>, Option<usize>) {
+    move |battle| {
+        let driver = ParticipantId(1);
+        let player = battle.players.get_mut(&driver).unwrap();
+        let height = |p| battle.ground.height_at(p).unwrap();
+        let (position, direction) = terrain::pose_from_samples(
+            start,
+            yaw,
+            player.tank.collision_extents().0.xz(),
+            height(start),
+            height,
+        );
+        place(player, position, yaw);
+        player.tank.set_hull_tilt(direction);
+        player.vehicle.direction = direction;
+        player.tank.drive(1);
 
-    let mut samples = Vec::new();
-    let mut impact = None;
-    for tick in 0..240 {
-        for update in battle.advance_world(1.0 / 60.0, (tick + 1) as f64 / 60.0) {
-            if update
-                .broken
-                .iter()
-                .any(|part| part.native == Some(object) && part.part == obstacles::TREE_PART)
-            {
-                assert!(impact.replace(tick).is_none());
+        let mut samples = Vec::new();
+        let mut impact = None;
+        for tick in 0..240 {
+            for update in battle.advance_world(1.0 / 60.0, (tick + 1) as f64 / 60.0) {
+                if update
+                    .broken
+                    .iter()
+                    .any(|part| part.native == Some(object) && part.part == obstacles::TREE_PART)
+                {
+                    assert!(impact.replace(tick).is_none());
+                }
             }
+            let hull = &battle.players[&driver].vehicle;
+            samples.push((hull.position, hull.direction));
         }
-        let hull = &battle.players[&driver].vehicle;
-        samples.push((hull.position, hull.direction));
+        (samples, impact)
     }
-    (samples, impact)
 }

@@ -1,52 +1,49 @@
 use super::{
-    Peer, Pickle, ScriptDispatch, Value, ammunition_flow::pickle_value, equipment_flow::full_cache,
+    Peer, Pickle, ScriptDispatch, Value,
+    ammunition_flow::pickle_value,
+    player_actions::{enter_garage, sync_garage},
     player_fixture, telemetry_capture,
 };
 use opentelemetry_sdk::trace::SpanData;
 use std::{
     collections::BTreeSet,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
-use wot_accounts::test_support::{self as accounts, GarageCatalog, PostgresAccounts};
+use wot_accounts::test_support::{self as accounts, GarageCatalog};
 use wot_platform::mercury::{net::codec::Codec, script::StringValue};
 use wot_player_sessions::{Gateway, GatewayConfig};
+use wot_screenplay::Actor;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with arena terrain"]
 async fn garage_queue_launches_solo_and_multiplayer_random_battles() {
-    exercise_match(false).await;
-    exercise_match(true).await;
+    let mut operator = player_fixture::server_operator();
+    operator
+        .attempts_to_async(async |server| exercise_match(server, "Solo Driver", false).await)
+        .await;
+    operator
+        .attempts_to_async(async |server| exercise_match(server, "Matched Driver", true).await)
+        .await;
 }
 
-async fn exercise_match(with_opponent: bool) {
+async fn exercise_match(
+    server: &player_fixture::TestServer,
+    driver: &'static str,
+    with_opponent: bool,
+) {
     telemetry_capture::exporter();
-    let resources =
-        wot_resources::ResourceBundle::open(Path::new(&std::env::var("WOT_RESOURCE_DIR").unwrap()))
-            .unwrap();
+    let resources = server.resources();
     let starting_tag = resources.starting_dog_tag().unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(
-            &std::env::var("WOT_TEST_DATABASE_URL").unwrap(),
-            4,
-        )
-        .await
-        .unwrap(),
-    );
+    let repository = server.repository(4).await;
     let login_name = format!(
         "random_{}@example.test",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
     );
     let tank = ["ussr:R04_T-34".to_owned()];
-    let driver = if with_opponent {
-        "Matched Driver"
-    } else {
-        "Solo Driver"
-    };
     let account =
         player_fixture::insert_player(&repository, &login_name, driver, "password", &tank)
             .await
@@ -134,9 +131,10 @@ async fn exercise_match(with_opponent: bool) {
             });
             (outbox, seats)
         });
-        let peer = garage_peer(&script, login, &login_name);
-        let opponent = opponent_login.map(|login_name| garage_peer(&script, login, &login_name));
-        let arena = exercise_queue(&script, peer, opponent, driver, starting_tag);
+        let peer = garage_driver(driver, &script, login, &login_name);
+        let opponent = opponent_login
+            .map(|login_name| garage_driver("Matched Opponent", &script, login, &login_name));
+        let arena = exercise_queue(&script, peer, opponent, starting_tag);
         if let Some((_outbox, seats)) = controller {
             let (bots, _stream) = runtime.block_on(async {
                 tokio::time::timeout(Duration::from_secs(10), seats)
@@ -156,13 +154,41 @@ async fn exercise_match(with_opponent: bool) {
     assert_queue_trace(account, opponent_account, starting_tag);
 }
 
-fn garage_peer(script: &ScriptDispatch, login: std::net::SocketAddr, login_name: &str) -> Peer {
+fn garage_driver(
+    name: &'static str,
+    script: &ScriptDispatch,
+    login: std::net::SocketAddr,
+    login_name: &str,
+) -> Actor<Peer> {
     let mut peer = Peer::new(None);
     peer.expected_arena_type = 1;
-    peer.connect(login, login_name, "password");
-    peer.until(script, |p| p.created && p.shown);
-    full_cache(&mut peer, script);
-    peer
+    let mut driver = Actor::named(name).who_can(peer);
+    driver.attempts_to(enter_garage(script, login, login_name, "password"));
+    driver.attempts_to(sync_garage(script));
+    driver
+}
+
+fn join_queue(
+    script: &ScriptDispatch,
+    vehicle: i32,
+    since: usize,
+    expected: &str,
+) -> impl FnOnce(&mut Peer) {
+    move |peer| {
+        enqueue(peer, script, vehicle);
+        peer.until(script, |session| callback(session, since, expected));
+    }
+}
+
+fn leave_queue(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
+    move |peer| {
+        peer.command(
+            script,
+            "doCmdInt",
+            vec![Value::Int16(202), Value::Int16(701), Value::Int64(1)],
+        );
+        peer.until(script, |session| callback(session, 0, "onDequeued"));
+    }
 }
 
 fn enqueue(peer: &mut Peer, script: &ScriptDispatch, vehicle: i32) {
@@ -183,81 +209,57 @@ fn callback(peer: &Peer, since: usize, method: &str) -> bool {
         .any(|(name, args)| name == method && args.first().and_then(Value::as_i64) == Some(1))
 }
 
-fn exercise_queue(
-    script: &ScriptDispatch,
-    mut peer: Peer,
-    mut opponent: Option<Peer>,
-    driver: &str,
-    starting_tag: [i32; 2],
-) -> u64 {
-    enqueue(&mut peer, script, 9999);
-    peer.until(script, |p| callback(p, 0, "onEnqueueFailure"));
-    enqueue(&mut peer, script, 1);
-    peer.until(script, |p| callback(p, 0, "onEnqueued"));
-    peer.command(
-        script,
-        "doCmdInt",
-        vec![Value::Int16(202), Value::Int16(701), Value::Int64(1)],
-    );
-    peer.until(script, |p| callback(p, 0, "onDequeued"));
+fn wait_for_match(script: &ScriptDispatch, since: usize, players: i64) -> impl FnOnce(&mut Peer) {
+    move |peer| {
+        peer.command(
+            script,
+            "doCmdInt3",
+            vec![
+                Value::Int16(202),
+                Value::Int16(502),
+                Value::Int64(1),
+                Value::Int64(0),
+                Value::Int64(0),
+            ],
+        );
+        peer.until(script, |p| {
+            p.methods[since..].iter().any(|(name, args)| {
+                name == "receiveQueueInfo"
+                    && super::dict(&pickle_value(&args[0]), "players") == Pickle::I64(players)
+            })
+        });
+        peer.until_with_timeout(
+            script,
+            Duration::from_secs(75),
+            |p| p.resets == 1,
+            |p| {
+                format!(
+                    " after queue callbacks {:?}",
+                    p.methods[since..]
+                        .iter()
+                        .map(|(name, _)| name)
+                        .collect::<Vec<_>>()
+                )
+            },
+        );
+    }
+}
 
-    let since = peer.methods.len();
-    let start = Instant::now();
-    enqueue(&mut peer, script, 1);
-    peer.until(script, |p| callback(p, since, "onEnqueued"));
-    if let Some(other) = &mut opponent {
-        enqueue(other, script, 1);
-        other.until(script, |p| callback(p, 0, "onEnqueued"));
+fn enter_arena(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
+    move |peer| {
+        peer.enable_entities();
+        peer.until(script, |session| session.vehicles_info.is_some());
     }
-    let players = 1 + i64::from(opponent.is_some());
-    peer.command(
-        script,
-        "doCmdInt3",
-        vec![
-            Value::Int16(202),
-            Value::Int16(502),
-            Value::Int64(1),
-            Value::Int64(0),
-            Value::Int64(0),
-        ],
-    );
-    peer.until(script, |p| {
-        p.methods[since..].iter().any(|(name, args)| {
-            name == "receiveQueueInfo"
-                && super::dict(&pickle_value(&args[0]), "players") == Pickle::I64(players)
-        })
-    });
-    peer.until_with_timeout(
-        script,
-        Duration::from_secs(75),
-        |p| p.resets == 1,
-        |p| {
-            format!(
-                " after queue callbacks {:?}",
-                p.methods[since..]
-                    .iter()
-                    .map(|(name, _)| name)
-                    .collect::<Vec<_>>()
-            )
-        },
-    );
-    assert!(start.elapsed() >= Duration::from_secs(30));
-    peer.enable_entities();
-    peer.until(script, |p| p.vehicles_info.is_some());
-    assert_eq!(peer.global_chat_enabled, Some(false));
-    assert!(peer.geometry.is_some());
-    let allied_vehicles = assert_roster(script, &peer, driver, opponent.is_some());
-    assert_allied_vehicle_creation(script, &mut peer, &allied_vehicles, starting_tag);
-    if let Some(other) = &mut opponent {
-        other.until(script, |p| p.resets == 1);
-        other.enable_entities();
-        other.until(script, |p| p.vehicles_info.is_some());
-        assert_eq!(other.entered_arena, peer.entered_arena);
-        other.command(script, "setClientReady", vec![]);
-    }
-    peer.command(script, "setClientReady", vec![]);
-    let countdown = |p: &Peer| {
-        p.methods.iter().any(|(name, args)| {
+}
+
+fn ready(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
+    move |peer| peer.command(script, "setClientReady", vec![])
+}
+
+fn await_countdown(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
+    move |peer| {
+        let countdown = |p: &Peer| {
+            p.methods.iter().any(|(name, args)| {
             if name != "updateArena" {
                 return false;
             }
@@ -270,14 +272,52 @@ fn exercise_queue(
             matches!(period, Ok(Pickle::Tuple(fields)) if fields.first() == Some(&Pickle::I64(2))
                 && fields.get(2) == Some(&Pickle::I64(30)))
         })
-    };
-    peer.until(script, countdown);
-    assert_driver_spawn(script, &mut peer);
-    if let Some(other) = &mut opponent {
-        other.until(script, countdown);
-        assert_driver_spawn(script, other);
+        };
+        peer.until(script, countdown);
+        assert_driver_spawn(script, peer);
     }
-    peer.entered_arena.unwrap().0
+}
+
+fn exercise_queue(
+    script: &ScriptDispatch,
+    mut driver: Actor<Peer>,
+    mut opponent: Option<Actor<Peer>>,
+    starting_tag: [i32; 2],
+) -> u64 {
+    driver.attempts_to(join_queue(script, 9999, 0, "onEnqueueFailure"));
+    driver.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
+    driver.attempts_to(leave_queue(script));
+
+    let since = driver.asks(|peer| peer.methods.len());
+    let start = Instant::now();
+    driver.attempts_to(join_queue(script, 1, since, "onEnqueued"));
+    if let Some(other) = &mut opponent {
+        other.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
+    }
+    let players = 1 + i64::from(opponent.is_some());
+    driver.attempts_to(wait_for_match(script, since, players));
+    assert!(start.elapsed() >= Duration::from_secs(30));
+    driver.attempts_to(enter_arena(script));
+    assert_eq!(driver.asks(|peer| peer.global_chat_enabled), Some(false));
+    assert!(driver.asks(|peer| peer.geometry.is_some()));
+    let allies = driver.asks(|peer| assert_roster(script, peer, driver.name(), opponent.is_some()));
+    driver.attempts_to(|peer| assert_allied_vehicle_creation(script, peer, &allies, starting_tag));
+
+    if let Some(other) = &mut opponent {
+        other.attempts_to(|peer| peer.until(script, |session| session.resets == 1));
+        other.attempts_to(enter_arena(script));
+        assert_eq!(
+            other.asks(|peer| &peer.entered_arena),
+            driver.asks(|peer| &peer.entered_arena)
+        );
+        other.attempts_to(ready(script));
+    }
+    driver.attempts_to(ready(script));
+    driver.attempts_to(await_countdown(script));
+    if let Some(other) = &mut opponent {
+        other.attempts_to(await_countdown(script));
+    }
+    driver.asks(|peer| peer.entered_arena.unwrap().0)
 }
 
 fn assert_driver_spawn(script: &ScriptDispatch, peer: &mut Peer) {

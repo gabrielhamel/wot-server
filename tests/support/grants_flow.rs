@@ -1,3 +1,4 @@
+use super::player_actions::{enter_garage, enter_with, player, request_ticket};
 use super::{
     Peer, Pickle, Value, ammunition_flow, camouflage_flow, dict, player_fixture, telemetry_capture,
 };
@@ -5,30 +6,54 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use wot_accounts::contract::{AccountView, GrantOperationId};
 use wot_accounts::test_support::{
     AccountRepository, Accounts, GarageCatalog, GrantCurrency, GrantError, PlayerGrant,
-    PostgresAccounts, ProgressionError,
+    ProgressionError,
 };
-use wot_platform::mercury::app::{dispatch::ScriptDispatch, login::element::LoginResponse};
+use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_player_sessions::{
     Gateway, GatewayConfig,
-    contract::{GrantDelivery, GrantRequestError},
+    contract::{GrantDelivery, GrantRequestError, PlayerGrants},
 };
+use wot_screenplay::Actor;
+
+struct GrantConsole<'a> {
+    grants: &'a PlayerGrants,
+    runtime: &'a tokio::runtime::Handle,
+    recipient: i64,
+}
+
+type GrantResult = Result<(AccountView, GrantDelivery), GrantRequestError>;
+
+fn grant(request: PlayerGrant) -> impl FnOnce(&mut GrantConsole<'_>) -> GrantResult {
+    move |console| {
+        console
+            .runtime
+            .block_on(console.grants.grant(console.recipient, request))
+    }
+}
+
+fn grant_once(
+    operation: GrantOperationId,
+    request: PlayerGrant,
+) -> impl FnOnce(&mut GrantConsole<'_>) -> GrantResult {
+    move |console| {
+        console.runtime.block_on(
+            console
+                .grants
+                .grant_once(console.recipient, operation, request),
+        )
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
 async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let exporter = telemetry_capture::exporter();
-    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
-    let resources = wot_resources::ResourceBundle::open(std::path::Path::new(
-        &std::env::var("WOT_RESOURCE_DIR").unwrap(),
-    ))
-    .unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(&url, 4)
-            .await
-            .unwrap(),
-    );
+    let server = player_fixture::TestServer::from_environment();
+    let resources = server.resources();
+    let repository = server.repository(4).await;
     let accounts = Accounts::new(repository.clone());
     let username = format!(
         "grants_{}@example.test",
@@ -301,41 +326,41 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let grant_catalog = catalog.clone();
     let test = tokio::task::spawn_blocking(move || {
         let currency = |currency, amount| PlayerGrant::Currency { currency, amount };
-        let grant = |request| runtime.block_on(grants.grant(id, request));
+        let mut admin = Actor::named("Administrator").who_can(GrantConsole {
+            grants: &grants, runtime: &runtime, recipient: id,
+        });
         let expected_depot_update = |request| {
             let previous = runtime.block_on(accounts.snapshot(id)).unwrap();
             let change = catalog.plan_grant(previous.clone(), request).unwrap();
             catalog.progression_diff(&previous, &change).unwrap()
         };
         let before = runtime.block_on(accounts.snapshot(id)).unwrap();
-        let lost_commit = player_fixture::race_garage_commit(&accounts, id, || grant(currency(GrantCurrency::Gold, 1)));
+        let lost_commit = player_fixture::race_garage_commit(&accounts, id, || admin.attempts_to(grant(currency(GrantCurrency::Gold, 1))));
         assert!(matches!(lost_commit, Err(GrantRequestError::Busy)));
         let after = runtime.block_on(accounts.snapshot(id)).unwrap();
         assert_eq!(after.revision, before.revision + 1);
         assert_eq!(after.balances.gold, before.balances.gold);
-        assert!(matches!(grant(currency(GrantCurrency::Gold, 0)), Err(GrantRequestError::Rejected(_))));
-        assert!(matches!(grant(currency(GrantCurrency::Credits, i64::MAX)), Err(GrantRequestError::Rejected(_))));
+        assert!(matches!(admin.attempts_to(grant(currency(GrantCurrency::Gold, 0))), Err(GrantRequestError::Rejected(_))));
+        assert!(matches!(admin.attempts_to(grant(currency(GrantCurrency::Credits, i64::MAX))), Err(GrantRequestError::Rejected(_))));
         assert!(matches!(runtime.block_on(grants.grant(i64::MAX, currency(GrantCurrency::Gold, 1))), Err(GrantRequestError::NotFound)));
-        assert_eq!(grant(currency(GrantCurrency::Gold, 7)).unwrap().1, GrantDelivery::OnNextSync);
+        assert_eq!(admin.attempts_to(grant(currency(GrantCurrency::Gold, 7))).unwrap().1, GrantDelivery::OnNextSync);
 
         let operation = wot_accounts::contract::GrantOperationId::parse("offline-bounty-stock").unwrap();
         let request = PlayerGrant::BountyEquipment { id: bounty_basic, count: 1 };
-        let (committed, delivery) = runtime.block_on(grants.grant_once(id, operation.clone(), request)).unwrap();
+        let (committed, delivery) = admin.attempts_to(grant_once(operation.clone(), request)).unwrap();
         assert_eq!(delivery, GrantDelivery::OnNextSync);
-        let (retried, delivery) = runtime.block_on(grants.grant_once(id, operation, request)).unwrap();
+        let (retried, delivery) = admin.attempts_to(grant_once(operation, request)).unwrap();
         assert_eq!(delivery, GrantDelivery::AlreadyApplied { committed_revision: committed.revision() });
         assert_eq!(retried.revision(), committed.revision());
 
-        let mut peer = Peer::new(None);
-        let LoginResponse::Success(ticket) = peer.authenticate(login, &username, "grants") else {
-            panic!("Login did not return a handoff ticket");
-        };
-        let (after, delivery) = grant(currency(GrantCurrency::Bonds, 11)).unwrap();
+        let mut recipient = player("Grant recipient");
+        let ticket = recipient.attempts_to(request_ticket(login, &username, "grants"));
+        let (after, delivery) = admin.attempts_to(grant(currency(GrantCurrency::Bonds, 11))).unwrap();
         let after = wot_accounts::test_support::account_snapshot(&after);
         assert_eq!(delivery, GrantDelivery::OnNextSync);
-        peer.handoff(ticket);
-        peer.until(&script, |p| p.created && p.shown);
-        let initial = sync(&mut peer, &script, 300);
+        recipient.attempts_to(enter_with(ticket, &script));
+        let initial = recipient.attempts_to(|peer| sync(peer, &script, 300));
+        let mut peer = recipient.into_ability();
         assert_eq!(dict(&initial, "rev"), Pickle::from(after.revision));
         assert_eq!(depot_count(&initial, 9, bounty_basic), 1);
         assert_eq!(dict(&dict(&initial, "stats"), "crystal"), Pickle::from(after.balances.bonds));
@@ -343,7 +368,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
 
         let mut last_revision = after.revision;
         for (resource, key) in [(GrantCurrency::Credits, "credits"), (GrantCurrency::Gold, "gold"), (GrantCurrency::Bonds, "crystal"), (GrantCurrency::FreeXp, "freeXP"), (GrantCurrency::EquipmentComponents, "equipCoin")] {
-            let (after, delivery) = grant(currency(resource, 31)).unwrap();
+            let (after, delivery) = admin.attempts_to(grant(currency(resource, 31))).unwrap();
             let after = wot_accounts::test_support::account_snapshot(&after);
             assert_eq!(delivery, GrantDelivery::QueuedForGarage);
             peer.until(&script, |p| p.methods.iter().any(|(name, _)| name.ends_with("update")));
@@ -355,19 +380,19 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         }
 
         assert!(matches!(
-            grant(currency(GrantCurrency::EquipmentComponents, i64::from(i32::MAX))),
+            admin.attempts_to(grant(currency(GrantCurrency::EquipmentComponents, i64::from(i32::MAX)))),
             Err(GrantRequestError::Rejected(GrantError::BalanceLimit))
         ));
         assert!(matches!(
-            grant(PlayerGrant::CrewBook { id: equipment, count: 1 }),
+            admin.attempts_to(grant(PlayerGrant::CrewBook { id: equipment, count: 1 })),
             Err(GrantRequestError::Rejected(GrantError::UnknownCrewBook))
         ));
         assert!(matches!(
-            grant(PlayerGrant::ExperimentalEquipment { id: regular_equipment, count: 1 }),
+            admin.attempts_to(grant(PlayerGrant::ExperimentalEquipment { id: regular_equipment, count: 1 })),
             Err(GrantRequestError::Rejected(GrantError::UnknownExperimentalEquipment))
         ));
         assert!(matches!(
-            grant(PlayerGrant::CrewBook { id: book, count: 101 }),
+            admin.attempts_to(grant(PlayerGrant::CrewBook { id: book, count: 101 })),
             Err(GrantRequestError::Rejected(GrantError::InvalidDepotCount))
         ));
         for (request, item_type, id, quantity) in [
@@ -379,7 +404,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             (PlayerGrant::ImprovedEquipment { id: improved_item, count: 1 }, 9, improved_item, 1),
         ] {
             let expected = expected_depot_update(request);
-            let (after, delivery) = grant(request).unwrap();
+            let (after, delivery) = admin.attempts_to(grant(request)).unwrap();
             let after = wot_accounts::test_support::account_snapshot(&after);
             assert_eq!(delivery, GrantDelivery::QueuedForGarage);
             assert_eq!(after.revision, last_revision + 1);
@@ -400,7 +425,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             (PlayerGrant::SpecialRecruit { id: recruit }, 8),
         ] {
             let expected = matches!(request, PlayerGrant::CrewSkin { .. }).then(|| expected_depot_update(request));
-            let (after, delivery) = grant(request).unwrap();
+            let (after, delivery) = admin.attempts_to(grant(request)).unwrap();
             let after = wot_accounts::test_support::account_snapshot(&after);
             assert_eq!(delivery, GrantDelivery::QueuedForGarage);
             assert_eq!(after.revision, last_revision + 1);
@@ -436,18 +461,18 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             last_revision = after.revision;
             peer.methods.clear();
         }
-        assert!(matches!(grant(PlayerGrant::Style3d { id: 506, count: 1 }), Err(GrantRequestError::Rejected(GrantError::StyleLimit))));
-        assert!(matches!(grant(PlayerGrant::SpecialRecruit { id: recruit }), Err(GrantRequestError::Rejected(GrantError::SpecialRecruitOwned))));
+        assert!(matches!(admin.attempts_to(grant(PlayerGrant::Style3d { id: 506, count: 1 })), Err(GrantRequestError::Rejected(GrantError::StyleLimit))));
+        assert!(matches!(admin.attempts_to(grant(PlayerGrant::SpecialRecruit { id: recruit })), Err(GrantRequestError::Rejected(GrantError::SpecialRecruitOwned))));
 
         let purchase = |peer: &mut Peer, request| peer.command(&script, "doCmdInt3", vec![
             Value::Int16(request), Value::Int16(205), Value::Int64(1), Value::Int64(0), Value::Int64(0),
         ]);
         purchase(&mut peer, 301);
-        let first_attempt = grant(PlayerGrant::Vehicle { vehicle: tank });
+        let first_attempt = admin.attempts_to(grant(PlayerGrant::Vehicle { vehicle: tank }));
         peer.until(&script, |p| p.responses.iter().any(|&(request, _)| request == 301));
         let (after, delivery) = match first_attempt {
             Ok(result) => result,
-            Err(GrantRequestError::Busy) => grant(PlayerGrant::Vehicle { vehicle: tank }).unwrap(),
+            Err(GrantRequestError::Busy) => admin.attempts_to(grant(PlayerGrant::Vehicle { vehicle: tank })).unwrap(),
             Err(error) => panic!("Grant failed: {error}"),
         };
         let battle_vehicle = wot_accounts::test_support::garage_queries(catalog.clone())
@@ -481,7 +506,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         assert!(matches!(dict(tanks, "compDescr"), Pickle::Dict(rows) if rows.contains_key(&Pickle::from(2))));
         assert!(matches!(dict(tanks, "shells"), Pickle::Dict(rows) if rows.contains_key(&Pickle::from(2))));
         assert!(matches!(dict(tanks, "crew"), Pickle::Dict(rows) if rows.contains_key(&Pickle::from(2))));
-        assert!(matches!(grant(PlayerGrant::Vehicle { vehicle: tank }), Err(GrantRequestError::Rejected(_))));
+        assert!(matches!(admin.attempts_to(grant(PlayerGrant::Vehicle { vehicle: tank })), Err(GrantRequestError::Rejected(_))));
 
         let persisted = runtime.block_on(accounts.snapshot(id)).unwrap();
         assert_eq!(persisted.revision, last_revision + 2);
@@ -496,10 +521,10 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         assert!(persisted.vehicles[1].has_crew);
         assert!(persisted.vehicles[1].ammunition.as_ref().unwrap().loaded.iter().any(|&(_, count)| count > 0));
         peer.disconnect();
-        let mut peer = Peer::new(None);
-        peer.connect(login, &username, "grants");
-        peer.until(&script, |p| p.created && p.shown);
-        let cache = sync(&mut peer, &script, 303);
+        let mut returning = player("Returning grant recipient");
+        returning.attempts_to(enter_garage(&script, login, &username, "grants"));
+        let cache = returning.attempts_to(|peer| sync(peer, &script, 303));
+        let mut peer = returning.into_ability();
         assert_eq!(dict(&cache, "rev"), Pickle::from(persisted.revision));
         assert_eq!(dict(&dict(&cache, "stats"), "freeXP"), Pickle::from(persisted.balances.free_xp));
         assert_eq!(dict(&dict(&cache, "stats"), "equipCoin"), Pickle::from(31));
@@ -517,7 +542,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         let rows = [(15, proserpina.as_slice())];
         camouflage_flow::send_outfits(&mut peer, &script, 321, 1, &rows, -1);
         peer.methods.clear();
-        let (after, delivery) = grant(PlayerGrant::Vehicle { vehicle: carro }).unwrap();
+        let (after, delivery) = admin.attempts_to(grant(PlayerGrant::Vehicle { vehicle: carro })).unwrap();
         assert_eq!(delivery, GrantDelivery::QueuedForGarage);
         let after = wot_accounts::test_support::account_snapshot(&after);
         let carro = after.vehicles.iter().find(|vehicle| vehicle.catalog_key == "italy:It20_Carro_Combattimento_45t").unwrap();
@@ -538,7 +563,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             vehicle == carro.inventory_id && kind == wot_accounts::test_support::CosmeticKind::Style && item == veteran
         }));
 
-        grant(PlayerGrant::CrewBook { id: universal_guide, count: 1 }).unwrap();
+        admin.attempts_to(grant(PlayerGrant::CrewBook { id: universal_guide, count: 1 })).unwrap();
         exercise_crew_book(&mut peer, &script, &accounts, id, universal_guide, &runtime);
 
     }).await;

@@ -871,34 +871,107 @@ impl CrewTraining {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn crew_player() -> Actor<CrewRoster> {
+        Actor::named("Player").who_can(battle_account().crew.unwrap())
+    }
+
+    fn with_member(id: i64, change: impl FnOnce(&mut CrewMember)) -> impl FnOnce(&mut CrewRoster) {
+        move |roster| change(roster.active_mut(id).unwrap())
+    }
+
+    fn active_member(id: i64) -> impl FnOnce(&CrewRoster) -> &CrewMember {
+        move |roster| roster.active(id).unwrap()
+    }
+
+    fn seat_member(id: i64, vehicle: i64, slot: usize) -> impl FnOnce(&mut CrewRoster) {
+        with_member(id, move |member| {
+            member.seat = Some(CrewSeat { vehicle, slot })
+        })
+    }
+
+    fn remember_crew(vehicle: i64, members: &[i64]) -> impl FnOnce(&mut CrewRoster) {
+        move |roster| {
+            let seats = members.iter().copied().map(Some).collect();
+            roster.previous_crews.insert(vehicle, seats);
+        }
+    }
+
+    fn recall_crew(
+        vehicle: i64,
+        lookup: impl Fn(i64) -> Result<CrewVehicle, ProgressionError>,
+    ) -> impl FnOnce(&mut CrewRoster) -> Result<bool, ProgressionError> {
+        move |roster| roster.return_previous(vehicle, lookup)
+    }
+
+    fn seated_crew(vehicle: i64, slots: usize) -> impl FnOnce(&CrewRoster) -> Vec<Option<i64>> {
+        move |roster| roster.seats(vehicle, slots)
+    }
+
+    fn battle_crew(account: &AccountSnapshot) -> &CrewRoster {
+        account.crew.as_ref().unwrap()
+    }
+
+    fn train_member(
+        id: i64,
+        train: impl FnOnce(&mut CrewTraining),
+    ) -> impl FnOnce(&mut AccountSnapshot) {
+        move |account| {
+            let crew = account.crew.as_mut().unwrap();
+            train(&mut crew.members.get_mut(&id).unwrap().training);
+        }
+    }
+
+    fn battle_rewards(
+        vehicle: i32,
+        seats: &[Option<i64>],
+        accelerated: bool,
+        combat_xp: u32,
+        crew_xp: u32,
+    ) -> impl FnOnce(&mut AccountSnapshot) -> Result<(), ProgressionError> {
+        move |account| {
+            account.award_battle_experience(vehicle, seats, accelerated, combat_xp, crew_xp)
+        }
+    }
 
     #[test]
     fn directives_use_the_capacity_of_the_assigned_perk_role() {
-        let mut training = CrewTraining {
+        let mut commander = Actor::named("Commander").who_can(CrewTraining {
             perks: vec![6, 9, 16, 17, 21, 22],
             bonus_perks: vec![38, 39, 41],
             ..Default::default()
-        };
-        assert!(!training.can_use_perk_directive(8, 1, &[1, 4]));
-        assert!(!training.can_use_perk_directive(40, 1, &[1, 4]));
-        training.bonus_perks.pop();
-        assert!(training.can_use_perk_directive(40, 1, &[1, 4]));
-        training.perks[0] = 8;
-        training.bonus_perks.push(40);
-        assert!(training.can_use_perk_directive(8, 1, &[1, 4]));
-        assert!(training.can_use_perk_directive(40, 1, &[1, 4]));
-        assert!(!training.can_use_perk_directive(40, 1, &[1, 2]));
+        });
+        assert!(!commander.asks(|training| training.can_use_perk_directive(8, 1, &[1, 4])));
+        assert!(!commander.asks(|training| training.can_use_perk_directive(40, 1, &[1, 4])));
+        commander.attempts_to(|training| training.bonus_perks.pop());
+        assert!(commander.asks(|training| training.can_use_perk_directive(40, 1, &[1, 4])));
+        commander.attempts_to(|training| {
+            training.perks[0] = 8;
+            training.bonus_perks.push(40);
+        });
+        assert!(commander.asks(|training| training.can_use_perk_directive(8, 1, &[1, 4])));
+        assert!(commander.asks(|training| training.can_use_perk_directive(40, 1, &[1, 4])));
+        assert!(!commander.asks(|training| training.can_use_perk_directive(40, 1, &[1, 2])));
     }
 
     #[test]
     fn accelerated_training_requires_elite_status_only_when_enabling() {
-        let mut roster = CrewRoster::default();
-        assert!(roster.set_accelerated_training(7, true, false).is_err());
-        assert!(!roster.accelerated_training_enabled(7));
-        roster.set_accelerated_training(7, true, true).unwrap();
-        assert!(roster.accelerated_training_enabled(7));
-        roster.set_accelerated_training(7, false, false).unwrap();
-        assert!(!roster.accelerated_training_enabled(7));
+        let mut player = Actor::named("Player").who_can(CrewRoster::default());
+        assert!(
+            player
+                .attempts_to(|roster| roster.set_accelerated_training(7, true, false))
+                .is_err()
+        );
+        assert!(!player.asks(|roster| roster.accelerated_training_enabled(7)));
+        player
+            .attempts_to(|roster| roster.set_accelerated_training(7, true, true))
+            .unwrap();
+        assert!(player.asks(|roster| roster.accelerated_training_enabled(7)));
+        player
+            .attempts_to(|roster| roster.set_accelerated_training(7, false, false))
+            .unwrap();
+        assert!(!player.asks(|roster| roster.accelerated_training_enabled(7)));
     }
 
     fn battle_account() -> AccountSnapshot {
@@ -952,86 +1025,86 @@ mod tests {
 
     #[test]
     fn previous_crew_returns_available_members_and_leaves_locked_members_seated() {
-        let mut crew = battle_account().crew.unwrap();
+        let mut player = crew_player();
         let target = return_vehicle(7, vec![vec![5]; 3]);
-        crew.previous_crews
-            .insert(7, vec![Some(1), Some(2), Some(3)]);
-        crew.active_mut(1).unwrap().seat = Some(CrewSeat {
-            vehicle: 8,
-            slot: 0,
-        });
-        crew.active_mut(2).unwrap().seat = Some(CrewSeat {
-            vehicle: 9,
-            slot: 0,
-        });
+        player.attempts_to(remember_crew(7, &[1, 2, 3]));
+        player.attempts_to(seat_member(1, 8, 0));
+        player.attempts_to(seat_member(2, 9, 0));
         let vehicles = |id| {
             let mut vehicle = target.clone();
             vehicle.inventory_id = Some(id);
             vehicle.crew_locked = id == 9;
             Ok(vehicle)
         };
-        assert!(crew.return_previous(7, vehicles).unwrap());
-        assert_eq!(crew.seats(7, 3), vec![Some(1), None, Some(3)]);
-        assert_eq!(crew.seats(8, 1), vec![None]);
-        assert_eq!(crew.seats(9, 1), vec![Some(2)]);
-        let before = crew.clone();
-        crew.return_previous(7, vehicles).unwrap();
-        assert_eq!(crew, before);
+        assert!(player.attempts_to(recall_crew(7, vehicles)).unwrap());
+        assert_eq!(player.asks(seated_crew(7, 3)), vec![Some(1), None, Some(3)]);
+        assert_eq!(player.asks(seated_crew(8, 1)), vec![None]);
+        assert_eq!(player.asks(seated_crew(9, 1)), vec![Some(2)]);
+        let before = player.asks(Clone::clone);
+        player.attempts_to(recall_crew(7, vehicles)).unwrap();
+        assert_eq!(player.ability(), &before);
     }
 
     #[test]
     fn previous_crew_with_one_member_remembered_in_two_seats_reports_the_net_change() {
-        let mut crew = battle_account().crew.unwrap();
+        let mut player = crew_player();
         let target = return_vehicle(7, vec![vec![5]; 2]);
-        crew.assign(&target, Some(0), Some(1)).unwrap();
-        crew.assign(&target, Some(1), Some(1)).unwrap();
-        assert_eq!(crew.previous_crews[&7], vec![Some(1), Some(1)]);
-        let before = crew.clone();
-        assert!(!crew.return_previous(7, |_| Ok(target.clone())).unwrap());
-        assert_eq!(crew, before);
+        player
+            .attempts_to(|crew| crew.assign(&target, Some(0), Some(1)))
+            .unwrap();
+        player
+            .attempts_to(|crew| crew.assign(&target, Some(1), Some(1)))
+            .unwrap();
+        assert_eq!(
+            player.asks(|crew| &crew.previous_crews[&7]),
+            &vec![Some(1), Some(1)]
+        );
+        let before = player.asks(Clone::clone);
+        assert!(
+            !player
+                .attempts_to(recall_crew(7, |_| Ok(target.clone())))
+                .unwrap()
+        );
+        assert_eq!(player.ability(), &before);
     }
 
     #[test]
     fn previous_crew_rejects_missing_history_or_no_eligible_member() {
-        let mut crew = battle_account().crew.unwrap();
+        let mut player = crew_player();
         let target = return_vehicle(7, vec![vec![5], vec![6, 5], vec![5], vec![5]]);
         let vehicles = |id| match id {
             7 => Ok(target.clone()),
             _ => Err(ProgressionError::VehicleNotFound),
         };
         assert_eq!(
-            crew.return_previous(7, vehicles),
+            player.attempts_to(recall_crew(7, vehicles)),
             Err(ProgressionError::CrewReturnUnavailable)
         );
-        crew.active_mut(1).unwrap().dismissed_at = Some(1);
-        crew.active_mut(3).unwrap().seat = Some(CrewSeat {
-            vehicle: 8,
-            slot: 0,
-        });
-        crew.previous_crews
-            .insert(7, vec![Some(1), Some(2), Some(3), Some(99)]);
-        let before = crew.clone();
+        player.attempts_to(with_member(1, |member| member.dismissed_at = Some(1)));
+        player.attempts_to(seat_member(3, 8, 0));
+        player.attempts_to(remember_crew(7, &[1, 2, 3, 99]));
+        let before = player.asks(Clone::clone);
         assert_eq!(
-            crew.return_previous(7, vehicles),
+            player.attempts_to(recall_crew(7, vehicles)),
             Err(ProgressionError::CrewReturnUnavailable)
         );
-        assert_eq!(crew, before);
+        assert_eq!(player.ability(), &before);
     }
 
     #[test]
     fn previous_crew_rejects_a_locked_destination_or_incompatible_nation_before_moving_anyone() {
-        let mut crew = battle_account().crew.unwrap();
-        crew.previous_crews.insert(7, vec![Some(1), Some(2)]);
+        let mut player = crew_player();
+        player.attempts_to(remember_crew(7, &[1, 2]));
         for (locked, second_nation) in [(true, 0), (false, 1)] {
             let mut target = return_vehicle(7, vec![vec![5]; 2]);
             target.crew_locked = locked;
-            crew.active_mut(2).unwrap().nation = second_nation;
-            let before = crew.clone();
+            player.attempts_to(with_member(2, |member| member.nation = second_nation));
+            let before = player.asks(Clone::clone);
             assert_eq!(
-                crew.return_previous(7, |_| Ok(target.clone())),
+                player.attempts_to(recall_crew(7, |_| Ok(target.clone()))),
                 Err(ProgressionError::InvalidRequest)
             );
-            assert_eq!(crew, before);
+            assert_eq!(player.ability(), &before);
         }
     }
 
@@ -1053,23 +1126,26 @@ mod tests {
 
     #[test]
     fn change_role_preserves_skill_xp_and_a_repeat_preserves_the_new_seat() {
-        let mut roster = battle_account().crew.unwrap();
+        let mut player = crew_player();
         let seated = return_vehicle(7, vec![vec![5]]);
         let target = CrewVehicle {
             specialization: 222,
             ..return_vehicle(8, vec![vec![3]])
         };
-        roster.assign(&seated, Some(0), Some(1)).unwrap();
-        let member = roster.active_mut(1).unwrap();
-        member.training.perks = vec![6, 46];
-        member.training.bonus_perks = vec![39];
-        member.training.last_perk_level = 25;
-        let xp = member.training.skill_xp();
-
-        roster
-            .change_role(1, 3, &target, Some(&seated), &[3])
+        player
+            .attempts_to(|roster| roster.assign(&seated, Some(0), Some(1)))
             .unwrap();
-        let member = roster.active(1).unwrap();
+        player.attempts_to(with_member(1, |member| {
+            member.training.perks = vec![6, 46];
+            member.training.bonus_perks = vec![39];
+            member.training.last_perk_level = 25;
+        }));
+        let xp = player.asks(active_member(1)).training.skill_xp();
+
+        player
+            .attempts_to(|roster| roster.change_role(1, 3, &target, Some(&seated), &[3]))
+            .unwrap();
+        let member = player.asks(active_member(1));
         assert_eq!(member.seat, None);
         assert_eq!(member.role, 3);
         assert_eq!(member.specialization, 111);
@@ -1079,19 +1155,23 @@ mod tests {
         assert_eq!(member.training.skill_xp(), xp);
         assert!(member.training.unspent_xp > 0);
 
-        roster.assign(&target, Some(0), Some(1)).unwrap();
-        let before = roster.clone();
-        roster
-            .change_role(1, 3, &target, Some(&target), &[])
+        player
+            .attempts_to(|roster| roster.assign(&target, Some(0), Some(1)))
             .unwrap();
-        assert_eq!(roster, before);
+        let before = player.asks(Clone::clone);
+        player
+            .attempts_to(|roster| roster.change_role(1, 3, &target, Some(&target), &[]))
+            .unwrap();
+        assert_eq!(player.ability(), &before);
     }
 
     #[test]
     fn change_role_rejects_locked_seats_and_incompatible_recruit_or_vehicle_facts() {
-        let mut roster = battle_account().crew.unwrap();
+        let mut player = crew_player();
         let seated = return_vehicle(7, vec![vec![5]]);
-        roster.assign(&seated, Some(0), Some(1)).unwrap();
+        player
+            .attempts_to(|roster| roster.assign(&seated, Some(0), Some(1)))
+            .unwrap();
         let locked = CrewVehicle {
             crew_locked: true,
             ..seated.clone()
@@ -1105,7 +1185,7 @@ mod tests {
             nation: 1,
             ..target.clone()
         };
-        let before = roster.clone();
+        let before = player.asks(Clone::clone);
         for (seat, vehicle, role, allowed) in [
             (&locked, &target, 3, &[][..]),
             (&seated, &target, 3, &[5][..]),
@@ -1114,21 +1194,28 @@ mod tests {
             (&seated, &target, 5, &[][..]),
         ] {
             assert_eq!(
-                roster.change_role(1, role, vehicle, Some(seat), allowed),
+                player.attempts_to(|roster| roster.change_role(
+                    1,
+                    role,
+                    vehicle,
+                    Some(seat),
+                    allowed
+                )),
                 Err(ProgressionError::InvalidRequest)
             );
-            assert_eq!(roster, before);
+            assert_eq!(player.ability(), &before);
         }
     }
 
     #[test]
     fn retraining_a_changed_role_charges_only_after_eligibility_and_funds_checks() {
         let mut account = battle_account();
-        let mut roster = account.crew.take().unwrap();
-        let member = roster.active_mut(1).unwrap();
-        member.role_change_target = Some(222);
-        member.training.unspent_xp = CrewTraining::level_cost(100, 1);
-        let before = member.clone();
+        let mut player = Actor::named("Player").who_can(account.crew.take().unwrap());
+        player.attempts_to(with_member(1, |member| {
+            member.role_change_target = Some(222);
+            member.training.unspent_xp = CrewTraining::level_cost(100, 1);
+        }));
+        let before = player.asks(active_member(1)).clone();
         let target = CrewVehicle {
             inventory_id: None,
             nation: 0,
@@ -1150,33 +1237,43 @@ mod tests {
             (None, CrewRecruitment::Free),
         ] {
             assert_eq!(
-                roster.retrain(&mut account, 1, seat, &target, course),
+                player.attempts_to(|roster| roster.retrain(&mut account, 1, seat, &target, course)),
                 Err(ProgressionError::InvalidRequest)
             );
-            assert_eq!(roster.active(1).unwrap(), &before);
+            assert_eq!(player.asks(active_member(1)), &before);
             assert_eq!(account.balances.credits, 10_000);
         }
         account.balances.credits = 9_999;
         assert_eq!(
-            roster.retrain(&mut account, 1, None, &target, CrewRecruitment::Credits),
+            player.attempts_to(|roster| roster.retrain(
+                &mut account,
+                1,
+                None,
+                &target,
+                CrewRecruitment::Credits
+            )),
             Err(ProgressionError::NotEnoughMoney)
         );
-        assert_eq!(roster.active(1).unwrap(), &before);
+        assert_eq!(player.asks(active_member(1)), &before);
         assert_eq!(account.balances.credits, 9_999);
 
         account.balances.credits = 10_000;
-        roster
-            .retrain(&mut account, 1, None, &target, CrewRecruitment::Credits)
+        player
+            .attempts_to(|roster| {
+                roster.retrain(&mut account, 1, None, &target, CrewRecruitment::Credits)
+            })
             .unwrap();
-        let retrained = roster.active(1).unwrap().clone();
+        let retrained = player.asks(active_member(1)).clone();
         assert_eq!(retrained.specialization, 222);
         assert_eq!(retrained.training.efficiency_xp, 40_000);
         assert_eq!(retrained.role_change_target, None);
         assert_eq!(account.balances.credits, 0);
-        roster
-            .retrain(&mut account, 1, None, &target, CrewRecruitment::Free)
+        player
+            .attempts_to(|roster| {
+                roster.retrain(&mut account, 1, None, &target, CrewRecruitment::Free)
+            })
             .unwrap();
-        assert_eq!(roster.active(1).unwrap(), &retrained);
+        assert_eq!(player.asks(active_member(1)), &retrained);
         assert_eq!(account.balances.credits, 0);
     }
 
@@ -1206,19 +1303,22 @@ mod tests {
             member.seat = Some(CrewSeat { vehicle: 1, slot });
         }
         crew.active_mut(3).unwrap().specialization = 222;
-        let before = crew.clone();
+        let mut player = Actor::named("Commander").who_can(crew);
+        let before = player.asks(Clone::clone);
         assert_eq!(
-            book.apply(&mut account, &mut crew, 2, Some(1), None, &vehicle),
+            player.attempts_to(|crew| book.apply(&mut account, crew, 2, Some(1), None, &vehicle)),
             Err(ProgressionError::InvalidRequest)
         );
-        assert_eq!(crew, before);
+        assert_eq!(player.ability(), &before);
         assert_eq!(account.progression.depot[&book.item], 2);
 
         vehicle.premium = true;
-        book.apply(&mut account, &mut crew, 2, Some(1), None, &vehicle)
+        player
+            .attempts_to(|crew| book.apply(&mut account, crew, 2, Some(1), None, &vehicle))
             .unwrap();
         assert!(
-            crew.members
+            player
+                .asks(|crew| &crew.members)
                 .values()
                 .all(|member| member.training.skill_xp() == 200)
         );
@@ -1227,64 +1327,74 @@ mod tests {
 
     #[test]
     fn accelerated_combat_xp_follows_the_battle_crew_and_uses_seat_order_for_ties() {
-        let mut account = battle_account();
+        let mut player = Actor::named("Player").who_can(battle_account());
         let seats = [Some(2), None, Some(1)];
-        account.progression.vehicle_xp.insert(1, 900);
-        account
-            .award_battle_experience(1, &seats, true, 100, 100)
+        player.attempts_to(|account| account.progression.vehicle_xp.insert(1, 900));
+        player
+            .attempts_to(battle_rewards(1, &seats, true, 100, 100))
             .unwrap();
-        let crew = account.crew.as_ref().unwrap();
+        let crew = player.asks(battle_crew);
         assert_eq!(crew.members[&2].training.skill_xp(), 200);
         assert_eq!(crew.members[&1].training.skill_xp(), 100);
         assert_eq!(crew.members[&3].training.skill_xp(), 0);
-        assert_eq!(account.progression.vehicle_xp[&1], 900);
+        assert_eq!(
+            player.asks(|account| account.progression.vehicle_xp[&1]),
+            900
+        );
 
-        let crew = account.crew.as_mut().unwrap();
-        crew.members.get_mut(&2).unwrap().training.efficiency_xp = MAX_EFFICIENCY_XP - 50;
-        account
-            .award_battle_experience(1, &seats, true, 100, 100)
+        player.attempts_to(train_member(2, |training| {
+            training.efficiency_xp = MAX_EFFICIENCY_XP - 50
+        }));
+        player
+            .attempts_to(battle_rewards(1, &seats, true, 100, 100))
             .unwrap();
-        let crew = account.crew.as_ref().unwrap();
+        let crew = player.asks(battle_crew);
         assert_eq!(crew.members[&2].training.efficiency_xp, MAX_EFFICIENCY_XP);
         assert_eq!(crew.members[&2].training.skill_xp(), 350);
         assert_eq!(crew.members[&1].training.skill_xp(), 200);
 
-        account
-            .award_battle_experience(1, &seats, true, 100, 100)
+        player
+            .attempts_to(battle_rewards(1, &seats, true, 100, 100))
             .unwrap();
-        let crew = account.crew.as_ref().unwrap();
+        let crew = player.asks(battle_crew);
         assert_eq!(crew.members[&2].training.skill_xp(), 450);
         assert_eq!(crew.members[&1].training.skill_xp(), 400);
     }
 
     #[test]
     fn combat_xp_accrues_when_disabled_or_without_a_trainable_recipient() {
-        let mut account = battle_account();
+        let mut player = Actor::named("Player").who_can(battle_account());
         let seats = [Some(1)];
-        account
-            .award_battle_experience(1, &seats, false, 70, 100)
+        player
+            .attempts_to(battle_rewards(1, &seats, false, 70, 100))
             .unwrap();
-        let crew = account.crew.as_mut().unwrap();
-        let training = &mut crew.members.get_mut(&1).unwrap().training;
-        assert_eq!(training.skill_xp(), 100);
-        training.add_xp(u32::MAX);
-        account
-            .award_battle_experience(1, &seats, true, 50, 100)
+        assert_eq!(
+            player.asks(battle_crew).members[&1].training.skill_xp(),
+            100
+        );
+        player.attempts_to(train_member(1, |training| {
+            training.add_xp(u32::MAX);
+        }));
+        player
+            .attempts_to(battle_rewards(1, &seats, true, 50, 100))
             .unwrap();
-        assert_eq!(account.progression.vehicle_xp[&1], 120);
+        assert_eq!(
+            player.asks(|account| account.progression.vehicle_xp[&1]),
+            120
+        );
     }
 
     #[test]
     fn invalid_battle_crew_cannot_partially_award_xp() {
-        let mut account = battle_account();
-        let before = account.crew.clone();
+        let mut player = Actor::named("Player").who_can(battle_account());
+        let before = player.asks(|account| account.crew.clone());
         for seats in [[Some(1), Some(1)], [Some(1), Some(99)]] {
             assert_eq!(
-                account.award_battle_experience(1, &seats, true, 100, 100),
+                player.attempts_to(battle_rewards(1, &seats, true, 100, 100)),
                 Err(ProgressionError::InvalidRequest)
             );
         }
-        assert_eq!(account.crew, before);
-        assert!(account.progression.vehicle_xp.is_empty());
+        assert_eq!(player.asks(|account| &account.crew), &before);
+        assert!(player.asks(|account| account.progression.vehicle_xp.is_empty()));
     }
 }

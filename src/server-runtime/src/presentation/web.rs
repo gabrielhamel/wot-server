@@ -106,6 +106,18 @@ mod tests {
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tower::ServiceExt;
     use tracing_subscriber::prelude::*;
+    use wot_screenplay::Actor;
+
+    fn fetch(path: &str) -> impl AsyncFnOnce(&Router) -> Response {
+        let request = Request::get(path)
+            .header(
+                "traceparent",
+                "00-01010101010101010101010101010101-0202020202020202-01",
+            )
+            .body(Body::empty())
+            .unwrap();
+        async move |router: &Router| router.clone().oneshot(request).await.unwrap()
+    }
 
     #[tokio::test]
     async fn serves_embedded_pages_and_assets_with_request_traces() {
@@ -116,20 +128,9 @@ mod tests {
         let subscriber = tracing_subscriber::registry()
             .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("web-test")));
         let _subscriber = tracing::subscriber::set_default(subscriber);
-        let router = pages(None, true, true, Vec::new()).unwrap();
-        let fetch = |path: &str| {
-            router.clone().oneshot(
-                Request::get(path)
-                    .header(
-                        "traceparent",
-                        "00-01010101010101010101010101010101-0202020202020202-01",
-                    )
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-        };
+        let browser = Actor::named("Browser").who_can(pages(None, true, true, Vec::new()).unwrap());
 
-        let dashboard = fetch("/dashboard/").await.unwrap();
+        let dashboard = browser.asks_async(fetch("/dashboard/")).await;
         assert_eq!(dashboard.status(), StatusCode::OK);
         assert_eq!(
             dashboard.headers()[header::CONTENT_TYPE],
@@ -146,7 +147,9 @@ mod tests {
         let html = std::str::from_utf8(&body).unwrap();
         let (_, script) = html.split_once("src=\"/assets/").unwrap();
         let (script, _) = script.split_once('"').unwrap();
-        let asset = fetch(&format!("/assets/{script}")).await.unwrap();
+        let asset = browser
+            .asks_async(fetch(&format!("/assets/{script}")))
+            .await;
         assert_eq!(asset.status(), StatusCode::OK);
         assert!(
             asset.headers()[header::CONTENT_TYPE]
@@ -154,7 +157,7 @@ mod tests {
                 .unwrap()
                 .contains("javascript")
         );
-        let shop = fetch("/shop/").await.unwrap();
+        let shop = browser.asks_async(fetch("/shop/")).await;
         assert_eq!(shop.status(), StatusCode::OK);
         assert!(
             shop.headers()[header::CONTENT_SECURITY_POLICY]
@@ -163,7 +166,10 @@ mod tests {
                 .contains("form-action 'none'")
         );
         assert_eq!(
-            fetch("/assets/missing.js").await.unwrap().status(),
+            browser
+                .asks_async(fetch("/assets/missing.js"))
+                .await
+                .status(),
             StatusCode::NOT_FOUND
         );
 

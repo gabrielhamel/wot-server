@@ -76,6 +76,7 @@ mod tests {
         InMemoryMetricExporter, SdkMeterProvider,
         data::{AggregatedMetrics, MetricData},
     };
+    use wot_screenplay::Actor;
 
     #[test]
     fn records_skipped_intervals_at_the_scheduler_boundary() {
@@ -83,9 +84,12 @@ mod tests {
         let provider = SdkMeterProvider::builder()
             .with_periodic_exporter(exporter.clone())
             .build();
-        let metrics = GatewayMetrics::new(&provider.meter("gateway-test"));
+        let mut gateway =
+            Actor::named("Gateway").who_can(GatewayMetrics::new(&provider.meter("gateway-test")));
         for delay in [99, 100, 250] {
-            metrics.record_battle_tick(Duration::from_millis(delay), Duration::from_millis(5));
+            gateway.attempts_to(|metrics| {
+                metrics.record_battle_tick(Duration::from_millis(delay), Duration::from_millis(5))
+            });
         }
 
         provider.force_flush().unwrap();

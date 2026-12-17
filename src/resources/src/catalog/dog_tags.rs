@@ -42,6 +42,7 @@ fn starting_components(catalog: &Element) -> Result<[i32; 2]> {
 mod tests {
     use super::*;
     use crate::pxml::Value;
+    use wot_screenplay::Actor;
 
     fn catalog(selected: &str, hidden: bool) -> Element {
         let mut catalog = Element::new();
@@ -61,16 +62,11 @@ mod tests {
 
     #[test]
     fn resolves_the_client_starting_background_and_engraving() {
-        assert_eq!(
-            starting_components(&catalog("7 13", false)).unwrap(),
-            [13, 7]
-        );
+        let player = Actor::named("Player").who_can(starting_components);
+        assert_eq!(player.reads(&catalog("7 13", false)).unwrap(), [13, 7]);
         for invalid in ["", "7", "7 13 5", "5 13", "7 5", "7 7", "7 999", "seven 13"] {
-            assert!(
-                starting_components(&catalog(invalid, false)).is_err(),
-                "{invalid}"
-            );
+            assert!(player.reads(&catalog(invalid, false)).is_err(), "{invalid}");
         }
-        assert!(starting_components(&catalog("13 7", true)).is_err());
+        assert!(player.reads(&catalog("13 7", true)).is_err());
     }
 }

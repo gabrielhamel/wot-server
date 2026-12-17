@@ -279,38 +279,23 @@ fn vector<'a>(input: &mut &'a [u8], width: Option<usize>) -> Result<&'a [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn preserves_chunk_local_indices_for_grouped_instances_and_trees() {
-        let words = [
-            12,
-            2,
-            0x8083,
-            0,
-            3,
-            0x8084,
-            3,
-            1, // chunks
-            8,
-            4,
-            0,
-            1,
-            2,
-            2,
-            3,
-            3,
-            4,
-            4, // ranges
-            4,
-            5,
-            5390,
-            5391,
-            1 << 31 | 12,
-            5387,
-            5392, // instances
-        ];
-        let data: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-        let mapping = destructible_numbers(&data).unwrap();
+        let chunks = [12, 2, 0x8083, 0, 3, 0x8084, 3, 1];
+        let ranges = [8, 4, 0, 1, 2, 2, 3, 3, 4, 4];
+        let instances = [4, 5, 5390, 5391, 1 << 31 | 12, 5387, 5392];
+        let section: Vec<u8> = chunks
+            .into_iter()
+            .chain(ranges)
+            .chain(instances)
+            .flat_map(u32::to_le_bytes)
+            .collect();
+
+        let extractor = Actor::named("Resource extractor").who_can(section);
+        let mapping = extractor.asks(|data| destructible_numbers(data)).unwrap();
+
         assert_eq!(
             mapping,
             HashMap::from([

@@ -37,13 +37,21 @@ pub(super) fn advertised_base(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn destination(
+        configured: Option<SocketAddrV4>,
+        bound: SocketAddr,
+    ) -> impl FnOnce(&SocketAddr) -> io::Result<SocketAddrV4> {
+        move |&client| advertised_base(configured, bound, client)
+    }
 
     #[test]
     fn wildcard_listener_advertises_a_reachable_interface_and_actual_port() {
         let bound = "0.0.0.0:20017".parse().unwrap();
-        let client = "127.0.0.1:41000".parse().unwrap();
+        let player = Actor::named("Local player").who_can("127.0.0.1:41000".parse().unwrap());
         assert_eq!(
-            advertised_base(None, bound, client).unwrap(),
+            player.asks(destination(None, bound)).unwrap(),
             "127.0.0.1:20017".parse().unwrap()
         );
     }
@@ -51,14 +59,14 @@ mod tests {
     #[test]
     fn explicit_destination_and_concrete_listener_take_precedence_over_routing() {
         let bound = "192.0.2.1:41000".parse().unwrap();
-        let client = "127.0.0.1:42000".parse().unwrap();
+        let player = Actor::named("Local player").who_can("127.0.0.1:42000".parse().unwrap());
         let external = "198.51.100.1:20017".parse().unwrap();
         assert_eq!(
-            advertised_base(Some(external), bound, client).unwrap(),
+            player.asks(destination(Some(external), bound)).unwrap(),
             external
         );
         assert_eq!(
-            SocketAddr::V4(advertised_base(None, bound, client).unwrap()),
+            SocketAddr::V4(player.asks(destination(None, bound)).unwrap()),
             bound
         );
     }
@@ -66,10 +74,12 @@ mod tests {
     #[test]
     fn local_clients_bypass_the_public_destination_when_loopback_is_bound() {
         let external = "198.51.100.1:30017".parse().unwrap();
-        let client = "127.0.0.1:42000".parse().unwrap();
+        let player = Actor::named("Local player").who_can("127.0.0.1:42000".parse().unwrap());
         for bound in ["0.0.0.0:41000", "127.0.0.1:41000"] {
             assert_eq!(
-                advertised_base(Some(external), bound.parse().unwrap(), client).unwrap(),
+                player
+                    .asks(destination(Some(external), bound.parse().unwrap()))
+                    .unwrap(),
                 "127.0.0.1:41000".parse().unwrap()
             );
         }
@@ -79,13 +89,14 @@ mod tests {
     fn remote_clients_keep_the_public_destination() {
         let external = "198.51.100.1:30017".parse().unwrap();
         for client in ["192.168.1.42:42000", "203.0.113.42:42000"] {
+            let player = Actor::named("Remote player").who_can(client.parse().unwrap());
             assert_eq!(
-                advertised_base(
-                    Some(external),
-                    "0.0.0.0:41000".parse().unwrap(),
-                    client.parse().unwrap()
-                )
-                .unwrap(),
+                player
+                    .asks(destination(
+                        Some(external),
+                        "0.0.0.0:41000".parse().unwrap()
+                    ))
+                    .unwrap(),
                 external
             );
         }

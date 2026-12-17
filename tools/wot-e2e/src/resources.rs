@@ -183,33 +183,40 @@ fn check_manifest(bundle: &Path, version: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    use tempfile::TempDir;
+    use wot_resources::pxml::{self, Element, Value};
 
     #[test]
     fn preserves_the_complete_version_used_as_the_cache_key() {
-        let xml = "<root><version> v.1.2.3.4 \t#100 </version></root>";
-        assert_eq!(game_version(xml).unwrap(), "v.1.2.3.4 \t#100");
-        assert_eq!(
-            game_version("<root><version>1.2.3.4</version></root>").unwrap(),
-            "1.2.3.4"
-        );
+        let runner = Actor::named("Test runner").who_can(game_version);
+        let cache_key = |version: &str| {
+            let xml = format!("<root><version>{version}</version></root>");
+            runner.reads(&xml)
+        };
+
+        assert_eq!(cache_key(" v.1.2.3.4 \t#100 ").unwrap(), "v.1.2.3.4 \t#100");
+        assert_eq!(cache_key("1.2.3.4").unwrap(), "1.2.3.4");
         for invalid in ["", "1.2.3", "1.2.3.4\n#100", "1.2.3.4 #", "1.2.3.4 #x"] {
-            assert!(game_version(&format!("<root><version>{invalid}</version></root>")).is_err());
+            assert!(cache_key(invalid).is_err(), "{invalid}");
         }
     }
 
-    #[test]
-    fn rejects_a_bundle_for_another_build() {
-        let bundle = tempfile::tempdir().unwrap();
-        ResourceBundle::write_manifest_with_version(
-            bundle.path(),
-            Default::default(),
-            Some("v.1.2.3.4 #100".into()),
-        )
-        .unwrap();
-        assert!(check_manifest(bundle.path(), "v.1.2.3.4 #100").is_err());
+    fn write_manifest(version: &str) -> impl FnOnce(&mut TempDir) + '_ {
+        move |bundle| {
+            ResourceBundle::write_manifest_with_version(
+                bundle.path(),
+                Default::default(),
+                Some(version.into()),
+            )
+            .unwrap();
+        }
+    }
+
+    fn install_scenery(bundle: &mut TempDir) {
         let scripts = bundle.path().join("res/scripts");
         fs::create_dir_all(&scripts).unwrap();
-        use wot_resources::pxml::{self, Element, Value};
         let write = |path, data: &Element| {
             pxml::to_writer(File::create(path).unwrap(), data).unwrap();
         };
@@ -225,7 +232,20 @@ mod tests {
         let system = bundle.path().join("res/system/data");
         fs::create_dir_all(&system).unwrap();
         write(system.join("material_kinds.xml"), &Element::new());
-        check_manifest(bundle.path(), "v.1.2.3.4 #100").unwrap();
-        assert!(check_manifest(bundle.path(), "v.1.2.3.4 #101").is_err());
+    }
+
+    fn bundle_for(version: &str) -> impl FnOnce(&TempDir) -> Result<()> + '_ {
+        move |bundle| check_manifest(bundle.path(), version)
+    }
+
+    #[test]
+    fn rejects_a_bundle_for_another_build() {
+        let mut runner = Actor::named("Test runner").who_can(tempfile::tempdir().unwrap());
+        runner.attempts_to(write_manifest("v.1.2.3.4 #100"));
+        assert!(runner.asks(bundle_for("v.1.2.3.4 #100")).is_err());
+
+        runner.attempts_to(install_scenery);
+        runner.asks(bundle_for("v.1.2.3.4 #100")).unwrap();
+        assert!(runner.asks(bundle_for("v.1.2.3.4 #101")).is_err());
     }
 }

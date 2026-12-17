@@ -64,7 +64,8 @@ mod tests {
     fn pitch_stops_at_first_obstruction_and_allows_downhill_falls() {
         use std::f32::consts::FRAC_PI_2;
         for boundary in [0.5_f32, FRAC_PI_2, 2.0] {
-            let pitch = fall_limit(|pitch| pitch >= boundary);
+            let surveyor = wot_screenplay::Actor::named("Surveyor").who_can(boundary);
+            let pitch = surveyor.asks(|&obstacle| fall_limit(|pitch| pitch >= obstacle));
             assert!((boundary..boundary + 0.001).contains(&pitch));
         }
         assert_eq!(fall_limit(|_| false), MAX_LIMIT);

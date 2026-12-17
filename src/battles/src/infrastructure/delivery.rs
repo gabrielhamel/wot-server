@@ -356,10 +356,11 @@ mod tests {
     #[test]
     fn full_output_queue_drops_only_the_unreliable_snapshot() {
         let (outbox, mut outputs) = mpsc::channel(1);
-        let mut delivery =
-            QueuedDelivery::new(SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0), outbox);
+        let mut gateway = wot_screenplay::Actor::named("Delivery gateway").who_can(
+            QueuedDelivery::new(SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0), outbox),
+        );
         let participant = ParticipantId(3);
-        delivery.disconnect(participant);
+        gateway.attempts_to(|delivery| delivery.disconnect(participant));
         let snapshot = || BattlePositions {
             battle_id: 1,
             tick: 7,
@@ -368,7 +369,7 @@ mod tests {
             spans: Vec::new(),
         };
 
-        delivery.publish_positions(snapshot());
+        gateway.attempts_to(|delivery| delivery.publish_positions(snapshot()));
         let BattleOutput::Deliver(disconnect) = outputs.try_recv().unwrap() else {
             panic!("disconnect should keep its slot");
         };
@@ -378,7 +379,7 @@ mod tests {
             Err(mpsc::error::TryRecvError::Empty)
         ));
 
-        delivery.publish_positions(snapshot());
+        gateway.attempts_to(|delivery| delivery.publish_positions(snapshot()));
         assert!(matches!(outputs.try_recv(), Ok(BattleOutput::Positions(_))));
     }
 }

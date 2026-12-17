@@ -3,6 +3,7 @@ use crate::application::GarageMutation;
 use crate::infrastructure::postgres::PostgresAccounts;
 use crate::{AccountRepository, AccountSnapshot, GrantCurrency};
 use sqlx::migrate::Migrate;
+use wot_screenplay::Actor;
 
 fn grant_bonds(amount: i64) -> PlayerGrant {
     PlayerGrant::Currency {
@@ -25,6 +26,26 @@ fn plan(mut snapshot: AccountSnapshot, amount: i64) -> ProgressionChange {
         snapshot,
         previous_revision,
     }
+}
+
+fn account_snapshot(id: i64) -> impl AsyncFnOnce(&PostgresAccounts) -> AccountSnapshot {
+    async move |repository: &PostgresAccounts| repository.snapshot(id).await.unwrap()
+}
+
+fn commit_grant(
+    change: &ProgressionChange,
+    key: &GrantOperationId,
+    grant: PlayerGrant,
+) -> impl AsyncFnOnce(&mut PgPool) -> Result<GrantWrite> {
+    async move |pool: &mut PgPool| save(pool, change, key, grant).await
+}
+
+fn receipt_for(
+    account: i64,
+    key: &GrantOperationId,
+    grant: PlayerGrant,
+) -> impl AsyncFnOnce(&PgPool) -> Option<GrantReceipt> {
+    async move |pool: &PgPool| find(pool, account, key, grant).await.unwrap()
 }
 
 #[tokio::test]
@@ -59,14 +80,16 @@ async fn grant_receipts_serialize_retries_and_roll_back_stale_operations() {
         .bind(&name).bind(format!("{name}-other")).fetch_all(&pool).await.unwrap();
     let account = ids[0];
     let other = ids[1];
-    let repository = PostgresAccounts::new(pool.clone());
+    let reader = Actor::named("Account reader").who_can(PostgresAccounts::new(pool.clone()));
+    let mut admin = Actor::named("Administrator").who_can(pool.clone());
     let key = GrantOperationId::parse(&name).unwrap();
     let next_key = GrantOperationId::parse(&format!("{name}-next")).unwrap();
     let grant = grant_bonds(7);
-    let change = plan(repository.snapshot(account).await.unwrap(), 7);
+    let change = plan(reader.asks_async(account_snapshot(account)).await, 7);
+    let mut retry = Actor::named("Retrying administrator").who_can(pool.clone());
     let (a, b) = tokio::try_join!(
-        save(&pool, &change, &key, grant),
-        save(&pool, &change, &key, grant),
+        admin.attempts_to_async(commit_grant(&change, &key, grant)),
+        retry.attempts_to_async(commit_grant(&change, &key, grant)),
     )
     .unwrap();
     assert!(matches!(
@@ -79,40 +102,58 @@ async fn grant_receipts_serialize_retries_and_roll_back_stale_operations() {
             GrantWrite::Committed
         )
     ));
-    let after = repository.snapshot(account).await.unwrap();
+    let after = reader.asks_async(account_snapshot(account)).await;
     assert_eq!((after.revision, after.balances.bonds), (2, 7));
 
     assert!(matches!(
-        find(&pool, account, &key, grant_bonds(8)).await.unwrap(),
+        admin
+            .asks_async(receipt_for(account, &key, grant_bonds(8)))
+            .await,
         Some(GrantReceipt::OperationConflict)
     ));
-    let other_change = plan(repository.snapshot(other).await.unwrap(), 7);
+    let other_change = plan(reader.asks_async(account_snapshot(other)).await, 7);
     assert!(matches!(
-        save(&pool, &other_change, &key, grant).await.unwrap(),
+        admin
+            .attempts_to_async(commit_grant(&other_change, &key, grant))
+            .await
+            .unwrap(),
         GrantWrite::Existing(GrantReceipt::OperationConflict)
     ));
-    assert_eq!(repository.snapshot(other).await.unwrap().balances.bonds, 0);
+    assert_eq!(
+        reader
+            .asks_async(account_snapshot(other))
+            .await
+            .balances
+            .bonds,
+        0
+    );
 
     assert!(matches!(
-        save(&pool, &change, &next_key, grant).await.unwrap(),
+        admin
+            .attempts_to_async(commit_grant(&change, &next_key, grant))
+            .await
+            .unwrap(),
         GrantWrite::Stale
     ));
     assert!(
-        find(&pool, account, &next_key, grant)
+        admin
+            .asks_async(receipt_for(account, &next_key, grant))
             .await
-            .unwrap()
             .is_none()
     );
     let next = plan(after, 7);
     assert!(matches!(
-        save(&pool, &next, &next_key, grant).await.unwrap(),
+        admin
+            .attempts_to_async(commit_grant(&next, &next_key, grant))
+            .await
+            .unwrap(),
         GrantWrite::Committed
     ));
     assert!(matches!(
-        find(&pool, account, &key, grant).await.unwrap(),
+        admin.asks_async(receipt_for(account, &key, grant)).await,
         Some(GrantReceipt::Applied { revision: 2 })
     ));
-    let after = repository.snapshot(account).await.unwrap();
+    let after = reader.asks_async(account_snapshot(account)).await;
     assert_eq!((after.revision, after.balances.bonds), (3, 14));
     sqlx::query("DELETE FROM accounts.accounts WHERE id = ANY($1)")
         .bind(ids)

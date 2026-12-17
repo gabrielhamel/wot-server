@@ -50,15 +50,16 @@ fn export_targets(bot_level: LevelFilter) -> Targets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn exports_shared_map_and_telemetry_diagnostics() {
-        let targets = export_targets(LevelFilter::INFO);
+        let operator = Actor::named("Operator").who_can(export_targets(LevelFilter::INFO));
         for target in [
             "wot_resources::maps::collision::foliage",
             "wot_telemetry::otlp",
         ] {
-            assert!(targets.would_enable(target, &tracing::Level::WARN));
+            assert!(operator.asks(|targets| targets.would_enable(target, &tracing::Level::WARN)));
         }
     }
 }

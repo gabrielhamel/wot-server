@@ -377,6 +377,7 @@ fn stock_roll_chance(nominal: f32, required: f32, round: &ShellRange) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
     use wot_shared_kernel::ArmorDevice;
     fn plate(thickness: f32, cosine: f32, is_track: bool) -> Surface {
         Surface {
@@ -406,7 +407,7 @@ mod tests {
 
     #[test]
     fn stock_rolls_use_known_limits_and_uniform_probabilities_only() {
-        let mut round = ShellRange {
+        let mut gunner = Actor::named("Gunner").who_can(ShellRange {
             shell: 1,
             family: ShellFamily::He,
             penetration_mm: [100.0; 2],
@@ -414,37 +415,59 @@ mod tests {
             obstacle_penetration: true,
             obstacle_penetration_loss_mm: 10.0,
             ..Default::default()
-        };
+        });
         let estimate = |round: &ShellRange, path: &[Surface], complete| {
             estimate_path(path, round, Vec3::Z, 30.0, complete).unwrap()
         };
         let bare = [plate(60.0, 1.0, false)];
-        let best = estimate(&round, &bare, true);
+        let best = gunner.asks(|round| estimate(round, &bare, true));
         assert_eq!(best.penetration_chance, Some(1.0));
         assert_eq!(&best.covered_penetration_chance[..2], &[Some(1.0), None]);
-        assert_eq!(estimate(&round, &bare, false).penetration_chance, None);
+        assert_eq!(
+            gunner
+                .asks(|round| estimate(round, &bare, false))
+                .penetration_chance,
+            None
+        );
         let angled = [plate(60.0, 0.75, false)];
-        assert_eq!(estimate(&round, &angled, true).penetration_chance, None);
-        round.uniform_penetration = true;
-        let chance = estimate(&round, &angled, true).penetration_chance.unwrap();
+        assert_eq!(
+            gunner
+                .asks(|round| estimate(round, &angled, true))
+                .penetration_chance,
+            None
+        );
+        gunner.attempts_to(|round| round.uniform_penetration = true);
+        let chance = gunner
+            .asks(|round| estimate(round, &angled, true))
+            .penetration_chance
+            .unwrap();
         assert!((chance - 0.9).abs() < 0.0001);
-        round.penetration_spread = None;
-        assert_eq!(estimate(&round, &bare, true).penetration_chance, None);
+        gunner.attempts_to(|round| round.penetration_spread = None);
+        assert_eq!(
+            gunner
+                .asks(|round| estimate(round, &bare, true))
+                .penetration_chance,
+            None
+        );
     }
 
     #[test]
     fn screen_before_hull_precludes_he_confidence_and_ap_can_hit_both() {
-        let mut round = ShellRange {
+        let mut gunner = Actor::named("Gunner").who_can(ShellRange {
             family: ShellFamily::He,
             penetration_mm: [150.0; 2],
             penetration_spread: Some(0.25),
             ..Default::default()
-        };
+        });
         let path = [plate(15.0, 1.0, true), plate(40.0, 1.0, false)];
-        let he = estimate_path(&path, &round, Vec3::X, 20.0, true).unwrap();
+        let he = gunner
+            .asks(|round| estimate_path(&path, round, Vec3::X, 20.0, true))
+            .unwrap();
         assert!(he.track && he.penetration_chance.is_none_or(|p| p == 0.0));
-        round.family = ShellFamily::Ap;
-        let ap = estimate_path(&path, &round, Vec3::X, 20.0, true).unwrap();
+        gunner.attempts_to(|round| round.family = ShellFamily::Ap);
+        let ap = gunner
+            .asks(|round| estimate_path(&path, round, Vec3::X, 20.0, true))
+            .unwrap();
         assert!(ap.track && ap.hull);
         assert_eq!(ap.penetration_chance, Some(1.0));
         assert_eq!(ap.effective_armor_mm, 55.0);

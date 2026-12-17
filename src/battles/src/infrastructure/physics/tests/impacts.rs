@@ -1,5 +1,17 @@
 use super::*;
 
+fn battle_contacts(step: u32) -> impl FnOnce(&mut Vehicles) -> Vec<VehicleImpact> {
+    move |vehicles| vehicles.step(step, true)
+}
+
+fn countdown_contacts(step: u32) -> impl FnOnce(&mut Vehicles) -> Vec<VehicleImpact> {
+    move |vehicles| vehicles.step(step, false)
+}
+
+fn set_speeds(speeds: [f32; 2]) -> impl FnOnce(&mut Vehicles) {
+    move |vehicles| vehicles.approach(speeds)
+}
+
 struct Vehicles {
     physics: ArenaPhysics,
     states: [StepState; 2],
@@ -67,9 +79,11 @@ impl Vehicles {
 
 #[test]
 fn approaching_vehicles_report_one_local_contact_for_both_then_rearm_after_separation() {
-    let mut vehicles = Vehicles::new();
-    vehicles.approach([8.0, -4.0]);
-    let impacts: Vec<_> = (0..30).flat_map(|step| vehicles.step(step, true)).collect();
+    let mut referee = Actor::named("Collision referee").who_can(Vehicles::new());
+    referee.attempts_to(set_speeds([8.0, -4.0]));
+    let impacts: Vec<_> = (0..30)
+        .flat_map(|step| referee.attempts_to(battle_contacts(step)))
+        .collect();
     let [impact] = impacts.as_slice() else {
         panic!("expected one impact, got {impacts:?}");
     };
@@ -92,28 +106,33 @@ fn approaching_vehicles_report_one_local_contact_for_both_then_rearm_after_separ
         );
     }
     assert!((3.6..4.1).contains(&impact.world_point.z), "{impact:?}");
-    vehicles.approach([-4.0, 4.0]);
+    referee.attempts_to(set_speeds([-4.0, 4.0]));
     for step in 0..30 {
-        assert!(vehicles.step(step, true).is_empty());
+        assert!(referee.attempts_to(battle_contacts(step)).is_empty());
     }
-    vehicles.approach([8.0, -4.0]);
+    referee.attempts_to(set_speeds([8.0, -4.0]));
     assert_eq!(
-        (0..50).flat_map(|step| vehicles.step(step, true)).count(),
+        (0..50)
+            .flat_map(|step| referee.attempts_to(battle_contacts(step)))
+            .count(),
         1
     );
 }
 
 #[test]
 fn held_contact_from_the_countdown_stays_harmless_when_both_vehicles_push() {
-    let mut vehicles = Vehicles::new();
-    vehicles.approach([8.0, -8.0]);
+    let mut referee = Actor::named("Collision referee").who_can(Vehicles::new());
+    referee.attempts_to(set_speeds([8.0, -8.0]));
     for step in 0..30 {
-        assert!(vehicles.step(step, false).is_empty());
+        assert!(referee.attempts_to(countdown_contacts(step)).is_empty());
     }
-    assert_eq!(vehicles.physics.touching_vehicles.len(), 1);
+    assert_eq!(
+        referee.asks(|vehicles| vehicles.physics.touching_vehicles.len()),
+        1
+    );
     for step in 0..30 {
-        vehicles.approach([4.0, -4.0]);
-        assert!(vehicles.step(step, true).is_empty());
+        referee.attempts_to(set_speeds([4.0, -4.0]));
+        assert!(referee.attempts_to(battle_contacts(step)).is_empty());
     }
 }
 
@@ -143,9 +162,10 @@ fn a_mounted_turret_can_make_first_contact_and_reports_its_traverse_angle() {
     let mut pose = *collider.position_wrt_parent().unwrap();
     pose.rotation = Rotation::from_rotation_y(0.15);
     collider.set_position_wrt_parent(pose);
-    vehicles.approach([12.0, 5.0]);
+    let mut referee = Actor::named("Collision referee").who_can(vehicles);
+    referee.attempts_to(set_speeds([12.0, 5.0]));
     let impact = (0..30)
-        .flat_map(|step| vehicles.step(step, true))
+        .flat_map(|step| referee.attempts_to(battle_contacts(step)))
         .next()
         .unwrap();
     assert_eq!(impact.turret_contacts, [true, false]);
@@ -163,13 +183,15 @@ fn resting_on_another_vehicle_accumulates_only_vertical_support_until_separation
     vehicles.physics.world.bodies[bottom].set_translation(Vector::ZERO, true);
     vehicles.physics.world.bodies[top].set_translation(Vector::Y * 2.2, true);
     let mut samples = Vec::new();
+    let mut referee = Actor::named("Collision referee").who_can(vehicles);
     for step in 0..360 {
-        for impact in vehicles.step(step, true) {
+        for impact in referee.attempts_to(battle_contacts(step)) {
             if let Some(impulse) = impact.pressure_impulse_kns {
                 samples.push((step, impulse));
             }
         }
     }
+    let vehicles = referee.ability_mut();
     let top_chassis = vehicles
         .physics
         .chassis
@@ -195,7 +217,7 @@ fn resting_on_another_vehicle_accumulates_only_vertical_support_until_separation
     }
     vehicles.physics.world.bodies[top].set_translation(Vector::X * 20.0 + Vector::Y * 8.0, true);
     for step in 360..400 {
-        assert!(vehicles.step(step, true).is_empty());
+        assert!(referee.attempts_to(battle_contacts(step)).is_empty());
     }
 }
 
@@ -210,9 +232,10 @@ fn vehicles_in_free_fall_do_not_crush_one_another() {
     vehicles.physics.world.bodies[bottom].set_translation(Vector::Y * 50.0, true);
     vehicles.physics.world.bodies[top].set_translation(Vector::Y * (50.0 + height), true);
     vehicles.physics.world.gravity = Vector::NEG_Y * 9.81;
+    let mut referee = Actor::named("Collision referee").who_can(vehicles);
     for step in 0..60 {
-        let parameters = vehicles.physics.parameters;
-        for impact in vehicles.step(step, true) {
+        let parameters = referee.asks(|vehicles| vehicles.physics.parameters);
+        for impact in referee.attempts_to(battle_contacts(step)) {
             if let Some(impulse) = impact.pressure_impulse_kns {
                 assert_eq!(
                     crate::domain::ramming::pressure(impulse, Default::default(), &parameters).hp,
@@ -232,9 +255,10 @@ fn ramming_a_compound_hull_uses_the_mounted_contact_face() {
         Pose::from_translation(Vector::new(0.7, 0.0, 3.0)),
         SharedShape::cuboid(0.3, 0.3, 0.6),
     )]));
-    vehicles.approach([8.0, 0.0]);
+    let mut referee = Actor::named("Collision referee").who_can(vehicles);
+    referee.attempts_to(set_speeds([8.0, 0.0]));
     let impact = (0..35)
-        .flat_map(|step| vehicles.step(step, true))
+        .flat_map(|step| referee.attempts_to(battle_contacts(step)))
         .next()
         .unwrap();
     let point = impact.local_points[0];

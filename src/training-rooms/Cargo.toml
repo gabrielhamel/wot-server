@@ -6,3 +6,6 @@ license = "MIT"
 
 [dependencies]
 tracing.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

@@ -54,14 +54,12 @@ fn enemy_artillery_impact_marker_is_independent_of_camera_and_tracer_visibility(
             allied.vehicle.position = allied.tank.position;
             battle.players.get_mut(&loading).unwrap().entered = false;
             let mut delivery = ImpactDelivery::default();
-            launch_from_control(&mut battle, &wire, id, &mut delivery);
-            assert!(delivery.enemy_artillery_impacts.is_empty());
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(1),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(launch_from_control);
+            assert!(official.asks(feedback).enemy_artillery_impacts.is_empty());
+            official.attempts_to(advance_shells_to(
+                official.asks(battle_start) + Duration::from_secs(1),
+            ));
             if artillery {
                 let recipients: HashSet<_> = delivery
                     .enemy_artillery_impacts
@@ -158,10 +156,11 @@ fn himmelsdorf_ap_replay_reproduces_the_vehicle_and_scene_minimap_markers() {
             );
         }
         let mut delivery = ImpactDelivery::default();
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        let launch = battle.started_at;
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        let launch = official.asks(battle_start);
         for tick in 1..=15 {
-            battle.advance_projectiles(&mut delivery, &wire, id, launch + TICK * tick);
+            official.attempts_to(advance_shells_to(launch + TICK * tick));
         }
         let [(VICTIM, marker)] = delivery.enemy_artillery_impacts.as_slice() else {
             panic!("expected one enemy minimap marker")

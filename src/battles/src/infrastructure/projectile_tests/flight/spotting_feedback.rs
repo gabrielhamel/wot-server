@@ -33,7 +33,8 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
         }
         let mut delivery = ImpactDelivery::default();
         let now = battle.started_at;
-        battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now));
         let events_for_victim = |delivery: &ImpactDelivery, kind: u8| {
             let mut rows: Vec<_> = delivery
                 .feedback_events
@@ -46,19 +47,15 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
         };
         assert_eq!(events_for_victim(&delivery, 0), [(3, 0, 1)]);
         assert_eq!(events_for_victim(&delivery, 22), [(3, 0, 1), (4, 0, 1)]);
-        battle.advance_spotting(
-            &mut delivery,
-            &wire,
-            id,
-            now + Duration::from_millis(100),
-            &[],
-        );
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + Duration::from_millis(100)));
         assert_eq!(events_for_victim(&delivery, 0).len(), 1);
         assert_eq!(events_for_victim(&delivery, 22).len(), 2);
 
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
-        battle.advance_projectiles(&mut delivery, &wire, id, now + Duration::from_secs(1));
-        assert_eq!(battle.players[&VICTIM].tank.health, 90);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
+        official.attempts_to(advance_shells_to(now + Duration::from_secs(1)));
+        assert_eq!(official.asks(health_of(VICTIM)), 90);
         let five_hp = 0x0007_f800_0a00_fe10;
         assert_eq!(
             events_for_victim(&delivery, 1),
@@ -66,7 +63,8 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
         );
 
         battle.parameters.spotting_draw_metres = 1.0;
-        battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(2), &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + Duration::from_secs(2)));
         for scout in [NEARBY_VICTIM, SECOND_SCOUT] {
             let seat = &battle.players[&scout];
             assert!(!seat.visible_vehicles.contains(&22));
@@ -84,7 +82,8 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
 
         delivery.reject_hud = None;
         battle.players.get_mut(&NEARBY_VICTIM).unwrap().tank.health = 0;
-        battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(3), &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + Duration::from_secs(3)));
         let dead = &battle.players[&NEARBY_VICTIM];
         assert!(!dead.visible_vehicles.contains(&22));
         assert!(dead.minimap_positions.contains_key(&22));
@@ -172,7 +171,8 @@ fn glacier_artillery_camera_draws_distant_radio_contacts_without_spotting_from_a
                 modifiers: Default::default(),
             });
         }
-        battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now));
         let view = &battle.players[&SHOOTER];
         assert!(!view.visible_vehicles.contains(&22));
         assert!(view.minimap_positions.contains_key(&22));
@@ -195,13 +195,8 @@ fn glacier_artillery_camera_draws_distant_radio_contacts_without_spotting_from_a
             ),
             "accepted"
         );
-        battle.advance_spotting(
-            &mut delivery,
-            &wire,
-            id,
-            now + Duration::from_millis(100),
-            &[],
-        );
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + Duration::from_millis(100)));
         let view = &battle.players[&SHOOTER];
         assert!(view.visible_vehicles.contains(&22));
         assert!(!view.visible_vehicles.contains(&42));
@@ -211,14 +206,9 @@ fn glacier_artillery_camera_draws_distant_radio_contacts_without_spotting_from_a
             battle.reattach_artillery_camera(&mut delivery, SHOOTER),
             "accepted"
         );
-        battle.advance_spotting(
-            &mut delivery,
-            &wire,
-            id,
-            now + Duration::from_millis(200),
-            &[],
-        );
-        assert!(!battle.players[&SHOOTER].visible_vehicles.contains(&22));
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_visibility_at(now + Duration::from_millis(200)));
+        assert!(!official.asks(sees(SHOOTER, 22)));
         assert!(battle.players[&SHOOTER].minimap_positions.contains_key(&22));
     });
     let control = spans

@@ -44,17 +44,12 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
     let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("obstacle-climb")));
     let mut replicated = [None; 3];
     let mut wall_contact = false;
     let mut exited_ditch = false;
     let mut furthest_blocked = 0.0_f32;
-    tracing::subscriber::with_default(subscriber, || {
+    let analyst = telemetry_analyst("obstacle-climb");
+    {
         for driver in [1, 2, 3] {
             tracing::info_span!("game.command", driver)
                 .in_scope(|| drive(&mut simulation, &mut delivery, driver, 1));
@@ -86,7 +81,7 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
                 break;
             }
         }
-    });
+    }
     let players = &simulation.active[&id].players;
     for (index, driver) in [1, 2, 3].into_iter().enumerate() {
         assert_eq!(
@@ -103,8 +98,7 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
     );
     drop(simulation);
     drop(rx);
-    provider.force_flush().unwrap();
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     for (driver, entity) in [("1", "12"), ("2", "22"), ("3", "32")] {
         let command = spans
             .iter()
@@ -152,133 +146,135 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn broken_track_arrests_existing_momentum_and_replicates_the_stop() {
-    verify_brake_motion(true);
+    arena_host().attempts_to(check_braking(Stop::BrokenTrack));
 }
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn space_and_steering_replicate_brake_drift_and_stop() {
-    verify_brake_motion(false);
+    arena_host().attempts_to(check_braking(Stop::BrakeAndSteer));
 }
 
-fn verify_brake_motion(broken: bool) {
-    use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
-    use wot_shared_kernel::{Device, DeviceHealth};
+enum Stop {
+    BrokenTrack,
+    BrakeAndSteer,
+}
 
-    let (id, mut simulation) = prepare(2);
-    let battle = simulation.active.get_mut(&id).unwrap();
-    battle.players.get_mut(&ParticipantId(2)).unwrap().observer = true;
-    battle.ground = Arc::new(terrain::Terrain::flat_with_material(0));
-    battle.obstacles = obstacles::Scenery::default();
-    battle.physics = physics::ArenaPhysics::new(
-        &battle.ground,
-        &battle.obstacles,
-        battle.map.bounds,
-        battle.parameters,
-    )
-    .unwrap();
-    place(
-        battle.players.get_mut(&ParticipantId(1)).unwrap(),
-        Vec3::ZERO,
-        0.0,
-    );
-    let tank = &mut battle.players.get_mut(&ParticipantId(1)).unwrap().tank;
-    tank.performance.as_mut().unwrap().mobility.track_lock = true;
-    battle.physics.seed_vehicle_velocity(
-        &mut battle.players,
-        ParticipantId(1),
-        Vec3::Z * 12.0,
-        0.5,
-    );
-    if broken {
-        battle
-            .players
-            .get_mut(&ParticipantId(1))
-            .unwrap()
-            .tank
-            .apply_criticals(
-                &[Some(DeviceStrike {
-                    explosion: false,
-                    device: Device::TrackLeft,
-                    health: Some(DeviceHealth {
-                        maximum: 10,
-                        repaired: 5,
-                        repair_seconds: 30.0,
-                        fire_chance: 0.0,
-                    }),
-                    damage: u16::MAX,
-                    can_ignite_engine: false,
-                    impact: ImpactSegment {
-                        part: 0,
-                        start: [0; 3],
-                        end: [255; 3],
-                    },
-                })],
-                std::time::Instant::now(),
-            );
-    }
-    let start = battle.started_at;
-    let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
-    let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("broken-track-stop")));
-    let mut replica = None;
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::info_span!("game.command").in_scope(|| {
-            drive(
-                &mut simulation,
-                &mut delivery,
-                1,
-                if broken { 1 } else { 64 | 8 },
-            )
-        });
-        for tick in 1..=32 {
-            simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
-            while let Ok(message) = rx.try_recv() {
-                if let BattleOutput::Positions(snapshot) = message {
-                    replica = snapshot
-                        .vehicles
-                        .iter()
-                        .find(|v| v.entity_id == 12)
-                        .map(|v| v.position)
-                        .or(replica);
+fn check_braking(scenario: Stop) -> impl FnOnce(&mut LaunchArena) {
+    move |launch| {
+        use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
+        use wot_shared_kernel::{Device, DeviceHealth};
+
+        let (id, mut simulation) = launch(2);
+        let broken = matches!(scenario, Stop::BrokenTrack);
+        let battle = simulation.active.get_mut(&id).unwrap();
+        battle.players.get_mut(&ParticipantId(2)).unwrap().observer = true;
+        battle.ground = Arc::new(terrain::Terrain::flat_with_material(0));
+        battle.obstacles = obstacles::Scenery::default();
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            battle.map.bounds,
+            battle.parameters,
+        )
+        .unwrap();
+        place(
+            battle.players.get_mut(&ParticipantId(1)).unwrap(),
+            Vec3::ZERO,
+            0.0,
+        );
+        let tank = &mut battle.players.get_mut(&ParticipantId(1)).unwrap().tank;
+        tank.performance.as_mut().unwrap().mobility.track_lock = true;
+        battle.physics.seed_vehicle_velocity(
+            &mut battle.players,
+            ParticipantId(1),
+            Vec3::Z * 12.0,
+            0.5,
+        );
+        if broken {
+            battle
+                .players
+                .get_mut(&ParticipantId(1))
+                .unwrap()
+                .tank
+                .apply_criticals(
+                    &[Some(DeviceStrike {
+                        explosion: false,
+                        device: Device::TrackLeft,
+                        health: Some(DeviceHealth {
+                            maximum: 10,
+                            repaired: 5,
+                            repair_seconds: 30.0,
+                            fire_chance: 0.0,
+                        }),
+                        damage: u16::MAX,
+                        can_ignite_engine: false,
+                        impact: ImpactSegment {
+                            part: 0,
+                            start: [0; 3],
+                            end: [255; 3],
+                        },
+                    })],
+                    std::time::Instant::now(),
+                );
+        }
+        let start = battle.started_at;
+        let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
+        let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
+        let mut replica = None;
+        let analyst = telemetry_analyst("broken-track-stop");
+        {
+            tracing::info_span!("game.command").in_scope(|| {
+                drive(
+                    &mut simulation,
+                    &mut delivery,
+                    1,
+                    if broken { 1 } else { 64 | 8 },
+                )
+            });
+            for tick in 1..=32 {
+                simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
+                while let Ok(message) = rx.try_recv() {
+                    if let BattleOutput::Positions(snapshot) = message {
+                        replica = snapshot
+                            .vehicles
+                            .iter()
+                            .find(|v| v.entity_id == 12)
+                            .map(|v| v.position)
+                            .or(replica);
+                    }
                 }
             }
         }
-    });
-    let tank = &simulation.active[&id].players[&ParticipantId(1)].tank;
-    assert_eq!(tank.condition.disabled(Device::TrackLeft), broken);
-    assert!(tank.drive_readback().1.abs() < 0.05);
-    if broken {
-        assert!(tank.position.length() < 5.0);
+        let tank = &simulation.active[&id].players[&ParticipantId(1)].tank;
+        assert_eq!(tank.condition.disabled(Device::TrackLeft), broken);
+        assert!(tank.drive_readback().1.abs() < 0.05);
+        if broken {
+            assert!(tank.position.length() < 5.0);
+        }
+        assert_eq!(replica, Some(tank.position));
+        drop(simulation);
+        let spans = analyst.asks(finished_spans);
+        let control = spans.iter().find(|s| s.name == "battles.control").unwrap();
+        let has_drift = spans.iter().any(|motion| {
+            motion.name == "battles.world_motion"
+                && child_of(motion, control)
+                && has(motion, "output.world.brake_drift", "true")
+                && spans
+                    .iter()
+                    .any(|s| s.name == "battles.replication" && child_of(s, motion))
+        });
+        assert_eq!(has_drift, !broken);
+        assert!(spans.iter().any(|motion| {
+            motion.name == "battles.world_motion"
+                && child_of(motion, control)
+                && motion.attributes.iter().any(|a| {
+                    a.key.as_str() == "output.drive.speed_mps"
+                        && matches!(a.value, opentelemetry::Value::F64(v) if v.abs()<0.05)
+                })
+                && spans
+                    .iter()
+                    .any(|s| s.name == "battles.replication" && child_of(s, motion))
+        }));
     }
-    assert_eq!(replica, Some(tank.position));
-    drop(simulation);
-    provider.force_flush().unwrap();
-    let spans = exporter.get_finished_spans().unwrap();
-    let control = spans.iter().find(|s| s.name == "battles.control").unwrap();
-    let has_drift = spans.iter().any(|motion| {
-        motion.name == "battles.world_motion"
-            && child_of(motion, control)
-            && has(motion, "output.world.brake_drift", "true")
-            && spans
-                .iter()
-                .any(|s| s.name == "battles.replication" && child_of(s, motion))
-    });
-    assert_eq!(has_drift, !broken);
-    assert!(spans.iter().any(|motion| {
-        motion.name == "battles.world_motion"
-            && child_of(motion, control)
-            && motion.attributes.iter().any(|a| {
-                a.key.as_str() == "output.drive.speed_mps"
-                    && matches!(a.value, opentelemetry::Value::F64(v) if v.abs()<0.05)
-            })
-            && spans
-                .iter()
-                .any(|s| s.name == "battles.replication" && child_of(s, motion))
-    }));
 }

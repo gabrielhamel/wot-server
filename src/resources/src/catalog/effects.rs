@@ -118,6 +118,8 @@ fn effect_indices(table: &Element) -> Result<BTreeMap<String, u8>> {
 mod tests {
     use super::*;
     use crate::pxml::Value;
+    use wot_screenplay::Actor;
+
     #[test]
     fn resolves_penetration_and_resisted_stickers_from_each_shot_effect() {
         let mut stickers = Element::new();
@@ -139,8 +141,11 @@ mod tests {
             shot.add_children("targetStickers", Value::Element(Box::new(target)));
             effects.add_children(name, Value::Element(Box::new(shot)));
         }
+        let observer = Actor::named("Observer").who_can(stickers);
         assert_eq!(
-            damage_sticker_ids(&effects, &stickers).unwrap(),
+            observer
+                .asks(|stickers| damage_sticker_ids(&effects, stickers))
+                .unwrap(),
             BTreeMap::from([
                 (
                     "ap".to_owned(),

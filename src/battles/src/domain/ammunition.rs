@@ -272,6 +272,7 @@ impl Ammunition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn magazine() -> GunLoading {
         GunLoading {
@@ -283,48 +284,91 @@ mod tests {
         }
     }
 
+    fn fire(
+        gun: &GunLoading,
+        at: Instant,
+    ) -> impl FnOnce(&mut Ammunition) -> Result<(), &'static str> {
+        move |ammo| ammo.fire(gun, at)
+    }
+
+    fn reload(gun: &GunLoading, at: Instant) -> impl FnOnce(&mut Ammunition) -> &'static str {
+        move |ammo| ammo.manual_reload(gun, at)
+    }
+
+    fn select_shell(
+        gun: &GunLoading,
+        at: Instant,
+        shell: i32,
+        immediate: bool,
+    ) -> impl FnOnce(&mut Ammunition) -> &'static str {
+        move |ammo| ammo.select(gun, at, shell, immediate)
+    }
+
+    fn advance_to(gun: &GunLoading, at: Instant) -> impl FnOnce(&mut Ammunition) -> bool {
+        move |ammo| ammo.advance(gun, at)
+    }
+
+    fn loaded_rounds(shell: i32) -> impl FnOnce(&Ammunition) -> u16 {
+        move |ammo| ammo.loaded(shell)
+    }
+
     #[test]
     fn magazine_loading_and_the_interval_between_shots_have_separate_posture_factors() {
         let gun = magazine();
         let now = Instant::now();
         for (shot_interval, expected) in [(1.0, 2.0), (1.25, 2.5)] {
-            let mut ammo = Ammunition::new(vec![(10, 10)], gun.capacity, false);
-            ammo.update_reload_factors(now, 2.0, shot_interval);
-            ammo.fire(&gun, now).unwrap();
-            assert_eq!(ammo.cooldown.unwrap().seconds, expected);
-            assert_eq!(ammo.manual_reload(&gun, now), "reload_started");
-            assert_eq!(ammo.refill.unwrap().seconds, 16.0);
+            let mut loader = Actor::named("Loader").who_can(Ammunition::new(
+                vec![(10, 10)],
+                gun.capacity,
+                false,
+            ));
+            loader.attempts_to(|ammo| ammo.update_reload_factors(now, 2.0, shot_interval));
+            loader.attempts_to(fire(&gun, now)).unwrap();
+            assert_eq!(loader.asks(|ammo| ammo.cooldown).unwrap().seconds, expected);
+            assert_eq!(loader.attempts_to(reload(&gun, now)), "reload_started");
+            assert_eq!(loader.asks(|ammo| ammo.refill).unwrap().seconds, 16.0);
         }
     }
 
     #[test]
     fn unlimited_ammunition_preserves_magazine_and_autoreload_cycles() {
         let gun = magazine();
-        let mut ammo = Ammunition::new(vec![(10, 1), (20, 0)], gun.capacity, true);
+        let mut loader = Actor::named("Loader").who_can(Ammunition::new(
+            vec![(10, 1), (20, 0)],
+            gun.capacity,
+            true,
+        ));
         let now = Instant::now();
-        assert_eq!(ammo.select(&gun, now, 20, false), "shell_unavailable");
-        assert_eq!(ammo.loaded(10), 3);
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, now, 20, false)),
+            "shell_unavailable"
+        );
+        assert_eq!(loader.asks(loaded_rounds(10)), 3);
         for cycle in 0..3 {
             let start = now + Duration::from_secs(cycle * 12);
-            ammo.advance(&gun, start);
+            loader.attempts_to(advance_to(&gun, start));
             for offset in [0, 2, 4] {
                 let time = start + Duration::from_secs(offset);
-                assert!(ammo.fire(&gun, time).is_ok());
-                assert_eq!(ammo.fire(&gun, time), Err("reloading"));
+                assert!(loader.attempts_to(fire(&gun, time)).is_ok());
+                assert_eq!(loader.attempts_to(fire(&gun, time)), Err("reloading"));
             }
         }
-        assert_eq!(ammo.rounds, [(10, 3), (20, 0)]);
+        assert_eq!(
+            loader.asks(|ammo| ammo.rounds.as_slice()),
+            [(10, 3), (20, 0)]
+        );
 
         let gun = GunLoading {
             autoreload_times: vec![3.0, 4.0, 5.0],
             ..gun
         };
-        let mut ammo = Ammunition::new(vec![(10, 1)], gun.capacity, true);
-        assert!(ammo.fire(&gun, now).is_ok());
-        assert_eq!(ammo.loaded(10), 2);
-        assert!(ammo.advance(&gun, now + Duration::from_secs(5)));
-        assert_eq!(ammo.loaded(10), 3);
-        assert_eq!(ammo.rounds, [(10, 3)]);
+        let mut loader =
+            Actor::named("Loader").who_can(Ammunition::new(vec![(10, 1)], gun.capacity, true));
+        assert!(loader.attempts_to(fire(&gun, now)).is_ok());
+        assert_eq!(loader.asks(loaded_rounds(10)), 2);
+        assert!(loader.attempts_to(advance_to(&gun, now + Duration::from_secs(5))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 3);
+        assert_eq!(loader.asks(|ammo| ammo.rounds.as_slice()), [(10, 3)]);
     }
 
     #[test]
@@ -334,55 +378,101 @@ mod tests {
             ..magazine()
         };
         let now = Instant::now();
-        let mut ammo = Ammunition::new(vec![(10, 5), (20, 2)], gun.capacity, false);
-        ammo.fire(&gun, now).unwrap();
-        assert_eq!(ammo.select(&gun, now, 20, false), "shell_queued");
-        assert!(ammo.timers(&gun).iter().all(Option::is_some));
-        ammo.cancel_reload();
-        assert_eq!(ammo.settings(), [10, 10]);
-        assert!(ammo.timers(&gun).iter().all(Option::is_none));
-        assert!(!ammo.advance(&gun, now + Duration::from_secs(30)));
-        assert_eq!(ammo.loaded(10), 2);
-        assert_eq!(ammo.rounds, [(10, 4), (20, 2)]);
+        let mut loader = Actor::named("Loader").who_can(Ammunition::new(
+            vec![(10, 5), (20, 2)],
+            gun.capacity,
+            false,
+        ));
+        loader.attempts_to(fire(&gun, now)).unwrap();
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, now, 20, false)),
+            "shell_queued"
+        );
+        assert!(
+            loader
+                .asks(|ammo| ammo.timers(&gun))
+                .iter()
+                .all(Option::is_some)
+        );
+        loader.attempts_to(Ammunition::cancel_reload);
+        assert_eq!(loader.asks(Ammunition::settings), [10, 10]);
+        assert!(
+            loader
+                .asks(|ammo| ammo.timers(&gun))
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(!loader.attempts_to(advance_to(&gun, now + Duration::from_secs(30))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 2);
+        assert_eq!(
+            loader.asks(|ammo| ammo.rounds.as_slice()),
+            [(10, 4), (20, 2)]
+        );
     }
 
     #[test]
     fn changing_shells_queues_or_reloads_without_spending_unfired_rounds() {
         let gun = magazine();
-        let mut ammo = Ammunition::new(vec![(10, 5), (20, 2), (30, 0)], gun.capacity, false);
+        let mut loader = Actor::named("Loader").who_can(Ammunition::new(
+            vec![(10, 5), (20, 2), (30, 0)],
+            gun.capacity,
+            false,
+        ));
         let now = Instant::now();
-        assert_eq!(ammo.select(&gun, now, 30, false), "shell_unavailable");
-        assert_eq!(ammo.select(&gun, now, 20, false), "shell_queued");
-        assert_eq!(ammo.settings(), [10, 20]);
-        assert_eq!(ammo.loaded(10), 3);
-        assert!(ammo.fire(&gun, now).is_ok());
-        assert_eq!(ammo.fire(&gun, now), Err("reloading"));
-        assert_eq!(ammo.select(&gun, now, 20, true), "shell_change_started");
-        assert_eq!(ammo.settings(), [20, 20]);
-        assert_eq!(ammo.loaded(20), 0);
-        assert!(!ammo.advance(&gun, now + Duration::from_secs(5)));
-        assert!(ammo.advance(&gun, now + Duration::from_secs(8)));
-        assert_eq!(ammo.loaded(20), 2);
-        assert_eq!(ammo.rounds, [(10, 4), (20, 2), (30, 0)]);
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, now, 30, false)),
+            "shell_unavailable"
+        );
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, now, 20, false)),
+            "shell_queued"
+        );
+        assert_eq!(loader.asks(Ammunition::settings), [10, 20]);
+        assert_eq!(loader.asks(loaded_rounds(10)), 3);
+        assert!(loader.attempts_to(fire(&gun, now)).is_ok());
+        assert_eq!(loader.attempts_to(fire(&gun, now)), Err("reloading"));
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, now, 20, true)),
+            "shell_change_started"
+        );
+        assert_eq!(loader.asks(Ammunition::settings), [20, 20]);
+        assert_eq!(loader.asks(loaded_rounds(20)), 0);
+        assert!(!loader.attempts_to(advance_to(&gun, now + Duration::from_secs(5))));
+        assert!(loader.attempts_to(advance_to(&gun, now + Duration::from_secs(8))));
+        assert_eq!(loader.asks(loaded_rounds(20)), 2);
+        assert_eq!(
+            loader.asks(|ammo| ammo.rounds.as_slice()),
+            [(10, 4), (20, 2), (30, 0)]
+        );
         let change = now + Duration::from_secs(10);
-        assert_eq!(ammo.select(&gun, change, 10, true), "shell_change_started");
-        assert!(ammo.advance(&gun, change + Duration::from_secs(5)));
-        assert_eq!(ammo.loaded(10), 3);
+        assert_eq!(
+            loader.attempts_to(select_shell(&gun, change, 10, true)),
+            "shell_change_started"
+        );
+        assert!(loader.attempts_to(advance_to(&gun, change + Duration::from_secs(5))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 3);
     }
 
     #[test]
     fn manual_magazine_reload_uses_the_queued_shell_and_full_reload_time() {
         let gun = magazine();
-        let mut ammo = Ammunition::new(vec![(10, 5), (20, 5)], gun.capacity, false);
+        let mut loader = Actor::named("Loader").who_can(Ammunition::new(
+            vec![(10, 5), (20, 5)],
+            gun.capacity,
+            false,
+        ));
         let now = Instant::now();
-        assert_eq!(ammo.manual_reload(&gun, now), "magazine_full");
-        ammo.select(&gun, now, 20, false);
-        assert_eq!(ammo.manual_reload(&gun, now), "reload_started");
-        assert_eq!(ammo.manual_reload(&gun, now), "reloading");
-        assert_eq!(ammo.fire(&gun, now), Err("reloading"));
-        assert!(ammo.advance(&gun, now + Duration::from_secs(8)));
-        assert_eq!(ammo.loaded(20), 3);
-        assert_eq!(ammo.rounds, [(10, 5), (20, 5)]);
+        assert_eq!(loader.attempts_to(reload(&gun, now)), "magazine_full");
+        loader.attempts_to(select_shell(&gun, now, 20, false));
+        assert_eq!(loader.attempts_to(reload(&gun, now)), "reload_started");
+        assert_eq!(loader.attempts_to(reload(&gun, now)), "reloading");
+        assert_eq!(loader.attempts_to(fire(&gun, now)), Err("reloading"));
+        assert!(loader.attempts_to(advance_to(&gun, now + Duration::from_secs(8))));
+        assert_eq!(loader.asks(loaded_rounds(20)), 3);
+        assert_eq!(
+            loader.asks(|ammo| ammo.rounds.as_slice()),
+            [(10, 5), (20, 5)]
+        );
     }
 
     #[test]
@@ -391,25 +481,36 @@ mod tests {
             autoreload_times: vec![4.0, 6.0, 9.0],
             ..magazine()
         };
-        let mut ammo = Ammunition::new(vec![(10, 7)], gun.capacity, false);
+        let mut loader =
+            Actor::named("Loader").who_can(Ammunition::new(vec![(10, 7)], gun.capacity, false));
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
-        assert_eq!(ammo.manual_reload(&gun, at(0)), "manual_reload_unavailable");
-        assert!(ammo.fire(&gun, at(0)).is_ok());
         assert_eq!(
-            ammo.timers(&gun).map(|timer| timer.unwrap().seconds),
+            loader.attempts_to(reload(&gun, at(0))),
+            "manual_reload_unavailable"
+        );
+        assert!(loader.attempts_to(fire(&gun, at(0))).is_ok());
+        assert_eq!(
+            loader
+                .asks(|ammo| ammo.timers(&gun))
+                .map(|timer| timer.unwrap().seconds),
             [2.0, 4.0]
         );
-        assert!(ammo.advance(&gun, at(2)));
-        assert!(ammo.fire(&gun, at(2)).is_ok());
-        assert_eq!(ammo.loaded(10), 1);
-        assert!(ammo.advance(&gun, at(4)));
-        assert_eq!(ammo.loaded(10), 1);
-        assert!(ammo.advance(&gun, at(8)));
-        assert_eq!(ammo.loaded(10), 2);
-        assert!(ammo.advance(&gun, at(12)));
-        assert_eq!(ammo.loaded(10), 3);
-        assert_eq!(ammo.rounds, [(10, 5)]);
-        assert!(ammo.timers(&gun).iter().all(Option::is_none));
+        assert!(loader.attempts_to(advance_to(&gun, at(2))));
+        assert!(loader.attempts_to(fire(&gun, at(2))).is_ok());
+        assert_eq!(loader.asks(loaded_rounds(10)), 1);
+        assert!(loader.attempts_to(advance_to(&gun, at(4))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 1);
+        assert!(loader.attempts_to(advance_to(&gun, at(8))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 2);
+        assert!(loader.attempts_to(advance_to(&gun, at(12))));
+        assert_eq!(loader.asks(loaded_rounds(10)), 3);
+        assert_eq!(loader.asks(|ammo| ammo.rounds.as_slice()), [(10, 5)]);
+        assert!(
+            loader
+                .asks(|ammo| ammo.timers(&gun))
+                .iter()
+                .all(Option::is_none)
+        );
     }
 }
