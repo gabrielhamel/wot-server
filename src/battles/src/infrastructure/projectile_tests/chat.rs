@@ -142,9 +142,8 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
 fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
     let (id, mut battle, _) = projectile_battle(&[1, 2]);
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("battle-chat"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("battle-chat");
+    {
         let request = tracing::info_span!("test.avatar_messenger");
         request.in_scope(|| {
             for (action, request, selector, text) in [
@@ -168,7 +167,7 @@ fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
                     .unwrap();
             }
         });
-    });
+    }
     let responses: Vec<_> = delivery
         .messenger
         .iter()

@@ -139,9 +139,8 @@ fn auto_aim_rejects_invalid_targets_and_traces_lock_loss_through_delivery() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2, 2, 1]);
     let mut delivery = ImpactDelivery::default();
     let mut official = referee(id, &wire, &mut battle, &mut delivery);
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("auto-aim"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("auto-aim");
+    {
         let request = tracing::info_span!("test.auto_aim_request");
         request.in_scope(|| {
             assert_eq!(official.attempts_to(aim(lock(12))), "invalid_target");
@@ -168,7 +167,7 @@ fn auto_aim_rejects_invalid_targets_and_traces_lock_loss_through_delivery() {
         official.ability_mut().delivery.reject_auto_aim_loss = Some(SHOOTER);
         assert_eq!(official.attempts_to(aim(lock(42))), "delivery_failed");
         assert_eq!(official.asks(feedback).disconnected, [SHOOTER]);
-    });
+    }
 
     let spans = analyst.asks(finished_spans);
     let request = spans

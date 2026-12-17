@@ -5,10 +5,7 @@ use crate::infrastructure::{physics::VehicleImpact, projectile_tests::prepare_pr
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn ramming_criticals_follow_the_native_seat_and_visibility_through_bot_delivery() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("ramming_criticals"));
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("ramming_criticals");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();

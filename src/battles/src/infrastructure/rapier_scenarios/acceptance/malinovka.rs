@@ -87,9 +87,7 @@ fn drives_through_the_malinovka_emplacement_after_its_wooden_wall_breaks() {
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
     let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("malinovka-wall"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("malinovka-wall");
     tracing::info_span!("game.command").in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
     let mut replicated = None;
     for tick in 1..=40 {

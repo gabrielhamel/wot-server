@@ -30,9 +30,7 @@ fn native_spotting_ribbons_follow_the_credited_seat_and_its_attachment() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("spotting_ribbons"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("spotting_ribbons");
     let (worker, _) = mpsc::channel(1);
     let (commands, _) = mpsc::channel(1);
     let control = BotControl(worker.downgrade(), commands.downgrade());

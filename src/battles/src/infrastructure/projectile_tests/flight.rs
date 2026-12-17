@@ -133,9 +133,8 @@ fn connector_loadout_is_independent_of_vehicle_performance_and_crew_size() {
 }
 
 fn record_flight(run: impl FnOnce()) -> Vec<SpanData> {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("training-shell-flight"));
-    tracing::dispatcher::with_default(&subscriber, run);
+    let analyst = telemetry_analyst("training-shell-flight");
+    run();
     analyst.asks(finished_spans)
 }
 

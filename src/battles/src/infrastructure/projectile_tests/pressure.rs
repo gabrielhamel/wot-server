@@ -62,10 +62,7 @@ fn stack(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn stacked_enemies_lose_equal_hp_and_the_survivor_takes_world_damage_on_the_wreck() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("pressure"));
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("pressure");
     let (battle, delivery) = host(&[1, 2, 1, 2]).attempts_to(stack(false, 50));
     assert_eq!(battle.players[&SHOOTER].death.unwrap().attacker, 22);
     assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, 22);

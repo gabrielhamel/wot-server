@@ -3,9 +3,7 @@ use super::*;
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn fracturing_tall_and_low_props_preserves_flat_ground_pitch_and_vertical_speed() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("scenery-fracture"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("scenery-fracture");
     let (id, mut simulation) = prepare(2);
     let battle = simulation.active.get_mut(&id).unwrap();
     let driver = ParticipantId(1);

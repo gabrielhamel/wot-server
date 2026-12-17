@@ -760,12 +760,7 @@ mod tests {
         };
         use crate::infrastructure::test_telemetry::*;
 
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("damage-feedback"));
-        // The delivery callsite also runs on untraced test threads. Register both dispatches
-        // so tracing checks the current subscriber instead of caching the first thread's choice.
-        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _subscriber = tracing::dispatcher::set_default(&subscriber);
+        let analyst = telemetry_analyst("damage-feedback");
         let (outbox, mut mercury) = mpsc::channel(1);
         let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
         let bot = BotId(34);

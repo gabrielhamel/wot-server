@@ -23,9 +23,9 @@ fn owner_receives_settling_dispersion_on_a_stationary_marker_and_retries_deliver
         .find(|(_, p)| &*p.name == "gunMarker")
         .unwrap();
     let node = (2049 + i as u16).to_be_bytes();
-    let mut analyst = telemetry_analyst();
     let mut delivery = ImpactDelivery::default();
-    tracing::dispatcher::with_default(&analyst.attempts_to(listen_for("accuracy")), || {
+    let analyst = telemetry_analyst("accuracy");
+    {
         let request = tracing::info_span!("test.server_marker_request");
         let control = |battle: &mut Battle, delivery: &mut ImpactDelivery, enabled| {
             assert_eq!(
@@ -75,7 +75,7 @@ fn owner_receives_settling_dispersion_on_a_stationary_marker_and_retries_deliver
         publish(&mut battle, &mut delivery);
         control(&mut battle, &mut delivery, false);
         publish(&mut battle, &mut delivery);
-    });
+    }
     let markers: Vec<_> = delivery
         .track_updates
         .iter()
@@ -180,9 +180,8 @@ fn native_targeting_info_uses_resource_coefficients_and_zero_multiplier_for_disa
 
     tank.parameters.combat_rng = true;
     let start = battle.started_at;
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("gunner"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("gunner");
+    {
         let injury = tracing::info_span!("test.gunner_injury");
         battle
             .players
@@ -208,7 +207,7 @@ fn native_targeting_info_uses_resource_coefficients_and_zero_multiplier_for_disa
             "consumable_activated"
         );
         battle.advance_vehicles(&mut delivery, &wire, id, start + 4 * TICK);
-    });
+    }
     drop(battle);
     let spans = analyst.asks(finished_spans);
     for cause in [

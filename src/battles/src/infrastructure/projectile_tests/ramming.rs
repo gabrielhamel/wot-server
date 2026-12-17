@@ -70,9 +70,8 @@ fn collision(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("ramming"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("ramming");
+    {
         let (battle, delivery, _) = host(&[1, 2]).attempts_to(collision(42, None, |_, _| {}));
         assert_eq!(
             battle.round.outcome(),
@@ -123,7 +122,7 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
             };
             assert!(*energy > 0.0 && *speed > 10.0 && point.is_finite());
         }
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     assert!(
@@ -176,9 +175,8 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn allied_contact_preserves_health_and_delivery_failure_is_isolated() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("allied_ramming"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("allied_ramming");
+    {
         let (battle, delivery, _) =
             host(&[1, 1, 2]).attempts_to(collision(42, Some(SHOOTER), |_, _| {}));
         assert_eq!(battle.round.outcome(), None);
@@ -187,7 +185,7 @@ fn allied_contact_preserves_health_and_delivery_failure_is_isolated() {
         assert!(delivery.ramming_health.is_empty() && delivery.ramming_logs.is_empty());
         assert_eq!(delivery.disconnected, [SHOOTER]);
         assert_eq!(delivery.ramming_effects.len(), 2);
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     assert!(matches!(
@@ -285,9 +283,8 @@ fn contact_armor_uses_the_struck_face_screen_and_mounted_turret_pose() {
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member() {
     use wot_shared_kernel::{ArmorDevice, Device, DeviceHealth};
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("ramming_criticals"));
-    let (mut battle, mut delivery, wire) = tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("ramming_criticals");
+    let (mut battle, mut delivery, wire) = {
         host(&[1, 2]).attempts_to(collision(100, None, |battle, wire| {
             battle.parameters.ramming_damage_per_kilojoule = 0.02;
             let victim = battle.players.get_mut(&VICTIM).unwrap();
@@ -326,7 +323,7 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
                 .push(triangle);
             victim.impact_armor = crate::domain::armor::ImpactArmor::prepare(Some(profile));
         }))
-    });
+    };
     let victim = battle.players.get_mut(&VICTIM).unwrap();
     assert!(victim.tank.health > 0 && victim.tank.health <= 80);
     assert!(victim.tank.condition.immobilized());
@@ -385,14 +382,13 @@ fn surviving_ram_breaks_the_contact_module_and_injures_the_nearest_crew_member()
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn ramming_an_enemy_wreck_moves_it_and_only_damages_the_live_vehicle() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("wreck-ramming"));
-    let (battle, delivery, _) = tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("wreck-ramming");
+    let (battle, delivery, _) = {
         host(&[1, 2, 2]).attempts_to(collision(100, None, |battle, _| {
             battle.parameters.ramming_damage_per_kilojoule = 0.02;
             battle.players.get_mut(&VICTIM).unwrap().tank.health = 0;
         }))
-    });
+    };
     let wreck = &battle.players[&VICTIM];
     assert!(wreck.vehicle.position.z > 8.0);
     assert_eq!(wreck.tank.health, 0);
@@ -466,10 +462,9 @@ fn a_driver_can_drive_clear_of_a_stationary_vehicle_beneath_the_tracks() {
         engagements: [(VICTIM, id)].into(),
         wire: Some(wire.clone()),
     };
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("driving-clear"));
     let mut delivery = ImpactDelivery::default();
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("driving-clear");
+    {
         let mut lower_recoil: f32 = 0.0;
         for tick in 1..=90 {
             if tick == 16 {
@@ -510,7 +505,7 @@ fn a_driver_can_drive_clear_of_a_stationary_vehicle_beneath_the_tracks() {
         );
         drop(simulation);
         drop(delivery);
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let control = spans.iter().find(|s| s.name == "battles.control").unwrap();
     assert!(spans.iter().any(|s| s.name == "test.drive_off_vehicle"
@@ -735,17 +730,15 @@ fn pressure_at_recovery_expiry_only_allows_an_unharmed_vehicle_to_stand_up() {
                 .placement_due(true, 1.5, &lower.tank.parameters)
         );
 
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("recovery-expiry"));
-        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("recovery-expiry");
+        {
             battle
                 .players
                 .get_mut(&SHOOTER)
                 .unwrap()
                 .publish_overturn_if_changed(&mut delivery, &wire, SHOOTER, 1.5, false, None);
             battle.advance_vehicles(&mut delivery, &wire, id, started + TICK * 16);
-        });
+        }
         let lower = &battle.players[&SHOOTER].tank;
         assert_eq!(lower.health < previous, damaged);
         assert_eq!(

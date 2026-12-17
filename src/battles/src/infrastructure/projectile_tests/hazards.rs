@@ -47,9 +47,7 @@ fn hazard_levels(
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overturn() {
     let (id, mut battle, wire) = engine_fire_battle();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("death-hazards"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("death-hazards");
     battle
         .players
         .get_mut(&NEARBY_VICTIM)
@@ -501,9 +499,7 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn simultaneous_fire_deaths_reach_both_rosters_before_the_draw() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("simultaneous-fire"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("simultaneous-fire");
     let mut delivery = ImpactDelivery::default();
     let now = battle.started_at;
     for (peer, attacker) in [(SHOOTER, 22), (VICTIM, 12)] {

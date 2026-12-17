@@ -37,13 +37,12 @@ fn two_opponents_hitting_one_tank_on_the_same_substep_can_eliminate_both_teams()
         wire: Some(wire),
     };
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("simultaneous_ramming"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("simultaneous_ramming");
+    {
         for tick in 1..=8 {
             simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
         }
-    });
+    }
     let battle = &simulation.active[&id];
     assert_eq!(
         battle.round.outcome(),

@@ -367,10 +367,8 @@ mod tests {
         let settings = fs::File::create(map.join("space.settings")).unwrap();
         pxml::to_writer(settings, &pxml::Element::new()).unwrap();
 
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("tree-catalog-test"));
-
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("tree-catalog-test");
+        {
             let launch = tracing::info_span!("test_arena_launch");
             launch.in_scope(|| {
                 for (header, expected_count) in [(b"WCT1", 0), (b"WCT2", 1)] {
@@ -399,7 +397,7 @@ mod tests {
                     }
                 }
             });
-        });
+        }
         fs::remove_dir_all(root).unwrap();
 
         let spans = analyst.asks(finished_spans);

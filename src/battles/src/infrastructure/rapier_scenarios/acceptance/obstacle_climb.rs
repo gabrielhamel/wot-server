@@ -44,13 +44,12 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
     let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("obstacle-climb"));
     let mut replicated = [None; 3];
     let mut wall_contact = false;
     let mut exited_ditch = false;
     let mut furthest_blocked = 0.0_f32;
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("obstacle-climb");
+    {
         for driver in [1, 2, 3] {
             tracing::info_span!("game.command", driver)
                 .in_scope(|| drive(&mut simulation, &mut delivery, driver, 1));
@@ -82,7 +81,7 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
                 break;
             }
         }
-    });
+    }
     let players = &simulation.active[&id].players;
     for (index, driver) in [1, 2, 3].into_iter().enumerate() {
         assert_eq!(
@@ -99,7 +98,6 @@ fn drive_commands_replicate_a_low_wall_crossing_a_tall_wall_stop_and_a_ditch_exi
     );
     drop(simulation);
     drop(rx);
-    analyst.attempts_to(flush);
     let spans = analyst.asks(finished_spans);
     for (driver, entity) in [("1", "12"), ("2", "22"), ("3", "32")] {
         let command = spans
@@ -223,10 +221,9 @@ fn check_braking(scenario: Stop) -> impl FnOnce(&mut LaunchArena) {
         let start = battle.started_at;
         let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("broken-track-stop"));
         let mut replica = None;
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("broken-track-stop");
+        {
             tracing::info_span!("game.command").in_scope(|| {
                 drive(
                     &mut simulation,
@@ -248,7 +245,7 @@ fn check_braking(scenario: Stop) -> impl FnOnce(&mut LaunchArena) {
                     }
                 }
             }
-        });
+        }
         let tank = &simulation.active[&id].players[&ParticipantId(1)].tank;
         assert_eq!(tank.condition.disabled(Device::TrackLeft), broken);
         assert!(tank.drive_readback().1.abs() < 0.05);
@@ -257,7 +254,6 @@ fn check_braking(scenario: Stop) -> impl FnOnce(&mut LaunchArena) {
         }
         assert_eq!(replica, Some(tank.position));
         drop(simulation);
-        analyst.attempts_to(flush);
         let spans = analyst.asks(finished_spans);
         let control = spans.iter().find(|s| s.name == "battles.control").unwrap();
         let has_drift = spans.iter().any(|motion| {

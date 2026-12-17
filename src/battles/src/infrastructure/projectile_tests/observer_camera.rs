@@ -15,9 +15,8 @@ fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
         mode: 3,
     };
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("observer.camera"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("observer.camera");
+    {
         let request = tracing::info_span!("game.camera");
         request.in_scope(|| {
             let toggle =
@@ -123,7 +122,7 @@ fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
                 official.asks(battle_start) + Duration::from_secs(4),
             ));
         });
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let request = spans
         .iter()
@@ -191,13 +190,12 @@ fn driver_departure_ends_first_person_and_preserves_follow_on_a_living_tank() {
         wire: Some(wire.clone()),
     };
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("observer.departure"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("observer.departure");
+    {
         tracing::info_span!("game.depart").in_scope(|| {
             simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
         });
-    });
+    }
 
     let battle = simulation.active.get_mut(&id).unwrap();
     assert!(battle.players[&VICTIM].tank.health > 0);
@@ -286,10 +284,8 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
         .unwrap();
         battle.control(data, &wire, id, control, now, &tracing::Span::current())
     };
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("bot.strategic"));
-    let untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("bot.strategic");
+    {
         tracing::info_span!("bot.strategic.request").in_scope(|| {
             battle.players.get_mut(&driver).unwrap().entered = true;
             assert_eq!(
@@ -320,8 +316,7 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
             assert_eq!(delivery.disconnected, [SHOOTER]);
             delivery.reject_avatar_property = None;
         });
-    });
-    drop(untraced);
+    }
     let expected = RemoteCamera {
         time: 9.25,
         shot_point: point,

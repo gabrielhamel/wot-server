@@ -60,7 +60,6 @@ fn decoded_overturn(delivery: &ImpactDelivery, wire: &ArenaWire) -> Vec<(u8, f64
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     for roll in [-FRAC_PI_2, FRAC_PI_2, PI] {
         let (id, mut battle, wire) = projectile_battle(&[1, 2]);
         battle.parameters.spotting_system =
@@ -96,8 +95,6 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         let airborne_angles = player.tank.packed_gun_angles();
         let mut landed_aim = None;
         let avatar_id = player.avatar_id;
-        let mut analyst = telemetry_analyst();
-        let sub = analyst.attempts_to(listen_for("overturn"));
         let mut delivery = ImpactDelivery::default();
         let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
         let fixed_aim_index = own
@@ -108,7 +105,8 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         delivery.reject_nrl_node = roof_down.then(|| (1026 + fixed_aim_index as u16).to_be_bytes());
         let start = battle.started_at;
         battle.round.deadline = start + Duration::from_secs(90);
-        tracing::dispatcher::with_default(&sub, || {
+        let analyst = telemetry_analyst("overturn");
+        'recovery: {
             battle.players.get_mut(&VICTIM).unwrap().pending_drive =
                 Some(tracing::info_span!("test.overturn_command"));
             let mut simulation = BattleSimulation {
@@ -185,14 +183,14 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
                                 && visible.contains(&owner.vehicle.entity_id))
                     );
                     assert!(!owner.tank.is_tipped());
-                    return;
+                    break 'recovery;
                 }
             }
             panic!(
                 "recovery did not finish for roll {roll}: {:?}",
                 decoded_overturn(&delivery, &wire)
             );
-        });
+        }
         let updates = decoded_overturn(&delivery, &wire);
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0].0, if roof_down { 2 } else { 1 });
@@ -417,9 +415,8 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
         .unwrap();
     delivery.reject_nrl_node = Some((1026 + index as u16).to_be_bytes());
     player.tank.recovery.status = OverturnStatus::Blocked;
-    let mut analyst = telemetry_analyst();
-    let sub = analyst.attempts_to(listen_for("overturn-retry"));
-    tracing::dispatcher::with_default(&sub, || {
+    let analyst = telemetry_analyst("overturn-retry");
+    {
         let parent = tracing::info_span!("test.overturn_retry");
         player
             .tank
@@ -444,7 +441,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
         delivery.reject_nrl_node = None;
         player.publish_overturn_if_changed(&mut delivery, &wire, VICTIM, 18.3, false, None);
         player.publish_overturn_if_changed(&mut delivery, &wire, VICTIM, 18.4, false, None);
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let parent = spans
         .iter()
@@ -485,7 +482,6 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof() {
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     for roll in [-FRAC_PI_2, FRAC_PI_2, PI] {
         let parameters = BattleParameters {
             auto_flip_enabled: false,
@@ -522,10 +518,9 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
         victim.vehicle.direction = direction;
         let entity = victim.vehicle.entity_id;
         let start = battle.started_at;
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("overturn-destruction"));
         let mut delivery = ImpactDelivery::default();
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("overturn-destruction");
+        {
             battle.players.get_mut(&VICTIM).unwrap().pending_drive =
                 Some(tracing::info_span!("test.overturn_command"));
             for tick in 1..=35 {
@@ -552,7 +547,7 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
                     );
                 }
             }
-        });
+        }
         let victim = &battle.players[&VICTIM];
         let updates = decoded_overturn(&delivery, &wire);
         if roll == PI {
@@ -700,8 +695,7 @@ fn submerged_barrel_rejects_the_shoot_command_without_spending_a_round() {
     ));
     assert!(!battle.ground.submerged(pivot));
     let rounds = tank.rounds().collect::<Vec<_>>();
-    let mut analyst = telemetry_analyst();
-    let _subscriber = tracing::dispatcher::set_default(&analyst.attempts_to(listen_for("barrel")));
+    let analyst = telemetry_analyst("barrel");
     let mut delivery = ImpactDelivery::default();
     let shoot = |battle: &mut Battle, delivery: &mut ImpactDelivery| {
         let request = tracing::info_span!("test.shoot");

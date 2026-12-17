@@ -616,9 +616,8 @@ fn blocked_impacts_publish_direction_and_vehicle_marks() {
         },
     );
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("hit-direction-test"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("hit-direction-test");
+    {
         for (i, (ricochet_cos, damage_factor, hit_effect)) in
             [(0.0, 1.0, 3), (0.9, 1.0, 2), (0.0, 0.0, 3)]
                 .into_iter()
@@ -720,7 +719,7 @@ fn blocked_impacts_publish_direction_and_vehicle_marks() {
             delivery.stickers.clear();
         }
         battle.players.get_mut(&SHOOTER).unwrap().pending_reload = None;
-    });
+    }
 
     let spans = analyst.asks(finished_spans);
     let has = |span: &opentelemetry_sdk::trace::SpanData, key, value| {
@@ -840,9 +839,8 @@ fn ricochet_retains_the_shot_id_and_remaining_range_across_visible_vehicle_conta
         );
 
         let mut delivery = ImpactDelivery::default();
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("ricochet-test"));
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("ricochet-test");
+        {
             let now = battle.started_at;
             let mut official = referee(id, &wire, &mut battle, &mut delivery);
             assert_eq!(
@@ -906,7 +904,7 @@ fn ricochet_retains_the_shot_id_and_remaining_range_across_visible_vehicle_conta
                 assert_eq!(delivery.damage_logs, 0);
             }
             battle.players.get_mut(&SHOOTER).unwrap().pending_reload = None;
-        });
+        }
 
         let spans = analyst.asks(finished_spans);
         let shot = spans
@@ -1058,10 +1056,9 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
     };
     let (outbox, mut receiver) = tokio::sync::mpsc::channel(256);
     let mut delivery = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("explosion-test"));
     let now = battle.started_at;
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("explosion-test");
+    {
         for (i, artillery) in [false, true].into_iter().enumerate() {
             let now = now + Duration::from_secs(i as u64 * 2);
             let tank = &mut battle.players.get_mut(&shooter).unwrap().tank;
@@ -1105,7 +1102,7 @@ fn ground_explosion_damages_and_stuns_vehicles_only_for_artillery() {
         official.attempts_to(update_visibility_at(now + Duration::from_secs(20)));
         assert_eq!(battle.players[&victim].last_view_range, Some(400));
         battle.players.get_mut(&shooter).unwrap().pending_reload = None;
-    });
+    }
     let delivered = std::iter::from_fn(|| receiver.try_recv().ok())
         .filter(|output| matches!(output, BattleOutput::Deliver(_)))
         .count();
@@ -1452,9 +1449,8 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
     };
 
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("track-test"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("track-test");
+    {
         let mut now = battle.started_at;
         for damage_code in [3, 4] {
             let mut official = referee(id, &wire, &mut battle, &mut delivery);
@@ -1627,7 +1623,7 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             );
         }
         battle.players.get_mut(&SHOOTER).unwrap().pending_reload = None;
-    });
+    }
 
     let spans = analyst.asks(finished_spans);
     let has = |span: &opentelemetry_sdk::trace::SpanData, key, value| {
@@ -1763,9 +1759,8 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
         shooter.advance_gun(2.0);
 
         let mut delivery = ImpactDelivery::default();
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("track-only-hit"));
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("track-only-hit");
+        {
             let now = battle.started_at;
             let mut official = referee(id, &wire, &mut battle, &mut delivery);
             assert_eq!(
@@ -1776,7 +1771,7 @@ fn track_only_hits_show_a_chassis_critical_even_when_the_hull_ricochets() {
             let target = &battle.players[&VICTIM].tank;
             assert_eq!(target.health, 100);
             assert!(target.condition.disabled(Device::TrackLeft));
-        });
+        }
         drop(battle);
 
         let mut outcomes = vec![(1 << 20) | contact_flag];
@@ -2024,9 +2019,8 @@ fn fire_restarts_regeneration_and_visible_clients_receive_healing_under_the_dama
         .remove(&22);
 
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("regeneration-test"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("regeneration-test");
+    {
         let start = battle.started_at;
         let command = tracing::info_span!("game.command");
         command.in_scope(|| {
@@ -2073,10 +2067,9 @@ fn fire_restarts_regeneration_and_visible_clients_receive_healing_under_the_dama
                 .iter()
                 .any(|(peer, kind, _)| *peer == VICTIM && *kind == NrlData::ID)
         );
-    });
+    }
 
     drop(battle);
-    analyst.attempts_to(flush);
     let spans = analyst.asks(finished_spans);
     let restored = spans
         .iter()
@@ -2180,8 +2173,6 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
     let concealment = |tank: &Tank, at| tank.spotting_state(0, 2, false, false, at).concealment;
     assert!((concealment(tank, battle.started_at) - 0.3).abs() < 0.0001);
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("fire-test"));
     let (fire_type, fire_component) = wire.dispatch.entity_from_name("Fire").unwrap();
     let nrl_type = wire
         .dispatch
@@ -2191,7 +2182,8 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
     let remote_root = 4100u16.to_be_bytes();
     let fire_node = 4101u16.to_be_bytes();
     let info_node = 4102u16.to_be_bytes();
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("fire-test");
+    {
         let command = tracing::info_span!("test.fire_command");
         let now = battle.started_at;
         {
@@ -2375,8 +2367,7 @@ fn engine_hit_replicates_fire_to_driver_attacker_and_observer() {
         official.attempts_to(resolve_damage_at(again + Duration::from_secs(1)));
         assert_eq!(official.asks(feedback).fire_damage.len(), 3);
         battle.players.get_mut(&SHOOTER).unwrap().pending_reload = None;
-    });
-    analyst.attempts_to(flush);
+    }
     let spans = analyst.asks(finished_spans);
     let command = spans
         .iter()
@@ -2488,9 +2479,8 @@ fn engine_and_fuel_damage_update_only_the_driver_and_show_repairs() {
                 .collect::<Vec<_>>()
         );
     };
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("module-hud-test"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("module-hud-test");
+    {
         let mut impact = battle.started_at;
         for code in [3, 4] {
             delivery.track_updates.clear();
@@ -2518,7 +2508,7 @@ fn engine_and_fuel_damage_update_only_the_driver_and_show_repairs() {
             assert!(!battle.players[&VICTIM].tank.condition.immobilized());
         }
         battle.players.get_mut(&SHOOTER).unwrap().pending_reload = None;
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let has = |span: &opentelemetry_sdk::trace::SpanData, key, value| {
         span.attributes
@@ -2635,10 +2625,8 @@ fn arcade_creates_unspotted_wrecks_when_the_viewer_enters_and_reenters_draw_rang
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
-    let mut analyst = telemetry_analyst();
-
-    let subscriber = analyst.attempts_to(listen_for("spotting-test"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("spotting-test");
+    {
         let (id, mut battle, wire) = projectile_battle(&[1, 2]);
         for player in battle.players.values_mut() {
             player.visible_vehicles = HashSet::from([player.vehicle.entity_id]);
@@ -2722,7 +2710,7 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
                 && *kind == CreateArenaEntity::ID
                 && body.get(1..5) == Some(enemy.to_le_bytes().as_slice())
         }));
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let drive = spans
         .iter()

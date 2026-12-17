@@ -109,12 +109,10 @@ fn drop_vehicle(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("fall"));
     // Sibling tests use the same callsites without a subscriber. Keep both dispatchers
     // registered so first use on another thread cannot cache them as disabled.
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("fall");
+    {
         let (mut battle, delivery, wire) =
             host(&[1, 2]).attempts_to(drop_vehicle(24.0, true, false, Some(VICTIM)));
         let player = battle.players.get_mut(&SHOOTER).unwrap();
@@ -164,7 +162,7 @@ fn cliff_landing_deals_damage_once_and_keeps_the_takeoff_trace() {
                 ]
             )]
         );
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let fall = spans
         .iter()

@@ -269,10 +269,9 @@ mod acceptance {
         let start = battle.started_at;
         let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("hull-physics"));
         let mut delivered = Vec::new();
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("hull-physics");
+        {
             for tick in 1..=95 {
                 if tick == 6 {
                     for participant in [1, 2] {
@@ -287,7 +286,7 @@ mod acceptance {
                     }
                 }
             }
-        });
+        }
         let players = &simulation.active[&id].players;
         let top = players[&ParticipantId(1)].vehicle.position;
         let below = players[&ParticipantId(2)].vehicle.position;
@@ -338,7 +337,6 @@ mod acceptance {
         );
         drop(delivered);
         drop(simulation);
-        analyst.attempts_to(flush);
         let spans = analyst.asks(finished_spans);
         for entity in ["12", "22"] {
             assert!(spans.iter().any(|motion| {

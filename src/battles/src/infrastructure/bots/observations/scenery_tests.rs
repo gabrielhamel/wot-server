@@ -13,11 +13,8 @@ use wot_shared_kernel::VehicleSpotting;
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_approach() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("scenery-test"));
     // Other arena tests enter the same delivery callsite without a subscriber.
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("scenery-test");
     let (id, mut battle, wire) = prepare_projectile_battle(
         &[1, 2],
         Default::default(),

@@ -81,11 +81,10 @@ fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
         let start = battle.started_at;
         let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("powered-push"));
         let mut pushed_replica = None;
         let expected_recipients = if bot { 1 } else { 2 };
-        tracing::dispatcher::with_default(&subscriber, || {
+        let analyst = telemetry_analyst("powered-push");
+        {
             tracing::info_span!("game.command")
                 .in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
             for tick in 1..=50 {
@@ -103,7 +102,7 @@ fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
                     }
                 }
             }
-        });
+        }
         let battle = &simulation.active[&arena_id];
         let positions = [
             battle.players[&pusher].vehicle.position.z,
@@ -131,7 +130,6 @@ fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
         );
         drop(simulation);
         drop(receiver);
-        analyst.attempts_to(flush);
         let spans = analyst.asks(finished_spans);
         let command = spans
             .iter()
@@ -233,9 +231,7 @@ fn a_three_tank_impact_transfers_momentum_through_a_wreck_into_scenery() {
         battle
             .physics
             .seed_vehicle_velocity(&mut battle.players, pusher, Vec3::Z * 20.0, 0.0);
-        let mut analyst = telemetry_analyst();
-        let _subscriber =
-            tracing::dispatcher::set_default(&analyst.attempts_to(listen_for("three-tank-impact")));
+        let analyst = telemetry_analyst("three-tank-impact");
         let (outbox, _receiver) = tokio::sync::mpsc::channel(128);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
         tracing::info_span!("test.chain_drive")

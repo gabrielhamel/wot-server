@@ -42,10 +42,8 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
         wire: Some(wire),
     };
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("departure"));
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("departure");
+    {
         tracing::info_span!("game.leave").in_scope(|| {
             assert!(matches!(
                 simulation.remove_participant_with_delivery(&mut delivery, VICTIM),
@@ -85,7 +83,7 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
             }
         });
         drop(simulation);
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let request = spans.iter().find(|span| span.name == "game.leave").unwrap();
     assert!(spans.iter().any(|span| {
@@ -213,9 +211,8 @@ fn postmortem_switch_only_follows_eligible_teammates() {
     let (id, mut battle, wire) = projectile_battle(&[1, 1, 2]);
     let now = battle.started_at;
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("spectator"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("spectator");
+    {
         let request = tracing::info_span!("game.spectate");
         request.in_scope(|| {
             let switch = |battle: &mut Battle, delivery: &mut ImpactDelivery, vehicle| {
@@ -258,7 +255,7 @@ fn postmortem_switch_only_follows_eligible_teammates() {
             assert_eq!(delivery.disconnected, [SHOOTER]);
             assert_eq!(battle.players[&SHOOTER].spectating, Some(22));
         });
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let focus = spans
         .iter()
@@ -539,9 +536,8 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
     assert!(player.tank.condition.disabled(Device::TrackLeft));
 
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("consumable"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("consumable");
+    {
         let request = tracing::info_span!("game.equipment");
         request.in_scope(|| {
             let activate = |battle: &mut Battle, delivery: &mut ImpactDelivery, value| {
@@ -602,7 +598,7 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
             );
             assert!(battle.players[&SHOOTER].tank.consumables[0].ready());
         });
-    });
+    }
     let spans = analyst.asks(finished_spans);
     let ready = spans
         .iter()
@@ -749,10 +745,7 @@ fn destruction_cancels_both_reload_timers_and_equipment_cooldown_without_restock
     use crate::domain::{consumables::ConsumableKind, vehicle::AmmunitionCommand};
 
     let (id, mut battle, wire) = engine_fire_battle();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("destroyed-weapon-state"));
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("destroyed-weapon-state");
     let now = battle.started_at;
     let medical = wire
         .consumables
@@ -924,10 +917,7 @@ fn automatic_consumable_extinguishes_projectile_fire_for_each_viewer() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn surfacing_cancels_the_countdown_and_drowning_updates_the_roster() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("drowning"));
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("drowning");
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
     battle.players.get_mut(&VICTIM).unwrap().pending_drive =
         Some(tracing::info_span!("test.drive_into_water"));

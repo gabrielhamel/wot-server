@@ -448,10 +448,7 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_connector_name_is_rejected_until_disconnect() {
-        let mut analyst = telemetry_analyst();
-        let subscriber = analyst.attempts_to(listen_for("bot-register"));
-        let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _subscriber = tracing::dispatcher::set_default(&subscriber);
+        let analyst = telemetry_analyst("bot-register");
 
         timeout(Duration::from_secs(10), async {
             let registry = BotConnectors::default();

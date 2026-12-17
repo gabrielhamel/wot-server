@@ -37,9 +37,8 @@ fn driver_receives_gear_changes_with_rpm_drops_and_delivery_trace() {
         wire: Some(wire.clone()),
     };
     let mut delivery = ImpactDelivery::default();
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("engine-audio"));
-    tracing::dispatcher::with_default(&subscriber, || {
+    let analyst = telemetry_analyst("engine-audio");
+    {
         let mut tick = |tick, speed, flags, reject: bool| {
             delivery.reject_avatar_property = reject.then_some((SHOOTER, gear_element));
             delivery.avatar_properties.clear();
@@ -109,7 +108,7 @@ fn driver_receives_gear_changes_with_rpm_drops_and_delivery_trace() {
             tick(5, 0.0, 0, false),
             [(rpm_element, 42), (gear_element, 0)]
         );
-    });
+    }
     let spans = analyst.asks(finished_spans);
     for (tick, delivered) in [("2", "0"), ("3", "1")] {
         let has = |span: &opentelemetry_sdk::trace::SpanData, key, value| {

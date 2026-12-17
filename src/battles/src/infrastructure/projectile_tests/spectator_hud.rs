@@ -175,9 +175,7 @@ fn parked_tank_hud_tracks_health_device_and_crew_changes_in_its_own_arena() {
     use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
     use wot_shared_kernel::{Device, DeviceHealth};
 
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("parked-hud"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("parked-hud");
     let (id, mut battle, wire) = projectile_battle(&[1, 1, 1, 2]);
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
     let mut delivery = ImpactDelivery::default();

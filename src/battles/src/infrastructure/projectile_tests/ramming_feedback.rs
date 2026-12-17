@@ -13,9 +13,7 @@ fn hit(other_vehicle: u32, amount: u16, received: bool) -> DamageFeedback {
 
 #[test]
 fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() {
-    let mut analyst = telemetry_analyst();
-    let subscriber = analyst.attempts_to(listen_for("ramming-hud"));
-    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let analyst = telemetry_analyst("ramming-hud");
     let mut pending = super::super::ramming::RammingFeedback::default();
     let mut delivery = ImpactDelivery::default();
     let start = Instant::now();
@@ -72,7 +70,6 @@ fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() 
     pending.deliver_due(&mut delivery, at(3000));
     assert_eq!(delivery.disconnected, [VICTIM]);
     assert_eq!(entries(&delivery)[3], (SHOOTER, 7, 32, 1, 1));
-    analyst.attempts_to(flush);
     let spans = analyst.asks(finished_spans);
     let ram = spans.iter().find(|s| s.name == "battles.ramming").unwrap();
     let aggregates: Vec<_> = spans

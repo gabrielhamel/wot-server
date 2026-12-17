@@ -80,6 +80,11 @@ to make a grant during handoff can perform the two tasks separately. Give
 concurrent players their own actors and keep trace and persistence checks
 at the point where the result becomes observable.
 
+In Battles, the [telemetry analyst](../src/battles/src/infrastructure/test_telemetry.rs)
+keeps the test subscriber active. Drain queued deliveries and release pending
+commands before asking for `finished_spans`. A parent span can stay open
+until the last child is released.
+
 The [browser actor](../src/server-runtime/src/infrastructure/web/test/screenplay.ts)
 performs tasks in order. The [browser interactions](../src/server-runtime/src/infrastructure/web/test/browser.ts)
 use Testing Library controls. Compose them with `sequence` for actions such
