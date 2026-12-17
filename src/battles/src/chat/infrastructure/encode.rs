@@ -110,6 +110,7 @@ fn history_args<'a>(
 mod tests {
     use super::*;
     use std::io::Read;
+    use wot_screenplay::Actor;
 
     #[test]
     fn native_broadcast_and_history_preserve_channel_and_sender_fields() {
@@ -141,18 +142,18 @@ mod tests {
                 Value::Bytes("Mélanie".as_bytes().to_vec()),
             ),
         ] {
-            let message = ChatMessage {
+            let recipient = Actor::named("Recipient").who_can(ChatMessage {
                 audience,
                 sent_at: UNIX_EPOCH + Duration::from_millis(5125),
                 sender_vehicle: 29,
                 sender_account: 73,
                 sender_name: "Mélanie".into(),
                 text: "bonjour".into(),
-            };
+            });
             let ChatNotification {
                 action: actual_action,
                 args,
-            } = ChatNotification::broadcast(&message);
+            } = recipient.asks(ChatNotification::broadcast);
             assert_eq!(actual_action, action);
             assert_eq!(args.int32Arg1, selector);
             assert_eq!(args.int64Arg1, sender);
@@ -162,7 +163,9 @@ mod tests {
 
             let unit = action == ON_UNIT_MESSAGE;
             let unit_type = if unit { SQUAD } else { 0 };
-            let history = history_args(std::iter::once(&message), unit_type).unwrap();
+            let history = recipient
+                .asks(|message| history_args(std::iter::once(message), unit_type))
+                .unwrap();
             assert_eq!(history.int32Arg1, unit_type);
             let mut pickle = Vec::new();
             flate2::read::ZlibDecoder::new(history.strArg1.0.as_slice())

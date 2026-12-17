@@ -159,28 +159,48 @@ pub(super) fn decode(name: &str, args: &[Value]) -> VehicleCommand {
 mod tests {
     use super::*;
 
+    type Decoder = fn(&str, &[Value]) -> VehicleCommand;
+
+    fn arena_client() -> wot_screenplay::Actor<Decoder> {
+        wot_screenplay::Actor::named("Arena client").who_can(decode)
+    }
+
+    fn command<'a>(
+        name: &'a str,
+        args: &'a [Value],
+    ) -> impl FnOnce(&Decoder) -> VehicleCommand + 'a {
+        move |decode| decode(name, args)
+    }
+
     #[test]
     fn native_bind_and_first_person_requests_keep_their_target() {
+        let client = arena_client();
         assert!(matches!(
-            decode("bindToVehicle", &[Value::Int32(-1)]),
+            client.asks(command("bindToVehicle", &[Value::Int32(-1)])),
             VehicleCommand::DetachObserverCamera
         ));
         for (value, target) in [(Value::Int32(0), 0), (Value::Int32(23), 23)] {
             assert!(
-                matches!(decode("bindToVehicle", &[value]), VehicleCommand::Spectate {
+                matches!(client.asks(command("bindToVehicle", &[value])), VehicleCommand::Spectate {
                 vehicle, fixed_viewpoint: false,
             } if vehicle == target)
             );
         }
         assert!(matches!(
-            decode("switchObserverFPV", &[Value::UInt8(1), Value::Int32(42)]),
+            client.asks(command(
+                "switchObserverFPV",
+                &[Value::UInt8(1), Value::Int32(42)]
+            )),
             VehicleCommand::ObserverFirstPerson {
                 enabled: true,
                 vehicle: 42
             }
         ));
         assert!(matches!(
-            decode("switchObserverFPV", &[Value::UInt8(2), Value::Int32(42)]),
+            client.asks(command(
+                "switchObserverFPV",
+                &[Value::UInt8(2), Value::Int32(42)]
+            )),
             VehicleCommand::Unsupported
         ));
 
@@ -194,7 +214,7 @@ mod tests {
             .into(),
         );
         assert!(matches!(
-            decode("setRemoteCamera", &[sample]),
+            client.asks(command("setRemoteCamera", &[sample])),
             VehicleCommand::RemoteCamera(sample) if sample.time == 4.5 && sample.shot_point == Vec3::Y && sample.zoom == 4 && sample.mode == 3
         ));
     }
@@ -202,6 +222,7 @@ mod tests {
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn auto_aim_binds_the_current_avatar_request_and_loss_callback() {
+        let client = arena_client();
         let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
         let resources = wot_resources::ResourceBundle::open(std::path::Path::new(&path)).unwrap();
         let scripts = wot_platform::mercury::script::load(&resources).unwrap();
@@ -210,21 +231,21 @@ mod tests {
         base.register::<super::super::super::avatar::Avatar>()
             .unwrap();
         assert!(matches!(
-            decode("autoAim", &[Value::UInt32(123), Value::UInt8(1)]),
+            client.asks(command("autoAim", &[Value::UInt32(123), Value::UInt8(1)])),
             VehicleCommand::AutoAim {
                 target: 123,
                 magnetic: true
             }
         ));
         assert!(matches!(
-            decode("autoAim", &[Value::Int32(0), Value::UInt8(0)]),
+            client.asks(command("autoAim", &[Value::Int32(0), Value::UInt8(0)])),
             VehicleCommand::AutoAim {
                 target: 0,
                 magnetic: false
             }
         ));
         assert!(matches!(
-            decode("autoAim", &[Value::UInt32(123), Value::UInt8(2)]),
+            client.asks(command("autoAim", &[Value::UInt32(123), Value::UInt8(2)])),
             VehicleCommand::Unsupported
         ));
     }

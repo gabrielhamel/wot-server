@@ -145,50 +145,83 @@ impl OverturnRecovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn try_recovery(
+        overturned: bool,
+        at: f64,
+        parameters: &BattleParameters,
+    ) -> impl FnOnce(&mut OverturnRecovery) -> bool {
+        move |recovery| recovery.placement_due(overturned, at, parameters)
+    }
 
     #[test]
     fn stable_support_deadline_cancellation_and_blocked_retries_share_the_arena_clock() {
         let parameters = BattleParameters::default();
-        let mut recovery = OverturnRecovery::default();
-        assert!(!recovery.placement_due(true, 100.0, &parameters));
-        assert!(!recovery.placement_due(true, 102.9, &parameters));
-        assert_eq!(recovery.status, OverturnStatus::Safe);
-        assert!(!recovery.placement_due(true, 103.0, &parameters));
+        let mut driver = Actor::named("Driver").who_can(OverturnRecovery::default());
+        assert!(!driver.attempts_to(try_recovery(true, 100.0, &parameters)));
+        assert!(!driver.attempts_to(try_recovery(true, 102.9, &parameters)));
         assert_eq!(
-            recovery.status,
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Safe
+        );
+        assert!(!driver.attempts_to(try_recovery(true, 103.0, &parameters)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
             OverturnStatus::Countdown {
                 start: 103.0,
                 deadline: 118.0
             }
         );
-        assert!(!recovery.placement_due(false, 116.0, &parameters));
-        assert_eq!(recovery.status, OverturnStatus::Safe);
-        assert!(!recovery.placement_due(true, 119.0, &parameters));
-        assert!(!recovery.placement_due(true, 136.9, &parameters));
-        assert!(recovery.placement_due(true, 137.0, &parameters));
-        recovery.placement_result(false, 137.0);
-        assert_eq!(recovery.status, OverturnStatus::Blocked);
-        assert!(!recovery.placement_due(true, 137.01, &parameters));
-        assert!(recovery.placement_due(true, 137.0 + TICK.as_secs_f64(), &parameters));
-        recovery.placement_result(true, 137.2);
-        assert_eq!(recovery.status, OverturnStatus::Safe);
+        assert!(!driver.attempts_to(try_recovery(false, 116.0, &parameters)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Safe
+        );
+        assert!(!driver.attempts_to(try_recovery(true, 119.0, &parameters)));
+        assert!(!driver.attempts_to(try_recovery(true, 136.9, &parameters)));
+        assert!(driver.attempts_to(try_recovery(true, 137.0, &parameters)));
+        driver.attempts_to(|recovery| recovery.placement_result(false, 137.0));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Blocked
+        );
+        assert!(!driver.attempts_to(try_recovery(true, 137.01, &parameters)));
+        assert!(driver.attempts_to(try_recovery(true, 137.0 + TICK.as_secs_f64(), &parameters)));
+        driver.attempts_to(|recovery| recovery.placement_result(true, 137.2));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Safe
+        );
     }
 
     #[test]
     fn classic_overturn_undone_before_expiry_discards_its_deadline_and_pusher() {
-        let mut recovery = OverturnRecovery::default();
-        recovery.without_auto_flip(true, false, 1.0, 30.0, Some(4));
-        assert_eq!(recovery.status, OverturnStatus::OnSide { countdown: None });
-        recovery.without_auto_flip(false, true, 3.0, 30.0, None);
-        recovery.without_auto_flip(false, true, 29.0, 30.0, Some(8));
-        assert_eq!(recovery.status.countdown(), Some([3.0, 33.0]));
-        assert_eq!(recovery.pusher, None);
-        recovery.without_auto_flip(false, false, 32.9, 30.0, None);
-        assert_eq!(recovery.status, OverturnStatus::Safe);
-        assert_eq!(recovery.pusher, None);
-        recovery.without_auto_flip(false, true, 40.0, 30.0, Some(7));
-        assert_eq!(recovery.status.countdown(), Some([40.0, 70.0]));
-        assert_eq!(recovery.pusher, Some(7));
+        let mut driver = Actor::named("Driver").who_can(OverturnRecovery::default());
+        driver.attempts_to(|recovery| recovery.without_auto_flip(true, false, 1.0, 30.0, Some(4)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::OnSide { countdown: None }
+        );
+        driver.attempts_to(|recovery| recovery.without_auto_flip(false, true, 3.0, 30.0, None));
+        driver.attempts_to(|recovery| recovery.without_auto_flip(false, true, 29.0, 30.0, Some(8)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status).countdown(),
+            Some([3.0, 33.0])
+        );
+        assert_eq!(driver.asks(|recovery| recovery.pusher), None);
+        driver.attempts_to(|recovery| recovery.without_auto_flip(false, false, 32.9, 30.0, None));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Safe
+        );
+        assert_eq!(driver.asks(|recovery| recovery.pusher), None);
+        driver.attempts_to(|recovery| recovery.without_auto_flip(false, true, 40.0, 30.0, Some(7)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status).countdown(),
+            Some([40.0, 70.0])
+        );
+        assert_eq!(driver.asks(|recovery| recovery.pusher), Some(7));
     }
 
     #[test]
@@ -198,11 +231,14 @@ mod tests {
             recovery_time_seconds: 0.0,
             ..Default::default()
         };
-        let mut recovery = OverturnRecovery::default();
-        assert!(recovery.placement_due(true, 0.0, &parameters));
-        recovery.placement_result(false, 0.0);
-        assert!(!recovery.placement_due(true, 0.0, &parameters));
-        assert!(!recovery.placement_due(false, 1.0, &parameters));
-        assert_eq!(recovery.status, OverturnStatus::Safe);
+        let mut driver = Actor::named("Driver").who_can(OverturnRecovery::default());
+        assert!(driver.attempts_to(try_recovery(true, 0.0, &parameters)));
+        driver.attempts_to(|recovery| recovery.placement_result(false, 0.0));
+        assert!(!driver.attempts_to(try_recovery(true, 0.0, &parameters)));
+        assert!(!driver.attempts_to(try_recovery(false, 1.0, &parameters)));
+        assert_eq!(
+            driver.asks(|recovery| recovery.status),
+            OverturnStatus::Safe
+        );
     }
 }

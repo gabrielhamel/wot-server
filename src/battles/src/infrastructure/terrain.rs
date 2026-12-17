@@ -140,6 +140,14 @@ fn heightfield(tile: &Tile, metres: f32) -> HeightField {
 mod tests {
     use super::*;
 
+    fn height_at(x: f32, z: f32) -> impl FnOnce(&Terrain) -> Option<f32> {
+        move |ground| ground.height_at(Vec2::new(x, z))
+    }
+
+    fn surface_at(x: f32, z: f32) -> impl FnOnce(&Terrain) -> Option<usize> {
+        move |ground| ground.surface_at(Vec2::new(x, z))
+    }
+
     #[test]
     fn a_moving_hull_crosses_a_physical_tile_seam_without_a_vertical_impulse() {
         use rapier3d::prelude::{CoefficientCombineRule, PhysicsWorld, RigidBodyBuilder};
@@ -155,11 +163,13 @@ mod tests {
                 .friction(0.0)
                 .friction_combine_rule(CoefficientCombineRule::Min),
         );
+        let mut driver = wot_screenplay::Actor::named("Driver").who_can(world);
+        let position = |world: &PhysicsWorld| world.bodies[body].translation();
         for _ in 0..120 {
-            world.step();
-            assert!((world.bodies[body].translation().y - 0.5).abs() < 0.025);
+            driver.attempts_to(PhysicsWorld::step);
+            assert!((driver.asks(position).y - 0.5).abs() < 0.025);
         }
-        assert!(world.bodies[body].translation().x > 5.9);
+        assert!(driver.asks(position).x > 5.9);
     }
 
     #[test]
@@ -178,9 +188,10 @@ mod tests {
                 .collect();
             geometry = geometry.with_height_tile((chunk as i16, 0), 3.0, 8, 7, millimetres);
         }
-        let ground = Terrain::new(geometry);
+        let mut surveyor =
+            wot_screenplay::Actor::named("Terrain surveyor").who_can(Terrain::new(geometry));
         let mut colliders = ColliderSet::new();
-        ground.insert_physics_colliders(&mut colliders);
+        surveyor.attempts_to(|ground| ground.insert_physics_colliders(&mut colliders));
         for x in [-2.8, -2.2, -1.7, -0.001, 0.0, 0.001, 0.4, 1.6] {
             for z in [0.1, 0.9, 1.65, 2.35] {
                 let ray = Ray::new(Vector::new(x, 100.0, z), -Vector::Y);
@@ -193,7 +204,7 @@ mod tests {
                     })
                     .min_by(f32::total_cmp)
                     .unwrap();
-                let expected = ground.height_at(Vec2::new(x, z)).unwrap();
+                let expected = surveyor.asks(height_at(x, z)).unwrap();
                 assert!(
                     (100.0 - distance - expected).abs() < 0.0001,
                     "({x}, {z}): {distance}, {expected}"
@@ -218,20 +229,20 @@ mod tests {
         let mut compressed = ZlibEncoder::new(tile, Compression::default());
         compressed.write_all(&[0x1b, 0x11, 0x23, 0x3a]).unwrap();
         let tile = compressed.finish().unwrap();
-        let terrain = Terrain::new(
+        let surveyor = wot_screenplay::Actor::named("Terrain surveyor").who_can(Terrain::new(
             TerrainGeometry::empty()
                 .with_surface_tile((-1, 0), tile.as_slice())
                 .unwrap(),
-        );
-        assert_eq!(terrain.surface_at(Vec2::new(-90., 10.)), Some(0));
-        assert_eq!(terrain.surface_at(Vec2::new(-90., 90.)), Some(1));
-        assert_eq!(terrain.surface_at(Vec2::new(-10., 90.)), Some(2));
+        ));
+        assert_eq!(surveyor.asks(surface_at(-90., 10.)), Some(0));
+        assert_eq!(surveyor.asks(surface_at(-90., 90.)), Some(1));
+        assert_eq!(surveyor.asks(surface_at(-10., 90.)), Some(2));
         assert!(
             TerrainGeometry::empty()
                 .with_surface_tile((-1, 0), &tile[..40])
                 .is_err()
         );
-        assert_eq!(terrain.surface_at(Vec2::new(0.0, 75.0)), None);
+        assert_eq!(surveyor.asks(surface_at(0.0, 75.0)), None);
     }
 
     #[test]
@@ -239,23 +250,30 @@ mod tests {
         let millimetres = (0..7)
             .flat_map(|z| (0..7).map(move |x| 20_000 + 2_000 * x + 4_000 * z))
             .collect();
-        let ground = Terrain::new(TerrainGeometry::empty().with_height_tile(
-            (-1, 0),
-            100.0,
-            7,
-            7,
-            millimetres,
+        let surveyor = wot_screenplay::Actor::named("Terrain surveyor").who_can(Terrain::new(
+            TerrainGeometry::empty().with_height_tile((-1, 0), 100.0, 7, 7, millimetres),
         ));
-        assert_eq!(ground.height_at(Vec2::new(-100.0, 0.0)), Some(32.0));
-        assert_eq!(ground.height_at(Vec2::new(-25.0, 50.0)), Some(39.0));
-        assert_eq!(ground.height_at(Vec2::new(0.0, 50.0)), None);
-        let (position, direction) = ground.vehicle_pose(Vec2::new(-25.0, 50.0), 0.0).unwrap();
+        assert_eq!(surveyor.asks(height_at(-100.0, 0.0)), Some(32.0));
+        assert_eq!(surveyor.asks(height_at(-25.0, 50.0)), Some(39.0));
+        assert_eq!(surveyor.asks(height_at(0.0, 50.0)), None);
+        let (position, direction) = surveyor
+            .asks(|ground| ground.vehicle_pose(Vec2::new(-25.0, 50.0), 0.0))
+            .unwrap();
         assert!((position.y - 39.0).abs() < 0.001);
         assert!(direction.x > 0.0 && direction.y < 0.0);
 
         let origin = position + 5.25 * Vec3::Y;
-        assert_eq!(ground.shot_intersection(origin, -Vec3::Y, 4.0), None);
-        assert_eq!(ground.shot_intersection(origin, Vec3::Y, 10.0), None);
-        assert_eq!(ground.shot_intersection(origin, -Vec3::Y, 10.0), Some(5.25));
+        assert_eq!(
+            surveyor.asks(|ground| ground.shot_intersection(origin, -Vec3::Y, 4.0)),
+            None
+        );
+        assert_eq!(
+            surveyor.asks(|ground| ground.shot_intersection(origin, Vec3::Y, 10.0)),
+            None
+        );
+        assert_eq!(
+            surveyor.asks(|ground| ground.shot_intersection(origin, -Vec3::Y, 10.0)),
+            Some(5.25)
+        );
     }
 }

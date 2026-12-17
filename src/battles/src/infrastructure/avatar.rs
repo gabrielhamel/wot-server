@@ -396,6 +396,12 @@ mod tests {
     use crate::application::bots::BotCombatEvent;
     use glam::Vec3;
 
+    type Observe = fn(AvatarUpdate) -> Vec<BotCombatEvent>;
+
+    fn observer() -> wot_screenplay::Actor<Observe> {
+        wot_screenplay::Actor::named("Bot observer").who_can(observations)
+    }
+
     fn observations(update: AvatarUpdate) -> Vec<BotCombatEvent> {
         let mut events = Vec::new();
         update.publish_bot_combat(|event| events.push(event));
@@ -404,12 +410,13 @@ mod tests {
 
     #[test]
     fn a_grouped_shooter_result_reaches_the_connector_once_per_visible_target() {
+        let bot = observer();
         let results = [(7, 0x0060_0000), (12, 0x0063_e000)].map(|(vehicle, flags)| ShotResult {
             vehicleID: vehicle,
             hitFlags: flags,
             gunInstallationIndex: 0,
         });
-        let events = observations(AvatarUpdate::ShotResults(results.into()));
+        let events = bot.reads(AvatarUpdate::ShotResults(results.into()));
         assert!(matches!(
             events.as_slice(),
             [
@@ -427,7 +434,8 @@ mod tests {
 
     #[test]
     fn bot_artillery_marker_contains_only_horizontal_minimap_coordinates() {
-        let marker = observations(AvatarUpdate::EnemyArtilleryImpact(Vec3::new(
+        let bot = observer();
+        let marker = bot.reads(AvatarUpdate::EnemyArtilleryImpact(Vec3::new(
             211.56, 32.5, -137.33,
         )));
         assert!(matches!(
@@ -441,6 +449,7 @@ mod tests {
 
     #[test]
     fn bot_tracer_observes_launch_direction_and_omits_remote_impacts() {
+        let bot = observer();
         let start = Vec3::new(1.0, 3.0, 2.0);
         let direction = Vec3::new(0.0, 0.6, 0.8);
         let tracer = |ricochet, speed| AvatarUpdate::Tracer {
@@ -454,7 +463,7 @@ mod tests {
             range: 720.0,
         };
         for speed in [40., 800.] {
-            let events = observations(tracer(false, speed));
+            let events = bot.reads(tracer(false, speed));
             let [
                 BotCombatEvent::Tracer {
                     shooter,
@@ -470,10 +479,13 @@ mod tests {
             assert!(Vec3::from_array(*ray).abs_diff_eq(direction, 1e-6));
         }
         let endpoint = Vec3::X * 500.0;
-        assert!(observations(tracer(true, 400.)).is_empty());
-        assert!(observations(AvatarUpdate::StopTracer { id: 33, endpoint }).is_empty());
+        assert!(bot.reads(tracer(true, 400.)).is_empty());
         assert!(
-            observations(AvatarUpdate::Impact {
+            bot.reads(AvatarUpdate::StopTracer { id: 33, endpoint })
+                .is_empty()
+        );
+        assert!(
+            bot.reads(AvatarUpdate::Impact {
                 id: 33,
                 effects: Default::default(),
                 material: 2,

@@ -113,34 +113,39 @@ mod tests {
         let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
         let dispatch = ScriptDispatch::new(script::load(&resources).unwrap());
         let (_, schema) = dispatch.entity_from_name("AreaDestructibles").unwrap();
-        let mut broken = BrokenObjects::default();
+        let mut referee =
+            wot_screenplay::Actor::named("Scenery referee").who_can(BrokenObjects::default());
         let shot = BreakageCause::Shot { yaw: 0.0 };
-        assert!(broken.record(0x12, 73, shot));
-        assert!(broken.record(0x12, 75, shot));
-        assert!(broken.record(0x101, 1, shot));
-        assert!(broken.record(
+        assert!(referee.attempts_to(|broken| broken.record(0x12, 73, shot)));
+        assert!(referee.attempts_to(|broken| broken.record(0x12, 75, shot)));
+        assert!(referee.attempts_to(|broken| broken.record(0x101, 1, shot)));
+        assert!(referee.attempts_to(|broken| broken.record(
             5,
             2,
             BreakageCause::Contact {
                 yaw: 0.0,
                 speed: 5.5
             }
-        ));
-        broken.record_tree(
-            0x0123,
-            1.519_67,
-            BreakageCause::Contact {
-                yaw: 0.0,
-                speed: 5.5,
-            },
-        );
+        )));
+        referee.attempts_to(|broken| {
+            broken.record_tree(
+                0x0123,
+                1.519_67,
+                BreakageCause::Contact {
+                    yaw: 0.0,
+                    speed: 5.5,
+                },
+            )
+        });
         let expected = [
             ("destroyedModules", &[2, 0, 0x12, 147, 0, 0x12, 151][..]),
             ("destroyedFragiles", &[1, 1, 1, 1][..]),
             ("fallenColumns", &[1, 0, 5, 130][..]),
             ("fallenTrees", &[1, 1, 0x23, 189, 234, 130][..]),
         ];
-        let encoded = area_properties(schema, &broken).unwrap();
+        let encoded = referee
+            .asks(|broken| area_properties(schema, broken))
+            .unwrap();
         let mut data = encoded.as_slice();
         assert_eq!(data[0], 4);
         data = &data[1..];

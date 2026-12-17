@@ -1833,7 +1833,8 @@ mod impact_tests {
         let rpm = 0.743;
         let direction = Vec3::new(0.1, 0.2, 0.3);
         let packed = pack_hull_aim(direction, tracks, rpm);
-        let motion = decode_track_motion(packed);
+        let bot = wot_screenplay::Actor::named("Bot driver").who_can(packed);
+        let motion = bot.asks(|&aim| decode_track_motion(aim));
         let (decoded_tracks, decoded_rpm) = (motion.speeds_mps, motion.relative_rpm);
         assert_ne!(tracks, decoded_tracks);
         assert_ne!(rpm, decoded_rpm);
@@ -1867,21 +1868,22 @@ mod impact_tests {
 
     #[test]
     fn retains_distinct_penetrations_up_to_the_wire_limit() {
-        let mut marks = DamageStickers::default();
+        let mut observer =
+            wot_screenplay::Actor::named("Damage observer").who_can(DamageStickers::default());
         let mut effects = ShellEffects::default();
         let impact = penetration(128, 1, effects);
-        assert!(!marks.add(impact));
+        assert!(!observer.attempts_to(|marks| marks.add(impact)));
         effects.pierced_sticker = Some(0);
-        assert!(!marks.add(penetration(128, 0, effects)));
+        assert!(!observer.attempts_to(|marks| marks.add(penetration(128, 0, effects))));
 
         for index in 0..=MAX_DAMAGE_STICKERS {
             let impact = penetration(128 + index as u8, 1, effects);
-            assert!(marks.add(impact));
-            assert!(!marks.add(impact));
+            assert!(observer.attempts_to(|marks| marks.add(impact)));
+            assert!(!observer.attempts_to(|marks| marks.add(impact)));
         }
-        assert_eq!(marks.len(), MAX_DAMAGE_STICKERS);
+        assert_eq!(observer.asks(|marks| marks.len()), MAX_DAMAGE_STICKERS);
         let first = penetration(128, 1, effects);
-        assert!(marks.add(first));
-        assert_eq!(marks.len(), MAX_DAMAGE_STICKERS);
+        assert!(observer.attempts_to(|marks| marks.add(first)));
+        assert_eq!(observer.asks(|marks| marks.len()), MAX_DAMAGE_STICKERS);
     }
 }

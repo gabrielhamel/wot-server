@@ -37,13 +37,9 @@ fn two_opponents_hitting_one_tank_on_the_same_substep_can_eliminate_both_teams()
         wire: Some(wire),
     };
     let mut delivery = ImpactDelivery::default();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("simultaneous_ramming")));
-    tracing::subscriber::with_default(subscriber, || {
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("simultaneous_ramming"));
+    tracing::dispatcher::with_default(&subscriber, || {
         for tick in 1..=8 {
             simulation.tick_with_delivery(&mut delivery, start + TICK * tick);
         }
@@ -70,7 +66,7 @@ fn two_opponents_hitting_one_tank_on_the_same_substep_can_eliminate_both_teams()
     }
     drop(simulation);
     drop(delivery);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let impacts: Vec<_> = spans
         .iter()
         .filter(|s| s.name == "battles.ramming")

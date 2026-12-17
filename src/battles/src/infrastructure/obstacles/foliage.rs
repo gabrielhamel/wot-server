@@ -118,9 +118,9 @@ mod tests {
             }],
             cells: HashMap::from([(cell(Vec3::X * 94.0), vec![0])]),
         };
-        let mut scene = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_foliage(
-            foliage,
-        ))));
+        let mut scout = wot_screenplay::Actor::named("Scout").who_can(Scenery::new(Arc::new(
+            Obstacles::new(ObstacleGeometry::with_foliage(foliage)),
+        )));
         let parameters = BattleParameters::default();
         let cover = |scene: &Scenery, firing_target| {
             scene.foliage_cover(
@@ -132,10 +132,15 @@ mod tests {
                 100.0,
             )
         };
-        assert_eq!(cover(&scene, None), 0.0);
-        scene.record_fallen_crown(native, 0.0, std::f32::consts::FRAC_PI_2);
-        assert_eq!(cover(&scene, None), 0.5);
-        assert_eq!(cover(&scene, Some((Vec3::X * 100.0, 0.3))), 0.15);
+        assert_eq!(scout.asks(|scene| cover(scene, None)), 0.0);
+        scout.attempts_to(|scene| {
+            scene.record_fallen_crown(native, 0.0, std::f32::consts::FRAC_PI_2)
+        });
+        assert_eq!(scout.asks(|scene| cover(scene, None)), 0.5);
+        assert_eq!(
+            scout.asks(|scene| cover(scene, Some((Vec3::X * 100.0, 0.3)))),
+            0.15
+        );
     }
 
     #[test]
@@ -164,9 +169,9 @@ mod tests {
                 low_crown: true,
             });
         }
-        let scene = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_foliage(
-            foliage,
-        ))));
+        let scout = wot_screenplay::Actor::named("Scout").who_can(Scenery::new(Arc::new(
+            Obstacles::new(ObstacleGeometry::with_foliage(foliage)),
+        )));
         let parameters = BattleParameters::default();
         for (distance, expected) in [(384.0, false), (382.0, true)] {
             let combatant =
@@ -198,7 +203,7 @@ mod tests {
             let mut state = Spotting::default();
             state.update(&parameters, 0, &vehicles, |observer, target, start, end| {
                 let ray = end - start;
-                Some(
+                Some(scout.asks(|scene| {
                     scene.foliage_cover(
                         &parameters,
                         observer.position,
@@ -208,8 +213,8 @@ mod tests {
                         start,
                         ray.normalize(),
                         ray.length(),
-                    ),
-                )
+                    )
+                }))
             });
             assert_eq!(state.knows_vehicle(1, 2), expected);
         }
@@ -237,22 +242,25 @@ mod tests {
                 low_crown: true,
             });
         }
-        let scene = Scenery::new(Arc::new(Obstacles::new(ObstacleGeometry::with_foliage(
-            foliage,
-        ))));
+        let scout = wot_screenplay::Actor::named("Scout").who_can(Scenery::new(Arc::new(
+            Obstacles::new(ObstacleGeometry::with_foliage(foliage)),
+        )));
         let parameters = BattleParameters::default();
         let cover = |firing_target| {
-            scene.foliage_cover(
-                &parameters,
-                Vec3::ZERO,
-                firing_target,
-                Vec3::ZERO,
-                Vec3::X,
-                100.0,
-            )
+            scout.asks(|scene| {
+                scene.foliage_cover(
+                    &parameters,
+                    Vec3::ZERO,
+                    firing_target,
+                    Vec3::ZERO,
+                    Vec3::X,
+                    100.0,
+                )
+            })
         };
-        let across_map =
-            scene.foliage_cover(&parameters, Vec3::ZERO, None, Vec3::ZERO, Vec3::X, 1.0e18);
+        let across_map = scout.asks(|scene| {
+            scene.foliage_cover(&parameters, Vec3::ZERO, None, Vec3::ZERO, Vec3::X, 1.0e18)
+        });
         assert_eq!(across_map, 0.8);
         assert_eq!(cover(None), 0.8);
         assert!((cover(Some((Vec3::X * 100.0, 0.3))) - 0.65).abs() < 0.0001);

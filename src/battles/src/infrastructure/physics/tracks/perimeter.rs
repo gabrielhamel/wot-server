@@ -125,12 +125,15 @@ mod tests {
     #[test]
     fn an_oversized_search_stops_inside_the_first_terrain_tile() {
         let field = HeightField::new(Array2::from_fn(65, 65, |_, _| 0.0), Vector::splat(100.0));
-        let mut budget = 0..MAX_SURFACE_QUERIES;
+        let mut surveyor =
+            wot_screenplay::Actor::named("Surface surveyor").who_can(0..MAX_SURFACE_QUERIES);
         let mut triangles = 0;
-        visit_surfaces(&field, &field.compute_local_aabb(), &mut budget, |_| {
-            triangles += 1;
+        surveyor.attempts_to(|budget| {
+            visit_surfaces(&field, &field.compute_local_aabb(), budget, |_| {
+                triangles += 1;
+            })
         });
-        assert!(budget.is_empty());
+        assert!(surveyor.asks(|budget| budget.is_empty()));
         assert_eq!(triangles, MAX_SURFACE_QUERIES * 2);
     }
 }

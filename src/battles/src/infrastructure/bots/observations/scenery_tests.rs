@@ -1,4 +1,5 @@
 use super::*;
+use crate::infrastructure::test_telemetry::*;
 use crate::{
     application::bots::BotDestroyedFragment,
     infrastructure::{
@@ -6,24 +7,17 @@ use crate::{
         scenery::BreakageCause,
     },
 };
-use opentelemetry::trace::TracerProvider;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-use tracing_subscriber::prelude::*;
 use wot_resources::maps::collision::{Fragment, Object};
 use wot_shared_kernel::VehicleSpotting;
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_approach() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("scenery-test")));
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("scenery-test"));
     // Other arena tests enter the same delivery callsite without a subscriber.
     let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let _subscriber = tracing::dispatcher::set_default(&subscriber);
     let (id, mut battle, wire) = prepare_projectile_battle(
         &[1, 2],
         Default::default(),
@@ -142,7 +136,7 @@ fn publishes_only_native_destruction_visible_to_the_seat_and_rediscovers_it_on_a
         assert_eq!(fragments, [BotDestroyedFragment { native, part: 73 }]);
     }
     while rx.try_recv().is_ok() {}
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let shot = spans.iter().find(|span| span.name == "test.shell").unwrap();
     let native_event = spans
         .iter()

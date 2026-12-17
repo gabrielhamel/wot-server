@@ -30,7 +30,7 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
         battle.players.get_mut(&id).unwrap().entered = false;
     }
     let mut delivery = ImpactDelivery::default();
-    let mut send = |sender, action, global, text: &str| {
+    let mut chat = Actor::named("Battle chat").who_can(|sender, action, global, text: &str| {
         let args = avatar::MessengerArgs {
             int32Arg1: i32::from(global),
             strArg1: Bytes(text.as_bytes().to_vec()),
@@ -44,11 +44,11 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
                 decode_request(action, 5, args),
             )
             .unwrap();
-    };
-    send(SHOOTER, 129, false, "platoon");
-    send(SHOOTER, 22, false, "allies");
-    send(SHOOTER, 22, true, "too soon");
-    send(VICTIM, 22, true, "unavailable");
+    });
+    chat.attempts_to(|send| send(SHOOTER, 129, false, "platoon"));
+    chat.attempts_to(|send| send(SHOOTER, 22, false, "allies"));
+    chat.attempts_to(|send| send(SHOOTER, 22, true, "too soon"));
+    chat.attempts_to(|send| send(VICTIM, 22, true, "unavailable"));
     assert_eq!(
         delivery
             .messenger
@@ -142,13 +142,9 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
 fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
     let (id, mut battle, _) = projectile_battle(&[1, 2]);
     let mut delivery = ImpactDelivery::default();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("battle-chat")));
-    tracing::subscriber::with_default(subscriber, || {
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("battle-chat"));
+    tracing::dispatcher::with_default(&subscriber, || {
         let request = tracing::info_span!("test.avatar_messenger");
         request.in_scope(|| {
             for (action, request, selector, text) in [
@@ -188,7 +184,7 @@ fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
             (SHOOTER, 0, 19, 0),
         ]
     );
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let request = spans
         .iter()
         .find(|s| s.name == "test.avatar_messenger")

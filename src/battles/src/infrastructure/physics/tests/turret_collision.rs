@@ -6,6 +6,27 @@ use std::{
 };
 use wot_shared_kernel::{ArmorMesh, MountedArmor};
 
+fn aim_at(aim: Aim) -> impl FnOnce(&mut Fixture) -> bool {
+    move |scene| scene.tank.aim_at(aim)
+}
+
+fn turret_yaw(scene: &Fixture) -> f32 {
+    scene.tank.turret_yaw()
+}
+
+fn traverse_for(steps: usize) -> impl FnOnce(&mut Fixture) {
+    move |scene| {
+        for _ in 0..steps {
+            turret::advance_aim(
+                &mut scene.physics.world,
+                &scene.chassis,
+                &mut scene.tank,
+                &mut 0.0,
+            );
+        }
+    }
+}
+
 fn fixture(position: Vec3, bounds: [Vec3; 2], vertices: Option<Vec<Vec3>>) -> Fixture {
     let mut profile = crate::infrastructure::projectile_tests::profile();
     profile.turret_pivot = Some(Vec3::Y * 2.0);
@@ -83,9 +104,9 @@ fn overturned_turret_supports_the_roof_while_both_tracks_and_hull_are_clear() {
     );
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(PI), true);
-    for _ in 0..240 {
-        assert!(!scene.step().grounded);
-    }
+    let mut driver = test_driver(scene);
+    driver.attempts_to(check_ground_contact(240, false));
+    let scene = driver.ability_mut();
     let world = &scene.physics.world;
     let roof = world.colliders[turret].compute_aabb().mins.y;
     let hull = world.colliders[scene.chassis.collider]
@@ -124,38 +145,26 @@ fn turret_traverses_about_its_mount_and_stops_at_an_obstacle_above_the_hull() {
             ColliderBuilder::cuboid(0.1, 0.25, 2.5).translation(Vector::new(1.3, 2.5, 0.0)),
         );
     scene.physics.world.detect_collisions(&(), &());
-    assert!(scene.tank.aim_at(Aim::HullAngles {
+    let mut driver = test_driver(scene);
+    assert!(driver.attempts_to(aim_at(Aim::HullAngles {
         yaw: FRAC_PI_2,
         pitch: 0.0
-    }));
-    for _ in 0..150 {
-        turret::advance_aim(
-            &mut scene.physics.world,
-            &scene.chassis,
-            &mut scene.tank,
-            &mut 0.0,
-        );
-    }
-    let blocked = scene.tank.turret_yaw();
+    })));
+    driver.attempts_to(traverse_for(150));
+    let blocked = driver.asks(turret_yaw);
     assert!((0.2..0.5).contains(&blocked), "blocked at {blocked}");
-    let pose = scene.physics.world.colliders[turret]
+    let pose = driver.ability().physics.world.colliders[turret]
         .position_wrt_parent()
         .unwrap();
     assert!(
         (pose.translation.x - blocked.sin()).abs() < 1e-4,
         "{pose:?}"
     );
+    let scene = driver.ability_mut();
     scene.physics.world.remove_collider(wall);
     scene.physics.world.detect_collisions(&(), &());
-    for _ in 0..150 {
-        turret::advance_aim(
-            &mut scene.physics.world,
-            &scene.chassis,
-            &mut scene.tank,
-            &mut 0.0,
-        );
-    }
-    assert!((scene.tank.turret_yaw() - FRAC_PI_2).abs() < 1e-5);
+    driver.attempts_to(traverse_for(150));
+    assert!((driver.asks(turret_yaw) - FRAC_PI_2).abs() < 1e-5);
 }
 
 #[test]
@@ -164,14 +173,20 @@ fn recovery_checks_the_turret_under_a_low_overhang() {
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(PI), true);
     scene.physics.world.detect_collisions(&(), &());
-    assert!(upright_pose(&scene.physics.world, &scene.chassis, 1.0).is_some());
-    scene
+    let mut driver = test_driver(scene);
+    assert!(driver.asks(recovery_pose(1.0)).is_some());
+    driver
+        .ability_mut()
         .physics
         .world
         .colliders
         .insert(ColliderBuilder::cuboid(0.2, 0.1, 0.4).translation(Vector::new(0.7, 2.7, 0.0)));
-    scene.physics.world.detect_collisions(&(), &());
-    assert!(upright_pose(&scene.physics.world, &scene.chassis, 1.0).is_none());
+    driver
+        .ability_mut()
+        .physics
+        .world
+        .detect_collisions(&(), &());
+    assert!(driver.asks(recovery_pose(1.0)).is_none());
 }
 
 #[test]
@@ -191,10 +206,12 @@ fn contact_on_both_vehicle_parts_counts_the_other_participant_once() {
         body,
         &mut world.bodies,
     );
-    world.step();
+    let mut driver = test_driver(scene);
+    driver.attempts_to(|scene| scene.physics.world.step());
+    let scene = driver.ability_mut();
     let mut state = StepState::new(ParticipantId(1), &scene.tank, 1);
     state.contacts(
-        world,
+        &mut scene.physics.world,
         &mut scene.physics.scenery,
         &scene.chassis,
         &mut Scenery::default(),
@@ -219,34 +236,23 @@ fn traverse_cannot_pass_an_obstacle_between_two_clear_angles() {
         .colliders
         .insert(ColliderBuilder::cuboid(0.05, 0.2, 0.05).translation(Vector::new(1.5, 2.5, 1.5)));
     scene.physics.world.detect_collisions(&(), &());
-    scene.tank.aim_at(Aim::HullAngles {
+    let mut driver = test_driver(scene);
+    driver.attempts_to(aim_at(Aim::HullAngles {
         yaw: FRAC_PI_2,
         pitch: 0.0,
-    });
-    turret::advance_aim(
-        &mut scene.physics.world,
-        &scene.chassis,
-        &mut scene.tank,
-        &mut 0.0,
-    );
+    }));
+    driver.attempts_to(traverse_for(1));
     assert!(
-        (0.4..std::f32::consts::FRAC_PI_4).contains(&scene.tank.turret_yaw()),
+        (0.4..std::f32::consts::FRAC_PI_4).contains(&driver.asks(turret_yaw)),
         "traversed to {}",
-        scene.tank.turret_yaw()
+        driver.asks(turret_yaw)
     );
-    scene.tank.aim_at(Aim::HullAngles {
+    driver.attempts_to(aim_at(Aim::HullAngles {
         yaw: -FRAC_PI_2,
         pitch: 0.0,
-    });
-    for _ in 0..3 {
-        turret::advance_aim(
-            &mut scene.physics.world,
-            &scene.chassis,
-            &mut scene.tank,
-            &mut 0.0,
-        );
-    }
-    assert!((scene.tank.turret_yaw() + FRAC_PI_2).abs() < 1e-5);
+    }));
+    driver.attempts_to(traverse_for(3));
+    assert!((driver.asks(turret_yaw) + FRAC_PI_2).abs() < 1e-5);
 }
 
 #[test]
@@ -281,14 +287,16 @@ fn two_turrets_approaching_the_same_gap_in_one_substep_see_each_others_traverse(
         ParticipantId(2),
     );
     scene.physics.world.detect_collisions(&(), &());
-    scene.tank.aim_at(Aim::HullAngles {
+    let mut driver = test_driver(scene);
+    driver.attempts_to(aim_at(Aim::HullAngles {
         yaw: FRAC_PI_2,
         pitch: 0.0,
-    });
+    }));
     other.aim_at(Aim::HullAngles {
         yaw: -std::f32::consts::FRAC_PI_4,
         pitch: 0.0,
     });
+    let scene = driver.ability_mut();
     let mut earlier_travel = 0.0;
     turret::advance_aim(
         &mut scene.physics.world,
@@ -302,7 +310,7 @@ fn two_turrets_approaching_the_same_gap_in_one_substep_see_each_others_traverse(
         &mut other,
         &mut earlier_travel,
     );
-    assert!((scene.tank.turret_yaw() - FRAC_PI_2).abs() < 1e-5);
+    assert!((driver.asks(turret_yaw) - FRAC_PI_2).abs() < 1e-5);
     assert!(
         other.turret_yaw() > -std::f32::consts::FRAC_PI_4 + 0.01,
         "second yaw {}",
@@ -325,8 +333,11 @@ fn model_bounds_supply_the_roof_when_projectile_triangles_omit_it() {
             Vec3::Y * 0.6,
         ]),
     );
-    let handle = scene.chassis.turret.as_ref().unwrap().collider;
-    let collider = &scene.physics.world.colliders[handle];
+    let driver = test_driver(scene);
+    let collider = driver.asks(|scene| {
+        let handle = scene.chassis.turret.as_ref().unwrap().collider;
+        &scene.physics.world.colliders[handle]
+    });
     assert!(collider.shape().as_cuboid().is_some());
     assert!((collider.compute_aabb().maxs.y - 3.0).abs() < 1e-5);
 }
@@ -360,17 +371,13 @@ fn fast_traverse_finds_placed_scenery_triangles_and_raised_terrain_cells() {
         scene.tank.performance.as_mut().unwrap().gun.turret_traverse = FRAC_PI_2 / STEP_SECONDS;
         scene.physics.world.colliders.insert(obstacle);
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.aim_at(Aim::HullAngles {
+        let mut driver = test_driver(scene);
+        driver.attempts_to(aim_at(Aim::HullAngles {
             yaw: FRAC_PI_2,
             pitch: 0.0,
-        });
-        turret::advance_aim(
-            &mut scene.physics.world,
-            &scene.chassis,
-            &mut scene.tank,
-            &mut 0.0,
-        );
-        let yaw = scene.tank.turret_yaw();
+        }));
+        driver.attempts_to(traverse_for(1));
+        let yaw = driver.asks(turret_yaw);
         assert!((0.2..0.5).contains(&yaw), "blocked at {yaw}");
     }
 }
@@ -386,15 +393,11 @@ fn a_turret_touching_ground_can_traverse_away_from_the_contact() {
         .set_rotation(Rotation::from_rotation_z(-FRAC_PI_2), true);
     scene.physics.world.detect_collisions(&(), &());
     scene.tank.performance.as_mut().unwrap().gun.turret_traverse = FRAC_PI_2 / STEP_SECONDS;
-    scene.tank.aim_at(Aim::HullAngles {
+    let mut driver = test_driver(scene);
+    driver.attempts_to(aim_at(Aim::HullAngles {
         yaw: -FRAC_PI_2,
         pitch: 0.0,
-    });
-    turret::advance_aim(
-        &mut scene.physics.world,
-        &scene.chassis,
-        &mut scene.tank,
-        &mut 0.0,
-    );
-    assert!((scene.tank.turret_yaw() + FRAC_PI_2).abs() < 1e-5);
+    }));
+    driver.attempts_to(traverse_for(1));
+    assert!((driver.asks(turret_yaw) + FRAC_PI_2).abs() < 1e-5);
 }

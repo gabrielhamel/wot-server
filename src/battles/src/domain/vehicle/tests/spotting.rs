@@ -31,8 +31,9 @@ fn fitted_tank() -> Tank {
 
 #[test]
 fn stationary_equipment_uses_hull_movement_activation_delays_and_nonstacking_bonuses() {
-    let mut tank = fitted_tank();
+    let tank = fitted_tank();
     let start = Instant::now();
+    let mut commander = crew(tank);
     for (delta_ms, moving, view, expected) in [
         (0, false, 440.0, 0.29),
         (2999, false, 440.0, 0.29),
@@ -42,21 +43,22 @@ fn stationary_equipment_uses_hull_movement_activation_delays_and_nonstacking_bon
         (6200, false, 500.0, 0.33),
     ] {
         let now = start + Duration::from_millis(delta_ms);
-        tank.advance_spotting_effects(moving, now);
-        let observation = tank.spotting_state(1, 1, moving, false, now);
+        commander.attempts_to(|vehicle| vehicle.advance_spotting_effects(moving, now));
+        let observation =
+            commander.asks(|vehicle| vehicle.spotting_state(1, 1, moving, false, now));
         assert_eq!(observation.view_range, view);
         assert!((observation.concealment - expected).abs() < 1e-5);
     }
     let now = start + Duration::from_secs(7);
-    tank.season = wot_shared_kernel::ArenaSeason::Winter;
-    tank.last_shot = Some(now);
-    let observation = tank.spotting_state(1, 1, false, false, now);
+    commander.ability_mut().season = wot_shared_kernel::ArenaSeason::Winter;
+    commander.ability_mut().last_shot = Some(now);
+    let observation = commander.asks(|vehicle| vehicle.spotting_state(1, 1, false, false, now));
     assert!((observation.concealment - 0.075).abs() < 1e-5);
 }
 
 #[test]
 fn wrecked_optics_damaged_radio_and_commander_affect_the_same_spotting_state_as_repairs() {
-    let mut tank = fitted_tank();
+    let tank = fitted_tank();
     let now = Instant::now();
     let damage = |device, damage| {
         Some(DeviceStrike {
@@ -77,24 +79,29 @@ fn wrecked_optics_damaged_radio_and_commander_affect_the_same_spotting_state_as_
             },
         })
     };
-    let _ = tank.apply_criticals(&[damage(Device::Radio, 5), damage(Device::Optics, 5)], now);
-    let damaged = tank.spotting_state(1, 1, false, false, now);
+    let mut commander = crew(tank);
+    let _ = commander.attempts_to(|vehicle| {
+        vehicle.apply_criticals(&[damage(Device::Radio, 5), damage(Device::Optics, 5)], now)
+    });
+    let damaged = commander.asks(|vehicle| vehicle.spotting_state(1, 1, false, false, now));
     assert_eq!((damaged.radio_range, damaged.view_range), (300.0, 440.0));
-    let _ = tank.apply_criticals(
-        &[
-            damage(Device::Radio, 5),
-            damage(Device::Optics, 5),
-            damage(Device::Crew(41), 1),
-        ],
-        now,
-    );
-    let destroyed = tank.spotting_state(1, 1, false, false, now);
+    let _ = commander.attempts_to(|vehicle| {
+        vehicle.apply_criticals(
+            &[
+                damage(Device::Radio, 5),
+                damage(Device::Optics, 5),
+                damage(Device::Crew(41), 1),
+            ],
+            now,
+        )
+    });
+    let destroyed = commander.asks(|vehicle| vehicle.spotting_state(1, 1, false, false, now));
     assert_eq!(destroyed.radio_range, 0.0);
     assert!(!destroyed.sixth_sense_available);
     assert!((destroyed.view_range - 440.0 * 0.15 * 0.57).abs() < 1e-4);
-    tank.condition.restore(false);
-    tank.condition.restore(true);
-    let restored = tank.spotting_state(1, 1, false, false, now);
+    commander.attempts_to(|vehicle| vehicle.condition.restore(false));
+    commander.attempts_to(|vehicle| vehicle.condition.restore(true));
+    let restored = commander.asks(|vehicle| vehicle.spotting_state(1, 1, false, false, now));
     assert!(restored.sixth_sense_available);
     assert_eq!((restored.view_range, restored.radio_range), (440.0, 600.0));
 }
@@ -102,18 +109,18 @@ fn wrecked_optics_damaged_radio_and_commander_affect_the_same_spotting_state_as_
 #[test]
 fn strongest_active_stun_sets_view_range_until_its_own_expiry() {
     for hits in [[(150, 0.8), (90, 0.75)], [(90, 0.75), (150, 0.8)]] {
-        let mut tank = fitted_tank();
+        let mut commander = crew(fitted_tank());
         for (tick, factor) in hits {
-            tank.apply_stun_vision(tick, factor);
+            commander.attempts_to(|vehicle| vehicle.apply_stun_vision(tick, factor));
         }
-        tank.apply_stun_vision(45, 0.9);
-        tank.apply_stun_vision(90, 0.9);
-        assert_eq!(tank.view_range(), 330.0);
-        assert!(!tank.expire_stun_vision(89));
-        assert!(tank.expire_stun_vision(90));
-        assert_eq!(tank.view_range(), 352.0);
-        assert!(tank.expire_stun_vision(150));
-        assert_eq!(tank.view_range(), 440.0);
+        commander.attempts_to(|vehicle| vehicle.apply_stun_vision(45, 0.9));
+        commander.attempts_to(|vehicle| vehicle.apply_stun_vision(90, 0.9));
+        assert_eq!(commander.asks(Tank::view_range), 330.0);
+        assert!(!commander.attempts_to(|vehicle| vehicle.expire_stun_vision(89)));
+        assert!(commander.attempts_to(|vehicle| vehicle.expire_stun_vision(90)));
+        assert_eq!(commander.asks(Tank::view_range), 352.0);
+        assert!(commander.attempts_to(|vehicle| vehicle.expire_stun_vision(150)));
+        assert_eq!(commander.asks(Tank::view_range), 440.0);
     }
 }
 
@@ -131,14 +138,28 @@ fn siege_traverse_preserves_binoculars_and_camouflage_until_the_vehicle_translat
     });
     let pose = (Vec3::ZERO, Vec3::ZERO);
     let pivot = (Vec3::ZERO, Vec3::Z);
-    assert!(tank.update_spotting_motion(&mut Some(pose), pivot));
-    tank.advance_spotting_effects(false, time);
-    assert_eq!(tank.switch_siege(true, time), "accepted");
-    assert!(matches!(tank.fire(time), Err("siege_switch_in_progress")));
-    assert!(tank.update_spotting_motion(&mut Some(pose), pivot));
-    assert!(tank.finish_siege_switch(time + Duration::from_secs(2)));
+    let mut commander = crew(tank);
+    assert!(commander.asks(|vehicle| vehicle.update_spotting_motion(&mut Some(pose), pivot)));
+    commander.attempts_to(|vehicle| vehicle.advance_spotting_effects(false, time));
     assert_eq!(
-        tank.performance.as_ref().unwrap().forward_speed,
+        commander.attempts_to(|vehicle| vehicle.switch_siege(true, time)),
+        "accepted"
+    );
+    assert!(matches!(
+        commander.attempts_to(fire_at(time)),
+        Err("siege_switch_in_progress")
+    ));
+    assert!(commander.asks(|vehicle| vehicle.update_spotting_motion(&mut Some(pose), pivot)));
+    assert!(
+        commander.attempts_to(|vehicle| vehicle.finish_siege_switch(time + Duration::from_secs(2)))
+    );
+    assert_eq!(
+        commander
+            .ability()
+            .performance
+            .as_ref()
+            .unwrap()
+            .forward_speed,
         travel_speed - 5.0
     );
     // EU replay 1976, one hundred millisecond samples during a stationary siege turn.
@@ -151,43 +172,67 @@ fn siege_traverse_preserves_binoculars_and_camouflage_until_the_vehicle_translat
         (-500.14975, 21.372166, -260.05566, 0.38339835),
         (-500.15253, 21.372692, -260.0568, 0.32155174),
     ] {
-        assert!(!tank.update_spotting_motion(&mut anchor, (Vec3::new(x, y, z), Vec3::Z * yaw)));
+        assert!(!commander.asks(|vehicle| {
+            vehicle.update_spotting_motion(&mut anchor, (Vec3::new(x, y, z), Vec3::Z * yaw))
+        }));
     }
     let now = time + Duration::from_secs(4);
-    let moving = tank.update_spotting_motion(&mut Some(pose), pivot);
+    let moving = commander.asks(|vehicle| vehicle.update_spotting_motion(&mut Some(pose), pivot));
     assert!(!moving);
-    tank.advance_spotting_effects(moving, now);
-    let observation = tank.spotting_state(1, 1, moving, false, now);
+    commander.attempts_to(|vehicle| vehicle.advance_spotting_effects(moving, now));
+    let observation = commander.asks(|vehicle| vehicle.spotting_state(1, 1, moving, false, now));
     assert_eq!(observation.view_range, 500.0);
     assert!((observation.concealment - 0.33).abs() < 1e-5);
-    let moved = tank.update_spotting_motion(&mut Some(pivot), (Vec3::X, Vec3::Z));
+    let moved = commander
+        .asks(|vehicle| vehicle.update_spotting_motion(&mut Some(pivot), (Vec3::X, Vec3::Z)));
     assert!(moved);
-    tank.advance_spotting_effects(moved, now);
-    let observation = tank.spotting_state(1, 1, moved, false, now);
+    commander.attempts_to(|vehicle| vehicle.advance_spotting_effects(moved, now));
+    let observation = commander.asks(|vehicle| vehicle.spotting_state(1, 1, moved, false, now));
     assert_eq!(observation.view_range, 440.0);
     assert!((observation.concealment - 0.19).abs() < 1e-5);
-    assert_eq!(tank.switch_siege(false, now), "accepted");
-    assert!(tank.finish_siege_switch(now + Duration::from_secs(2)));
-    assert!(tank.update_spotting_motion(&mut Some(pose), pivot));
     assert_eq!(
-        tank.performance.as_ref().unwrap().forward_speed,
+        commander.attempts_to(|vehicle| vehicle.switch_siege(false, now)),
+        "accepted"
+    );
+    assert!(
+        commander.attempts_to(|vehicle| vehicle.finish_siege_switch(now + Duration::from_secs(2)))
+    );
+    assert!(commander.asks(|vehicle| vehicle.update_spotting_motion(&mut Some(pose), pivot)));
+    assert_eq!(
+        commander
+            .ability()
+            .performance
+            .as_ref()
+            .unwrap()
+            .forward_speed,
         travel_speed
     );
 }
 
 #[test]
 fn suspension_noise_and_slow_unpowered_coasting_use_a_stationary_reference() {
-    let mut tank = fitted_tank();
+    let tank = fitted_tank();
     let mut anchor = Some((Vec3::ZERO, Vec3::ZERO));
     let pose = |metres, degrees: f32| (Vec3::X * metres, Vec3::Z * degrees.to_radians());
+    let mut commander = crew(tank);
     for x in [0.003, -0.003, 0.001, 0.009, 0.016] {
-        assert!(!tank.update_spotting_motion(&mut anchor, pose(x, 0.01)));
+        assert!(
+            !commander.asks(|vehicle| vehicle.update_spotting_motion(&mut anchor, pose(x, 0.01)))
+        );
     }
-    assert!(tank.update_spotting_motion(&mut anchor, pose(0.022, 0.01)));
-    assert!(tank.update_spotting_motion(&mut anchor, pose(0.022, 0.2)));
-    tank.drive(4);
-    assert!(tank.update_spotting_motion(&mut anchor, pose(0.022, 0.21)));
-    tank.drive(1);
-    tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.1, 0.0, true);
-    assert!(tank.update_spotting_motion(&mut anchor, pose(0.024, 0.21)));
+    assert!(
+        commander.asks(|vehicle| vehicle.update_spotting_motion(&mut anchor, pose(0.022, 0.01)))
+    );
+    assert!(
+        commander.asks(|vehicle| vehicle.update_spotting_motion(&mut anchor, pose(0.022, 0.2)))
+    );
+    commander.attempts_to(drive(4));
+    assert!(
+        commander.asks(|vehicle| vehicle.update_spotting_motion(&mut anchor, pose(0.022, 0.21)))
+    );
+    commander.attempts_to(drive(1));
+    commander.attempts_to(|vehicle| vehicle.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.1, 0.0, true));
+    assert!(
+        commander.asks(|vehicle| vehicle.update_spotting_motion(&mut anchor, pose(0.024, 0.21)))
+    );
 }

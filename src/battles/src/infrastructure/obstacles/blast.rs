@@ -104,14 +104,23 @@ mod tests {
         let mut intact = face(1.0, 73);
         intact.extend(face(0.5, 73));
         intact.extend(face(3.0, 74));
-        let mut scene = Scenery::test_damaged_mesh(intact, face(0.1, 74));
+        let mut gunner = wot_screenplay::Actor::named("Gunner")
+            .who_can(Scenery::test_damaged_mesh(intact, face(0.1, 74)));
         let center = Vec3::Y * 3.0;
-        assert!(scene.blast_scenery(center, 2.0, 20.0).is_empty());
-        assert_eq!(scene.remaining_health(part(73)), 5);
-        assert_eq!(scene.remaining_health(part(74)), 20);
-        let breaks = scene.blast_scenery(center, 2.0, 20.0);
+        assert!(
+            gunner
+                .attempts_to(|scene| scene.blast_scenery(center, 2.0, 20.0))
+                .is_empty()
+        );
+        assert_eq!(gunner.asks(|scene| scene.remaining_health(part(73))), 5);
+        assert_eq!(gunner.asks(|scene| scene.remaining_health(part(74))), 20);
+        let breaks = gunner.attempts_to(|scene| scene.blast_scenery(center, 2.0, 20.0));
         assert!(matches!(breaks.as_slice(), [part] if part.part == 73));
-        assert!(scene.blast_scenery(center, 2.0, 20.0).is_empty());
-        assert_eq!(scene.remaining_health(part(74)), 20);
+        assert!(
+            gunner
+                .attempts_to(|scene| scene.blast_scenery(center, 2.0, 20.0))
+                .is_empty()
+        );
+        assert_eq!(gunner.asks(|scene| scene.remaining_health(part(74))), 20);
     }
 }

@@ -3,13 +3,9 @@ use super::*;
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn fracturing_tall_and_low_props_preserves_flat_ground_pitch_and_vertical_speed() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("scenery-fracture")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("scenery-fracture"));
+    let _subscriber = tracing::dispatcher::set_default(&subscriber);
     let (id, mut simulation) = prepare(2);
     let battle = simulation.active.get_mut(&id).unwrap();
     let driver = ParticipantId(1);
@@ -80,7 +76,7 @@ fn fracturing_tall_and_low_props_preserves_flat_ground_pitch_and_vertical_speed(
             assert!((a - c).abs().to_degrees() < 1.0 && (b - d).abs() < 0.15);
         }
     }
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     assert!(spans.iter().any(|motion| {
         motion.name == "battles.world_motion"
             && has(motion, "input.entity_id", "12")

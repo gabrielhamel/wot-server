@@ -442,21 +442,16 @@ fn record_error(span: &Span, outcome: &'static str, error: &Status) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentelemetry::trace::{SpanId, Status as TraceStatus, TracerProvider};
-    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-    use tracing_subscriber::prelude::*;
+    use crate::infrastructure::test_telemetry::*;
+    use opentelemetry::trace::{SpanId, Status as TraceStatus};
     use wot_bot_protocol::{Register, bot_connector_client::BotConnectorClient};
 
     #[tokio::test]
     async fn duplicate_connector_name_is_rejected_until_disconnect() {
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("bot-register")));
+        let mut analyst = telemetry_analyst();
+        let subscriber = analyst.attempts_to(listen_for("bot-register"));
         let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&subscriber);
 
         timeout(Duration::from_secs(10), async {
             let registry = BotConnectors::default();
@@ -498,7 +493,7 @@ mod tests {
         .await
         .unwrap();
 
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         let attempts: Vec<_> = spans
             .iter()
             .filter(|span| span.name == "battles.bot.register")

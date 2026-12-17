@@ -1,20 +1,14 @@
 use super::*;
+use crate::infrastructure::test_telemetry::*;
 use crate::infrastructure::{physics::VehicleImpact, projectile_tests::prepare_projectile_battle};
-use opentelemetry::trace::TracerProvider;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-use tracing_subscriber::prelude::*;
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn ramming_criticals_follow_the_native_seat_and_visibility_through_bot_delivery() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ramming_criticals")));
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("ramming_criticals"));
     let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let _subscriber = tracing::dispatcher::set_default(&subscriber);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -107,7 +101,7 @@ fn ramming_criticals_follow_the_native_seat_and_visibility_through_bot_delivery(
         };
         assert_eq!(delivered, expected);
     }
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let criticals: Vec<_> = spans
         .iter()
         .filter(|s| {

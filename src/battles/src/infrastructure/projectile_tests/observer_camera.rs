@@ -15,13 +15,9 @@ fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
         mode: 3,
     };
     let mut delivery = ImpactDelivery::default();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("observer.camera")));
-    tracing::subscriber::with_default(subscriber, || {
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("observer.camera"));
+    tracing::dispatcher::with_default(&subscriber, || {
         let request = tracing::info_span!("game.camera");
         request.in_scope(|| {
             let toggle =
@@ -121,17 +117,14 @@ fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
                     (SHOOTER, cam, encoded_camera(next)),
                 ]
             );
-            battle.advance_spotting(&mut delivery, &wire, id, battle.started_at, &[]);
-            battle.advance_spotting(
-                &mut delivery,
-                &wire,
-                id,
-                battle.started_at + Duration::from_secs(4),
-                &[],
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(update_visibility_at(official.asks(battle_start)));
+            official.attempts_to(update_visibility_at(
+                official.asks(battle_start) + Duration::from_secs(4),
+            ));
         });
     });
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let request = spans
         .iter()
         .find(|span| span.name == "game.camera")
@@ -198,13 +191,9 @@ fn driver_departure_ends_first_person_and_preserves_follow_on_a_living_tank() {
         wire: Some(wire.clone()),
     };
     let mut delivery = ImpactDelivery::default();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("observer.departure")));
-    tracing::subscriber::with_default(subscriber, || {
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("observer.departure"));
+    tracing::dispatcher::with_default(&subscriber, || {
         tracing::info_span!("game.depart").in_scope(|| {
             simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
         });
@@ -251,7 +240,7 @@ fn driver_departure_ends_first_person_and_preserves_follow_on_a_living_tank() {
         "spectator_unavailable"
     );
     assert_eq!(battle.players[&NEARBY_VICTIM].spectating, Some(22));
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let departure = spans
         .iter()
         .find(|s| s.name == "battles.remove_participant")
@@ -297,14 +286,10 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
         .unwrap();
         battle.control(data, &wire, id, control, now, &tracing::Span::current())
     };
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("bot.strategic")));
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("bot.strategic"));
     let untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    tracing::subscriber::with_default(subscriber, || {
+    tracing::dispatcher::with_default(&subscriber, || {
         tracing::info_span!("bot.strategic.request").in_scope(|| {
             battle.players.get_mut(&driver).unwrap().entered = true;
             assert_eq!(
@@ -369,9 +354,10 @@ fn bot_strategic_aim_publishes_to_followers_for_an_entered_spg_and_releases_the_
     assert_eq!(delivery.avatar_properties[0].2, encoded_camera(expected));
     assert_eq!(delivery.avatar_properties[1].2, encoded_camera(expected));
     assert_eq!(delivery.avatar_properties[2].2, [1]);
-    battle.advance_spotting(&mut delivery, &wire, id, now, &[]);
-    battle.advance_spotting(&mut delivery, &wire, id, now + Duration::from_secs(4), &[]);
-    let spans = exporter.get_finished_spans().unwrap();
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(update_visibility_at(now));
+    official.attempts_to(update_visibility_at(now + Duration::from_secs(4)));
+    let spans = analyst.asks(finished_spans);
     let parent = spans
         .iter()
         .find(|s| s.name == "bot.strategic.request")

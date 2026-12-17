@@ -23,65 +23,59 @@ fn owner_receives_settling_dispersion_on_a_stationary_marker_and_retries_deliver
         .find(|(_, p)| &*p.name == "gunMarker")
         .unwrap();
     let node = (2049 + i as u16).to_be_bytes();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
+    let mut analyst = telemetry_analyst();
     let mut delivery = ImpactDelivery::default();
-    tracing::subscriber::with_default(
-        tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("accuracy"))),
-        || {
-            let request = tracing::info_span!("test.server_marker_request");
-            let control = |battle: &mut Battle, delivery: &mut ImpactDelivery, enabled| {
-                assert_eq!(
-                    battle.control(
-                        delivery,
-                        &wire,
-                        id,
-                        VehicleControl {
-                            participant: SHOOTER,
-                            entity_id: 11,
-                            method: "setServerMarker".into(),
-                            argument_count: 1,
-                            command: VehicleCommand::SetServerMarker(enabled),
-                        },
-                        now,
-                        &request
-                    ),
-                    "accepted"
-                );
-            };
-            request.in_scope(|| control(&mut battle, &mut delivery, true));
-            let publish = |battle: &mut Battle, delivery: &mut ImpactDelivery| {
-                battle
-                    .players
-                    .get_mut(&SHOOTER)
-                    .unwrap()
-                    .publish_gun_marker_if_changed(delivery, &wire, SHOOTER, None);
-            };
-            delivery.reject_nrl_node = Some(node);
-            publish(&mut battle, &mut delivery);
-            assert!(battle.players[&SHOOTER].last_gun_marker.is_none());
-            delivery.reject_nrl_node = None;
-            publish(&mut battle, &mut delivery);
+    tracing::dispatcher::with_default(&analyst.attempts_to(listen_for("accuracy")), || {
+        let request = tracing::info_span!("test.server_marker_request");
+        let control = |battle: &mut Battle, delivery: &mut ImpactDelivery, enabled| {
             assert_eq!(
-                battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
-                "launched"
+                battle.control(
+                    delivery,
+                    &wire,
+                    id,
+                    VehicleControl {
+                        participant: SHOOTER,
+                        entity_id: 11,
+                        method: "setServerMarker".into(),
+                        argument_count: 1,
+                        command: VehicleCommand::SetServerMarker(enabled),
+                    },
+                    now,
+                    &request
+                ),
+                "accepted"
             );
-            publish(&mut battle, &mut delivery);
+        };
+        request.in_scope(|| control(&mut battle, &mut delivery, true));
+        let publish = |battle: &mut Battle, delivery: &mut ImpactDelivery| {
             battle
                 .players
                 .get_mut(&SHOOTER)
                 .unwrap()
-                .tank
-                .advance_gun(0.25);
-            publish(&mut battle, &mut delivery);
-            publish(&mut battle, &mut delivery);
-            control(&mut battle, &mut delivery, false);
-            publish(&mut battle, &mut delivery);
-        },
-    );
+                .publish_gun_marker_if_changed(delivery, &wire, SHOOTER, None);
+        };
+        delivery.reject_nrl_node = Some(node);
+        publish(&mut battle, &mut delivery);
+        assert!(battle.players[&SHOOTER].last_gun_marker.is_none());
+        delivery.reject_nrl_node = None;
+        publish(&mut battle, &mut delivery);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        assert_eq!(
+            official.attempts_to(fire_as(SHOOTER, now)).unwrap(),
+            "launched"
+        );
+        publish(&mut battle, &mut delivery);
+        battle
+            .players
+            .get_mut(&SHOOTER)
+            .unwrap()
+            .tank
+            .advance_gun(0.25);
+        publish(&mut battle, &mut delivery);
+        publish(&mut battle, &mut delivery);
+        control(&mut battle, &mut delivery, false);
+        publish(&mut battle, &mut delivery);
+    });
     let markers: Vec<_> = delivery
         .track_updates
         .iter()
@@ -110,7 +104,7 @@ fn owner_receives_settling_dispersion_on_a_stationary_marker_and_retries_deliver
     assert_eq!(base.2, 0.005);
     assert!(settling.2 > base.2 && settling.2 < fired.2);
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let fired_span = spans
         .iter()
         .find(|span| span.name == "battles.shot")
@@ -186,13 +180,9 @@ fn native_targeting_info_uses_resource_coefficients_and_zero_multiplier_for_disa
 
     tank.parameters.combat_rng = true;
     let start = battle.started_at;
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("gunner")));
-    tracing::subscriber::with_default(subscriber, || {
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("gunner"));
+    tracing::dispatcher::with_default(&subscriber, || {
         let injury = tracing::info_span!("test.gunner_injury");
         battle
             .players
@@ -220,7 +210,7 @@ fn native_targeting_info_uses_resource_coefficients_and_zero_multiplier_for_disa
         battle.advance_vehicles(&mut delivery, &wire, id, start + 4 * TICK);
     });
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     for cause in [
         "test.gunner_injury",
         "test.stun",

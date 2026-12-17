@@ -723,20 +723,33 @@ mod tests {
 
     #[test]
     fn command_replies_expose_only_the_seats_own_outcome() {
+        let bot = wot_screenplay::Actor::named("Bot controller").who_can(command_result);
         for reason in [
             "projectile_queue_full",
             "shell_ballistics_unavailable",
             "delivery_failed",
         ] {
-            assert_eq!(command_result(BotAction::Fire, reason), "unavailable");
+            assert_eq!(
+                bot.asks(|command_result| command_result(BotAction::Fire, reason)),
+                "unavailable"
+            );
         }
         let aim = BotAction::AimStrategic {
             point: [0.0; 3],
             zoom: 40,
         };
-        assert_eq!(command_result(aim, "accepted"), "accepted");
-        assert_eq!(command_result(aim, "delivery_failed"), "unavailable");
-        assert_eq!(command_result(BotAction::Fire, "launched"), "fired");
+        assert_eq!(
+            bot.asks(|command_result| command_result(aim, "accepted")),
+            "accepted"
+        );
+        assert_eq!(
+            bot.asks(|command_result| command_result(aim, "delivery_failed")),
+            "unavailable"
+        );
+        assert_eq!(
+            bot.asks(|command_result| command_result(BotAction::Fire, "launched")),
+            "fired"
+        );
     }
 
     #[tokio::test]
@@ -745,20 +758,14 @@ mod tests {
             bots::BotCombatEvent,
             feedback::{DamageFeedback, DamageSource},
         };
-        use opentelemetry::trace::TracerProvider;
-        use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-        use tracing_subscriber::prelude::*;
+        use crate::infrastructure::test_telemetry::*;
 
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("damage-feedback")));
+        let mut analyst = telemetry_analyst();
+        let subscriber = analyst.attempts_to(listen_for("damage-feedback"));
         // The delivery callsite also runs on untraced test threads. Register both dispatches
         // so tracing checks the current subscriber instead of caching the first thread's choice.
         let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&subscriber);
         let (outbox, mut mercury) = mpsc::channel(1);
         let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
         let bot = BotId(34);
@@ -809,7 +816,7 @@ mod tests {
             Err(mpsc::error::TryRecvError::Empty)
         ));
         drop(cause);
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         let source = spans
             .iter()
             .find(|span| span.name == "test.damage")
@@ -845,21 +852,24 @@ mod tests {
         let (mut peer, connection) = BotPeer::new(12, BotId(34), now);
         let (commands, mut inbox) = mpsc::channel(32);
         let (worker, _) = mpsc::channel(1);
-        let mut session =
-            BotControl(worker.downgrade(), commands.downgrade()).session(12, BotId(34), connection);
+        let mut bot = wot_screenplay::Actor::named("Bot controller").who_can(
+            BotControl(worker.downgrade(), commands.downgrade()).session(12, BotId(34), connection),
+        );
         let command = |request_id| BotCommand {
             request_id,
             action: BotAction::Fire,
         };
         for id in 0..COMMANDS_PER_CONTROLLER as u64 {
-            session.try_command(command(id)).unwrap();
+            bot.attempts_to(|session| session.try_command(command(id)))
+                .unwrap();
         }
         assert_eq!(
-            session.try_command(command(u64::MAX)),
+            bot.attempts_to(|session| session.try_command(command(u64::MAX))),
             Err(BotControlError::Full)
         );
         drop(inbox.try_recv().unwrap());
-        session.try_command(command(u64::MAX)).unwrap();
+        bot.attempts_to(|session| session.try_command(command(u64::MAX)))
+            .unwrap();
 
         for tick in 0..500 {
             peer.send(BotEvent::Poses(BotPoses {
@@ -882,7 +892,7 @@ mod tests {
         }
         assert!(!peer.closed());
         assert!(matches!(
-            session.recv().await,
+            bot.attempts_to_async(BotSession::recv).await,
             Some(BotEvent::Poses(BotPoses { tick: 499, .. }))
         ));
         for request_id in 0..=RELIABLE_EVENTS as u64 {
@@ -896,13 +906,13 @@ mod tests {
         drop(peer);
         for expected in 0..RELIABLE_EVENTS as u64 {
             assert!(matches!(
-                session.recv().await,
+                bot.attempts_to_async(BotSession::recv).await,
                 Some(BotEvent::CommandResult { request_id, .. }) if request_id == expected
             ));
         }
-        assert!(session.recv().await.is_none());
+        assert!(bot.attempts_to_async(BotSession::recv).await.is_none());
         assert_eq!(
-            session.try_command(command(u64::MAX)),
+            bot.attempts_to(|session| session.try_command(command(u64::MAX))),
             Err(BotControlError::Closed)
         );
     }
@@ -933,11 +943,12 @@ mod connector_tests {
             outbound.send(api::ClientMessage {
                 message: Some(client_message::Message::Register(api::Register { display_name: "Test connector".into() })),
             }).await.unwrap();
-            let mut events = client.open(ReceiverStream::new(requests)).await.unwrap().into_inner();
-            let Message::Registered(registered) = events.message().await.unwrap().unwrap().message.unwrap() else {
+            let events = client.open(ReceiverStream::new(requests)).await.unwrap().into_inner();
+            let mut connector = wot_screenplay::Actor::named("Bot connector").who_can(events);
+            let Message::Registered(registered) = connector.attempts_to_async(tonic::Streaming::message).await.unwrap().unwrap().message.unwrap() else {
                 panic!("expected registration");
             };
-            let connector = crate::contract::bots::BotConnectorId::parse(&registered.session_id).unwrap();
+            let connector_id = crate::contract::bots::BotConnectorId::parse(&registered.session_id).unwrap();
             let [(battle_a, bot_a), (battle_b, bot_b), (battle_c, bot_c)] = [(109, BotId(2)), (109, BotId(3)), (110, BotId(2))];
             let (worker, _) = mpsc::channel(1);
             let (commands, mut inputs) = mpsc::channel(16);
@@ -947,12 +958,12 @@ mod connector_tests {
             for (battle, bot) in seats {
                 let (mut peer, connection) = BotPeer::new(battle, bot, Instant::now());
                 peer.send(BotEvent::CommandResult { request_id: 0, tick: 1, outcome: "fixture_ready" });
-                registry.reserve(&connector, bot).unwrap().deliver(battle, control.session(battle, bot, connection));
+                registry.reserve(&connector_id, bot).unwrap().deliver(battle, control.session(battle, bot, connection));
                 peers.push(peer);
             }
             let mut reported = Vec::new();
             for _ in seats {
-                let response = events.message().await.unwrap().unwrap();
+                let response = connector.attempts_to_async(tonic::Streaming::message).await.unwrap().unwrap();
                 let seat = response.seat.unwrap();
                 assert!(matches!(response.message, Some(Message::CommandResult(result)) if result.outcome == "fixture_ready"));
                 reported.push((seat.battle_id, seat.bot_id));
@@ -973,11 +984,11 @@ mod connector_tests {
             routed.sort_unstable();
             assert_eq!(routed, reported);
             peers[0].send(BotEvent::BattleEnded { tick: 3, winner_team: 1, reason: 1 });
-            let response = events.message().await.unwrap().unwrap();
+            let response = connector.attempts_to_async(tonic::Streaming::message).await.unwrap().unwrap();
             assert_eq!(response.seat.unwrap().bot_id, bot_a.0);
             assert!(matches!(response.message, Some(Message::BattleEnded(_))));
             drop(outbound);
-            drop(events);
+            drop(connector);
             while !registry.choices().is_empty() || peers.iter().any(|peer| !peer.closed()) {
                 tokio::task::yield_now().await;
             }

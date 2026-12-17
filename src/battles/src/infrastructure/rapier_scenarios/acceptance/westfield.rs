@@ -32,21 +32,10 @@ fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
     for tick in 1..=10 {
         battle.advance_world(0.1, 51.01 + f64::from(tick) * 0.1);
     }
-    assert!(
-        battle.players[&driver]
-            .vehicle
-            .position
-            .xz()
-            .distance(start)
-            < 0.1
-    );
-    battle.players.get_mut(&driver).unwrap().tank.drive(1 | 4);
-    battle.physics.seed_vehicle_velocity(
-        &mut battle.players,
-        driver,
-        Vec3::new(23.95, 0.11, 27.52),
-        -0.346,
-    );
+    let mut crew = take_control(battle, driver);
+    assert!(crew.asks(vehicle_position).xz().distance(start) < 0.1);
+    crew.attempts_to(control(1 | 4));
+    crew.attempts_to(set_velocity(Vec3::new(23.95, 0.11, 27.52), -0.346));
 
     let mut both_supported = 0;
     let mut airborne = 0;
@@ -54,18 +43,21 @@ fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
     let mut first = None;
     for step in 0..120 {
         if step == 60 {
-            battle.players.get_mut(&driver).unwrap().tank.drive(1);
+            crew.attempts_to(control(1));
         }
-        let motion = battle.physics.advance(
-            STEP_SECONDS,
-            52.01 + f64::from(step + 1) * f64::from(STEP_SECONDS),
-            &battle.ground,
-            &mut battle.obstacles,
-            &mut battle.players,
-            battle.round.phase,
-        );
+        let motion = crew.attempts_to(|seat| {
+            let battle = &mut *seat.battle;
+            battle.physics.advance(
+                STEP_SECONDS,
+                52.01 + f64::from(step + 1) * f64::from(STEP_SECONDS),
+                &battle.ground,
+                &mut battle.obstacles,
+                &mut battle.players,
+                battle.round.phase,
+            )
+        });
         let result = &motion[0];
-        let vehicle = &battle.players[&driver].vehicle;
+        let vehicle = crew.asks(|seat| &seat.battle.players[&driver].vehicle);
         both_supported += usize::from(result.planted);
         airborne += usize::from(!result.grounded);
         peak_roll = peak_roll.max(vehicle.direction.x.abs());
@@ -73,7 +65,7 @@ fn recorded_westfield_turn_keeps_the_suspension_on_the_road() {
             first = Some((step, vehicle.position, result.supported_tracks));
         }
     }
-    let end = battle.players[&driver].vehicle.position;
+    let end = crew.asks(vehicle_position);
     let measured_end = Vec3::new(417.73096, 44.426037, -251.39948);
     let distance = end.xz().distance(measured_end.xz());
     eprintln!(

@@ -30,33 +30,38 @@ fn forward_only_leaves_the_recorded_malinovka_spawn() {
         .sync_physics(position, direction, 0.0, 0.0, true);
     player.vehicle.position = position;
     player.vehicle.direction = direction;
-    for tick in 1..=30 {
-        battle.advance_world(0.1, f64::from(tick) * 0.1);
-    }
-    let player = battle.players.get_mut(&driver).unwrap();
-    let parked = player.vehicle.position;
+    let mut crew = take_control(battle, driver);
+    crew.attempts_to(|seat| {
+        for tick in 1..=30 {
+            seat.battle.advance_world(0.1, f64::from(tick) * 0.1);
+        }
+    });
+    let parked = crew.asks(vehicle_position);
     assert!(parked.xz().distance(position.xz()) < 0.1);
-    assert!(player.tank.drive(1));
+    assert!(crew.attempts_to(control(1)));
     // The live drive trace measured about 3 mm/s of opposite creep on this grade.
     let forward = Vec3::new(direction.z.sin(), 0.0, direction.z.cos());
-    battle
-        .physics
-        .seed_vehicle_velocity(&mut battle.players, driver, -forward * 0.003, 0.0);
-    battle.advance_world(PHYSICS_STEP_SECONDS, 3.0 + f64::from(PHYSICS_STEP_SECONDS));
-    let (_, start_speed, _) = battle.players[&driver].tank.drive_readback();
+    crew.attempts_to(set_velocity(-forward * 0.003, 0.0));
+    crew.attempts_to(|seat| {
+        seat.battle
+            .advance_world(PHYSICS_STEP_SECONDS, 3.0 + f64::from(PHYSICS_STEP_SECONDS))
+    });
+    let (_, start_speed, _) = crew.asks(|seat| seat.battle.players[&driver].tank.drive_readback());
     assert!(start_speed > 0.01, "first step speed {start_speed} m/s");
-    for tick in 31..=40 {
-        battle.advance_world(0.1, f64::from(tick) * 0.1 + f64::from(PHYSICS_STEP_SECONDS));
-    }
-    let vehicle = &battle.players[&driver].vehicle;
-    let travelled = (vehicle.position - parked).dot(forward);
+    crew.attempts_to(|seat| {
+        for tick in 31..=40 {
+            seat.battle
+                .advance_world(0.1, f64::from(tick) * 0.1 + f64::from(PHYSICS_STEP_SECONDS));
+        }
+    });
+    let end = crew.asks(vehicle_position);
+    let travelled = (end - parked).dot(forward);
     eprintln!(
         "Malinovka forward start: {start_speed:.3} m/s on the first step, {travelled:.2} m in one second"
     );
     assert!(
         travelled > 0.5,
-        "forward-only travel {travelled} m: {parked:?} to {:?}",
-        vehicle.position
+        "forward-only travel {travelled} m: {parked:?} to {end:?}"
     );
 }
 
@@ -82,13 +87,9 @@ fn drives_through_the_malinovka_emplacement_after_its_wooden_wall_breaks() {
     let start = battle.started_at;
     let (outbox, mut rx) = tokio::sync::mpsc::channel(512);
     let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("malinovka-wall")));
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("malinovka-wall"));
+    let _subscriber = tracing::dispatcher::set_default(&subscriber);
     tracing::info_span!("game.command").in_scope(|| drive(&mut simulation, &mut delivery, 1, 1));
     let mut replicated = None;
     for tick in 1..=40 {
@@ -106,7 +107,7 @@ fn drives_through_the_malinovka_emplacement_after_its_wooden_wall_breaks() {
 
     let end = replicated.unwrap();
     assert!(end.z > 3.0, "AMX 30 approach remained blocked at {end:?}");
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     assert!(spans.iter().any(|scenery| {
         scenery.name == "battles.scenery"
             && has(scenery, "input.scenery.source", "contact")

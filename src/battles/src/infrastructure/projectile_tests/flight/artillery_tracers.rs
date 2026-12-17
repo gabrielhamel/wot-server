@@ -84,7 +84,8 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
                 );
             }
         }
-        launch_from_control(&mut battle, &wire, id, &mut delivery);
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(launch_from_control);
         assert!(delivery.tracer_recipients.contains(&SHOOTER));
         assert!(delivery.tracer_recipients.contains(&VICTIM));
         assert!(!delivery.tracer_recipients.contains(&NEARBY_VICTIM));
@@ -92,12 +93,8 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
         assert!(!delivery.tracer_recipients.contains(&strategic));
         let start = battle.started_at;
         for tick in 1..=100 {
-            battle.advance_projectiles(
-                &mut delivery,
-                &wire,
-                id,
-                start + Duration::from_millis(100 * tick),
-            );
+            let mut official = referee(id, &wire, &mut battle, &mut delivery);
+            official.attempts_to(advance_shells_to(start + Duration::from_millis(100 * tick)));
         }
         let tracer = |who| {
             let packets: Vec<_> = delivery
@@ -269,10 +266,12 @@ fn ruinberg_m44_enters_the_t29s_draw_range_with_the_recorded_in_flight_tracer() 
     t29.visible_vehicles.remove(&shooter_id);
     battle.shot_sequence = shot_id - 1;
     let mut delivery = ImpactDelivery::default();
-    launch_from_control(&mut battle, &wire, id, &mut delivery);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(launch_from_control);
     assert_eq!(delivery.tracer_recipients, [SHOOTER]);
     let at = battle.started_at + Duration::from_millis(200);
-    battle.advance_projectiles(&mut delivery, &wire, id, at);
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    official.attempts_to(advance_shells_to(at));
     let [
         (
             SHOOTER,

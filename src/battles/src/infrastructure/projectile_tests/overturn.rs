@@ -96,12 +96,8 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         let airborne_angles = player.tank.packed_gun_angles();
         let mut landed_aim = None;
         let avatar_id = player.avatar_id;
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let sub = tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("overturn")));
+        let mut analyst = telemetry_analyst();
+        let sub = analyst.attempts_to(listen_for("overturn"));
         let mut delivery = ImpactDelivery::default();
         let own = wire.dispatch.entity_from_name("OwnVehicle").unwrap().1;
         let fixed_aim_index = own
@@ -112,7 +108,7 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         delivery.reject_nrl_node = roof_down.then(|| (1026 + fixed_aim_index as u16).to_be_bytes());
         let start = battle.started_at;
         battle.round.deadline = start + Duration::from_secs(90);
-        tracing::subscriber::with_default(sub, || {
+        tracing::dispatcher::with_default(&sub, || {
             battle.players.get_mut(&VICTIM).unwrap().pending_drive =
                 Some(tracing::info_span!("test.overturn_command"));
             let mut simulation = BattleSimulation {
@@ -212,7 +208,7 @@ fn side_and_roof_recovery_reach_only_the_owner_and_publish_the_upright_pose() {
         } else {
             assert!(fixed_aim.is_empty());
         }
-        let spans = exporter.get_finished_spans().unwrap();
+        let spans = analyst.asks(finished_spans);
         let command = spans
             .iter()
             .find(|s| s.name == "test.overturn_command")
@@ -421,13 +417,9 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
         .unwrap();
     delivery.reject_nrl_node = Some((1026 + index as u16).to_be_bytes());
     player.tank.recovery.status = OverturnStatus::Blocked;
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let sub = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("overturn-retry")));
-    tracing::subscriber::with_default(sub, || {
+    let mut analyst = telemetry_analyst();
+    let sub = analyst.attempts_to(listen_for("overturn-retry"));
+    tracing::dispatcher::with_default(&sub, || {
         let parent = tracing::info_span!("test.overturn_retry");
         player
             .tank
@@ -453,7 +445,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
         player.publish_overturn_if_changed(&mut delivery, &wire, VICTIM, 18.3, false, None);
         player.publish_overturn_if_changed(&mut delivery, &wire, VICTIM, 18.4, false, None);
     });
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let parent = spans
         .iter()
         .find(|s| s.name == "test.overturn_retry")
@@ -530,15 +522,10 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
         victim.vehicle.direction = direction;
         let entity = victim.vehicle.entity_id;
         let start = battle.started_at;
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let subscriber = tracing_subscriber::registry().with(
-            tracing_opentelemetry::layer().with_tracer(provider.tracer("overturn-destruction")),
-        );
+        let mut analyst = telemetry_analyst();
+        let subscriber = analyst.attempts_to(listen_for("overturn-destruction"));
         let mut delivery = ImpactDelivery::default();
-        tracing::subscriber::with_default(subscriber, || {
+        tracing::dispatcher::with_default(&subscriber, || {
             battle.players.get_mut(&VICTIM).unwrap().pending_drive =
                 Some(tracing::info_span!("test.overturn_command"));
             for tick in 1..=35 {
@@ -580,7 +567,7 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
             assert!(matches!(battle.round.phase, RoundPhase::Finished));
             drop(battle);
             drop(delivery);
-            let spans = exporter.get_finished_spans().unwrap();
+            let spans = analyst.asks(finished_spans);
             let destruction = spans
                 .iter()
                 .find(|s| s.name == "battles.overturn_destruction")
@@ -631,8 +618,9 @@ fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_the
     });
     let base = tank.targeting_modifiers();
     let mut delivery = ImpactDelivery::default();
+    let mut official = referee(id, &wire, &mut battle, &mut delivery);
     assert_eq!(
-        battle.fire(&mut delivery, &wire, id, SHOOTER, now).unwrap(),
+        official.attempts_to(fire_as(SHOOTER, now)).unwrap(),
         "launched"
     );
     let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
@@ -712,14 +700,8 @@ fn submerged_barrel_rejects_the_shoot_command_without_spending_a_round() {
     ));
     assert!(!battle.ground.submerged(pivot));
     let rounds = tank.rounds().collect::<Vec<_>>();
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::registry()
-            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("barrel"))),
-    );
+    let mut analyst = telemetry_analyst();
+    let _subscriber = tracing::dispatcher::set_default(&analyst.attempts_to(listen_for("barrel")));
     let mut delivery = ImpactDelivery::default();
     let shoot = |battle: &mut Battle, delivery: &mut ImpactDelivery| {
         let request = tracing::info_span!("test.shoot");
@@ -756,7 +738,7 @@ fn submerged_barrel_rejects_the_shoot_command_without_spending_a_round() {
     battle.players.get_mut(&SHOOTER).unwrap().tank.position += Vec3::Y;
     assert_eq!(shoot(&mut battle, &mut delivery), "launched");
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     for outcome in ["barrel_under_water", "launched"] {
         let shot = spans
             .iter()
@@ -814,14 +796,9 @@ fn drowning_and_overturn_in_one_tick_resolve_each_death_before_the_round_result(
             .without_auto_flip(false, true, 0.0, roof_deadline, None);
         let start = battle.started_at;
         let mut delivery = ImpactDelivery::default();
-        battle.advance_vehicle_hazards(&mut delivery, &wire, id, start, &[]);
-        battle.advance_vehicle_hazards(
-            &mut delivery,
-            &wire,
-            id,
-            start + Duration::from_millis(1050),
-            &[],
-        );
+        let mut official = referee(id, &wire, &mut battle, &mut delivery);
+        official.attempts_to(update_hazards_at(start));
+        official.attempts_to(update_hazards_at(start + Duration::from_millis(1050)));
         assert_eq!(
             battle.players[&SHOOTER].death.unwrap().reason,
             avatar::DROWNING_ATTACK_REASON

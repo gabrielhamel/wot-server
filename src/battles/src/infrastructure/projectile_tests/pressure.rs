@@ -1,71 +1,72 @@
 use super::*;
 
-fn stack(teams: &[u8], friendly_fire: bool, bottom_hp: i16) -> (Battle, ImpactDelivery) {
-    let parameters = BattleParameters {
-        spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
-        ramming_damage_per_kilojoule: 0.0,
-        pressure_damage_per_kns: 0.1,
-        friendly_fire,
-        ..Default::default()
-    };
-    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
-    battle.physics = physics::ArenaPhysics::new(
-        &battle.ground,
-        &battle.obstacles,
-        [Vec2::splat(-100.0), Vec2::splat(100.0)],
-        parameters,
-    )
-    .unwrap();
-    for (&peer, player) in &mut battle.players {
-        let position = match peer {
-            SHOOTER => Vec3::Y * 0.1,
-            VICTIM => Vec3::Y * 3.0,
-            _ => Vec3::X * (peer.0 as f32 * 15.0),
+fn stack(
+    friendly_fire: bool,
+    bottom_hp: i16,
+) -> impl FnOnce(&mut &[u8]) -> (Battle, ImpactDelivery) {
+    move |&mut teams| {
+        let parameters = BattleParameters {
+            spotting_system: crate::domain::parameters::SpottingSystem::EveryoneVisible,
+            ramming_damage_per_kilojoule: 0.0,
+            pressure_damage_per_kns: 0.1,
+            friendly_fire,
+            ..Default::default()
         };
-        let performance = player.tank.performance.as_mut().unwrap();
-        for track in crate::domain::devices::TRACKS {
-            performance.device_health.insert(
-                track,
-                wot_shared_kernel::DeviceHealth {
-                    maximum: 12,
-                    repaired: 5,
-                    repair_seconds: 30.0,
-                    fire_chance: 0.0,
-                },
-            );
+        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+        battle.physics = physics::ArenaPhysics::new(
+            &battle.ground,
+            &battle.obstacles,
+            [Vec2::splat(-100.0), Vec2::splat(100.0)],
+            parameters,
+        )
+        .unwrap();
+        for (&peer, player) in &mut battle.players {
+            let position = match peer {
+                SHOOTER => Vec3::Y * 0.1,
+                VICTIM => Vec3::Y * 3.0,
+                _ => Vec3::X * (peer.0 as f32 * 15.0),
+            };
+            let performance = player.tank.performance.as_mut().unwrap();
+            for track in crate::domain::devices::TRACKS {
+                performance.device_health.insert(
+                    track,
+                    wot_shared_kernel::DeviceHealth {
+                        maximum: 12,
+                        repaired: 5,
+                        repair_seconds: 30.0,
+                        fire_chance: 0.0,
+                    },
+                );
+            }
+            player.tank.health = if peer == SHOOTER { bottom_hp } else { 100 };
+            player.vehicle.position = position;
+            player.vehicle.direction = Vec3::ZERO;
+            player
+                .tank
+                .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
         }
-        player.tank.health = if peer == SHOOTER { bottom_hp } else { 100 };
-        player.vehicle.position = position;
-        player.vehicle.direction = Vec3::ZERO;
-        player
-            .tank
-            .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
+        let started = battle.started_at;
+        let mut simulation = BattleSimulation {
+            active: [(id, battle)].into(),
+            engagements: [(VICTIM, id)].into(),
+            wire: Some(wire),
+        };
+        let mut delivery = ImpactDelivery::default();
+        for tick in 1..=60 {
+            simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
+        }
+        (simulation.active.remove(&id).unwrap(), delivery)
     }
-    let started = battle.started_at;
-    let mut simulation = BattleSimulation {
-        active: [(id, battle)].into(),
-        engagements: [(VICTIM, id)].into(),
-        wire: Some(wire),
-    };
-    let mut delivery = ImpactDelivery::default();
-    for tick in 1..=60 {
-        simulation.tick_with_delivery(&mut delivery, started + TICK * tick);
-    }
-    (simulation.active.remove(&id).unwrap(), delivery)
 }
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn stacked_enemies_lose_equal_hp_and_the_survivor_takes_world_damage_on_the_wreck() {
-    let exporter = InMemorySpanExporter::default();
-    let provider = SdkTracerProvider::builder()
-        .with_simple_exporter(exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("pressure")));
+    let mut analyst = telemetry_analyst();
+    let subscriber = analyst.attempts_to(listen_for("pressure"));
     let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-    let (battle, delivery) = stack(&[1, 2, 1, 2], false, 50);
+    let _subscriber = tracing::dispatcher::set_default(&subscriber);
+    let (battle, delivery) = host(&[1, 2, 1, 2]).attempts_to(stack(false, 50));
     assert_eq!(battle.players[&SHOOTER].death.unwrap().attacker, 22);
     assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, 22);
     assert_eq!(
@@ -124,7 +125,7 @@ fn stacked_enemies_lose_equal_hp_and_the_survivor_takes_world_damage_on_the_wrec
             .all(|(seat, _)| [SHOOTER, VICTIM].contains(seat))
     );
     drop(battle);
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = analyst.asks(finished_spans);
     let loads: Vec<_> = spans
         .iter()
         .filter(|s| {
@@ -154,16 +155,16 @@ fn stacked_enemies_lose_equal_hp_and_the_survivor_takes_world_damage_on_the_wrec
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn stacked_teammates_follow_the_battle_friendly_fire_setting() {
-    let (_, protected) = stack(&[1, 1, 2], false, 50);
+    let (_, protected) = host(&[1, 1, 2]).attempts_to(stack(false, 50));
     assert!(protected.ramming_health.is_empty() && protected.fall_health.is_empty());
-    let (_, enabled) = stack(&[1, 1, 2], true, 50);
+    let (_, enabled) = host(&[1, 1, 2]).attempts_to(stack(true, 50));
     assert!(!enabled.ramming_health.is_empty() && !enabled.fall_health.is_empty());
 }
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR"]
 fn pressure_on_an_allied_wreck_is_a_self_attributed_world_collision() {
-    let (_, delivery) = stack(&[1, 1, 2, 1], false, 0);
+    let (_, delivery) = host(&[1, 1, 2, 1]).attempts_to(stack(false, 0));
     assert!(delivery.ramming_health.is_empty());
     assert!(!delivery.fall_health.is_empty());
     assert!(

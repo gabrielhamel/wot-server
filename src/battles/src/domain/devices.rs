@@ -385,6 +385,7 @@ impl Condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn disabling_module_damage_preserves_crew_injury_without_damaging_modules() {
@@ -411,20 +412,22 @@ mod tests {
                 },
             })
         };
-        let mut condition = Condition::default();
-        let result = condition.apply(
-            &[
-                strike(Device::TrackLeft),
-                strike(Device::Engine),
-                strike(Device::Fuel),
-                strike(Device::AmmoRack),
-                strike(Device::Crew(1)),
-            ],
-            &BTreeMap::new(),
-            true,
-            Instant::now(),
-            &parameters,
-        );
+        let mut crew = Actor::named("Crew").who_can(Condition::default());
+        let result = crew.attempts_to(|condition| {
+            condition.apply(
+                &[
+                    strike(Device::TrackLeft),
+                    strike(Device::Engine),
+                    strike(Device::Fuel),
+                    strike(Device::AmmoRack),
+                    strike(Device::Crew(1)),
+                ],
+                &BTreeMap::new(),
+                true,
+                Instant::now(),
+                &parameters,
+            )
+        });
         assert_eq!(result.damaged, 1);
         assert_eq!(result.injured_crew, [1]);
         assert_eq!(result.track_hits, 0);
@@ -435,7 +438,7 @@ mod tests {
     #[test]
     fn engine_ignites_above_threshold_without_resetting_an_active_fire() {
         let now = Instant::now();
-        let mut condition = Condition::default();
+        let mut crew = Actor::named("Crew").who_can(Condition::default());
         let parameters = BattleParameters::default();
         let strike = |damage| {
             Some(DeviceStrike {
@@ -459,51 +462,63 @@ mod tests {
         let threshold = parameters.engine_ignition_min_damage;
         let profiles = BTreeMap::new();
         assert_eq!(
-            condition
-                .apply(&[strike(threshold - 1)], &profiles, true, now, &parameters)
-                .fire_started,
+            crew.attempts_to(|condition| condition.apply(
+                &[strike(threshold - 1)],
+                &profiles,
+                true,
+                now,
+                &parameters
+            ))
+            .fire_started,
             None
         );
         assert_eq!(
-            condition
-                .apply(&[strike(threshold)], &profiles, true, now, &parameters)
-                .fire_started,
+            crew.attempts_to(|condition| condition.apply(
+                &[strike(threshold)],
+                &profiles,
+                true,
+                now,
+                &parameters
+            ))
+            .fire_started,
             Some(FireOrigin::Engine)
         );
-        assert!(!condition.disabled(Device::Engine));
+        assert!(!crew.asks(|condition| condition.disabled(Device::Engine)));
         assert_eq!(
-            condition
-                .apply(
-                    &[strike(threshold)],
-                    &profiles,
-                    true,
-                    now + Duration::from_millis(250),
-                    &parameters
-                )
-                .fire_started,
+            crew.attempts_to(|condition| condition.apply(
+                &[strike(threshold)],
+                &profiles,
+                true,
+                now + Duration::from_millis(250),
+                &parameters
+            ))
+            .fire_started,
             None
         );
         assert_eq!(
-            condition.tick_fire(now + Duration::from_millis(500), &parameters),
+            crew.attempts_to(
+                |condition| condition.tick_fire(now + Duration::from_millis(500), &parameters)
+            ),
             Some(parameters.fire_ticks)
         );
-        condition.extinguish();
+        crew.attempts_to(Condition::extinguish);
         assert_eq!(
-            condition.tick_fire(now + Duration::from_secs(1), &parameters),
+            crew.attempts_to(
+                |condition| condition.tick_fire(now + Duration::from_secs(1), &parameters)
+            ),
             None
         );
         let mut transmission_strike = strike(threshold).unwrap();
         transmission_strike.can_ignite_engine = false;
         assert_eq!(
-            condition
-                .apply(
-                    &[Some(transmission_strike)],
-                    &profiles,
-                    true,
-                    now,
-                    &parameters
-                )
-                .fire_started,
+            crew.attempts_to(|condition| condition.apply(
+                &[Some(transmission_strike)],
+                &profiles,
+                true,
+                now,
+                &parameters
+            ))
+            .fire_started,
             None
         );
         let disabled = BattleParameters {
@@ -511,9 +526,14 @@ mod tests {
             ..parameters
         };
         assert_eq!(
-            condition
-                .apply(&[strike(threshold)], &profiles, true, now, &disabled)
-                .fire_started,
+            crew.attempts_to(|condition| condition.apply(
+                &[strike(threshold)],
+                &profiles,
+                true,
+                now,
+                &disabled
+            ))
+            .fire_started,
             None
         );
     }
@@ -545,71 +565,82 @@ mod tests {
                 },
             })
         };
-        let mut condition = Condition::default();
+        let mut crew = Actor::named("Crew").who_can(Condition::default());
         let profiles = BTreeMap::new();
-        let critical = condition.apply(
-            &[strike(Device::TrackLeft)],
-            &profiles,
-            true,
-            now,
-            &parameters,
-        );
+        let critical = crew.attempts_to(|condition| {
+            condition.apply(
+                &[strike(Device::TrackLeft)],
+                &profiles,
+                true,
+                now,
+                &parameters,
+            )
+        });
         assert_eq!(critical.destroyed, 1);
-        assert!(condition.immobilized());
+        assert!(crew.asks(Condition::immobilized));
         let mut no_damage = strike(Device::TrackLeft).unwrap();
         no_damage.damage = 0;
-        let ignored = condition.apply(
-            &[Some(no_damage)],
-            &profiles,
-            true,
-            now + Duration::from_secs(1),
-            &parameters,
-        );
+        let ignored = crew.attempts_to(|condition| {
+            condition.apply(
+                &[Some(no_damage)],
+                &profiles,
+                true,
+                now + Duration::from_secs(1),
+                &parameters,
+            )
+        });
         assert_eq!(ignored.tracks, [None; 2]);
         assert_eq!(
-            condition.repair_devices(now + Duration::from_secs(1)),
+            crew.attempts_to(|condition| condition.repair_devices(now + Duration::from_secs(1))),
             (0, [None; 4])
         );
         assert_eq!(
-            condition.repair_devices(now + Duration::from_secs(2)),
+            crew.attempts_to(|condition| condition.repair_devices(now + Duration::from_secs(2))),
             (1, [Some(DeviceEvent::RepairedCritical), None, None, None])
         );
-        assert!(!condition.immobilized());
+        assert!(!crew.asks(Condition::immobilized));
         assert!(
-            !condition
-                .apply(
+            !crew
+                .attempts_to(|condition| condition.apply(
                     &[strike(Device::AmmoRack)],
                     &profiles,
                     false,
                     now,
                     &parameters
-                )
+                ))
                 .detonated
         );
-        let mut armed = Condition::default();
+        let mut armed_crew = Actor::named("Armed crew").who_can(Condition::default());
         assert!(
-            armed
-                .apply(
+            armed_crew
+                .attempts_to(|armed| armed.apply(
                     &[strike(Device::AmmoRack)],
                     &profiles,
                     true,
                     now,
                     &parameters
-                )
+                ))
                 .detonated
         );
         assert!(
-            armed
-                .apply(&[strike(Device::Fuel)], &profiles, true, now, &parameters)
+            armed_crew
+                .attempts_to(|armed| armed.apply(
+                    &[strike(Device::Fuel)],
+                    &profiles,
+                    true,
+                    now,
+                    &parameters
+                ))
                 .fire_started
                 .is_some()
         );
         assert_eq!(
-            armed.tick_fire(now + Duration::from_secs(1), &parameters),
+            armed_crew
+                .attempts_to(|armed| armed.tick_fire(now + Duration::from_secs(1), &parameters)),
             Some(parameters.fire_ticks)
         );
         assert_eq!(
-            armed.repair_devices(now + Duration::from_secs(1)),
+            armed_crew.attempts_to(|armed| armed.repair_devices(now + Duration::from_secs(1))),
             (1, [None, None, None, Some(DeviceEvent::RepairedCritical)])
         );
     }

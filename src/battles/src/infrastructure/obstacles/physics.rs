@@ -372,7 +372,10 @@ mod tests {
             matrix3: linear,
             translation: glam::Vec3A::new(20.0, 7.0, -3.0),
         };
-        let (pose, shape_transform) = physics_transform(transform).unwrap();
+        let surveyor = wot_screenplay::Actor::named("Surveyor").who_can(transform);
+        let (pose, shape_transform) = surveyor
+            .asks(|&placement| physics_transform(placement))
+            .unwrap();
         for vertex in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(-7.0, 12.0, 14.0)] {
             let actual =
                 pose.transform_point(Vector::from_array((shape_transform * vertex).to_array()));
@@ -405,9 +408,10 @@ mod tests {
         triangles[2].pass_flags = RETAIN_VEHICLE_WALL | SHELLS_PASS;
         let fresh = scene.test_new_round();
         let mut world = PhysicsWorld::default();
-        let mut physics = scene.physics_colliders(0).unwrap();
+        let mut surveyor =
+            wot_screenplay::Actor::named("Surveyor").who_can(scene.physics_colliders(0).unwrap());
         let nearby = [(Vec3::ZERO, Vec3::splat(10.0))];
-        physics.update_near(&mut world, &scene, nearby);
+        surveyor.attempts_to(|physics| physics.update_near(&mut world, &scene, nearby));
         let ray = Ray::new(Vector::new(0., 0.5, 0.5), Vector::X);
         let hits = |colliders: &ColliderSet| {
             let mut hits: Vec<_> = colliders
@@ -427,17 +431,24 @@ mod tests {
             before.iter().map(|hit| hit.0).collect::<Vec<_>>(),
             [2., 3., 4., 5.]
         );
-        let part = physics.fragment(before[0].1).unwrap();
+        let part = surveyor
+            .asks(|physics| physics.fragment(before[0].1))
+            .unwrap();
         assert_eq!(
             scene
                 .damage(part, 10, BreakageCause::Shot { yaw: 0.0 })
                 .len(),
             2
         );
-        physics.sync(&scene, &mut world.colliders);
+        surveyor.attempts_to(|physics| physics.sync(&scene, &mut world.colliders));
         let after = hits(&world.colliders);
         assert_eq!(after.iter().map(|hit| hit.0).collect::<Vec<_>>(), [3., 5.]);
-        assert!(physics.contains(after[0].1) && physics.fragment(after[0].1).is_none());
+        assert!(
+            surveyor.asks(|physics| physics.contains(after[0].1))
+                && surveyor
+                    .asks(|physics| physics.fragment(after[0].1))
+                    .is_none()
+        );
 
         let mut other = PhysicsWorld::default();
         fresh
@@ -445,9 +456,9 @@ mod tests {
             .unwrap()
             .update_near(&mut other, &fresh, nearby);
         assert_eq!(hits(&other.colliders).len(), 4);
-        physics.update_near(&mut world, &scene, []);
+        surveyor.attempts_to(|physics| physics.update_near(&mut world, &scene, []));
         assert!(world.colliders.is_empty());
-        physics.update_near(&mut world, &scene, nearby);
+        surveyor.attempts_to(|physics| physics.update_near(&mut world, &scene, nearby));
         assert_eq!(hits(&world.colliders).len(), 2);
     }
 
@@ -461,14 +472,17 @@ mod tests {
         let terrain = terrain::Terrain::load(&resources, name).unwrap();
         let mut world = PhysicsWorld::default();
         terrain.insert_physics_colliders(&mut world.colliders);
-        let mut scenery = scene.physics_colliders(0).unwrap();
+        let mut surveyor =
+            wot_screenplay::Actor::named("Surveyor").who_can(scene.physics_colliders(0).unwrap());
         let point = Vec2::new(-143.73, 102.71);
         let center = Vec3::new(point.x, -5.47, point.y);
-        scenery.update_near(
-            &mut world,
-            &scene,
-            [(center - Vec3::splat(6.0), center + Vec3::splat(6.0))],
-        );
+        surveyor.attempts_to(|scenery| {
+            scenery.update_near(
+                &mut world,
+                &scene,
+                [(center - Vec3::splat(6.0), center + Vec3::splat(6.0))],
+            )
+        });
         let floor = terrain.height_at(point).unwrap();
         let deck = scene
             .support_height(point, -5.47 - 0.7, -5.47 + 0.7)
@@ -488,7 +502,7 @@ mod tests {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .unwrap();
             assert!((start - distance - expected).abs() < 0.001);
-            assert_eq!(scenery.contains(handle), on_bridge);
+            assert_eq!(surveyor.asks(|scenery| scenery.contains(handle)), on_bridge);
         }
     }
     #[test]
@@ -523,7 +537,8 @@ mod tests {
         centers.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         for spread in [false, true] {
             let mut world = PhysicsWorld::default();
-            let mut geometry = scene.physics_colliders(0).unwrap();
+            let mut surveyor = wot_screenplay::Actor::named("Surveyor")
+                .who_can(scene.physics_colliders(0).unwrap());
             let starts: Vec<_> = centers
                 .iter()
                 .take(30)
@@ -541,13 +556,15 @@ mod tests {
             for step in 0..301 {
                 let offset = Vec3::X * (step as f32 * 0.5);
                 let now = Instant::now();
-                geometry.update_near(
-                    &mut world,
-                    &scene,
-                    starts
-                        .iter()
-                        .map(|start| (*start + offset - radius, *start + offset + radius)),
-                );
+                surveyor.attempts_to(|geometry| {
+                    geometry.update_near(
+                        &mut world,
+                        &scene,
+                        starts
+                            .iter()
+                            .map(|start| (*start + offset - radius, *start + offset + radius)),
+                    )
+                });
                 timings.push(now.elapsed());
                 peak = peak.max(world.colliders.len());
             }
@@ -558,7 +575,7 @@ mod tests {
                 timings[284], timings[299]
             );
             assert!(peak > 0);
-            geometry.update_near(&mut world, &scene, []);
+            surveyor.attempts_to(|geometry| geometry.update_near(&mut world, &scene, []));
             assert!(world.colliders.is_empty());
         }
     }

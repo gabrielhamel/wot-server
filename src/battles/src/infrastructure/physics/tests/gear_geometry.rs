@@ -43,8 +43,8 @@ fn equipped_track_surfaces_determine_each_sides_height_and_reach() {
         mesh,
         offset: Vec3::Z * 0.2,
     });
-    let fixture = Fixture::with_profile(Vec3::ZERO, Some(vehicle));
-    let gear = &fixture.chassis.running_gear;
+    let driver = test_driver(Fixture::with_profile(Vec3::ZERO, Some(vehicle)));
+    let gear = driver.asks(|scene| &scene.chassis.running_gear);
     for (side, height) in [(-1.0, 0.9), (1.0, 1.2)] {
         let bounds = gear.bounds(side);
         assert_eq!(bounds.maxs.y, height);
@@ -75,8 +75,8 @@ fn wheel_surfaces_preserve_gaps_between_axles_and_use_mounted_tyre_width() {
             });
         }
     }
-    let fixture = Fixture::with_profile(Vec3::ZERO, Some(vehicle));
-    let gear = &fixture.chassis.running_gear;
+    let driver = test_driver(Fixture::with_profile(Vec3::ZERO, Some(vehicle)));
+    let gear = driver.asks(|scene| &scene.chassis.running_gear);
     for side in [-1.0, 1.0] {
         assert_eq!(gear.sections(side).len(), 2);
         let between_wheels = Vector::new(side, 0.6, 0.);
@@ -90,7 +90,7 @@ fn wheel_surfaces_preserve_gaps_between_axles_and_use_mounted_tyre_width() {
 
 #[test]
 fn an_ebr_only_gets_traction_where_a_tyre_reaches_the_crossbar() {
-    fn at_crossbar(z: f32) -> Fixture {
+    fn at_crossbar(z: f32) -> Actor<Fixture> {
         let mut vehicle = profile();
         for x in [-1.25, 1.25] {
             for axle in [-2.0, -0.70474, 0.70474, 2.0] {
@@ -111,18 +111,17 @@ fn an_ebr_only_gets_traction_where_a_tyre_reaches_the_crossbar() {
             .colliders
             .insert(ColliderBuilder::cuboid(2.0, 0.2, 0.05).translation(Vector::new(0.0, 3.8, z)));
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.drive(1);
-        scene
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
+        driver
     }
 
     let mut gap = at_crossbar(0.0);
-    for _ in 0..25 {
-        assert!(!gap.step().grounded);
-    }
-    assert!(gap.body().translation().z.abs() < 0.005);
+    gap.attempts_to(check_ground_contact(25, false));
+    assert!(gap.asks(Fixture::body).translation().z.abs() < 0.005);
 
     let mut on_unprobed_axle = at_crossbar(0.70474);
-    let support = on_unprobed_axle.step();
+    let support = on_unprobed_axle.attempts_to(Fixture::step);
     assert_eq!(support.running_gear_contacts, 2);
     assert!(support.grounded && support.tracks == 2);
 }
@@ -142,18 +141,19 @@ fn a_two_axle_vehicle_balances_and_drives_with_four_distinct_wheel_probes() {
             });
         }
     }
-    let mut scene = Fixture::with_profile(Vec3::ZERO, Some(vehicle));
+    let scene = Fixture::with_profile(Vec3::ZERO, Some(vehicle));
     for side in [-1.0, 1.0] {
         let [rear, middle, front] = scene.chassis.running_gear.suspension_bases(side);
         assert_eq!(*rear, Some(Vector::new(side * 0.9, 0.0, -0.8)));
         assert_eq!(*middle, None);
         assert_eq!(*front, Some(Vector::new(side * 0.9, 0.0, 0.8)));
     }
-    scene.tank.drive(1);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1));
     for _ in 0..90 {
-        let support = scene.step();
+        let support = driver.attempts_to(Fixture::step);
         assert!(support.planted && support.tracks == 2);
         assert_eq!(support.running_gear_contacts, 0);
     }
-    assert!(scene.body().translation().z > 2.0);
+    assert!(driver.asks(Fixture::body).translation().z > 2.0);
 }

@@ -339,6 +339,7 @@ mod spotting_tests;
 mod state_tests {
     use super::*;
     use crate::infrastructure::projectile_tests::prepare_projectile_battle;
+    use wot_screenplay::Actor;
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
@@ -352,7 +353,8 @@ mod state_tests {
         let start = battle.started_at;
         let (outbox, _messages) = mpsc::channel(16);
         let mut delivery = delivery::QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
-        let (mut peer, mut connection) = BotPeer::new(id, BotId(22), start);
+        let (mut peer, connection) = BotPeer::new(id, BotId(22), start);
+        let mut driver = Actor::named("Bot driver").who_can(connection);
         let viewer = battle.players.get_mut(&seat).unwrap();
         viewer.visible_vehicles.insert(12);
         peer.state = Some(battle.bot_state(&battle.players[&seat], None));
@@ -380,10 +382,17 @@ mod state_tests {
                 .unwrap();
         }
         battle.ramming_feedback.deliver_due(&mut delivery, at(1099));
-        assert!(connection.reliable.try_recv().is_err());
+        assert!(
+            driver
+                .attempts_to(|connection| connection.reliable.try_recv())
+                .is_err()
+        );
         battle.ramming_feedback.deliver_due(&mut delivery, at(1100));
         assert!(matches!(
-            connection.reliable.try_recv().unwrap().event,
+            driver
+                .attempts_to(|connection| connection.reliable.try_recv())
+                .unwrap()
+                .event,
             BotEvent::Combat {
                 event: BotCombatEvent::Damage {
                     vehicle: 0,
@@ -400,10 +409,15 @@ mod state_tests {
             .record(&mut delivery, seat, received, at(2000), true)
             .unwrap();
         battle.reset_bot_controller(&mut delivery, None, seat, true);
-        let (next, mut reattached) = BotPeer::new(id, BotId(22), start);
+        let (next, reattached) = BotPeer::new(id, BotId(22), start);
         delivery.bots.insert(seat, next);
         battle.ramming_feedback.deliver_due(&mut delivery, at(5000));
-        assert!(reattached.reliable.try_recv().is_err());
+        let mut replacement = Actor::named("Replacement driver").who_can(reattached);
+        assert!(
+            replacement
+                .attempts_to(|connection| connection.reliable.try_recv())
+                .is_err()
+        );
     }
 
     #[test]
@@ -463,10 +477,15 @@ mod state_tests {
             wire: None,
         };
         drop(original_connection);
-        let mut connection = simulation
+        let connection = simulation
             .attach_bot(&mut delivery, id, BotId(22), reattached_at)
             .unwrap();
-        let BotEvent::Snapshot(snapshot) = connection.reliable.try_recv().unwrap().event else {
+        let mut driver = Actor::named("Reattached driver").who_can(connection);
+        let BotEvent::Snapshot(snapshot) = driver
+            .attempts_to(|connection| connection.reliable.try_recv())
+            .unwrap()
+            .event
+        else {
             panic!("expected a snapshot on attachment");
         };
         let reattached_end = 5 * TICK.as_millis() as u64 + 12_000;

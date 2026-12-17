@@ -18,25 +18,21 @@ fn striking_an_inclined_vehicle_face_above_level_ground_keeps_both_tracks_suppor
         );
         scene.physics.world.detect_collisions(&(), &());
         scene.physics.world.bodies[scene.chassis.body].set_linvel(Vector::Z * speed, true);
-        scene.tank.drive(1);
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
         let mut reached_armor = false;
         let mut peak_height = 0.0_f32;
         for step in 0..90 {
-            let support = scene.step();
-            peak_height = peak_height.max(scene.body().translation().y);
-            reached_armor |= scene
-                .physics
-                .world
-                .narrow_phase
-                .contact_pairs_with(armor)
-                .any(|pair| pair.has_any_active_contact());
+            let support = driver.attempts_to(Fixture::step);
+            peak_height = peak_height.max(driver.asks(Fixture::body).translation().y);
+            reached_armor |= driver.asks(touching(armor));
             assert!(
                 support.planted && support.tracks == 2,
                 "lost track support at step {step} against {angle_degrees} degree armor"
             );
         }
         assert!(reached_armor);
-        assert!(peak_height <= scene.chassis.suspension_travel);
+        assert!(peak_height <= driver.ability().chassis.suspension_travel);
         eprintln!(
             "impact at {speed} m/s against {angle_degrees} degree armor: peak hull rise {peak_height:.3} m"
         );
@@ -57,28 +53,22 @@ fn a_parked_vehicle_keeps_ground_contact_when_an_inclined_vehicle_face_pushes_it
             .mass(60_000.0)
             .user_data(3),
     );
-    for _ in 0..180 {
-        scene.step();
-    }
-    assert!(scene.body().is_sleeping());
-    scene.physics.world.bodies[moving].set_linvel(Vector::NEG_Z * 18.0, true);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(advance_steps(180));
+    assert!(driver.asks(Fixture::body).is_sleeping());
+    driver.ability_mut().physics.world.bodies[moving].set_linvel(Vector::NEG_Z * 18.0, true);
     let mut hit = false;
     for step in 0..60 {
-        let support = scene.step();
-        hit |= scene
-            .physics
-            .world
-            .narrow_phase
-            .contact_pairs_with(bumper)
-            .any(|pair| pair.has_any_active_contact());
+        let support = driver.attempts_to(Fixture::step);
+        hit |= driver.asks(touching(bumper));
         assert!(
             support.planted && support.tracks == 2,
             "incoming impact at step {step}, height {}, velocity {:?}",
-            scene.body().translation().y,
-            scene.body().linvel()
+            driver.asks(Fixture::body).translation().y,
+            driver.asks(Fixture::body).linvel()
         );
     }
-    assert!(hit && scene.body().translation().z < -3.0);
+    assert!(hit && driver.asks(Fixture::body).translation().z < -3.0);
 }
 
 #[test]
@@ -90,9 +80,9 @@ fn an_overturned_tank_supported_by_another_vehicle_has_its_gun_locked() {
         RigidBodyBuilder::fixed().translation(Vector::Y * 3.0),
         ColliderBuilder::cuboid(5.0, 0.5, 5.0).user_data(3),
     );
-    for _ in 0..180 {
-        scene.step();
-    }
+    let mut driver = test_driver(scene);
+    driver.attempts_to(advance_steps(180));
+    let scene = driver.ability_mut();
     assert!(
         scene
             .chassis

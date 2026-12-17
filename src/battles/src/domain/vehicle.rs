@@ -1239,7 +1239,48 @@ mod tests {
     use super::*;
     use crate::domain::ballistics::Flight;
     use std::time::Duration;
+    use wot_screenplay::Actor;
     use wot_shared_kernel::{GunLoading, GunPerformance};
+
+    fn crew(tank: Tank) -> Actor<Tank> {
+        Actor::named("Tank crew").who_can(tank)
+    }
+
+    fn drive(flags: u8) -> impl FnOnce(&mut Tank) -> bool {
+        move |tank| tank.drive(flags)
+    }
+
+    fn drive_on(ground: GroundContact, speed: f32) -> impl FnOnce(&mut Tank) -> DriveDemand {
+        move |tank| tank.drive_demand(0.1, ground, speed, 0.0)
+    }
+
+    fn aim_at(aim: Aim) -> impl FnOnce(&mut Tank) -> bool {
+        move |tank| tank.aim_at(aim)
+    }
+
+    fn traverse_for(seconds: f32) -> impl FnOnce(&mut Tank) -> bool {
+        move |tank| tank.advance_gun(seconds)
+    }
+
+    fn fire_at(now: Instant) -> impl FnOnce(&mut Tank) -> Result<Shot, &'static str> {
+        move |tank| tank.fire(now)
+    }
+
+    fn take_hit(damage: u16, at: Instant) -> impl FnOnce(&mut Tank) -> (i16, i16) {
+        move |tank| tank.hit(damage, at)
+    }
+
+    fn regenerate_at(at: Instant) -> impl FnOnce(&mut Tank) -> Option<(i16, i16)> {
+        move |tank| tank.regenerate(at)
+    }
+
+    fn use_consumable(
+        id: u16,
+        active: ActiveVehicleEffects,
+        at: Instant,
+    ) -> impl FnOnce(&mut Tank) -> Result<ConsumableActivation, ConsumableRejection> {
+        move |tank| tank.activate_consumable(id, active, at)
+    }
 
     const FORWARD: u8 = 1;
     const REVERSE: u8 = 2;
@@ -1381,17 +1422,17 @@ mod tests {
                 shell_velocity_multiplier: multiplier,
                 ..BattleParameters::default()
             };
-            let mut tuned = Tank::new(
+            let mut tuned_crew = crew(Tank::new(
                 parameters,
                 Vec3::ZERO,
                 Vec3::ZERO,
                 100,
                 vec![(10, 1)],
                 stock.performance.clone(),
-            );
-            let shot = tuned.fire(Instant::now()).unwrap();
+            ));
+            let shot = tuned_crew.attempts_to(fire_at(Instant::now())).unwrap();
             assert!((shot.ballistics.speed - expected_speed).abs() < 0.001);
-            assert_eq!(tuned.gun_ray().speed, shot.ballistics.speed);
+            assert_eq!(tuned_crew.asks(Tank::gun_ray).speed, shot.ballistics.speed);
             let flight = Flight::new(shot, &parameters);
             if expected_speed == 0.0 {
                 assert!(flight.step(1.0, &parameters).is_none());
@@ -1407,7 +1448,8 @@ mod tests {
     #[test]
     fn rescheduling_the_ruinberg_shell_preserves_its_in_flight_sample() {
         let parameters = BattleParameters::default();
-        let mut shot = tank(vec![(10, 1)]).fire(Instant::now()).unwrap();
+        let mut gunner = crew(tank(vec![(10, 1)]));
+        let mut shot = gunner.attempts_to(fire_at(Instant::now())).unwrap();
         let velocity = Vec3::new(-336.73807, 83.213104, 62.662617);
         shot.origin = Vec3::new(414.7236, 13.157646, -135.18816);
         shot.direction = velocity.normalize();
@@ -1474,7 +1516,7 @@ mod tests {
             (2.0, Some([0.0, 0.0]), 0.0),
         ] {
             profile.gun.yaw_limits = yaw_limits;
-            let mut tank = Tank::new(
+            let mut gunner = crew(Tank::new(
                 BattleParameters {
                     turret_rotation_speed_multiplier: multiplier,
                     ..BattleParameters::default()
@@ -1484,16 +1526,18 @@ mod tests {
                 100,
                 Vec::new(),
                 Some(profile.clone()),
-            );
-            tank.aim_at(Aim::HullAngles {
+            ));
+            gunner.attempts_to(aim_at(Aim::HullAngles {
                 yaw: 1.5,
                 pitch: 0.2,
-            });
-            tank.advance_gun(0.25);
-            assert!((tank.gun_yaw - expected_yaw).abs() < 0.001);
-            assert!((tank.gun_pitch - 0.025).abs() < 0.001);
+            }));
+            gunner.attempts_to(traverse_for(0.25));
+            assert!((gunner.asks(|vehicle| vehicle.gun_yaw) - expected_yaw).abs() < 0.001);
+            assert!((gunner.asks(|vehicle| vehicle.gun_pitch) - 0.025).abs() < 0.001);
             assert!(
-                tank.performance
+                gunner
+                    .ability()
+                    .performance
                     .as_ref()
                     .unwrap()
                     .gun
@@ -1511,7 +1555,7 @@ mod tests {
         profile.mobility.traverse_limit = Some(0.5);
         profile.gun.loading.intra_clip_time = 2.0;
         profile.gun.loading.forced_reload_time = 4.0;
-        let mut tuned = Tank::new(
+        let tuned = Tank::new(
             BattleParameters {
                 hull_rotation_speed_multiplier: 2.0,
                 reload_time_multiplier: 0.5,
@@ -1523,69 +1567,79 @@ mod tests {
             vec![(10, 4)],
             stock.performance.clone(),
         );
-        stock.drive(LEFT);
-        tuned.drive(LEFT);
+        let mut stock_crew = crew(stock);
+        stock_crew.attempts_to(drive(LEFT));
+        let mut tuned_crew = crew(tuned);
+        tuned_crew.attempts_to(drive(LEFT));
         let yaw_acceleration =
             |tank: &mut Tank| tank.drive_demand(0.1, HARD, 0.0, 0.0).yaw_acceleration;
-        assert!(yaw_acceleration(&mut stock).abs() > 0.0);
+        assert!(stock_crew.attempts_to(yaw_acceleration).abs() > 0.0);
         assert_eq!(
-            yaw_acceleration(&mut tuned),
-            2.0 * yaw_acceleration(&mut stock)
+            tuned_crew.attempts_to(yaw_acceleration),
+            2.0 * stock_crew.attempts_to(yaw_acceleration)
         );
-        let tuned_profile = tuned.performance.as_ref().unwrap();
+        let tuned_profile = tuned_crew.ability().performance.as_ref().unwrap();
         assert_eq!(tuned_profile.gun.turret_traverse, 0.5);
         assert_eq!(tuned_profile.gun.loading.intra_clip_time, 1.0);
         assert_eq!(tuned_profile.gun.loading.forced_reload_time, 2.0);
-        tuned.fire(now).unwrap();
-        let timer = tuned.reload_timers()[0].unwrap();
+        tuned_crew.attempts_to(fire_at(now)).unwrap();
+        let timer = tuned_crew.asks(Tank::reload_timers)[0].unwrap();
         assert_eq!(timer.seconds, 1.5);
-        assert!(!tuned.advance_ammunition(now + Duration::from_secs(1)));
-        assert!(tuned.advance_ammunition(timer.deadline));
-        assert!(tuned.fire(timer.deadline).is_ok());
+        assert!(
+            !tuned_crew
+                .attempts_to(|vehicle| vehicle.advance_ammunition(now + Duration::from_secs(1)))
+        );
+        assert!(tuned_crew.attempts_to(|vehicle| vehicle.advance_ammunition(timer.deadline)));
+        assert!(tuned_crew.attempts_to(fire_at(timer.deadline)).is_ok());
     }
 
     #[test]
     fn gameplay_mobility_scales_power_and_mass_and_can_bypass_the_speed_governor() {
-        let mut tank = tank(vec![]);
-        tank.drive(FORWARD);
-        let mass = tank.effective_mass_kg();
-        let acceleration = tank
-            .drive_demand(0.1, HARD, 8.0, 0.0)
+        let mut driver = crew(tank(vec![]));
+        driver.attempts_to(drive(FORWARD));
+        let mass = driver.asks(Tank::effective_mass_kg);
+        let acceleration = driver
+            .attempts_to(drive_on(HARD, 8.0))
             .longitudinal_acceleration;
-        tank.parameters.horsepower_multiplier = 2.0;
+        driver.ability_mut().parameters.horsepower_multiplier = 2.0;
         assert!(
-            tank.drive_demand(0.1, HARD, 8.0, 0.0)
+            driver
+                .attempts_to(drive_on(HARD, 8.0))
                 .longitudinal_acceleration
                 > acceleration
         );
-        tank.parameters.weight_multiplier = 2.0;
-        assert_eq!(tank.effective_mass_kg(), 2.0 * mass);
+        driver.ability_mut().parameters.weight_multiplier = 2.0;
+        assert_eq!(driver.asks(Tank::effective_mass_kg), 2.0 * mass);
         assert_eq!(
-            tank.drive_demand(0.1, HARD, 8.0, 0.0)
+            driver
+                .attempts_to(drive_on(HARD, 8.0))
                 .longitudinal_acceleration,
             acceleration
         );
 
         for (flags, speed) in [(FORWARD, 13.0), (REVERSE, -5.0)] {
-            tank.drive(flags);
+            driver.attempts_to(drive(flags));
             assert!(
-                tank.drive_demand(0.1, HARD, speed, 0.0)
+                driver
+                    .attempts_to(drive_on(HARD, speed))
                     .longitudinal_acceleration
                     * speed
                     < 0.0
             );
-            tank.parameters.speed_limit_enabled = false;
+            driver.ability_mut().parameters.speed_limit_enabled = false;
             assert!(
-                tank.drive_demand(0.1, HARD, speed, 0.0)
+                driver
+                    .attempts_to(drive_on(HARD, speed))
                     .longitudinal_acceleration
                     * speed
                     > 0.0
             );
-            tank.parameters.speed_limit_enabled = true;
+            driver.ability_mut().parameters.speed_limit_enabled = true;
         }
-        tank.parameters.horsepower_multiplier = 0.0;
+        driver.ability_mut().parameters.horsepower_multiplier = 0.0;
         assert!(
-            tank.drive_demand(0.1, HARD, 0.0, 0.0)
+            driver
+                .attempts_to(drive_on(HARD, 0.0))
                 .longitudinal_acceleration
                 .abs()
                 < f32::EPSILON
@@ -1594,52 +1648,65 @@ mod tests {
 
     #[test]
     fn throttle_can_cross_zero_in_the_same_step_after_rolling_the_other_way() {
-        let mut tank = tank(vec![]);
+        let tank = tank(vec![]);
         let step = crate::domain::parameters::PHYSICS_STEP_SECONDS;
+        let mut driver = crew(tank);
         for (flags, sign) in [(FORWARD, 1.0), (REVERSE, -1.0)] {
-            tank.drive(flags);
-            let speed_after = |tank: &mut Tank, speed| {
+            driver.attempts_to(drive(flags));
+            let speed_after = |vehicle: &mut Tank, speed| {
                 speed
-                    + tank
+                    + vehicle
                         .drive_demand(step, HARD, speed, 0.0)
                         .longitudinal_acceleration
                         * step
             };
-            assert!(speed_after(&mut tank, -0.003 * sign) * sign > 0.01);
-            assert!(speed_after(&mut tank, -3.0 * sign) * sign < 0.0);
+            assert!(
+                driver.attempts_to(|vehicle| speed_after(vehicle, -0.003 * sign)) * sign > 0.01
+            );
+            assert!(driver.attempts_to(|vehicle| speed_after(vehicle, -3.0 * sign)) * sign < 0.0);
         }
     }
 
     #[test]
     fn regeneration_waits_for_the_last_hp_loss_and_never_revives() {
-        let mut tank = tank(vec![]);
+        let tank = tank(vec![]);
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
-        assert_eq!(tank.hit(20, start), (100, 80));
-        assert_eq!(tank.regenerate(at(10)), None);
+        let mut commander = crew(tank);
+        assert_eq!(commander.attempts_to(take_hit(20, start)), (100, 80));
+        assert_eq!(commander.attempts_to(regenerate_at(at(10))), None);
 
-        tank.parameters.regeneration = true;
-        assert_eq!(tank.parameters.regeneration_delay_seconds, 10);
-        assert_eq!(tank.hit(10, at(10)), (80, 70));
-        assert_eq!(tank.hit(5, at(18)), (70, 65));
-        assert_eq!(tank.hit(0, at(19)), (65, 65));
-        assert_eq!(tank.regenerate(at(27)), None);
-        assert_eq!(tank.regenerate(at(28)), Some((65, 100)));
-        assert_eq!(tank.regenerate(at(28)), None);
+        commander.ability_mut().parameters.regeneration = true;
+        assert_eq!(
+            commander.ability().parameters.regeneration_delay_seconds,
+            10
+        );
+        assert_eq!(commander.attempts_to(take_hit(10, at(10))), (80, 70));
+        assert_eq!(commander.attempts_to(take_hit(5, at(18))), (70, 65));
+        assert_eq!(commander.attempts_to(take_hit(0, at(19))), (65, 65));
+        assert_eq!(commander.attempts_to(regenerate_at(at(27))), None);
+        assert_eq!(
+            commander.attempts_to(regenerate_at(at(28))),
+            Some((65, 100))
+        );
+        assert_eq!(commander.attempts_to(regenerate_at(at(28))), None);
 
-        tank.parameters.regeneration_delay_seconds = 2;
-        assert_eq!(tank.hit(30, at(29)), (100, 70));
-        assert_eq!(tank.regenerate(at(30)), None);
-        assert_eq!(tank.hit(u16::MAX, at(31)), (70, 0));
-        assert_eq!(tank.regenerate(at(31)), None);
-        assert_eq!(tank.regenerate(at(60)), None);
+        commander
+            .ability_mut()
+            .parameters
+            .regeneration_delay_seconds = 2;
+        assert_eq!(commander.attempts_to(take_hit(30, at(29))), (100, 70));
+        assert_eq!(commander.attempts_to(regenerate_at(at(30))), None);
+        assert_eq!(commander.attempts_to(take_hit(u16::MAX, at(31))), (70, 0));
+        assert_eq!(commander.attempts_to(regenerate_at(at(31))), None);
+        assert_eq!(commander.attempts_to(regenerate_at(at(60))), None);
     }
 
     #[test]
     fn physical_drive_uses_equipped_power_and_surface_without_integrating_gravity_or_pose() {
-        let mut tank = tank(vec![]);
-        tank.drive(FORWARD);
-        let demand = tank.drive_demand(0.1, HARD, 2.0, 0.0);
+        let mut driver = crew(tank(vec![]));
+        driver.attempts_to(drive(FORWARD));
+        let demand = driver.attempts_to(drive_on(HARD, 2.0));
         let downhill = GroundContact { pitch: 0.2, ..HARD };
         let soft = GroundContact {
             surface_loads: [0.0, 0.0, 1.0],
@@ -1647,21 +1714,23 @@ mod tests {
         };
         assert_eq!(
             demand.longitudinal_acceleration,
-            tank.drive_demand(0.1, downhill, 2.0, 0.0)
+            driver
+                .attempts_to(drive_on(downhill, 2.0))
                 .longitudinal_acceleration
         );
         assert!(
             demand.longitudinal_acceleration
-                > tank
-                    .drive_demand(0.1, soft, 2.0, 0.0)
+                > driver
+                    .attempts_to(drive_on(soft, 2.0))
                     .longitudinal_acceleration
         );
-        let standard = tank.drive_demand(0.1, HARD, 8.0, 0.0);
-        let mobility = &mut tank.performance.as_mut().unwrap().mobility;
+        let standard = driver.attempts_to(drive_on(HARD, 8.0));
+        let mobility = &mut driver.ability_mut().performance.as_mut().unwrap().mobility;
         mobility.power_per_kg *= 2.0;
         mobility.max_climb_angle = Some(0.1);
         assert!(
-            tank.drive_demand(0.1, HARD, 8.0, 0.0)
+            driver
+                .attempts_to(drive_on(HARD, 8.0))
                 .longitudinal_acceleration
                 > standard.longitudinal_acceleration
         );
@@ -1670,30 +1739,33 @@ mod tests {
             ..HARD
         };
         assert_eq!(
-            tank.drive_demand(0.1, uphill, 0.0, 0.0)
+            driver
+                .attempts_to(drive_on(uphill, 0.0))
                 .longitudinal_acceleration,
             0.0
         );
-        assert_eq!(tank.position, Vec3::ZERO);
-        assert_eq!(tank.track_speeds(), [0.0, 0.0]);
+        assert_eq!(driver.asks(|vehicle| vehicle.position), Vec3::ZERO);
+        assert_eq!(driver.asks(Tank::track_speeds), [0.0, 0.0]);
     }
 
     #[test]
     fn physical_governor_preserves_coasting_braking_and_powered_downhill_limit() {
-        let mut tank = tank(vec![]);
+        let tank = tank(vec![]);
         let downhill = GroundContact { pitch: 0.2, ..HARD };
         let seconds = 1.0 / 60.0;
+        let mut driver = crew(tank);
         for (flags, ground, expected) in [
             (FORWARD, HARD, 12.0),
             (REVERSE, HARD, -4.0),
             (FORWARD | HALF_SPEED, downhill, 6.0),
             (FORWARD, downhill, 18.0),
         ] {
-            tank.drive(flags);
+            driver.attempts_to(drive(flags));
             let mut speed = 0.0;
             for _ in 0..2400 {
-                let command = tank.drive_demand(seconds, ground, speed, 0.0);
-                let gravity = tank.parameters.gravity_mps2 * ground.pitch.sin();
+                let command =
+                    driver.attempts_to(|vehicle| vehicle.drive_demand(seconds, ground, speed, 0.0));
+                let gravity = driver.ability().parameters.gravity_mps2 * ground.pitch.sin();
                 speed += (command.longitudinal_acceleration + gravity) * seconds;
             }
             assert!(
@@ -1701,48 +1773,58 @@ mod tests {
                 "flags {flags}, speed {speed}"
             );
         }
-        tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 8.0, 0.0, true);
-        tank.drive(0);
-        let coast = tank
-            .drive_demand(seconds, HARD, 8.0, 0.0)
+        driver.attempts_to(|vehicle| vehicle.sync_physics(Vec3::ZERO, Vec3::ZERO, 8.0, 0.0, true));
+        driver.attempts_to(drive(0));
+        let coast = driver
+            .attempts_to(|vehicle| vehicle.drive_demand(seconds, HARD, 8.0, 0.0))
             .longitudinal_acceleration;
-        tank.drive(BRAKE);
-        let brake = tank
-            .drive_demand(seconds, HARD, 8.0, 0.0)
+        driver.attempts_to(drive(BRAKE));
+        let brake = driver
+            .attempts_to(|vehicle| vehicle.drive_demand(seconds, HARD, 8.0, 0.0))
             .longitudinal_acceleration;
-        assert!((coast + tank.parameters.coast_deceleration_mps2).abs() < 0.001);
+        assert!((coast + driver.ability().parameters.coast_deceleration_mps2).abs() < 0.001);
         assert!(brake < coast && coast < 0.0);
     }
 
     #[test]
     fn physical_pivots_and_chassis_animation_use_track_geometry_and_solved_velocity() {
-        let mut tank = tank(vec![]);
-        tank.drive(LEFT);
-        let demand = tank.drive_demand(0.1, HARD, 0.0, 0.0);
+        let mut driver = crew(tank(vec![]));
+        driver.attempts_to(drive(LEFT));
+        let demand = driver.attempts_to(drive_on(HARD, 0.0));
         assert!(demand.yaw_acceleration < 0.0);
         assert_eq!(demand.longitudinal_acceleration, 0.0);
         assert!(!demand.requests_travel);
-        assert!(tank.drive_demand(0.1, HARD, -3.0, 0.0).yaw_acceleration > 0.0);
-        tank.performance
+        assert!(driver.attempts_to(drive_on(HARD, -3.0)).yaw_acceleration > 0.0);
+        driver
+            .ability_mut()
+            .performance
             .as_mut()
             .unwrap()
             .mobility
             .rotation_around_center = false;
-        let demand = tank.drive_demand(0.1, HARD, 0.0, 0.0);
+        let demand = driver.attempts_to(drive_on(HARD, 0.0));
         assert!(demand.requests_travel && demand.longitudinal_acceleration > 0.0);
         let forward_speed = demand.longitudinal_acceleration * 0.1;
         let yaw_rate = demand.yaw_acceleration * 0.1;
-        tank.sync_physics(Vec3::Z, Vec3::ZERO, forward_speed, yaw_rate, true);
-        let [left, right] = tank.track_speeds();
+        driver.attempts_to(|vehicle| {
+            vehicle.sync_physics(Vec3::Z, Vec3::ZERO, forward_speed, yaw_rate, true)
+        });
+        let [left, right] = driver.asks(Tank::track_speeds);
         assert!(left.abs() < 0.001 && right > 0.0);
-        tank.performance.as_mut().unwrap().mobility.track_lock = true;
-        tank.drive(BRAKE | LEFT);
-        assert!(tank.drive_demand(0.1, HARD, 8.0, 0.0).track_locked);
+        driver
+            .ability_mut()
+            .performance
+            .as_mut()
+            .unwrap()
+            .mobility
+            .track_lock = true;
+        driver.attempts_to(drive(BRAKE | LEFT));
+        assert!(driver.attempts_to(drive_on(HARD, 8.0)).track_locked);
     }
 
     #[test]
     fn side_and_roof_thresholds_use_total_hull_tilt_and_arena_parameters() {
-        let mut tank = tank(vec![]);
+        let mut gunner = crew(tank(vec![]));
         for (roll, pitch, tipped, roof) in [
             (69.9_f32, 0.0_f32, false, false),
             (70.1, 0.0, true, false),
@@ -1751,98 +1833,124 @@ mod tests {
             (65.0, 65.0, true, false),
         ] {
             let angles = Vec3::new(roll.to_radians(), pitch.to_radians(), 0.0);
-            tank.sync_physics(Vec3::ZERO, angles, 0.0, 0.0, false);
-            assert_eq!(tank.is_tipped(), tipped);
-            assert_eq!(tank.is_roof_down(), roof);
-            assert!(!tank.is_resting_on_side() && !tank.gun_locked_by_overturn());
+            gunner.attempts_to(|vehicle| vehicle.sync_physics(Vec3::ZERO, angles, 0.0, 0.0, false));
+            assert_eq!(gunner.asks(Tank::is_tipped), tipped);
+            assert_eq!(gunner.asks(Tank::is_roof_down), roof);
+            assert!(
+                !gunner.asks(Tank::is_resting_on_side)
+                    && !gunner.asks(Tank::gun_locked_by_overturn)
+            );
         }
-        tank.parameters.tip_terrain_roll_radians = 100.0_f32.to_radians();
-        tank.parameters.overturn_roll_radians = 140.0_f32.to_radians();
-        tank.sync_physics(Vec3::ZERO, Vec3::X * 90.0_f32.to_radians(), 0.0, 0.0, true);
-        assert!(!tank.is_tipped());
-        tank.sync_physics(Vec3::ZERO, Vec3::X * 130.0_f32.to_radians(), 0.0, 0.0, true);
-        assert!(tank.is_resting_on_side());
+        gunner.ability_mut().parameters.tip_terrain_roll_radians = 100.0_f32.to_radians();
+        gunner.ability_mut().parameters.overturn_roll_radians = 140.0_f32.to_radians();
+        gunner.attempts_to(|vehicle| {
+            vehicle.sync_physics(Vec3::ZERO, Vec3::X * 90.0_f32.to_radians(), 0.0, 0.0, true)
+        });
+        assert!(!gunner.asks(Tank::is_tipped));
+        gunner.attempts_to(|vehicle| {
+            vehicle.sync_physics(Vec3::ZERO, Vec3::X * 130.0_f32.to_radians(), 0.0, 0.0, true)
+        });
+        assert!(gunner.asks(Tank::is_resting_on_side));
     }
 
     #[test]
     fn only_the_roof_down_pose_holds_aim_and_leaving_it_releases_the_lock() {
-        let mut tank = tank(vec![]);
+        let mut gunner = crew(tank(vec![]));
         for roll in [-100.0_f32, 100.0] {
-            tank.sync_physics(Vec3::Y, Vec3::X * roll.to_radians(), 0.0, 0.0, false);
-            assert!(tank.is_tipped());
-            assert_eq!(tank.fixed_aim(), None);
-            let previous = tank.turret_yaw();
-            assert!(tank.aim_at(Aim::HullAngles {
+            gunner.attempts_to(|vehicle| {
+                vehicle.sync_physics(Vec3::Y, Vec3::X * roll.to_radians(), 0.0, 0.0, false)
+            });
+            assert!(gunner.asks(Tank::is_tipped));
+            assert_eq!(gunner.asks(Tank::fixed_aim), None);
+            let previous = gunner.asks(Tank::turret_yaw);
+            assert!(gunner.attempts_to(aim_at(Aim::HullAngles {
                 yaw: roll.signum(),
                 pitch: 0.0
-            }));
-            tank.advance_gun(1.0);
-            assert_ne!(tank.turret_yaw(), previous);
+            })));
+            gunner.attempts_to(traverse_for(1.0));
+            assert_ne!(gunner.asks(Tank::turret_yaw), previous);
         }
-        assert!(tank.aim_at(Aim::HullAngles {
+        assert!(gunner.attempts_to(aim_at(Aim::HullAngles {
             yaw: 1.0,
             pitch: -0.2
-        }));
-        tank.advance_gun(0.2);
-        let packed = tank.packed_gun_angles();
-        let angles = [tank.gun_yaw, tank.gun_pitch];
-        tank.sync_physics(Vec3::Y, Vec3::X * std::f32::consts::PI, 0.0, 0.0, false);
-        assert_eq!(tank.fixed_aim(), None);
-        tank.set_body_support(true);
-        assert_eq!(tank.fixed_aim(), Some(angles));
-        assert!(!tank.aim_at(Aim::WorldPoint(Vec3::Z * 20.0)));
-        assert!(!tank.advance_gun(1.0));
-        assert_eq!(tank.packed_gun_angles(), packed);
-        tank.sync_physics(
-            Vec3::Y,
-            Vec3::X * std::f32::consts::FRAC_PI_2,
-            0.0,
-            0.0,
-            false,
-        );
-        assert!(tank.is_tipped());
-        assert_eq!(tank.fixed_aim(), None);
-        tank.advance_gun(1.0);
-        assert_eq!(tank.packed_gun_angles(), packed);
-        assert!(tank.aim_at(Aim::HullAngles {
+        })));
+        gunner.attempts_to(traverse_for(0.2));
+        let packed = gunner.asks(Tank::packed_gun_angles);
+        let angles = [
+            gunner.asks(|vehicle| vehicle.gun_yaw),
+            gunner.asks(|vehicle| vehicle.gun_pitch),
+        ];
+        gunner.attempts_to(|vehicle| {
+            vehicle.sync_physics(Vec3::Y, Vec3::X * std::f32::consts::PI, 0.0, 0.0, false)
+        });
+        assert_eq!(gunner.asks(Tank::fixed_aim), None);
+        gunner.attempts_to(|vehicle| vehicle.set_body_support(true));
+        assert_eq!(gunner.asks(Tank::fixed_aim), Some(angles));
+        assert!(!gunner.attempts_to(aim_at(Aim::WorldPoint(Vec3::Z * 20.0))));
+        assert!(!gunner.attempts_to(traverse_for(1.0)));
+        assert_eq!(gunner.asks(Tank::packed_gun_angles), packed);
+        gunner.attempts_to(|vehicle| {
+            vehicle.sync_physics(
+                Vec3::Y,
+                Vec3::X * std::f32::consts::FRAC_PI_2,
+                0.0,
+                0.0,
+                false,
+            )
+        });
+        assert!(gunner.asks(Tank::is_tipped));
+        assert_eq!(gunner.asks(Tank::fixed_aim), None);
+        gunner.attempts_to(traverse_for(1.0));
+        assert_eq!(gunner.asks(Tank::packed_gun_angles), packed);
+        assert!(gunner.attempts_to(aim_at(Aim::HullAngles {
             yaw: -1.0,
             pitch: 0.1
-        }));
-        tank.advance_gun(1.0);
-        assert_ne!(tank.packed_gun_angles(), packed);
+        })));
+        gunner.attempts_to(traverse_for(1.0));
+        assert_ne!(gunner.asks(Tank::packed_gun_angles), packed);
     }
 
     #[test]
     fn tipped_hulls_lose_drive_and_only_a_ground_supported_roof_blocks_fire() {
-        let mut tank = tank(vec![(10, 2)]);
-        tank.drive(FORWARD);
+        let mut driver = crew(tank(vec![(10, 2)]));
+        driver.attempts_to(drive(FORWARD));
         let roof_down = Vec3::X * std::f32::consts::PI;
-        tank.sync_physics(Vec3::Y, roof_down, 0.0, 0.0, false);
-        assert_eq!(tank.scenery_push_load(0.1, false), 0.0);
+        driver.attempts_to(|vehicle| vehicle.sync_physics(Vec3::Y, roof_down, 0.0, 0.0, false));
         assert_eq!(
-            tank.drive_demand(0.1, HARD, 0.0, 0.0)
+            driver.attempts_to(|vehicle| vehicle.scenery_push_load(0.1, false)),
+            0.0
+        );
+        assert_eq!(
+            driver
+                .attempts_to(drive_on(HARD, 0.0))
                 .longitudinal_acceleration,
             0.0
         );
         let now = Instant::now();
-        tank.set_body_support(true);
-        assert_eq!(tank.fire(now).err(), Some("vehicle_overturned"));
-        tank.set_body_support(false);
-        assert!(tank.fire(now).is_ok());
-        tank.sync_physics(
-            Vec3::Y,
-            Vec3::X * std::f32::consts::FRAC_PI_2,
-            0.0,
-            0.0,
-            true,
+        driver.attempts_to(|vehicle| vehicle.set_body_support(true));
+        assert_eq!(
+            driver.attempts_to(fire_at(now)).err(),
+            Some("vehicle_overturned")
         );
-        let ready = tank.reload_timers()[0].unwrap().deadline;
-        tank.advance_ammunition(ready);
-        assert!(tank.fire(ready).is_ok());
-        tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
-        assert!(!tank.is_tipped());
+        driver.attempts_to(|vehicle| vehicle.set_body_support(false));
+        assert!(driver.attempts_to(fire_at(now)).is_ok());
+        driver.attempts_to(|vehicle| {
+            vehicle.sync_physics(
+                Vec3::Y,
+                Vec3::X * std::f32::consts::FRAC_PI_2,
+                0.0,
+                0.0,
+                true,
+            )
+        });
+        let ready = driver.asks(Tank::reload_timers)[0].unwrap().deadline;
+        driver.attempts_to(|vehicle| vehicle.advance_ammunition(ready));
+        assert!(driver.attempts_to(fire_at(ready)).is_ok());
+        driver.attempts_to(|vehicle| vehicle.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true));
+        assert!(!driver.asks(Tank::is_tipped));
         assert!(
-            tank.drive_demand(0.1, HARD, 0.0, 0.0)
+            driver
+                .attempts_to(drive_on(HARD, 0.0))
                 .longitudinal_acceleration
                 > 0.0
         );
@@ -1853,33 +1961,35 @@ mod tests {
         let mut tank = tank(vec![]);
         tank.gun_yaw = 0.75;
         tank.gun_pitch = -0.07;
-        let packed = tank.packed_gun_angles();
+        let mut gunner = crew(tank);
+        let packed = gunner.asks(Tank::packed_gun_angles);
         assert_eq!(packed >> 6, 634);
         assert_eq!(packed & 63, 35);
-        let [yaw, pitch] = tank.public_gun_angles();
+        let [yaw, pitch] = gunner.asks(Tank::public_gun_angles);
         assert!(
             (yaw - (std::f32::consts::TAU * 634.0 / 1024.0 - std::f32::consts::PI)).abs() < 1e-6
         );
         assert!((pitch - (-0.4 + (35.0 / 63.0) * 0.6)).abs() < 1e-6);
-        tank.gun_yaw += 0.0001;
-        tank.gun_pitch += 0.0001;
-        assert_eq!(tank.public_gun_angles(), [yaw, pitch]);
+        gunner.ability_mut().gun_yaw += 0.0001;
+        gunner.ability_mut().gun_pitch += 0.0001;
+        assert_eq!(gunner.asks(Tank::public_gun_angles), [yaw, pitch]);
     }
 
     #[test]
     fn gun_traverses_at_its_configured_rate_and_stops_at_the_arc_limit() {
         let mut tank = tank(vec![]);
         tank.performance.as_mut().unwrap().gun.yaw_limits = Some([-0.1, 0.3]);
-        assert!(tank.aim_at(Aim::HullAngles {
+        let mut gunner = crew(tank);
+        assert!(gunner.attempts_to(aim_at(Aim::HullAngles {
             yaw: 1.2,
             pitch: -0.9
-        }));
-        assert!(tank.advance_gun(0.2));
-        assert!((tank.gun_yaw - 0.1).abs() < 0.001);
-        assert!(!tank.advance_gun(1.0));
-        assert_eq!(tank.gun_yaw, 0.3);
-        assert_eq!(tank.gun_pitch, -0.4);
-        assert_eq!(tank.packed_gun_angles() & 63, 0);
+        })));
+        assert!(gunner.attempts_to(traverse_for(0.2)));
+        assert!((gunner.asks(|vehicle| vehicle.gun_yaw) - 0.1).abs() < 0.001);
+        assert!(!gunner.attempts_to(traverse_for(1.0)));
+        assert_eq!(gunner.asks(|vehicle| vehicle.gun_yaw), 0.3);
+        assert_eq!(gunner.asks(|vehicle| vehicle.gun_pitch), -0.4);
+        assert_eq!(gunner.asks(Tank::packed_gun_angles) & 63, 0);
     }
 
     #[test]
@@ -1893,19 +2003,26 @@ mod tests {
         tank.set_hull_tilt(Vec3::new(0.12, -0.2, 0.8));
         tank.gun_yaw = 0.82;
         tank.gun_pitch = 0.15;
-        let expected = tank.gun_ray();
+        let mut gunner = crew(tank);
+        let expected = gunner.asks(Tank::gun_ray);
         let target = expected.origin + expected.direction * 3.0;
-        tank.gun_yaw = -0.5;
-        assert!(tank.aim_at(Aim::WorldPoint(target)));
+        gunner.ability_mut().gun_yaw = -0.5;
+        assert!(gunner.attempts_to(aim_at(Aim::WorldPoint(target))));
         for _ in 0..40 {
-            tank.advance_gun(0.1);
+            gunner.attempts_to(traverse_for(0.1));
         }
-        let settled = tank.packed_gun_angles();
-        assert!(tank.gun_ray().origin.distance(expected.origin) < 0.001);
-        assert!(tank.gun_ray().direction.distance(expected.direction) < 0.001);
+        let settled = gunner.asks(Tank::packed_gun_angles);
+        assert!(gunner.asks(Tank::gun_ray).origin.distance(expected.origin) < 0.001);
+        assert!(
+            gunner
+                .asks(Tank::gun_ray)
+                .direction
+                .distance(expected.direction)
+                < 0.001
+        );
         for _ in 0..20 {
-            tank.advance_gun(0.1);
-            assert_eq!(tank.packed_gun_angles(), settled);
+            gunner.attempts_to(traverse_for(0.1));
+            assert_eq!(gunner.asks(Tank::packed_gun_angles), settled);
         }
     }
 
@@ -1924,16 +2041,17 @@ mod tests {
         tank.set_hull_tilt(Vec3::new(0.4, -0.25, 0.8));
         tank.gun_yaw = 0.82;
         tank.gun_pitch = -0.15;
-        let expected = tank.gun_ray();
+        let mut gunner = crew(tank);
+        let expected = gunner.asks(Tank::gun_ray);
         let seconds = 1.8;
         let drop = Vec3::Y * (0.5 * 12.0 * seconds * seconds);
         let target = expected.origin + expected.direction * (expected.speed * seconds) - drop;
 
-        tank.gun_yaw = -0.5;
-        tank.gun_pitch = 0.0;
-        assert!(tank.aim_at(Aim::WorldPoint(target)));
-        assert!(!tank.advance_gun(10.0));
-        let shot = tank.fire(Instant::now()).unwrap();
+        gunner.ability_mut().gun_yaw = -0.5;
+        gunner.ability_mut().gun_pitch = 0.0;
+        assert!(gunner.attempts_to(aim_at(Aim::WorldPoint(target))));
+        assert!(!gunner.attempts_to(traverse_for(10.0)));
+        let shot = gunner.attempts_to(fire_at(Instant::now())).unwrap();
         let endpoint = shot.origin + shot.direction * (shot.ballistics.speed * seconds) - drop;
         assert!(endpoint.distance(target) < 0.001, "{endpoint} vs {target}");
     }
@@ -1945,10 +2063,11 @@ mod tests {
         shooter.parameters.combat_rng = false;
         let mut target = tank(vec![]);
         target.position = Vec3::X * 25.0;
-        assert!(!shooter.aim_at(Aim::WorldPoint(Vec3::splat(f32::NAN))));
-        assert!(shooter.aim_at(Aim::WorldPoint(target.position + Vec3::Y)));
-        shooter.advance_gun(4.0);
-        let shot = shooter.fire(now).unwrap();
+        let mut gunner = crew(shooter);
+        assert!(!gunner.attempts_to(aim_at(Aim::WorldPoint(Vec3::splat(f32::NAN)))));
+        assert!(gunner.attempts_to(aim_at(Aim::WorldPoint(target.position + Vec3::Y))));
+        gunner.attempts_to(traverse_for(4.0));
+        let shot = gunner.attempts_to(fire_at(now)).unwrap();
         assert!(
             (target.position + Vec3::Y - shot.origin)
                 .cross(shot.direction)
@@ -1958,33 +2077,36 @@ mod tests {
         assert_eq!(shot.damage, 36);
         assert_eq!(shot.max_distance, 720.0);
         assert_eq!((shot.effects.kind, shot.effects.legacy_index), (2, 17));
-        assert_eq!(target.hit(shot.damage, now), (100, 64));
-        assert_eq!(shooter.rounds().next(), Some((10, 0, 0)));
-        assert_eq!(shooter.shell_settings(), [20, 20]);
+        let mut victim = crew(target);
+        assert_eq!(victim.attempts_to(take_hit(shot.damage, now)), (100, 64));
+        assert_eq!(gunner.asks(Tank::rounds).next(), Some((10, 0, 0)));
+        assert_eq!(gunner.asks(Tank::shell_settings), [20, 20]);
         assert_eq!(
-            shooter.fire(now + Duration::from_secs(1)).err(),
+            gunner
+                .attempts_to(fire_at(now + Duration::from_secs(1)))
+                .err(),
             Some("reloading")
         );
         let ready = now + Duration::from_secs(3);
-        assert!(shooter.advance_ammunition(ready));
-        let shot = shooter.fire(ready).unwrap();
+        assert!(gunner.attempts_to(|vehicle| vehicle.advance_ammunition(ready)));
+        let shot = gunner.attempts_to(fire_at(ready)).unwrap();
         assert_eq!(shot.damage, 90);
         assert_eq!(shot.max_distance, 600.0);
         let mut distant = tank(vec![]);
         distant.position = shot.origin + shot.direction * 650.0 - Vec3::Y;
         assert!((distant.position - shot.origin).length() > shot.max_distance);
         assert_eq!((shot.effects.kind, shot.effects.legacy_index), (1, 19));
-        assert_eq!(target.hit(shot.damage, now), (64, 0));
-        assert_eq!(shooter.fire(ready).err(), Some("empty"));
+        assert_eq!(victim.attempts_to(take_hit(shot.damage, now)), (64, 0));
+        assert_eq!(gunner.attempts_to(fire_at(ready)).err(), Some("empty"));
     }
 
     #[test]
     fn a_shell_without_damage_data_is_rejected_without_consuming_a_round() {
-        let mut shooter = tank(vec![(30, 1)]);
+        let mut gunner = crew(tank(vec![(30, 1)]));
         assert_eq!(
-            shooter.fire(Instant::now()).err(),
+            gunner.attempts_to(fire_at(Instant::now())).err(),
             Some("shell_damage_unavailable")
         );
-        assert_eq!(shooter.rounds().next(), Some((30, 1, 1)));
+        assert_eq!(gunner.asks(Tank::rounds).next(), Some((30, 1, 1)));
     }
 }

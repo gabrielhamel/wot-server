@@ -381,6 +381,7 @@ fn radio_links(vehicles: &[Combatant]) -> (RadioLinks, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn vehicle(entity: u32, team: u8, position: Vec3) -> Combatant {
         Combatant {
@@ -403,57 +404,70 @@ mod tests {
         }
     }
 
+    fn observe_at(
+        parameters: &BattleParameters,
+        tick: u32,
+        vehicles: &[Combatant],
+        sight: impl FnMut(&Combatant, &Combatant, Vec3, Vec3) -> Option<f32>,
+    ) -> impl FnOnce(&mut Spotting) -> SpottingChanges {
+        move |state| state.update(parameters, tick, vehicles, sight)
+    }
+
+    fn visible_to(viewer: u32, target: u32) -> impl FnOnce(&Spotting) -> bool {
+        move |state| state.knows_vehicle(viewer, target)
+    }
+
     #[test]
     fn proximity_is_three_dimensional_and_bypasses_geometry() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters::default();
         let observer = vehicle(1, 1, Vec3::ZERO);
         let mut targets = [observer, vehicle(2, 2, Vec3::new(0.0, 30.0, 45.0))];
-        let results = state.update(&parameters, 0, &targets, |_, _, _, _| None);
+        let results = spotter.attempts_to(observe_at(&parameters, 0, &targets, |_, _, _, _| None));
         assert_eq!(results.vision_rays, 14);
-        assert!(!state.knows_vehicle(1, 2));
+        assert!(!spotter.asks(visible_to(1, 2)));
         targets[1].position.y = 0.0;
-        let results = state.update(&parameters, 1, &targets, |_, _, _, _| {
+        let results = spotter.attempts_to(observe_at(&parameters, 1, &targets, |_, _, _, _| {
             panic!("proximity uses no ray")
-        });
+        }));
         assert_eq!(results.vision_rays, 0);
-        assert!(state.knows_vehicle(1, 2));
+        assert!(spotter.asks(visible_to(1, 2)));
     }
 
     #[test]
     fn a_stationary_vehicle_can_be_revealed_by_firing_and_then_go_dark() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters::default();
         let mut vehicles = [vehicle(1, 1, Vec3::ZERO), vehicle(2, 2, Vec3::X * 305.0)];
         vehicles[0].view_range = 360.0;
         let still = 0.388 * 0.5;
         vehicles[1].concealment = still;
         let uncovered = |_: &Combatant, _: &Combatant, _, _| Some(0.0);
-        state.update(&parameters, 0, &vehicles, uncovered);
-        assert!(!state.knows_vehicle(1, 2));
+        spotter.attempts_to(observe_at(&parameters, 0, &vehicles, uncovered));
+        assert!(!spotter.asks(visible_to(1, 2)));
 
         vehicles[1].concealment = still * 0.25;
         vehicles[1].fresh_shot = true;
-        state.update(&parameters, 1, &vehicles, uncovered);
-        assert!(state.knows_vehicle(1, 2));
+        spotter.attempts_to(observe_at(&parameters, 1, &vehicles, uncovered));
+        assert!(spotter.asks(visible_to(1, 2)));
 
         vehicles[1].fresh_shot = false;
         vehicles[1].concealment = still;
-        state.update(&parameters, 70, &vehicles, uncovered);
-        state.update(&parameters, 169, &vehicles, uncovered);
-        assert!(state.knows_vehicle(1, 2));
+        spotter.attempts_to(observe_at(&parameters, 70, &vehicles, uncovered));
+        spotter.attempts_to(observe_at(&parameters, 169, &vehicles, uncovered));
+        assert!(spotter.asks(visible_to(1, 2)));
         assert_eq!(
-            state
-                .update(&parameters, 170, &vehicles, uncovered)
+            spotter
+                .attempts_to(observe_at(&parameters, 170, &vehicles, uncovered))
                 .went_dark,
             [2]
         );
-        assert!(!state.knows_vehicle(1, 2));
+        assert!(!spotter.asks(visible_to(1, 2)));
     }
 
     #[test]
     fn radio_reports_require_a_direct_link_to_the_spotter() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters::default();
         let mut vehicles = [
             vehicle(1, 1, Vec3::ZERO),
@@ -464,29 +478,29 @@ mod tests {
         let visible = |observer: &Combatant, target: &Combatant, _: Vec3, _: Vec3| {
             (observer.entity == 3 && target.entity == 4).then_some(0.0)
         };
-        let acquired = state.update(&parameters, 0, &vehicles, visible);
+        let acquired = spotter.attempts_to(observe_at(&parameters, 0, &vehicles, visible));
         assert_eq!(acquired.radio_links, 2);
         assert_eq!(acquired.first_detections, [(3, 4)]);
         assert_eq!(acquired.detections, [(3, 4)]);
-        assert!(!state.knows_vehicle(1, 4));
-        assert!(state.knows_vehicle(2, 4));
-        assert!(state.knows_vehicle(3, 4));
+        assert!(!spotter.asks(visible_to(1, 4)));
+        assert!(spotter.asks(visible_to(2, 4)));
+        assert!(spotter.asks(visible_to(3, 4)));
         vehicles[1].radio_range = 0.0;
-        state.update(&parameters, 1, &vehicles, visible);
-        assert!(!state.knows_vehicle(2, 4));
-        assert!(state.knows_vehicle(3, 4));
+        spotter.attempts_to(observe_at(&parameters, 1, &vehicles, visible));
+        assert!(!spotter.asks(visible_to(2, 4)));
+        assert!(spotter.asks(visible_to(3, 4)));
         vehicles[1].radio_range = 80.0;
         vehicles[0].position.x = 140.0;
-        state.update(&parameters, 2, &vehicles, visible);
-        assert!(state.knows_vehicle(1, 4));
+        spotter.attempts_to(observe_at(&parameters, 2, &vehicles, visible));
+        assert!(spotter.asks(visible_to(1, 4)));
         vehicles[0].position.x = 139.0;
-        state.update(&parameters, 3, &vehicles, visible);
-        assert!(!state.knows_vehicle(1, 4));
+        spotter.attempts_to(observe_at(&parameters, 3, &vehicles, visible));
+        assert!(!spotter.asks(visible_to(1, 4)));
     }
 
     #[test]
     fn reports_expire_per_spotter_and_survive_the_spotters_destruction() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters {
             spotting_near_ticks: 1,
             spotting_middle_ticks: 1,
@@ -507,29 +521,37 @@ mod tests {
                 (observers.contains(&observer.entity) && target.entity == 4).then_some(0.0)
             }
         };
-        let acquired = state.update(&parameters, 0, &vehicles, observe(&[1, 3]));
+        let acquired = spotter.attempts_to(observe_at(&parameters, 0, &vehicles, observe(&[1, 3])));
         assert_eq!(acquired.first_detections, [(1, 4)]);
         assert_eq!(
-            state.enemy_reporters(2, 4).collect::<HashSet<_>>(),
+            spotter
+                .asks(|state| state.enemy_reporters(2, 4))
+                .collect::<HashSet<_>>(),
             HashSet::from([1, 3])
         );
-        state.update(&parameters, 1, &vehicles, observe(&[1]));
+        spotter.attempts_to(observe_at(&parameters, 1, &vehicles, observe(&[1])));
         vehicles.remove(0);
-        state.update(&parameters, 10, &vehicles, observe(&[]));
-        assert!(state.knows_vehicle(1, 4));
-        assert!(!state.linked(1, 2));
-        assert!(state.knows_vehicle(2, 4));
-        assert!(state.knows_vehicle(5, 4));
+        spotter.attempts_to(observe_at(&parameters, 10, &vehicles, observe(&[])));
+        assert!(spotter.asks(visible_to(1, 4)));
+        assert!(!spotter.asks(|state| state.linked(1, 2)));
+        assert!(spotter.asks(visible_to(2, 4)));
+        assert!(spotter.asks(visible_to(5, 4)));
         vehicles.last_mut().unwrap().position = Vec3::ZERO;
-        state.update(&parameters, 11, &vehicles, observe(&[]));
-        assert!(!state.knows_vehicle(5, 4));
-        state.update(&parameters, 96, &vehicles, observe(&[]));
-        assert_eq!(state.enemy_reporters(2, 4).collect::<Vec<_>>(), [1]);
-        let expired = state.update(&parameters, 120, &vehicles, observe(&[]));
+        spotter.attempts_to(observe_at(&parameters, 11, &vehicles, observe(&[])));
+        assert!(!spotter.asks(visible_to(5, 4)));
+        spotter.attempts_to(observe_at(&parameters, 96, &vehicles, observe(&[])));
+        assert_eq!(
+            spotter
+                .asks(|state| state.enemy_reporters(2, 4))
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        let expired = spotter.attempts_to(observe_at(&parameters, 120, &vehicles, observe(&[])));
         assert_eq!(expired.went_dark, [4]);
-        assert!(!state.knows_vehicle(1, 4));
-        assert!(!state.knows_vehicle(2, 4));
-        let reacquired = state.update(&parameters, 121, &vehicles, observe(&[3]));
+        assert!(!spotter.asks(visible_to(1, 4)));
+        assert!(!spotter.asks(visible_to(2, 4)));
+        let reacquired =
+            spotter.attempts_to(observe_at(&parameters, 121, &vehicles, observe(&[3])));
         assert!(reacquired.first_detections.is_empty());
         assert_eq!(reacquired.detections, [(3, 4)]);
     }
@@ -541,7 +563,7 @@ mod tests {
             spotting_retention_ticks: 10,
             ..BattleParameters::default()
         };
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let mut vehicles = [
             vehicle(1, 1, Vec3::ZERO),
             vehicle(2, 2, Vec3::Z * 100.0),
@@ -551,38 +573,41 @@ mod tests {
         vehicles[0].gun_direction = Some(Vec3::Z);
         let clear = |_: &Combatant, _: &Combatant, _, _| Some(0.0);
         let blocked = |_: &Combatant, _: &Combatant, _, _| None;
-        state.update(&parameters, 0, &vehicles, clear);
+        spotter.attempts_to(observe_at(&parameters, 0, &vehicles, clear));
         vehicles[0].gun_direction = Some(Vec3::X);
-        state.update(&parameters, 1, &vehicles, clear);
-        state.update(&parameters, 2, &vehicles, blocked);
-        state.update(&parameters, 12, &vehicles, blocked);
-        assert!(state.knows_vehicle(1, 2));
-        assert!(!state.knows_vehicle(1, 3));
-        state.update(&parameters, 32, &vehicles, blocked);
-        assert!(!state.knows_vehicle(1, 2));
+        spotter.attempts_to(observe_at(&parameters, 1, &vehicles, clear));
+        spotter.attempts_to(observe_at(&parameters, 2, &vehicles, blocked));
+        spotter.attempts_to(observe_at(&parameters, 12, &vehicles, blocked));
+        assert!(spotter.asks(visible_to(1, 2)));
+        assert!(!spotter.asks(visible_to(1, 3)));
+        spotter.attempts_to(observe_at(&parameters, 32, &vehicles, blocked));
+        assert!(!spotter.asks(visible_to(1, 2)));
     }
 
     #[test]
     fn visual_contact_with_a_friendly_vehicle_never_triggers_enemy_feedback() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let mut vehicles = [
             vehicle(1, 1, Vec3::ZERO),
             vehicle(2, 1, Vec3::X * 150.0),
             vehicle(3, 1, Vec3::X * 200.0),
         ];
         vehicles[2].radio_range = 0.0;
-        let changes = state.update(&BattleParameters::default(), 0, &vehicles, |_, _, _, _| {
-            None
-        });
-        assert!(!state.linked(1, 3));
-        assert!(state.knows_vehicle(1, 3));
+        let changes = spotter.attempts_to(observe_at(
+            &BattleParameters::default(),
+            0,
+            &vehicles,
+            |_, _, _, _| None,
+        ));
+        assert!(!spotter.asks(|state| state.linked(1, 3)));
+        assert!(spotter.asks(visible_to(1, 3)));
         assert!(changes.detections.is_empty());
         assert!(changes.newly_spotted.is_empty());
     }
 
     #[test]
     fn sixth_sense_uses_the_targets_delay_and_commander_at_the_due_tick() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters {
             spotting_retention_ticks: 0,
             ..BattleParameters::default()
@@ -590,34 +615,41 @@ mod tests {
         let mut vehicles = [vehicle(1, 1, Vec3::ZERO), vehicle(2, 2, Vec3::Z * 20.0)];
         vehicles[1].modifiers.sixth_sense_seconds = -0.75;
         let sight = |_: &Combatant, _: &Combatant, _, _| None;
-        state.update(&parameters, 0, &vehicles, sight);
+        spotter.attempts_to(observe_at(&parameters, 0, &vehicles, sight));
         assert!(
-            state
-                .update(&parameters, 22, &vehicles, sight)
+            spotter
+                .attempts_to(observe_at(&parameters, 22, &vehicles, sight))
                 .alerts
                 .is_empty()
         );
-        assert_eq!(state.update(&parameters, 23, &vehicles, sight).alerts, [2]);
+        assert_eq!(
+            spotter
+                .attempts_to(observe_at(&parameters, 23, &vehicles, sight))
+                .alerts,
+            [2]
+        );
         vehicles[0].sixth_sense_available = false;
         assert!(
-            state
-                .update(&parameters, 30, &vehicles, sight)
+            spotter
+                .attempts_to(observe_at(&parameters, 30, &vehicles, sight))
                 .alerts
                 .is_empty()
         );
         vehicles[0].sixth_sense_available = true;
         assert!(
-            state
-                .update(&parameters, 31, &vehicles, sight)
+            spotter
+                .attempts_to(observe_at(&parameters, 31, &vehicles, sight))
                 .alerts
                 .is_empty()
         );
         vehicles[1].position.z = 1000.0;
-        state.update(&parameters, 32, &vehicles, sight);
+        spotter.attempts_to(observe_at(&parameters, 32, &vehicles, sight));
         vehicles[1].position.z = 20.0;
-        state.update(&parameters, 33, &vehicles, sight);
+        spotter.attempts_to(observe_at(&parameters, 33, &vehicles, sight));
         assert_eq!(
-            state.update(&parameters, 63, &vehicles, sight).alerts,
+            spotter
+                .attempts_to(observe_at(&parameters, 63, &vehicles, sight))
+                .alerts,
             [1, 2]
         );
     }
@@ -635,10 +667,15 @@ mod tests {
             observer.view_range = view;
             let mut target = vehicle(2, 2, Vec3::X * distance);
             target.concealment = 0.2;
-            let mut state = Spotting::default();
-            state.update(&parameters, 0, &[observer, target], |_, _, _, _| Some(0.0));
+            let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
+            spotter.attempts_to(observe_at(
+                &parameters,
+                0,
+                &[observer, target],
+                |_, _, _, _| Some(0.0),
+            ));
             assert_eq!(
-                state.knows_vehicle(1, 2),
+                spotter.asks(visible_to(1, 2)),
                 expected,
                 "{view} m view at {distance} m"
             );
@@ -663,12 +700,15 @@ mod tests {
             let mut target = vehicle(2, 2, Vec3::X * distance);
             target.concealment = 0.2;
             target.moving = moving;
-            let mut state = Spotting::default();
-            state.update(&parameters, 0, &[observer, target], |_, _, _, _| {
-                Some(foliage)
-            });
+            let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
+            spotter.attempts_to(observe_at(
+                &parameters,
+                0,
+                &[observer, target],
+                |_, _, _, _| Some(foliage),
+            ));
             assert_eq!(
-                state.knows_vehicle(1, 2),
+                spotter.asks(visible_to(1, 2)),
                 expected,
                 "moving {moving}, foliage {foliage}, distance {distance}"
             );
@@ -682,33 +722,41 @@ mod tests {
         let mut target = vehicle(2, 2, Vec3::X * 100.0);
         let mantlet = target.position + Vec3::Z * 2.0;
         target.geometry.as_mut().unwrap().ports[1] = mantlet;
-        let mut state = Spotting::default();
-        state.update(&parameters, 0, &[observer, target], |_, _, _, end| {
-            (end == mantlet).then_some(0.0)
-        });
-        assert!(state.knows_vehicle(1, 2));
-        assert!(!state.knows_vehicle(2, 1));
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
+        spotter.attempts_to(observe_at(
+            &parameters,
+            0,
+            &[observer, target],
+            |_, _, _, end| (end == mantlet).then_some(0.0),
+        ));
+        assert!(spotter.asks(visible_to(1, 2)));
+        assert!(!spotter.asks(visible_to(2, 1)));
     }
 
     #[test]
     fn an_exposed_checkpoint_can_win_and_the_port_follows_the_clock() {
-        let mut state = Spotting::default();
+        let mut spotter = Actor::named("Spotter").who_can(Spotting::default());
         let parameters = BattleParameters::default();
         let mut target = vehicle(2, 2, Vec3::X * 300.0);
         target.geometry.as_mut().unwrap().checkpoints[5].z = 5.0;
         let vehicles = [vehicle(1, 1, Vec3::ZERO), target];
-        state.update(&parameters, 0, &vehicles, |_, _, _, end| {
+        spotter.attempts_to(observe_at(&parameters, 0, &vehicles, |_, _, _, end| {
             Some(if end.z == 5.0 { 0.0 } else { 0.8 })
-        });
-        assert!(state.knows_vehicle(1, 2));
-        let changes = state.update(&parameters, 6, &vehicles, |_, _, _, _| {
+        }));
+        assert!(spotter.asks(visible_to(1, 2)));
+        let changes = spotter.attempts_to(observe_at(&parameters, 6, &vehicles, |_, _, _, _| {
             panic!("pair is not due")
-        });
+        }));
         assert_eq!(changes.checked_pairs, 0);
-        state.update(&parameters, 20, &vehicles, |observer, _, start, _| {
-            assert_eq!(start, observer.position + Vec3::Y * 2.0);
-            None
-        });
-        assert!(state.knows_vehicle(1, 2));
+        spotter.attempts_to(observe_at(
+            &parameters,
+            20,
+            &vehicles,
+            |observer, _, start, _| {
+                assert_eq!(start, observer.position + Vec3::Y * 2.0);
+                None
+            },
+        ));
+        assert!(spotter.asks(visible_to(1, 2)));
     }
 }

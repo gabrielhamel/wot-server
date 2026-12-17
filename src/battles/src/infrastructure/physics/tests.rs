@@ -1,4 +1,59 @@
 use super::*;
+use wot_screenplay::Actor;
+
+fn test_driver(scene: Fixture) -> Actor<Fixture> {
+    Actor::named("Test driver").who_can(scene)
+}
+
+fn drive(flags: u8) -> impl FnOnce(&mut Fixture) -> bool {
+    move |scene| scene.tank.drive(flags)
+}
+
+fn advance_steps(steps: usize) -> impl FnOnce(&mut Fixture) {
+    move |scene| {
+        for _ in 0..steps {
+            scene.step();
+        }
+    }
+}
+
+fn check_ground_contact(steps: usize, grounded: bool) -> impl FnOnce(&mut Fixture) {
+    move |scene| {
+        for step in 0..steps {
+            assert_eq!(scene.step().grounded, grounded, "step {step}");
+        }
+    }
+}
+
+fn hull_position(scene: &Fixture) -> Vec3 {
+    scene.tank.position
+}
+
+fn can_settle(one_track: bool) -> impl FnOnce(&Fixture) -> bool {
+    move |scene| {
+        can_settle_overturned(
+            &scene.physics.world,
+            &scene.chassis,
+            &scene.tank.parameters,
+            one_track,
+        )
+    }
+}
+
+fn touching(collider: ColliderHandle) -> impl FnOnce(&Fixture) -> bool {
+    move |scene| {
+        scene
+            .physics
+            .world
+            .narrow_phase
+            .contact_pairs_with(collider)
+            .any(|pair| pair.has_any_active_contact())
+    }
+}
+
+fn recovery_pose(tip_threshold: f32) -> impl FnOnce(&Fixture) -> Option<Pose> {
+    move |scene| upright_pose(&scene.physics.world, &scene.chassis, tip_threshold)
+}
 
 struct Fixture {
     physics: ArenaPhysics,
@@ -80,38 +135,33 @@ impl Fixture {
 
 #[test]
 fn unsupported_hull_falls_under_gravity_and_suspension_settles_at_ground_level() {
-    let mut fixture = Fixture::new(Vec3::Y * 3.0);
-    for _ in 0..12 {
-        assert!(!fixture.step().grounded);
-    }
-    let body = fixture.body();
+    let mut driver = test_driver(Fixture::new(Vec3::Y * 3.0));
+    driver.attempts_to(check_ground_contact(12, false));
+    let body = driver.asks(Fixture::body);
     assert!((body.linvel().y + 1.962).abs() < 0.02);
     assert!((body.translation().y - 2.8).abs() < 0.04);
-    for _ in 0..220 {
-        fixture.step();
-    }
-    assert!(fixture.step().grounded);
-    assert!(fixture.body().translation().y.abs() < 0.05);
-    assert!(fixture.body().linvel().length() < 0.05);
-    assert!(game_direction(fixture.body()).length() < 0.01);
+    driver.attempts_to(advance_steps(220));
+    assert!(driver.attempts_to(Fixture::step).grounded);
+    assert!(driver.asks(Fixture::body).translation().y.abs() < 0.05);
+    assert!(driver.asks(Fixture::body).linvel().length() < 0.05);
+    assert!(game_direction(driver.asks(Fixture::body)).length() < 0.01);
     let mut spotting_anchor = None;
     for _ in 0..35 {
-        for _ in 0..6 {
-            fixture.step();
-        }
-        let pose = (fixture.tank.position, game_direction(fixture.body()));
-        assert!(
-            !fixture
+        driver.attempts_to(advance_steps(6));
+        let pose = (
+            driver.asks(hull_position),
+            game_direction(driver.asks(Fixture::body)),
+        );
+        assert!(!driver.attempts_to(|scene| {
+            scene
                 .tank
                 .update_spotting_motion(&mut spotting_anchor, pose)
-        );
+        }));
     }
-    let parked = *fixture.body().position();
+    let parked = *driver.asks(Fixture::body).position();
     for _ in 0..20 {
-        for _ in 0..6 {
-            fixture.step();
-        }
-        assert_eq!(*fixture.body().position(), parked);
+        driver.attempts_to(advance_steps(6));
+        assert_eq!(*driver.asks(Fixture::body).position(), parked);
     }
 }
 
@@ -123,13 +173,11 @@ fn signed_gravity_above_the_old_limit_moves_hulls_in_both_directions() {
             ("suspension_frequency_hz".to_owned(), 8.0),
         ]))
         .unwrap();
-        let mut fixture = Fixture::with_parameters(Vec3::Y * 20.0, None, parameters);
-        for _ in 0..12 {
-            assert!(!fixture.step().grounded);
-        }
-        assert!(fixture.physics.world.quarantine().is_empty());
+        let mut driver = test_driver(Fixture::with_parameters(Vec3::Y * 20.0, None, parameters));
+        driver.attempts_to(check_ground_contact(12, false));
+        assert!(driver.ability().physics.world.quarantine().is_empty());
         let expected_speed = -gravity as f32 * 12.0 * STEP_SECONDS;
-        assert!((fixture.body().linvel().y - expected_speed).abs() < 0.05);
+        assert!((driver.asks(Fixture::body).linvel().y - expected_speed).abs() < 0.05);
     }
 }
 
@@ -144,13 +192,13 @@ fn extreme_suspension_runs_without_non_finite_physics_objects() {
         ),
     ]))
     .unwrap();
-    let mut fixture = Fixture::with_parameters(Vec3::Y * 0.1, None, parameters);
-    assert!((0..12).any(|_| fixture.step().grounded));
+    let mut driver = test_driver(Fixture::with_parameters(Vec3::Y * 0.1, None, parameters));
+    assert!((0..12).any(|_| driver.attempts_to(Fixture::step).grounded));
     for _ in 0..12 {
-        fixture.step();
-        assert!(fixture.physics.world.quarantine().is_empty());
-        assert!(fixture.body().translation().is_finite());
-        assert!(fixture.body().linvel().is_finite());
+        driver.attempts_to(Fixture::step);
+        assert!(driver.ability().physics.world.quarantine().is_empty());
+        assert!(driver.asks(Fixture::body).translation().is_finite());
+        assert!(driver.asks(Fixture::body).linvel().is_finite());
     }
 }
 
@@ -161,17 +209,14 @@ fn uneven_support_rolls_the_hull_on_one_track_and_recovers_on_flat_ground() {
         fixture.physics.world.colliders.insert(
             ColliderBuilder::cuboid(1.0, 0.18, 5.0).translation(Vector::new(1.5, 0.0, 0.0)),
         );
-    for _ in 0..180 {
-        fixture.step();
-    }
-    assert!(fixture.step().grounded);
-    let tilt = game_direction(fixture.body());
+    let mut driver = test_driver(fixture);
+    driver.attempts_to(advance_steps(180));
+    assert!(driver.attempts_to(Fixture::step).grounded);
+    let tilt = game_direction(driver.asks(Fixture::body));
     assert!(tilt.x > 0.03 && tilt.x < 0.18, "tilt {tilt:?}");
-    fixture.physics.world.remove_collider(platform);
-    for _ in 0..180 {
-        fixture.step();
-    }
-    assert!(game_direction(fixture.body()).x.abs() < 0.02);
+    driver.ability_mut().physics.world.remove_collider(platform);
+    driver.attempts_to(advance_steps(180));
+    assert!(game_direction(driver.asks(Fixture::body)).x.abs() < 0.02);
 }
 
 #[test]
@@ -196,41 +241,53 @@ fn physical_hull_contact_transfers_momentum_and_arena_bounds_stop_both_tanks() {
     fixture.physics.world.bodies[fixture.chassis.body].set_linvel(Vector::Z * 12.0, true);
     let mut second_tank = parked;
     let mut shared_contact = false;
+    let mut driver = test_driver(fixture);
     for _ in 0..90 {
+        let scene = driver.ability_mut();
         let parked_support = tracks::drive(
-            &mut fixture.physics.world,
-            &fixture.physics.scenery,
+            &mut scene.physics.world,
+            &scene.physics.scenery,
             &mut second,
-            &fixture.terrain,
+            &scene.terrain,
             &mut second_tank,
-            &fixture.physics.parameters,
+            &scene.physics.parameters,
         );
-        let moving_support = fixture.step();
+        let moving_support = driver.attempts_to(Fixture::step);
         assert!(parked_support.planted && moving_support.planted);
-        shared_contact |= fixture
-            .physics
-            .world
-            .narrow_phase
-            .contact_pairs_with(fixture.chassis.collider)
-            .any(|pair| {
-                (pair.collider1 == second.collider || pair.collider2 == second.collider)
-                    && pair.has_any_active_contact()
-            });
+        shared_contact |= driver.asks(|scene| {
+            scene
+                .physics
+                .world
+                .narrow_phase
+                .contact_pairs_with(scene.chassis.collider)
+                .any(|pair| {
+                    (pair.collider1 == second.collider || pair.collider2 == second.collider)
+                        && pair.has_any_active_contact()
+                })
+        });
     }
     assert!(shared_contact);
-    assert!(fixture.physics.world.bodies[second.body].translation().z > 6.0);
-    fixture.physics.world.bodies[second.body].set_linvel(Vector::Z * 60.0, true);
-    for _ in 0..100 {
-        fixture.step();
-    }
-    assert!(fixture.physics.world.bodies[second.body].translation().z < 50.0);
+    assert!(
+        driver.ability().physics.world.bodies[second.body]
+            .translation()
+            .z
+            > 6.0
+    );
+    driver.ability_mut().physics.world.bodies[second.body].set_linvel(Vector::Z * 60.0, true);
+    driver.attempts_to(advance_steps(100));
+    assert!(
+        driver.ability().physics.world.bodies[second.body]
+            .translation()
+            .z
+            < 50.0
+    );
 }
 
 #[test]
 fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_landing() {
     use rapier3d::prelude::Shape;
 
-    fn bridge() -> Fixture {
+    fn bridge() -> Actor<Fixture> {
         let mut scene = Fixture::with_profile(
             Vec3::new(0.0, 3.5, -18.0),
             Some(crate::infrastructure::projectile_tests::profile()),
@@ -244,8 +301,9 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
                 .translation(Vector::new(0.0, 1.0, 19.0)),
         );
         scene.physics.world.detect_collisions(&(), &());
-        scene.tank.drive(1);
-        scene
+        let mut driver = test_driver(scene);
+        driver.attempts_to(drive(1));
+        driver
     }
     let mut accelerating = bridge();
     let mut steering = bridge();
@@ -254,9 +312,12 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
     let mut front_overhang = false;
     let mut center_overhang = false;
     let mut landed = false;
-    assert!(accelerating.step().grounded && steering.step().grounded);
+    assert!(
+        accelerating.attempts_to(Fixture::step).grounded
+            && steering.attempts_to(Fixture::step).grounded
+    );
     for _ in 0..450 {
-        let support = accelerating.step();
+        let support = accelerating.attempts_to(Fixture::step);
         let supported = support.grounded;
         if takeoff.is_none() && support.running_gear_contacts == 0 {
             let [
@@ -267,6 +328,7 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
                 right_mid,
                 right_front,
             ] = accelerating
+                .ability()
                 .chassis
                 .supported_by
                 .map(|surface| surface.is_some());
@@ -285,31 +347,36 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
                 );
             }
         }
-        assert_eq!(steering.step().grounded, supported);
+        assert_eq!(steering.attempts_to(Fixture::step).grounded, supported);
         if supported {
-            if takeoff.is_some() && accelerating.tank.position.y < 2.0 {
+            if takeoff.is_some() && accelerating.asks(hull_position).y < 2.0 {
                 landed = true;
                 break;
             }
             continue;
         }
         // A pitching tank can briefly unload, then touch the deck again with a rear probe.
-        let chassis = &accelerating.chassis;
-        let hull_pose =
-            *accelerating.body().position() * Pose::from_translation(chassis.hull_center);
+        let chassis = &accelerating.ability().chassis;
+        let hull_pose = *accelerating.asks(Fixture::body).position()
+            * Pose::from_translation(chassis.hull_center);
         let rear = chassis.contact_hull.compute_aabb(&hull_pose).mins.z;
         if rear <= 2.0 * chassis.suspension_travel {
             continue;
         }
-        takeoff.get_or_insert(accelerating.tank.position);
+        takeoff.get_or_insert(accelerating.asks(hull_position));
         airborne_steps += 1;
-        steering.tank.drive(2 | 4);
-        assert!(accelerating.tank.position.distance(steering.tank.position) < 0.001);
+        steering.attempts_to(drive(2 | 4));
         assert!(
             accelerating
-                .body()
+                .asks(hull_position)
+                .distance(steering.asks(hull_position))
+                < 0.001
+        );
+        assert!(
+            accelerating
+                .asks(Fixture::body)
                 .angvel()
-                .distance(steering.body().angvel())
+                .distance(steering.asks(Fixture::body).angvel())
                 < 0.001
         );
     }
@@ -318,22 +385,22 @@ fn driving_off_a_deck_carries_momentum_and_ignores_steering_until_the_sloped_lan
     assert!(
         landed && airborne_steps > 6,
         "airborne steps={airborne_steps}, pose={:?}",
-        accelerating.tank.position
+        accelerating.asks(hull_position)
     );
-    assert!(accelerating.tank.position.z > at.z + 1.0);
-    assert!(accelerating.tank.position.y < at.y - 0.35);
-    accelerating.tank.drive(64);
+    assert!(accelerating.asks(hull_position).z > at.z + 1.0);
+    assert!(accelerating.asks(hull_position).y < at.y - 0.35);
+    accelerating.attempts_to(drive(64));
     for _ in 0..160 {
-        accelerating.step();
+        accelerating.attempts_to(Fixture::step);
     }
     assert!(
-        accelerating.step().grounded,
+        accelerating.attempts_to(Fixture::step).grounded,
         "end state {:?} tilt {:?} velocity {:?}",
-        accelerating.tank.position,
-        game_direction(accelerating.body()),
-        accelerating.body().linvel()
+        accelerating.asks(hull_position),
+        game_direction(accelerating.asks(Fixture::body)),
+        accelerating.asks(Fixture::body).linvel()
     );
-    assert!(game_direction(accelerating.body()).x.abs() > 0.03);
+    assert!(game_direction(accelerating.asks(Fixture::body)).x.abs() > 0.03);
 }
 
 #[test]
@@ -348,18 +415,25 @@ fn righting_preserves_heading_on_a_supported_grade_and_requires_overhead_clearan
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
     scene.physics.world.detect_collisions(&(), &());
-    let recovered = upright_pose(&scene.physics.world, &scene.chassis, 1.0)
+    let mut driver = test_driver(scene);
+    let recovered = driver
+        .asks(recovery_pose(1.0))
         .expect("a clear mild grade can support recovery");
     let up = recovered.rotation * Vector::Y;
     assert!(up.distance(Rotation::from_rotation_x(slope) * Vector::Y) < 0.001);
     assert!((recovered.rotation * Vector::Z).x.abs() < 0.001);
-    scene
+    driver
+        .ability_mut()
         .physics
         .world
         .colliders
         .insert(ColliderBuilder::cuboid(1.0, 0.1, 1.0).translation(Vector::new(1.5, 2.6, 0.0)));
-    scene.physics.world.detect_collisions(&(), &());
-    assert!(upright_pose(&scene.physics.world, &scene.chassis, 1.0).is_none());
+    driver
+        .ability_mut()
+        .physics
+        .world
+        .detect_collisions(&(), &());
+    assert!(driver.asks(recovery_pose(1.0)).is_none());
 }
 
 #[test]
@@ -371,11 +445,13 @@ fn touching_the_floor_without_any_suspension_load_cannot_power_the_tracks() {
     scene.physics.world.gravity = Vector::ZERO;
     scene.physics.parameters.gravity_mps2 = 0.0;
     scene.tank.parameters.gravity_mps2 = 0.0;
-    scene.tank.drive(1 | 8);
-    for _ in 0..60 {
-        scene.step();
-    }
-    assert!(scene.body().linvel().length() < 0.001 && scene.body().angvel().length() < 0.001);
+    let mut driver = test_driver(scene);
+    driver.attempts_to(drive(1 | 8));
+    driver.attempts_to(advance_steps(60));
+    assert!(
+        driver.asks(Fixture::body).linvel().length() < 0.001
+            && driver.asks(Fixture::body).angvel().length() < 0.001
+    );
 }
 
 #[test]
@@ -386,14 +462,10 @@ fn overturned_recovery_timer_starts_only_after_slowing_on_ground() {
     scene.physics.world.bodies[scene.chassis.body]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
     let mut supported_steps = 0;
+    let mut driver = test_driver(scene);
     for tick in 0..240 {
-        scene.step();
-        let stable = can_settle_overturned(
-            &scene.physics.world,
-            &scene.chassis,
-            &scene.tank.parameters,
-            false,
-        );
+        driver.attempts_to(Fixture::step);
+        let stable = driver.asks(can_settle(false));
         if tick == 0 {
             assert!(!stable);
         }
@@ -402,19 +474,20 @@ fn overturned_recovery_timer_starts_only_after_slowing_on_ground() {
         } else {
             supported_steps = 0;
         }
-        if scene.tank.recovery.placement_due(
-            stable && scene.tank.is_tipped(),
-            f64::from(tick) / f64::from(PHYSICS_HZ),
-            &scene.tank.parameters,
-        ) {
+        if driver.attempts_to(|scene| {
+            scene.tank.recovery.placement_due(
+                stable && scene.tank.is_tipped(),
+                f64::from(tick) / f64::from(PHYSICS_HZ),
+                &scene.tank.parameters,
+            )
+        }) {
             assert!(supported_steps >= 30);
             assert!(
-                upright_pose(
-                    &scene.physics.world,
-                    &scene.chassis,
-                    scene.tank.parameters.tip_terrain_roll_radians
-                )
-                .is_some()
+                driver
+                    .asks(recovery_pose(
+                        driver.ability().tank.parameters.tip_terrain_roll_radians
+                    ))
+                    .is_some()
             );
             return;
         }
@@ -428,19 +501,15 @@ fn supported_overturn_allows_creep_but_rejects_fast_sliding_or_rolling() {
     let handle = scene.chassis.body;
     scene.physics.world.bodies[handle]
         .set_rotation(Rotation::from_rotation_z(std::f32::consts::PI), true);
-    for _ in 0..180 {
-        scene.step();
-    }
-    let parameters = scene.tank.parameters;
+    let mut driver = test_driver(scene);
+    driver.attempts_to(advance_steps(180));
+
     for (speed, rotation, eligible) in [(0.4, 0.12, true), (1.1, 0.0, false), (0.0, 0.4, false)] {
-        let body = &mut scene.physics.world.bodies[handle];
+        let body = &mut driver.ability_mut().physics.world.bodies[handle];
         body.set_linvel(Vector::Z * speed, true);
         body.set_angvel(Vector::Z * rotation, true);
         assert!(!body.is_sleeping());
-        assert_eq!(
-            can_settle_overturned(&scene.physics.world, &scene.chassis, &parameters, false),
-            eligible
-        );
+        assert_eq!(driver.asks(can_settle(false)), eligible);
     }
 }
 
@@ -457,22 +526,19 @@ fn an_overturned_hull_can_settle_on_either_track_before_the_side_touches() {
             ),
             true,
         );
-        let support = scene.step();
-        assert!(scene.tank.is_tipped());
+        let mut driver = test_driver(scene);
+        let support = driver.attempts_to(Fixture::step);
+        assert!(driver.ability().tank.is_tipped());
         assert!(support.grounded && support.tracks == 1 && !support.planted);
         assert!(
-            scene
+            driver
+                .ability()
                 .chassis
-                .active_contacts(&scene.physics.world)
+                .active_contacts(&driver.ability().physics.world)
                 .next()
                 .is_none()
         );
-        assert!(can_settle_overturned(
-            &scene.physics.world,
-            &scene.chassis,
-            &scene.tank.parameters,
-            support.grounded && support.tracks == 1,
-        ));
+        assert!(driver.asks(can_settle(support.grounded && support.tracks == 1)));
     }
 }
 

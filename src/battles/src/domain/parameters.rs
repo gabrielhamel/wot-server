@@ -447,28 +447,34 @@ battle_parameters! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn random_battle_enforces_its_countdown_spotting_and_chat_rules() {
-        let parameters = BattleParameters::random_battle();
-        assert_eq!(parameters.countdown_seconds, 30);
-        assert_eq!(parameters.spotting_system, SpottingSystem::Arcade);
-        assert!(!parameters.global_chat_enabled);
+        let host = Actor::named("Host").who_can(BattleParameters::random_battle());
+        assert_eq!(host.asks(|parameters| parameters.countdown_seconds), 30);
+        assert_eq!(
+            host.asks(|parameters| parameters.spotting_system),
+            SpottingSystem::Arcade
+        );
+        assert!(!host.asks(|parameters| parameters.global_chat_enabled));
     }
 
     #[test]
     fn definitions_advertise_valid_unique_defaults() {
+        let admin = Actor::named("Admin").who_can(BattleParameters::from_overrides);
         let definitions = BattleParameters::definitions();
         let defaults: BTreeMap<_, _> = definitions
             .iter()
             .map(|field| (field.key.to_owned(), field.default))
             .collect();
         assert_eq!(defaults.len(), definitions.len());
-        assert!(BattleParameters::from_overrides(&defaults).is_ok());
+        assert!(admin.reads(&defaults).is_ok());
     }
 
     #[test]
     fn user_settings_accept_widened_bounds_and_reject_overflow() {
+        let admin = Actor::named("Admin").who_can(BattleParameters::from_overrides);
         let mut overrides = BTreeMap::from([
             ("spotting_retention_ticks".to_owned(), f64::from(u32::MAX)),
             ("fire_ticks".to_owned(), f64::from(u8::MAX)),
@@ -482,7 +488,7 @@ mod tests {
             ),
             ("track_repair_time_scale".to_owned(), 0.000_123_456_789),
         ]);
-        let parameters = BattleParameters::from_overrides(&overrides).unwrap();
+        let parameters = admin.reads(&overrides).unwrap();
         assert_eq!(parameters.spotting_retention_ticks, u32::MAX);
         assert_eq!(parameters.fire_ticks, u8::MAX);
         assert_eq!(parameters.normal_roll_standard_deviation, f32::MAX);
@@ -491,7 +497,7 @@ mod tests {
 
         for seconds in [255.5, 256.0, f64::NAN, f64::INFINITY] {
             overrides.insert("fire_ticks".to_owned(), seconds);
-            assert!(BattleParameters::from_overrides(&overrides).is_err());
+            assert!(admin.reads(&overrides).is_err());
         }
         for (key, value) in [
             ("spotting_port_ticks", 0.0),
@@ -508,7 +514,8 @@ mod tests {
             ("max_device_hits", (DEVICE_STRIKE_CAPACITY + 1) as f64),
         ] {
             assert!(
-                BattleParameters::from_overrides(&BTreeMap::from([(key.to_owned(), value)]))
+                admin
+                    .reads(&BTreeMap::from([(key.to_owned(), value)]))
                     .is_err()
             );
         }
@@ -516,6 +523,7 @@ mod tests {
 
     #[test]
     fn ordering_errors_identify_the_fields_that_can_correct_the_setup() {
+        let admin = Actor::named("Admin").who_can(BattleParameters::from_overrides);
         for (key, value, fields) in [
             (
                 "spotting_proximity_metres",
@@ -531,22 +539,23 @@ mod tests {
                 ][..],
             ),
         ] {
-            let error =
-                BattleParameters::from_overrides(&BTreeMap::from([(key.to_owned(), value)]))
-                    .unwrap_err();
+            let error = admin
+                .reads(&BTreeMap::from([(key.to_owned(), value)]))
+                .unwrap_err();
             assert_eq!(error.fields, fields);
         }
         let valid = BTreeMap::from([
             ("spotting_proximity_metres".into(), 50.0),
             ("spotting_near_metres".into(), 150.0),
         ]);
-        assert!(BattleParameters::from_overrides(&valid).is_ok());
+        assert!(admin.reads(&valid).is_ok());
     }
 
     #[test]
     fn physics_ranges_follow_solver_limits() {
+        let admin = Actor::named("Admin").who_can(BattleParameters::from_overrides);
         let settings = |values: &[(&str, f64)]| {
-            BattleParameters::from_overrides(
+            admin.reads(
                 &values
                     .iter()
                     .map(|&(key, value)| (key.to_owned(), value))
@@ -587,21 +596,20 @@ mod tests {
 
     #[test]
     fn phase_durations_share_the_arena_clock_with_active_play() {
-        let parameters = BattleParameters {
+        let host = Actor::named("Host").who_can(BattleParameters {
             load_timeout_seconds: 0,
             countdown_seconds: MAX_ARENA_SECONDS - 600,
             results_seconds: 0,
             ..BattleParameters::default()
-        };
+        });
 
         assert!(
-            parameters
-                .validate_round_length(Duration::from_secs(600))
+            host.asks(|parameters| parameters.validate_round_length(Duration::from_secs(600)))
                 .is_ok()
         );
         assert!(
-            parameters
-                .validate_round_length(Duration::from_secs(600) + Duration::from_nanos(1))
+            host.asks(|parameters| parameters
+                .validate_round_length(Duration::from_secs(600) + Duration::from_nanos(1)))
                 .is_err()
         );
     }

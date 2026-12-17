@@ -45,12 +45,14 @@ pub(crate) fn visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn known_sources_use_draw_range_and_hidden_sources_use_view() {
+        let observer = Actor::named("Observer").who_can(BattleParameters::default());
         let direct = TracerView::Direct { direction: Vec3::Z };
         let seen = |point, known, view| {
-            visible(point, Vec3::ZERO, known, view, &BattleParameters::default())
+            observer.asks(|settings| visible(point, Vec3::ZERO, known, view, settings))
         };
         assert!(seen(Vec3::X * 565.0, true, direct));
         assert!(!seen(Vec3::Z * 566.0, true, direct));
