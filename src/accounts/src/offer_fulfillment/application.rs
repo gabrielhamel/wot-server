@@ -108,6 +108,7 @@ mod tests {
     use super::*;
     use crate::offer_fulfillment::domain::{StoreCategory, StorePrice, StoreRestriction};
     use crate::{Balances, DirectivePrice};
+    use wot_screenplay::Actor;
 
     #[derive(Default)]
     struct DirectiveCatalog {
@@ -158,17 +159,25 @@ mod tests {
         }
     }
 
+    fn checkout(
+        bonds: i64,
+        revision: i64,
+        offer: &StoreOffer,
+    ) -> impl FnOnce(&DirectiveCatalog) -> Result<ProgressionChange, StoreOrderError> {
+        move |catalog| plan_store_purchase(catalog, account(bonds), revision, offer)
+    }
+
     #[test]
     fn checkout_charges_the_directive_and_advances_one_revision() {
         let offer = directive_offer();
-        let catalog = DirectiveCatalog {
+        let buyer = Actor::named("Buyer").who_can(DirectiveCatalog {
             rules: DirectiveRules {
                 items: [(offer.item, Some(DirectivePrice::Bonds(7)))].into(),
             },
             ..Default::default()
-        };
-        let change = plan_store_purchase(&catalog, account(10), 3, &offer).unwrap();
-        assert_eq!(catalog.fulfillment_calls.get(), 1);
+        });
+        let change = buyer.asks(checkout(10, 3, &offer)).unwrap();
+        assert_eq!(buyer.asks(|catalog| catalog.fulfillment_calls.get()), 1);
         assert_eq!(change.previous_revision, 3);
         assert_eq!(change.snapshot.revision, 4);
         assert_eq!(change.snapshot.balances.bonds, 3);
@@ -178,17 +187,17 @@ mod tests {
     #[test]
     fn checkout_checks_revision_and_funds_before_item_fulfillment() {
         let offer = directive_offer();
-        let catalog = DirectiveCatalog::default();
+        let buyer = Actor::named("Buyer").who_can(DirectiveCatalog::default());
         assert!(matches!(
-            plan_store_purchase(&catalog, account(0), 2, &offer),
+            buyer.asks(checkout(0, 2, &offer)),
             Err(StoreOrderError::Stale)
         ));
         assert!(matches!(
-            plan_store_purchase(&catalog, account(0), 3, &offer),
+            buyer.asks(checkout(0, 3, &offer)),
             Err(StoreOrderError::Restricted(
                 StoreRestriction::InsufficientFunds
             ))
         ));
-        assert_eq!(catalog.fulfillment_calls.get(), 0);
+        assert_eq!(buyer.asks(|catalog| catalog.fulfillment_calls.get()), 0);
     }
 }

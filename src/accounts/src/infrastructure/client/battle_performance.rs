@@ -323,6 +323,7 @@ mod tests {
     use super::*;
     use std::path::Path;
     use wot_resources::ResourceBundle;
+    use wot_screenplay::Actor;
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
@@ -331,19 +332,22 @@ mod tests {
         let resources = ResourceBundle::open(Path::new(&resource_dir)).unwrap();
         let has_visuals =
             resources.has_vehicle_visual("vehicles/american/A01_T1_Cunningham/normal/lod0/Hull");
-        let catalog = GarageCatalog::load(resources, &[]).unwrap();
-        let performance = |key| {
-            let vehicle = catalog.vehicle(key).unwrap();
-            vehicle
-                .modules
-                .battle_performance(&vehicle.modules.rules.stock)
-                .unwrap()
+        let mechanic =
+            Actor::named("Mechanic").who_can(GarageCatalog::load(resources, &[]).unwrap());
+        let stock_performance = |key| {
+            mechanic.asks(|catalog| {
+                let vehicle = catalog.vehicle(key).unwrap();
+                vehicle
+                    .modules
+                    .battle_performance(&vehicle.modules.rules.stock)
+                    .unwrap()
+            })
         };
 
-        let t1 = performance("usa:A01_T1_Cunningham");
+        let t1 = stock_performance("usa:A01_T1_Cunningham");
         assert!(!t1.artillery);
         assert!(t1.mobility.hydraulic_siege.is_none());
-        let strv = performance("sweden:S11_Strv_103B");
+        let strv = stock_performance("sweden:S11_Strv_103B");
         let siege = strv.mobility.hydraulic_siege.unwrap();
         assert!(!strv.mobility.rotation_is_still);
         assert_eq!((siege.enter_seconds, siege.exit_seconds), (2.0, 1.3));
@@ -362,7 +366,7 @@ mod tests {
         assert_eq!(t1.gunner_materials, [41]); // The commander is also the gunner.
         assert_eq!(t1.gun.overturned_shot_interval_factor, 1.0);
         assert_eq!(
-            performance("usa:A191_Ares_90_C")
+            stock_performance("usa:A191_Ares_90_C")
                 .gun
                 .overturned_shot_interval_factor,
             1.25
@@ -408,7 +412,7 @@ mod tests {
         assert!(t1.gun.shell_ballistics.values().any(|shell| {
             matches!(shell.kind, wot_shared_kernel::ShellKind::ArmorPiercing) && shell.gravity > 0.0
         }));
-        let artillery = performance("usa:A18_M41");
+        let artillery = stock_performance("usa:A18_M41");
         assert!(artillery.artillery);
         assert_eq!(artillery.gunner_materials, [45]);
         assert!(artillery.gun.shell_ballistics.values().any(|shell| {
@@ -425,7 +429,7 @@ mod tests {
         }));
         assert_eq!(t1.gun.shell_ballistics.len(), t1.gun.shell_damage.len());
 
-        let su85 = performance("ussr:R02_SU-85");
+        let su85 = stock_performance("ussr:R02_SU-85");
         assert!(!su85.artillery);
         assert!(su85.gun.turret_traverse > 0.0);
         let [left, right] = su85.gun.yaw_limits.unwrap();
@@ -436,7 +440,7 @@ mod tests {
         assert!(su85.mobility.terrain_resistance[2] > su85.mobility.terrain_resistance[0]);
         assert!(su85.mobility.power_per_kg > 5.0 && su85.mobility.power_per_kg < 25.0);
 
-        let ebr = performance("france:F108_Panhard_EBR_105");
+        let ebr = stock_performance("france:F108_Panhard_EBR_105");
         assert_eq!(ebr.mobility.wheels.len(), 8);
         for wheel in &ebr.mobility.wheels {
             let dimensions = wheel.dimensions.expect("mounted wheel dimensions");
@@ -450,12 +454,12 @@ mod tests {
         );
         assert!(!ebr.mobility.turns_in_place);
 
-        let amx = performance("france:F17_AMX_13_90");
+        let amx = stock_performance("france:F17_AMX_13_90");
         assert!(amx.gun.loading.capacity > 1);
         assert!(amx.gun.loading.reload_time > amx.gun.loading.intra_clip_time);
         assert!(amx.gun.loading.autoreload_times.is_empty());
 
-        let amx30 = performance("france:F72_AMX_30");
+        let amx30 = stock_performance("france:F72_AMX_30");
         assert!(amx30.turret_pivot.unwrap().y > 0.0);
         let bounds = amx30.turret_bounds.expect("equipped turret bounds");
         let turret_mesh = &amx30.armor[2].as_ref().expect("equipped turret armor").mesh;
@@ -463,7 +467,7 @@ mod tests {
         assert!(bounds[0].cmplt(bounds[1]).all() && bounds[1].y > 0.0);
         assert!(amx30.gun.shot_position.unwrap().length() > 0.0);
 
-        let hwk40 = performance("germany:G195_HWK_40");
+        let hwk40 = stock_performance("germany:G195_HWK_40");
         let track_damage = hwk40.mobility.track_damage.unwrap();
         assert_eq!(track_damage.bulk_health_factor, 3.0);
         assert!(track_damage.protected_z[0] < 0.0 && track_damage.protected_z[1] > 0.0);
@@ -482,7 +486,7 @@ mod tests {
                 })
         );
 
-        let progetto = performance("italy:It13_Progetto_M35_mod_46");
+        let progetto = stock_performance("italy:It13_Progetto_M35_mod_46");
         assert_eq!(
             progetto.gun.loading.autoreload_times.len(),
             usize::from(progetto.gun.loading.capacity)

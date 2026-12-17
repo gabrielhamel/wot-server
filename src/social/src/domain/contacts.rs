@@ -166,6 +166,7 @@ impl ContactPair {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn friend(friendship: Friendship) -> Option<ContactEntry> {
         Some(ContactEntry {
@@ -181,14 +182,22 @@ mod tests {
         })
     }
 
+    fn changing_contact(
+        change: ContactChange,
+        other_contacts: i64,
+    ) -> impl FnOnce(&ContactPair) -> ContactTransition {
+        move |contacts| contacts.decide(change, other_contacts)
+    }
+
     #[test]
     fn legacy_add_accepts_a_directed_contact_at_299_and_rejects_a_full_roster() {
         let pair = ContactPair {
             owner: None,
             peer: ignored(),
         };
+        let owner = Actor::named("Owner").who_can(pair);
         assert_eq!(
-            pair.decide(ContactChange::Friend, 299),
+            owner.asks(changing_contact(ContactChange::Friend, 299)),
             ContactTransition::Changed(ContactPair {
                 owner: friend(Friendship::Accepted),
                 peer: ignored()
@@ -196,7 +205,7 @@ mod tests {
         );
         for change in [ContactChange::Friend, ContactChange::Ignore] {
             assert_eq!(
-                pair.decide(change, 300),
+                owner.asks(changing_contact(change, 300)),
                 ContactTransition::Rejected(FriendshipRejection::ContactLimit)
             );
         }
@@ -214,8 +223,9 @@ mod tests {
                 owner: friend(Friendship::Accepted),
                 peer,
             };
+            let owner = Actor::named("Owner").who_can(pair);
             assert_eq!(
-                pair.decide(ContactChange::Ignore, 299),
+                owner.asks(changing_contact(ContactChange::Ignore, 299)),
                 ContactTransition::Changed(ContactPair {
                     owner: ignored(),
                     peer: expected_peer
@@ -240,14 +250,20 @@ mod tests {
             ),
         ] {
             let pair = ContactPair { owner, peer };
-            assert_eq!(pair.decide(other, 300), ContactTransition::Unchanged(pair));
+            let owner = Actor::named("Owner").who_can(pair);
+            assert_eq!(
+                owner.asks(changing_contact(other, 300)),
+                ContactTransition::Unchanged(pair)
+            );
             let removed = ContactPair { owner: None, peer };
             assert_eq!(
-                pair.decide(change, 300),
+                owner.asks(changing_contact(change, 300)),
                 ContactTransition::Changed(removed)
             );
             assert_eq!(
-                removed.decide(change, 300),
+                Actor::named("Owner")
+                    .who_can(removed)
+                    .asks(changing_contact(change, 300)),
                 ContactTransition::Unchanged(removed)
             );
         }
@@ -259,8 +275,9 @@ mod tests {
             owner: ignored(),
             peer: friend(Friendship::Saved),
         };
+        let owner = Actor::named("Owner").who_can(pair);
         assert_eq!(
-            pair.decide(ContactChange::Ignore, 299),
+            owner.asks(changing_contact(ContactChange::Ignore, 299)),
             ContactTransition::Unchanged(pair)
         );
         let friends = ContactPair {
@@ -268,11 +285,13 @@ mod tests {
             ..pair
         };
         assert_eq!(
-            pair.decide(ContactChange::Friend, 299),
+            owner.asks(changing_contact(ContactChange::Friend, 299)),
             ContactTransition::Changed(friends)
         );
         assert_eq!(
-            friends.decide(ContactChange::Friend, 299),
+            Actor::named("Owner")
+                .who_can(friends)
+                .asks(changing_contact(ContactChange::Friend, 299)),
             ContactTransition::Unchanged(friends)
         );
     }

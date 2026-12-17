@@ -56,9 +56,11 @@ impl VehicleAppearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn public_appearance_depends_only_on_rendered_parts() {
+        let observer = Actor::named("Observer").who_can(VehicleAppearance::from_descriptor);
         let expected = VehicleAppearance {
             nation: 1,
             type_id: 17,
@@ -70,23 +72,23 @@ mod tests {
         let fitted = [
             0x11, 17, 3, 1, 87, 2, 89, 6, 91, 9, 5, 3, 7, 4, 3, 42, 0, 53, 0,
         ];
-        assert_eq!(VehicleAppearance::from_descriptor(&plain), Some(expected));
-        assert_eq!(VehicleAppearance::from_descriptor(&fitted), Some(expected));
+        assert_eq!(observer.reads(&plain), Some(expected));
+        assert_eq!(observer.reads(&fitted), Some(expected));
         let extended = [0x13, 17, 2, 3, 1, 4, 0, 5, 0, 6, 0, 5, 3, 7, 4, 0];
         assert_eq!(
-            VehicleAppearance::from_descriptor(&extended),
+            observer.reads(&extended),
             Some(VehicleAppearance {
                 type_id: 529,
                 ..expected
             })
         );
         for length in 0..plain.len() {
-            assert!(VehicleAppearance::from_descriptor(&plain[..length]).is_none());
+            assert!(observer.reads(&plain[..length]).is_none());
         }
         let mut wrong = plain;
         for header in [0x12, 0xf1] {
             wrong[0] = header;
-            assert!(VehicleAppearance::from_descriptor(&wrong).is_none());
+            assert!(observer.reads(&wrong).is_none());
         }
     }
 }

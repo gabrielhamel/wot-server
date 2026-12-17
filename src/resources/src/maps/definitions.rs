@@ -280,9 +280,11 @@ pub(super) fn visibility_mask(
 mod tests {
     use super::*;
     use crate::pxml::Value;
+    use wot_screenplay::Actor;
 
     #[test]
     fn standard_format_inherits_team_size_and_round_length_and_excludes_explicit_maps() {
+        let host = Actor::named("Host").who_can(standard_format);
         let mut defaults = Element::new();
         defaults.add_children("maxPlayersInTeam", Value::Integer(15));
         defaults.add_children("roundLength", Value::Integer(900));
@@ -291,18 +293,26 @@ mod tests {
         mode.add_children("roundLength", Value::Integer(600));
         let mut map = Element::new();
         let layers = [Some(&mode), None, Some(&map), Some(&defaults)];
-        let format = standard_format(ArenaMode::Standard, false, layers).unwrap();
+        let format = host
+            .asks(|format_for| format_for(ArenaMode::Standard, false, layers))
+            .unwrap();
         assert_eq!(format.max_players_in_team, 15);
         assert_eq!(format.duration, Duration::from_secs(600));
-        assert!(standard_format(ArenaMode::Standard, true, layers).is_none());
-        assert!(standard_format(ArenaMode::Assault, false, layers).is_none());
+        assert!(
+            host.asks(|format_for| format_for(ArenaMode::Standard, true, layers))
+                .is_none()
+        );
+        assert!(
+            host.asks(|format_for| format_for(ArenaMode::Assault, false, layers))
+                .is_none()
+        );
         map.add_children("explicitRequestOnly", Value::Boolean(true));
         assert!(
-            standard_format(
+            host.asks(|format_for| format_for(
                 ArenaMode::Standard,
                 false,
                 [Some(&mode), None, Some(&map), Some(&defaults)]
-            )
+            ))
             .is_none()
         );
     }
@@ -310,18 +320,20 @@ mod tests {
     #[test]
     fn marker_numbers_follow_counts_of_neutral_points_and_distinct_team_bases() {
         let point = Value::String("3 4".into());
-        let mut variant = Element::new();
-        assert!(base_ids(&variant).is_empty());
-        variant.add_children("controlPoint", point.clone());
-        assert_eq!(base_ids(&variant), [0]);
-        variant.add_children("controlPoint", point.clone());
+        let mut host = Actor::named("Host").who_can(Element::new());
+        assert!(host.asks(base_ids).is_empty());
+        host.attempts_to(|variant| variant.add_children("controlPoint", point.clone()));
+        assert_eq!(host.asks(base_ids), [0]);
+        host.attempts_to(|variant| variant.add_children("controlPoint", point.clone()));
         let mut bases = Element::new();
         for name in ["position3", "position9", "position9"] {
             bases.add_children(name, point.clone());
         }
         let mut teams = Element::new();
         teams.add_children("team2", Value::Element(Box::new(bases)));
-        variant.add_children("teamBasePositions", Value::Element(Box::new(teams)));
-        assert_eq!(base_ids(&variant), [2, 3, 33, 34]);
+        host.attempts_to(|variant| {
+            variant.add_children("teamBasePositions", Value::Element(Box::new(teams)))
+        });
+        assert_eq!(host.asks(base_ids), [2, 3, 33, 34]);
     }
 }

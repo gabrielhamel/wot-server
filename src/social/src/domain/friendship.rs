@@ -162,6 +162,7 @@ impl FriendshipPair {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     fn pair(owner: Option<Friendship>, peer: Option<Friendship>) -> FriendshipPair {
         FriendshipPair {
@@ -173,22 +174,26 @@ mod tests {
         }
     }
 
+    fn response_to(action: FriendshipAction) -> impl FnOnce(&FriendshipPair) -> FriendshipChange {
+        move |contacts| contacts.decide(action)
+    }
+
     #[test]
     fn acceptance_requires_an_inbound_request_and_space_on_both_rosters() {
-        let mut contacts = pair(Some(Friendship::Saved), None);
+        let mut player = Actor::named("Player").who_can(pair(Some(Friendship::Saved), None));
         assert_eq!(
-            contacts.decide(FriendshipAction::Accept),
-            FriendshipChange::Unchanged(contacts.states)
+            player.asks(response_to(FriendshipAction::Accept)),
+            FriendshipChange::Unchanged(player.asks(|contacts| contacts.states))
         );
-        contacts.states.peer = Some(Friendship::Pending);
-        contacts.other_peer_contacts = 300;
+        player.attempts_to(|contacts| contacts.states.peer = Some(Friendship::Pending));
+        player.attempts_to(|contacts| contacts.other_peer_contacts = 300);
         assert_eq!(
-            contacts.decide(FriendshipAction::Accept),
+            player.asks(response_to(FriendshipAction::Accept)),
             FriendshipChange::Rejected(FriendshipRejection::ContactLimit)
         );
-        contacts.other_peer_contacts = 299;
+        player.attempts_to(|contacts| contacts.other_peer_contacts = 299);
         assert_eq!(
-            contacts.decide(FriendshipAction::Accept),
+            player.asks(response_to(FriendshipAction::Accept)),
             FriendshipChange::Changed(FriendshipStates {
                 owner: Some(Friendship::Accepted),
                 peer: Some(Friendship::Accepted)
@@ -198,47 +203,48 @@ mod tests {
 
     #[test]
     fn native_save_starts_a_saved_contact_and_uses_the_roster_limit() {
-        let mut contacts = pair(None, None);
-        contacts.other_owner_contacts = 299;
+        let mut player = Actor::named("Player").who_can(pair(None, None));
+        player.attempts_to(|contacts| contacts.other_owner_contacts = 299);
         assert_eq!(
-            contacts.decide(FriendshipAction::Save),
+            player.asks(response_to(FriendshipAction::Save)),
             FriendshipChange::Changed(FriendshipStates {
                 owner: Some(Friendship::Saved),
                 peer: None
             })
         );
-        contacts.other_owner_contacts = 300;
+        player.attempts_to(|contacts| contacts.other_owner_contacts = 300);
         assert_eq!(
-            contacts.decide(FriendshipAction::Save),
+            player.asks(response_to(FriendshipAction::Save)),
             FriendshipChange::Rejected(FriendshipRejection::ContactLimit)
         );
     }
 
     #[test]
     fn requests_preserve_accepted_contacts_and_bound_other_pending_requests() {
-        let mut contacts = pair(Some(Friendship::Accepted), Some(Friendship::Accepted));
+        let mut player = Actor::named("Player")
+            .who_can(pair(Some(Friendship::Accepted), Some(Friendship::Accepted)));
         assert_eq!(
-            contacts.decide(FriendshipAction::Request),
-            FriendshipChange::Unchanged(contacts.states)
+            player.asks(response_to(FriendshipAction::Request)),
+            FriendshipChange::Unchanged(player.asks(|contacts| contacts.states))
         );
-        contacts.states.owner = None;
-        contacts.other_incoming_requests = 100;
+        player.attempts_to(|contacts| contacts.states.owner = None);
+        player.attempts_to(|contacts| contacts.other_incoming_requests = 100);
         assert_eq!(
-            contacts.decide(FriendshipAction::Request),
+            player.asks(response_to(FriendshipAction::Request)),
             FriendshipChange::Rejected(FriendshipRejection::RequestLimit)
         );
     }
 
     #[test]
     fn decline_can_clear_an_incoming_request_while_owner_ignores_peer() {
-        let mut contacts = pair(None, Some(Friendship::Pending));
-        contacts.ignored = true;
+        let mut player = Actor::named("Player").who_can(pair(None, Some(Friendship::Pending)));
+        player.attempts_to(|contacts| contacts.ignored = true);
         assert_eq!(
-            contacts.decide(FriendshipAction::Accept),
+            player.asks(response_to(FriendshipAction::Accept)),
             FriendshipChange::Rejected(FriendshipRejection::Ignored)
         );
         assert_eq!(
-            contacts.decide(FriendshipAction::Decline),
+            player.asks(response_to(FriendshipAction::Decline)),
             FriendshipChange::Changed(FriendshipStates {
                 owner: None,
                 peer: Some(Friendship::Saved)

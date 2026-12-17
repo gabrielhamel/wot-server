@@ -106,11 +106,12 @@ fn missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn replies_match_the_seat_and_expire_at_the_deadline() {
         let metrics = Metrics::new(&opentelemetry::global::meter("test"));
-        let mut pending = PendingCommands::new(&metrics);
+        let mut connector = Actor::named("Connector").who_can(PendingCommands::new(&metrics));
         let start = Instant::now();
         let reply = start + Duration::from_millis(120);
         let deadline = start + COMMAND_TIMEOUT;
@@ -118,28 +119,45 @@ mod tests {
         let other_seat = (1, 3, 1);
         let other_battle = (2, 2, 1);
         for key in [first, other_seat, other_battle] {
-            pending.insert(key, start, Context::new());
+            connector.attempts_to(|pending| pending.insert(key, start, Context::new()));
         }
-        assert_eq!(pending.response(first, reply), Some(reply - start));
-        assert_eq!(pending.response(first, reply), None);
-        pending.expire(deadline - Duration::from_millis(1));
-        assert_eq!(pending.entries.len(), 2);
-        assert_eq!(pending.response(other_seat, deadline), None);
-        pending.expire(deadline);
-        assert!(pending.entries.is_empty());
+        assert_eq!(
+            connector.attempts_to(|pending| pending.response(first, reply)),
+            Some(reply - start)
+        );
+        assert_eq!(
+            connector.attempts_to(|pending| pending.response(first, reply)),
+            None
+        );
+        connector.attempts_to(|pending| pending.expire(deadline - Duration::from_millis(1)));
+        assert_eq!(connector.asks(|pending| &pending.entries).len(), 2);
+        assert_eq!(
+            connector.attempts_to(|pending| pending.response(other_seat, deadline)),
+            None
+        );
+        connector.attempts_to(|pending| pending.expire(deadline));
+        assert!(connector.asks(|pending| &pending.entries).is_empty());
     }
 
     #[test]
     fn closing_a_seat_preserves_other_battles_and_seats() {
         let metrics = Metrics::new(&opentelemetry::global::meter("test"));
-        let mut pending = PendingCommands::new(&metrics);
+        let mut connector = Actor::named("Connector").who_can(PendingCommands::new(&metrics));
         let start = Instant::now();
         for key in [(1, 2, 1), (1, 2, 2), (1, 3, 1), (2, 2, 1)] {
-            pending.insert(key, start, Context::new());
+            connector.attempts_to(|pending| pending.insert(key, start, Context::new()));
         }
-        pending.close_seat((1, 2));
-        assert_eq!(pending.entries.len(), 2);
-        assert!(pending.entries.contains_key(&(1, 3, 1)));
-        assert!(pending.entries.contains_key(&(2, 2, 1)));
+        connector.attempts_to(|pending| pending.close_seat((1, 2)));
+        assert_eq!(connector.asks(|pending| &pending.entries).len(), 2);
+        assert!(
+            connector
+                .asks(|pending| &pending.entries)
+                .contains_key(&(1, 3, 1))
+        );
+        assert!(
+            connector
+                .asks(|pending| &pending.entries)
+                .contains_key(&(2, 2, 1))
+        );
     }
 }

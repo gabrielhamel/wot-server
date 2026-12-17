@@ -1,56 +1,87 @@
 use super::*;
+use crate::mercury::net::packet::{Packet, PacketConfig};
+use blowfish::cipher::KeyInit;
+use wot_screenplay::Actor;
+
+fn receive_packet(peer: &mut PacketSocket) -> Packet {
+    peer.recv().unwrap().0
+}
+
+fn connect_player(gateway: &mut Actor<App>) -> (Actor<PacketSocket>, SocketAddr, ClientKey) {
+    let localhost = "127.0.0.1:0".parse().unwrap();
+    let mut player = Actor::named("Player").who_can(PacketSocket::bind(localhost).unwrap());
+    player
+        .attempts_to(|peer| peer.set_recv_timeout(Some(Duration::from_secs(1))))
+        .unwrap();
+    let addr = player.asks(PacketSocket::addr).unwrap();
+    let server = gateway.asks(App::addr).unwrap();
+    let cipher = Arc::new(Blowfish::new_from_slice(&[42; 56]).unwrap());
+    player.attempts_to(|peer| peer.set_encryption(server, cipher.clone()));
+    gateway.attempts_to(|app| app.pending_clients.insert(addr, (1, Instant::now())));
+    let client = gateway
+        .attempts_to(|app| app.answer_login_success(addr, cipher))
+        .unwrap();
+    player.attempts_to(receive_packet);
+
+    (player, server, client)
+}
+
+fn mark_idle(client: ClientKey, timeout: Duration) -> impl FnOnce(&mut App) {
+    move |app| app.clients.get_mut(client.slot).unwrap().last_received = Instant::now() - timeout
+}
+
+fn poll_now(app: &mut App) -> Event {
+    app.poll_until(Instant::now())
+}
 
 #[test]
 fn arena_snapshot_depends_on_reliable_vehicle_creation() {
     use crate::mercury::app::client::element::arena::{
         AvatarPosition, CreateArenaEntity, VehiclePosition,
     };
-    use crate::mercury::net::packet::PacketConfig;
-    use blowfish::cipher::KeyInit;
     use glam::Vec3;
 
     let localhost = "127.0.0.1:0".parse().unwrap();
-    let mut app = App::new(localhost, Script::default()).unwrap();
-    let mut peer = PacketSocket::bind(localhost).unwrap();
-    peer.set_recv_timeout(Some(Duration::from_secs(1))).unwrap();
-    let addr = peer.addr().unwrap();
-    let server = app.addr().unwrap();
-    let cipher = Arc::new(Blowfish::new_from_slice(&[42; 56]).unwrap());
-    peer.set_encryption(server, cipher.clone());
-    app.pending_clients.insert(addr, (1, Instant::now()));
-    let client = app.answer_login_success(addr, cipher).unwrap();
-    peer.recv().unwrap();
+    let mut gateway =
+        Actor::named("Gateway").who_can(App::new(localhost, Script::default()).unwrap());
+    let (mut player, server, client) = connect_player(&mut gateway);
 
-    app.send_arena_element(
-        client,
-        CreateArenaEntity {
-            entity_id: 42,
-            type_id: 6,
-            position: Vec3::ZERO,
-            direction: Vec3::ZERO,
-            properties: vec![],
-        },
-    )
-    .unwrap();
-    app.arena_tick(
-        client,
-        1,
-        AvatarPosition {
-            reference: 0,
-            position: Vec3::ZERO,
-            direction: Vec3::ZERO,
-        },
-        std::iter::once(VehiclePosition {
-            reference: 0,
-            entity_id: 42,
-            position: Vec3::X,
-            direction: Vec3::ZERO,
-        }),
-    )
-    .unwrap();
+    gateway
+        .attempts_to(|app| {
+            app.send_arena_element(
+                client,
+                CreateArenaEntity {
+                    entity_id: 42,
+                    type_id: 6,
+                    position: Vec3::ZERO,
+                    direction: Vec3::ZERO,
+                    properties: vec![],
+                },
+            )
+        })
+        .unwrap();
+    gateway
+        .attempts_to(|app| {
+            app.arena_tick(
+                client,
+                1,
+                AvatarPosition {
+                    reference: 0,
+                    position: Vec3::ZERO,
+                    direction: Vec3::ZERO,
+                },
+                std::iter::once(VehiclePosition {
+                    reference: 0,
+                    entity_id: 42,
+                    position: Vec3::X,
+                    direction: Vec3::ZERO,
+                }),
+            )
+        })
+        .unwrap();
 
-    let (creation, _) = peer.recv().unwrap();
-    let (pose, _) = peer.recv().unwrap();
+    let creation = player.attempts_to(receive_packet);
+    let pose = player.attempts_to(receive_packet);
     let mut reliable = PacketConfig::new();
     creation.read_config(&mut reliable).unwrap();
     let mut unreliable = PacketConfig::new();
@@ -69,7 +100,6 @@ fn arena_snapshot_depends_on_reliable_vehicle_creation() {
 
 #[test]
 fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
-    use blowfish::cipher::KeyInit;
     use opentelemetry::trace::TracerProvider;
     use opentelemetry::{Value, metrics::MeterProvider};
     use opentelemetry_sdk::{
@@ -80,8 +110,6 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
         trace::{InMemorySpanExporter, SdkTracerProvider},
     };
     use tracing_subscriber::{filter::LevelFilter, prelude::*};
-
-    use crate::mercury::net::packet::{Packet, PacketConfig};
 
     let _idle_disconnect = IDLE_DISCONNECT_TEST_LOCK.lock().unwrap();
     let metrics = InMemoryMetricExporter::default();
@@ -100,31 +128,27 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
     let localhost = "127.0.0.1:0".parse().unwrap();
-    let mut app = App::new(localhost, Script::default()).unwrap();
-    app.configure_metrics(&meters.meter("mercury-test"));
-    let mut peer = PacketSocket::bind(localhost).unwrap();
-    peer.set_recv_timeout(Some(Duration::from_secs(1))).unwrap();
-    let addr = peer.addr().unwrap();
-    let server_addr = app.addr().unwrap();
-    let cipher = Arc::new(Blowfish::new_from_slice(&[42; 56]).unwrap());
-    peer.set_encryption(server_addr, cipher.clone());
-    app.pending_clients.insert(addr, (1, Instant::now()));
-    let client = app.answer_login_success(addr, cipher).unwrap();
-    peer.recv().unwrap();
-    app.enable_arena_cell(client, 1);
+    let mut gateway =
+        Actor::named("Gateway").who_can(App::new(localhost, Script::default()).unwrap());
+    gateway.attempts_to(|app| app.configure_metrics(&meters.meter("mercury-test")));
+    let (mut player, server_addr, client) = connect_player(&mut gateway);
+    gateway.attempts_to(|app| app.enable_arena_cell(client, 1));
     let idle_timeout = Duration::from_secs(120);
 
     for (cumulative, retransmit) in [(false, false), (true, false), (false, true)] {
-        app.send_simple(client, client::element::TickSync { tick: 1 })
+        gateway
+            .attempts_to(|app| app.send_simple(client, client::element::TickSync { tick: 1 }))
             .unwrap();
-        assert!(matches!(app.poll_until(Instant::now()), Event::Timeout));
-        let (sent, _) = peer.recv().unwrap();
+        assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
+        let sent = player.attempts_to(receive_packet);
         let mut config = PacketConfig::new();
         sent.read_config(&mut config).unwrap();
         let sequence = config.sequence_num();
         if retransmit {
-            app.retry_reliable(Duration::ZERO, RESEND_GIVE_UP).unwrap();
-            let (resent, _) = peer.recv().unwrap();
+            gateway
+                .attempts_to(|app| app.retry_reliable(Duration::ZERO, RESEND_GIVE_UP))
+                .unwrap();
+            let resent = player.attempts_to(receive_packet);
             assert_eq!(resent.slice(), sent.slice());
         }
 
@@ -137,37 +161,49 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
             config.single_acks_mut().push_back(sequence);
         }
         ack.write_config(&mut config);
-        app.clients.get_mut(client.slot).unwrap().last_received = Instant::now() - idle_timeout;
-        peer.send(&ack, server_addr).unwrap();
-        assert!(matches!(app.poll_until(Instant::now()), Event::Timeout));
-        app.disconnect_idle_clients(idle_timeout);
+        gateway.attempts_to(mark_idle(client, idle_timeout));
+        player
+            .attempts_to(|peer| peer.send(&ack, server_addr))
+            .unwrap();
+        assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
+        gateway.attempts_to(|app| app.disconnect_idle_clients(idle_timeout));
         assert!(
-            app.client(client).is_ok(),
+            gateway.asks(|app| app.client(client)).is_ok(),
             "ACK-only traffic should keep the arena client connected"
         );
     }
 
-    app.send_simple(client, client::element::TickSync { tick: 2 })
+    gateway
+        .attempts_to(|app| app.send_simple(client, client::element::TickSync { tick: 2 }))
         .unwrap();
-    assert!(matches!(app.poll_until(Instant::now()), Event::Timeout));
-    peer.recv().unwrap();
-    app.retry_reliable(Duration::ZERO, RESEND_GIVE_UP).unwrap();
-    peer.recv().unwrap();
-    app.retry_reliable(RESEND_TIMEOUT, Duration::ZERO).unwrap();
+    assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
+    player.attempts_to(receive_packet);
+    gateway
+        .attempts_to(|app| app.retry_reliable(Duration::ZERO, RESEND_GIVE_UP))
+        .unwrap();
+    player.attempts_to(receive_packet);
+    gateway
+        .attempts_to(|app| app.retry_reliable(RESEND_TIMEOUT, Duration::ZERO))
+        .unwrap();
 
-    app.clients.get_mut(client.slot).unwrap().last_received = Instant::now() - idle_timeout;
+    gateway.attempts_to(mark_idle(client, idle_timeout));
     let mut invalid = Packet::new();
     invalid.write_flags(0x8000);
     for _ in 0..10 {
-        peer.send(&invalid, server_addr).unwrap();
-        assert!(matches!(app.poll_until(Instant::now()), Event::Timeout));
+        player
+            .attempts_to(|peer| peer.send(&invalid, server_addr))
+            .unwrap();
+        assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
     }
     let unknown = std::net::UdpSocket::bind(localhost).unwrap();
     unknown.send_to(&[0], server_addr).unwrap();
-    assert!(matches!(app.poll_until(Instant::now()), Event::IoError(_)));
+    assert!(matches!(gateway.attempts_to(poll_now), Event::IoError(_)));
 
-    app.disconnect_idle_clients(idle_timeout);
-    assert_eq!(app.take_disconnected_clients(), vec![client]);
+    gateway.attempts_to(|app| app.disconnect_idle_clients(idle_timeout));
+    assert_eq!(
+        gateway.attempts_to(App::take_disconnected_clients),
+        vec![client]
+    );
 
     meters.force_flush().unwrap();
     let exports = metrics.get_finished_metrics().unwrap();

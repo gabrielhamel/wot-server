@@ -810,10 +810,29 @@ fn plan_cosmetics(
 mod tests {
     use super::*;
     use crate::OwnedVehicle;
+    use wot_screenplay::Actor;
+
+    fn apply_outfit(
+        vehicle: i64,
+        change: CosmeticChange,
+        rules: &BTreeMap<CosmeticItem, CosmeticRule>,
+    ) -> impl FnOnce(&mut AccountSnapshot) -> Result<bool, ProgressionError> {
+        move |snapshot| {
+            change_cosmetics(
+                snapshot,
+                vehicle,
+                None,
+                change,
+                rules,
+                &BTreeSet::new(),
+                &VehicleCosmeticSlots::default(),
+            )
+        }
+    }
 
     #[test]
     fn seasonal_outfits_draw_from_shared_ownership_and_failed_writes_are_atomic() {
-        let mut snapshot = AccountSnapshot {
+        let mut player = Actor::named("Player").who_can(AccountSnapshot {
             id: 1,
             display_name: "Player".into(),
             revision: 1,
@@ -836,7 +855,7 @@ mod tests {
             }))
             .unwrap(),
             settings: Default::default(),
-        };
+        });
         let rules = BTreeMap::from([(
             (CosmeticKind::Camouflage, 10),
             CosmeticRule {
@@ -872,47 +891,25 @@ mod tests {
         let mount_desert = || apply(OutfitSeason::Desert, layout.clone());
 
         assert!(
-            change_cosmetics(
-                &mut snapshot,
-                1,
-                None,
-                mount_summer(),
-                &rules,
-                &BTreeSet::new(),
-                &VehicleCosmeticSlots::default()
-            )
-            .unwrap()
+            player
+                .attempts_to(apply_outfit(1, mount_summer(), &rules))
+                .unwrap()
         );
-        let fitted = snapshot.progression.cosmetics.clone();
-        assert_eq!(snapshot.balances.gold, 2);
+        let fitted = player.asks(|snapshot| snapshot.progression.cosmetics.clone());
+        assert_eq!(player.asks(|snapshot| snapshot.balances.gold), 2);
         assert_eq!(
             &fitted.owned()[&CosmeticKind::Camouflage],
             &BTreeMap::from([(10, 1)])
         );
         assert!(
-            !change_cosmetics(
-                &mut snapshot,
-                1,
-                None,
-                mount_summer(),
-                &rules,
-                &BTreeSet::new(),
-                &VehicleCosmeticSlots::default()
-            )
-            .unwrap()
+            !player
+                .attempts_to(apply_outfit(1, mount_summer(), &rules))
+                .unwrap()
         );
 
         for (vehicle, change) in [(1, mount_desert()), (2, mount_summer())] {
             assert_eq!(
-                change_cosmetics(
-                    &mut snapshot,
-                    vehicle,
-                    None,
-                    change,
-                    &rules,
-                    &BTreeSet::new(),
-                    &VehicleCosmeticSlots::default()
-                ),
+                player.attempts_to(apply_outfit(vehicle, change, &rules)),
                 Err(ProgressionError::NotEnoughMoney)
             );
         }
@@ -921,35 +918,23 @@ mod tests {
             BTreeMap::from([(VehicleSurface::Gun, camo)]),
         );
         assert_eq!(
-            change_cosmetics(
-                &mut snapshot,
-                2,
-                None,
-                invalid,
-                &rules,
-                &BTreeSet::new(),
-                &VehicleCosmeticSlots::default()
-            ),
+            player.attempts_to(apply_outfit(2, invalid, &rules)),
             Err(ProgressionError::InvalidCosmetic)
         );
-        assert_eq!(snapshot.balances.gold, 2);
-        assert_eq!(snapshot.progression.cosmetics, fitted);
-
-        snapshot.remove_sold_vehicle(1);
-        assert!(
-            change_cosmetics(
-                &mut snapshot,
-                2,
-                None,
-                mount_desert(),
-                &rules,
-                &BTreeSet::new(),
-                &VehicleCosmeticSlots::default()
-            )
-            .unwrap()
+        assert_eq!(player.asks(|snapshot| snapshot.balances.gold), 2);
+        assert_eq!(
+            player.asks(|snapshot| &snapshot.progression.cosmetics),
+            &fitted
         );
-        assert_eq!(snapshot.balances.gold, 2);
-        let state = snapshot.progression.cosmetics;
+
+        player.attempts_to(|snapshot| snapshot.remove_sold_vehicle(1));
+        assert!(
+            player
+                .attempts_to(apply_outfit(2, mount_desert(), &rules))
+                .unwrap()
+        );
+        assert_eq!(player.asks(|snapshot| snapshot.balances.gold), 2);
+        let state = player.into_ability().progression.cosmetics;
         assert_eq!(
             state.mounted().collect::<Vec<_>>(),
             vec![(2, (CosmeticKind::Camouflage, 10), 1)]

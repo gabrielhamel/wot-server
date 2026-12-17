@@ -25,27 +25,26 @@ pub fn account_username(wire_username: &str) -> Result<String, LoginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
     #[test]
     fn extracts_basic_identity_and_rejects_official_tokens_and_malformed_envelopes() {
+        let gateway = Actor::named("Gateway").who_can(account_username);
         assert_eq!(
-            account_username(
-                r#"{"login":"demo","auth_method":"basic","session":"abc","temporary":"1"}"#
-            )
-            .unwrap(),
+            gateway
+                .reads(r#"{"login":"demo","auth_method":"basic","session":"abc","temporary":"1"}"#)
+                .unwrap(),
             "demo"
         );
-        assert_eq!(account_username("demo").unwrap(), "demo");
+        assert_eq!(gateway.reads("demo").unwrap(), "demo");
         assert_eq!(
-            account_username(r#"{"login":"demo","auth_method":"token2","token2":"opaque"}"#),
+            gateway.reads(r#"{"login":"demo","auth_method":"token2","token2":"opaque"}"#),
             Err(LoginError::LoginNotAllowed)
         );
         assert_eq!(
-            account_username(r#"{"login":"demo"}"#),
+            gateway.reads(r#"{"login":"demo"}"#),
             Err(LoginError::MalformedRequest)
         );
-        assert_eq!(
-            account_username("{invalid"),
-            Err(LoginError::MalformedRequest)
-        );
+        assert_eq!(gateway.reads("{invalid"), Err(LoginError::MalformedRequest));
     }
 }

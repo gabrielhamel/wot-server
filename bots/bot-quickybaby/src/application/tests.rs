@@ -5,6 +5,7 @@ use crate::{
 };
 use clap::Parser;
 use glam::Vec2;
+use wot_screenplay::Actor;
 
 struct FlatMap;
 
@@ -69,6 +70,10 @@ fn assignment() -> Assignment {
     }
 }
 
+fn command_result(request: u64, outcome: &str) -> impl FnOnce(&mut Bot) + '_ {
+    move |bot| bot.command_result(request, outcome)
+}
+
 #[test]
 fn rejected_held_commands_retry_only_the_latest_matching_input_and_recovery_reissues_aim() {
     let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
@@ -91,26 +96,34 @@ fn rejected_held_commands_retry_only_the_latest_matching_input_and_recovery_reis
         });
         sent
     };
-    let mut bot = Bot::new(assignment());
-    assert_eq!(frame(&mut bot, false), [(1, "drive"), (2, "aim_strategic")]);
-    bot.assignment.state.minimap[0].position.y += 1.0;
-    assert_eq!(frame(&mut bot, false), [(3, "aim_strategic")]);
-    bot.command_result(2, "vehicle_overturned");
-    assert!(frame(&mut bot, false).is_empty());
-    bot.command_result(1, "busy");
-    assert_eq!(frame(&mut bot, false), [(4, "drive")]);
-    bot.command_result(3, "vehicle_overturned");
-    assert_eq!(frame(&mut bot, false), [(5, "aim_strategic")]);
-    bot.command_result(4, "accepted");
-    bot.command_result(5, "accepted");
-    assert!(frame(&mut bot, false).is_empty());
-    assert!(frame(&mut bot, true).is_empty());
-    assert_eq!(frame(&mut bot, false), [(6, "aim_strategic")]);
+    let upright_frame = |bot: &mut Bot| frame(bot, false);
+    let overturned_frame = |bot: &mut Bot| frame(bot, true);
+
+    let mut commander = Actor::named("Commander").who_can(Bot::new(assignment()));
+    assert_eq!(
+        commander.attempts_to(upright_frame),
+        [(1, "drive"), (2, "aim_strategic")]
+    );
+    commander.attempts_to(|bot| bot.assignment.state.minimap[0].position.y += 1.0);
+    assert_eq!(commander.attempts_to(upright_frame), [(3, "aim_strategic")]);
+
+    commander.attempts_to(command_result(2, "vehicle_overturned"));
+    assert!(commander.attempts_to(upright_frame).is_empty());
+    commander.attempts_to(command_result(1, "busy"));
+    assert_eq!(commander.attempts_to(upright_frame), [(4, "drive")]);
+    commander.attempts_to(command_result(3, "vehicle_overturned"));
+    assert_eq!(commander.attempts_to(upright_frame), [(5, "aim_strategic")]);
+
+    commander.attempts_to(command_result(4, "accepted"));
+    commander.attempts_to(command_result(5, "accepted"));
+    assert!(commander.attempts_to(upright_frame).is_empty());
+    assert!(commander.attempts_to(overturned_frame).is_empty());
+    assert_eq!(commander.attempts_to(upright_frame), [(6, "aim_strategic")]);
 }
 
 #[test]
 fn own_motion_needs_two_observations_and_uses_elapsed_ticks_and_wrapped_hull_angles() {
-    let mut bot = Bot::new(assignment());
+    let mut commander = Actor::named("Commander").who_can(Bot::new(assignment()));
     let mut frame = |tick, x, yaw| {
         let mut poses = Poses {
             tick,
@@ -122,7 +135,7 @@ fn own_motion_needs_two_observations_and_uses_elapsed_ticks_and_wrapped_hull_ang
             }),
             ..Default::default()
         };
-        bot.observe_hull(10, &mut poses);
+        commander.attempts_to(|bot| bot.observe_hull(10, &mut poses));
         poses.motion
     };
     let pi = std::f32::consts::PI;

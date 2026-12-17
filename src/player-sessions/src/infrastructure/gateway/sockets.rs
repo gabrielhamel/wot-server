@@ -54,13 +54,14 @@ mod tests {
     use opentelemetry::trace::{Status, TracerProvider};
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tracing_subscriber::prelude::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn retries_an_ephemeral_tcp_collision_and_keeps_fixed_port_failures() {
         let requested: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let (occupied_udp, occupied) = bind_base(requested).unwrap();
         let occupied_address = occupied.local_addr().unwrap();
-        let mut first_candidate = Some(occupied_udp);
+        let mut gateway = Actor::named("Gateway").who_can(Some(occupied_udp));
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
             .with_simple_exporter(exporter.clone())
@@ -70,12 +71,15 @@ mod tests {
 
         let port = tracing::subscriber::with_default(subscriber, || {
             let _parent = tracing::info_span!("test.bind").entered();
-            let (udp, tcp) = bind_sockets(requested, |address| {
-                first_candidate
-                    .take()
-                    .map_or_else(|| PacketSocket::bind(address), Ok)
-            })
-            .unwrap();
+            let (udp, tcp) = gateway
+                .attempts_to(|first_candidate| {
+                    bind_sockets(requested, |address| {
+                        first_candidate
+                            .take()
+                            .map_or_else(|| PacketSocket::bind(address), Ok)
+                    })
+                })
+                .unwrap();
             let bound = tcp.local_addr().unwrap();
             assert_eq!(udp.addr().unwrap(), bound);
             assert_ne!(bound, occupied_address);

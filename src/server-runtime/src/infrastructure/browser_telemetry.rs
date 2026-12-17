@@ -273,49 +273,82 @@ mod tests {
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tower::ServiceExt;
     use tracing_subscriber::prelude::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn accepts_opaque_or_missing_origin_only_for_the_configured_same_origin() {
-        let relay = Relay::new(
-            "https://example.test:8443".into(),
-            Url::parse("http://localhost:4318/v1/traces").unwrap(),
-        )
-        .unwrap();
+        let gateway = Actor::named("Gateway").who_can(
+            Relay::new(
+                "https://example.test:8443".into(),
+                Url::parse("http://localhost:4318/v1/traces").unwrap(),
+            )
+            .unwrap(),
+        );
         let path: Uri = UPLOAD_ROUTE.parse().unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, "example.test:8443".parse().unwrap());
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         headers.insert(FETCH_SITE, "same-origin".parse().unwrap());
-        assert!(relay.accepts_origin(&path, &headers));
+        assert!(gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
 
         headers.insert(header::ORIGIN, "https://other.test".parse().unwrap());
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         headers.insert(header::ORIGIN, "null".parse().unwrap());
-        assert!(relay.accepts_origin(&path, &headers));
+        assert!(gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
 
         for site in ["same-site", "cross-site", "none"] {
             headers.insert(FETCH_SITE, site.parse().unwrap());
-            assert!(!relay.accepts_origin(&path, &headers));
+            assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         }
 
         headers.remove(FETCH_SITE);
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         headers.insert(FETCH_SITE, "same-origin".parse().unwrap());
         headers.append(FETCH_SITE, "same-origin".parse().unwrap());
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         headers.insert(FETCH_SITE, "same-origin".parse().unwrap());
 
         headers.insert(header::HOST, "other.test:8443".parse().unwrap());
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         headers.remove(header::HOST);
-        assert!(!relay.accepts_origin(&path, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&path, &headers)));
         let absolute = "https://example.test:8443/api/web/telemetry"
             .parse()
             .unwrap();
-        assert!(relay.accepts_origin(&absolute, &headers));
+        assert!(gateway.asks(|relay| relay.accepts_origin(&absolute, &headers)));
 
         headers.append(header::ORIGIN, "null".parse().unwrap());
-        assert!(!relay.accepts_origin(&absolute, &headers));
+        assert!(!gateway.asks(|relay| relay.accepts_origin(&absolute, &headers)));
+    }
+
+    fn submit(request: Request<Body>) -> impl AsyncFnOnce(&mut Router) -> StatusCode {
+        async move |router: &mut Router| router.clone().oneshot(request).await.unwrap().status()
+    }
+
+    fn upload(
+        origin: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> impl AsyncFnOnce(&mut Router) -> StatusCode {
+        submit(
+            Request::post(UPLOAD_ROUTE)
+                .header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, content_type)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    }
+
+    fn same_origin_upload(body: Vec<u8>) -> impl AsyncFnOnce(&mut Router) -> StatusCode {
+        submit(
+            Request::post(UPLOAD_ROUTE)
+                .header(header::ORIGIN, "null")
+                .header(header::HOST, "example.test")
+                .header(FETCH_SITE, "same-origin")
+                .header(header::CONTENT_TYPE, CONTENT_TYPE)
+                .body(Body::from(body))
+                .unwrap(),
+        )
     }
 
     #[tokio::test]
@@ -358,15 +391,7 @@ mod tests {
             tracing_opentelemetry::layer().with_tracer(provider.tracer("browser-relay-test")),
         );
         let _subscriber = tracing::subscriber::set_default(subscriber);
-        let send = |origin, content_type, body| {
-            router.clone().oneshot(
-                Request::post(UPLOAD_ROUTE)
-                    .header(header::ORIGIN, origin)
-                    .header(header::CONTENT_TYPE, content_type)
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-        };
+        let mut browser = Actor::named("Dashboard browser").who_can(router);
 
         let mut collector = collector;
         let span = Span {
@@ -393,41 +418,29 @@ mod tests {
         }
         .encode_to_vec();
         assert_eq!(
-            send("https://other.test", CONTENT_TYPE, wire.clone())
-                .await
-                .unwrap()
-                .status(),
+            browser
+                .attempts_to_async(upload("https://other.test", CONTENT_TYPE, wire.clone()))
+                .await,
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            send("https://example.test", "text/plain", wire.clone())
-                .await
-                .unwrap()
-                .status(),
+            browser
+                .attempts_to_async(upload("https://example.test", "text/plain", wire.clone()))
+                .await,
             StatusCode::UNSUPPORTED_MEDIA_TYPE
         );
         assert_eq!(
-            send("https://example.test", CONTENT_TYPE, vec![0; MAX_BODY + 1])
-                .await
-                .unwrap()
-                .status(),
+            browser
+                .attempts_to_async(upload(
+                    "https://example.test",
+                    CONTENT_TYPE,
+                    vec![0; MAX_BODY + 1]
+                ))
+                .await,
             StatusCode::PAYLOAD_TOO_LARGE
         );
         assert_eq!(
-            router
-                .clone()
-                .oneshot(
-                    Request::post(UPLOAD_ROUTE)
-                        .header(header::ORIGIN, "null")
-                        .header(header::HOST, "example.test")
-                        .header(FETCH_SITE, "same-origin")
-                        .header(header::CONTENT_TYPE, CONTENT_TYPE)
-                        .body(Body::from(wire))
-                        .unwrap(),
-                )
-                .await
-                .unwrap()
-                .status(),
+            browser.attempts_to_async(same_origin_upload(wire)).await,
             StatusCode::OK
         );
         let bytes = collector.recv().await.unwrap();
@@ -450,31 +463,28 @@ mod tests {
 
         drop(collector);
         assert_eq!(
-            send(
-                "https://example.test",
-                CONTENT_TYPE,
-                forwarded.encode_to_vec()
-            )
-            .await
-            .unwrap()
-            .status(),
+            browser
+                .attempts_to_async(upload(
+                    "https://example.test",
+                    CONTENT_TYPE,
+                    forwarded.encode_to_vec()
+                ))
+                .await,
             StatusCode::BAD_GATEWAY
         );
 
         for _ in 2..BURST_LIMIT {
             assert_eq!(
-                send("https://example.test", CONTENT_TYPE, vec![0])
-                    .await
-                    .unwrap()
-                    .status(),
+                browser
+                    .attempts_to_async(upload("https://example.test", CONTENT_TYPE, vec![0]))
+                    .await,
                 StatusCode::BAD_REQUEST
             );
         }
         assert_eq!(
-            send("https://example.test", CONTENT_TYPE, vec![0])
-                .await
-                .unwrap()
-                .status(),
+            browser
+                .attempts_to_async(upload("https://example.test", CONTENT_TYPE, vec![0]))
+                .await,
             StatusCode::TOO_MANY_REQUESTS
         );
         let spans = exporter.get_finished_spans().unwrap();

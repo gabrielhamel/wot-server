@@ -46,26 +46,37 @@ impl Quote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
+    fn category_of(id: u16) -> impl FnOnce(&StorePrice) -> Option<StoreCategory> {
+        move |&price| directive_category(id, price)
+    }
+
+    fn buyer(quote: Quote) -> Actor<Quote> {
+        Actor::named("Buyer").who_can(quote)
+    }
 
     #[test]
     fn markets_only_the_selected_directives_in_their_catalog_currency() {
+        let bonds = Actor::named("Bond buyer").who_can(StorePrice::Bonds(8));
+        let credits = Actor::named("Credit buyer").who_can(StorePrice::Credits(20_000));
         for id in 103..=108 {
             assert_eq!(
-                directive_category(id, StorePrice::Bonds(8)),
+                bonds.asks(category_of(id)),
                 Some(StoreCategory::EquipmentDirectives)
             );
-            assert_eq!(directive_category(id, StorePrice::Credits(20_000)), None);
+            assert_eq!(credits.asks(category_of(id)), None);
         }
         for id in [109, 110, 111, 112, 113, 115, 116, 205, 206] {
             assert_eq!(
-                directive_category(id, StorePrice::Credits(20_000)),
+                credits.asks(category_of(id)),
                 Some(StoreCategory::CrewDirectives)
             );
-            assert_eq!(directive_category(id, StorePrice::Bonds(8)), None);
+            assert_eq!(bonds.asks(category_of(id)), None);
         }
         for id in [0, 102, 114, 117, 204, 207, u16::MAX] {
-            assert_eq!(directive_category(id, StorePrice::Credits(20_000)), None);
-            assert_eq!(directive_category(id, StorePrice::Bonds(8)), None);
+            assert_eq!(credits.asks(category_of(id)), None);
+            assert_eq!(bonds.asks(category_of(id)), None);
         }
     }
 
@@ -85,7 +96,7 @@ mod tests {
             (quote(2, "gold", 50), "matching offer"),
         ];
         assert!(matches!(
-            quote(2, "gold", 50).resolve(offers.into_iter()),
+            buyer(quote(2, "gold", 50)).asks(|quote| quote.resolve(offers.into_iter())),
             Ok("matching offer")
         ));
     }
@@ -100,15 +111,15 @@ mod tests {
             .into_iter()
         };
         assert!(matches!(
-            quote(2, "gold", 50).resolve(offers()),
+            buyer(quote(2, "gold", 50)).asks(|quote| quote.resolve(offers())),
             Err(QuoteRejection::Unavailable)
         ));
         assert!(matches!(
-            quote(1, "credits", 100).resolve(offers()),
+            buyer(quote(1, "credits", 100)).asks(|quote| quote.resolve(offers())),
             Err(QuoteRejection::Stale)
         ));
         assert!(matches!(
-            quote(1, "gold", 50).resolve(offers()),
+            buyer(quote(1, "gold", 50)).asks(|quote| quote.resolve(offers())),
             Err(QuoteRejection::Stale)
         ));
     }

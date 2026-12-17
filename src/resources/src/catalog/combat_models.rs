@@ -539,28 +539,36 @@ pub fn shell_range(local: Option<&Element>, shared: Option<&Element>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn shell_range_uses_the_mounted_gun_override_and_inherits_missing_fields() {
+        let gunner = Actor::named("Gunner").who_can(shell_range);
         let shot = |metres| {
             let mut element = Element::new();
             element.add_children("maxDistance", Value::Integer(metres));
             element
         };
         let shared = shot(900);
-        assert_eq!(shell_range(Some(&shot(500)), Some(&shared)), Some(500.0));
         assert_eq!(
-            shell_range(Some(&Element::new()), Some(&shared)),
+            gunner.asks(|range| range(Some(&shot(500)), Some(&shared))),
+            Some(500.0)
+        );
+        assert_eq!(
+            gunner.asks(|range| range(Some(&Element::new()), Some(&shared))),
             Some(900.0)
         );
-        assert_eq!(shell_range(Some(&shot(0)), Some(&shared)), None);
-        assert_eq!(shell_range(Some(&shot(10_001)), None), None);
-        assert_eq!(shell_range(None, None), None);
+        assert_eq!(
+            gunner.asks(|range| range(Some(&shot(0)), Some(&shared))),
+            None
+        );
+        assert_eq!(gunner.asks(|range| range(Some(&shot(10_001)), None)), None);
+        assert_eq!(gunner.asks(|range| range(None, None)), None);
     }
 
     #[test]
     fn shell_protection_expands_resource_groups_and_individual_materials() {
-        let models = CombatModels {
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels {
             materials: [("driver", 42), ("loader_1", 47), ("wheel", 254)]
                 .map(|(name, id)| (name.to_owned(), (id, Element::new())))
                 .into(),
@@ -572,18 +580,27 @@ mod tests {
             projectile_speed_factor: 1.0,
             explosion_factors: [0.0; 4],
             stun_defaults: stun_defaults(None),
-        };
-        let protection = models
-            .protected_materials(Some(&Value::String("tankmen wheel".to_owned())))
+        });
+        let protection = mechanic
+            .asks(|models| {
+                models.protected_materials(Some(&Value::String("tankmen wheel".to_owned())))
+            })
             .unwrap();
         assert!(protection.contains(42) && protection.contains(47) && protection.contains(254));
         assert!(!protection.contains(21));
         assert!(
-            models
-                .protected_materials(Some(&Value::String("unknown".to_owned())))
+            mechanic
+                .asks(
+                    |models| models.protected_materials(Some(&Value::String("unknown".to_owned())))
+                )
                 .is_none()
         );
-        assert!(!models.protected_materials(None).unwrap().contains(42));
+        assert!(
+            !mechanic
+                .asks(|models| models.protected_materials(None))
+                .unwrap()
+                .contains(42)
+        );
     }
 
     #[test]
@@ -591,11 +608,11 @@ mod tests {
     fn m3_light_hull_keeps_authored_crew_surfaces_from_common_materials() -> Result<()> {
         let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
         let fs = ResourceBundle::open(std::path::Path::new(&root))?;
-        let models = CombatModels::load(&fs)?;
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels::load(&fs)?);
         let vehicle = fs.read_xml("scripts/item_defs/vehicles/ussr/R67_M3_LL.xml")?;
         let hull = vehicle.get_child_element("hull").context("M3 Light hull")?;
-        let mesh = models
-            .mesh(&fs, None, hull)?
+        let mesh = mechanic
+            .asks(|models| models.mesh(&fs, None, hull))?
             .context("M3 Light collision mesh")?;
         let mut actual = BTreeMap::new();
         for triangle in &mesh.triangles {
@@ -608,8 +625,8 @@ mod tests {
                 *actual.entry(id).or_insert(0_u32) += 1;
             }
         }
-        let driver = models.materials["driver"].0;
-        let radioman = models.materials["radioman_1"].0;
+        let driver = mechanic.asks(|models| models.materials["driver"].0);
+        let radioman = mechanic.asks(|models| models.materials["radioman_1"].0);
         assert!(actual.get(&driver).is_some_and(|&faces| faces > 0));
         assert!(actual.get(&radioman).is_some_and(|&faces| faces > 0));
         Ok(())
@@ -620,7 +637,7 @@ mod tests {
     fn he_uses_separate_shell_detonation_and_armor_spall_profiles() -> Result<()> {
         let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
         let fs = ResourceBundle::open(std::path::Path::new(&root))?;
-        let models = CombatModels::load(&fs)?;
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels::load(&fs)?);
         for (nation, name, explosion_radius, spall_radius) in [
             ("france", "_100mm_HE_OE_F1", 1.91, 1.76),
             ("uk", "_183mm_HESH", 5.05, 5.05),
@@ -639,8 +656,8 @@ mod tests {
                 .iter_child_elements()
                 .find_map(|(_, gun)| gun.get_child_element("shots")?.get_child_element(name))
                 .with_context(|| format!("mounted shell {name}"))?;
-            let ballistics = models
-                .shell_ballistics(None, Some(mounted), shell, false)
+            let ballistics = mechanic
+                .asks(|models| models.shell_ballistics(None, Some(mounted), shell, false))
                 .context("ballistics")?;
             let he = ballistics.explosive.context("HE shell")?;
             assert_eq!(he.explosion_radius, explosion_radius, "{name}");
@@ -655,8 +672,10 @@ mod tests {
                 disabled.add_children("isActive", Value::Boolean(false));
                 let mut local = Element::new();
                 local.add_children("armorSpalls", Value::Element(Box::new(disabled)));
-                let overridden = models
-                    .shell_ballistics(Some(&local), Some(mounted), shell, false)
+                let overridden = mechanic
+                    .asks(|models| {
+                        models.shell_ballistics(Some(&local), Some(mounted), shell, false)
+                    })
                     .unwrap()
                     .explosive
                     .unwrap();
@@ -673,7 +692,7 @@ mod tests {
     fn standard_and_alternative_spg_he_keep_their_distinct_indirect_protections() -> Result<()> {
         let root = std::env::var_os("WOT_RESOURCE_DIR").context("WOT_RESOURCE_DIR")?;
         let fs = ResourceBundle::open(std::path::Path::new(&root))?;
-        let models = CombatModels::load(&fs)?;
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels::load(&fs)?);
         let shells = fs.read_xml("scripts/item_defs/vehicles/usa/components/shells.xml")?;
         let guns = fs.read_xml("scripts/item_defs/vehicles/usa/components/guns.xml")?;
         let shots = guns
@@ -681,14 +700,16 @@ mod tests {
             .and_then(|guns| guns.get_child_element("_155mm_Howitzer_M45"))
             .and_then(|gun| gun.get_child_element("shots"))
             .context("M45 shots")?;
-        let driver = models.materials["driver"].0;
+        let driver = mechanic.asks(|models| models.materials["driver"].0);
         for (name, radius, stuns) in [
             ("_155mm_HE_M102", 6.7, true),
             ("_155mm_HE_M107", 4.0, false),
         ] {
             let national = shells.get_child_element(name).context("national shell")?;
-            let shell = models
-                .shell_ballistics(None, shots.get_child_element(name), national, true)
+            let shell = mechanic
+                .asks(|models| {
+                    models.shell_ballistics(None, shots.get_child_element(name), national, true)
+                })
                 .context("mounted shell")?;
             let he = shell.explosive.context("HE shell")?;
             assert_eq!(he.artillery_radius, radius);
@@ -712,13 +733,13 @@ mod tests {
 
     #[test]
     fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
-        let materials = CombatModels {
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels {
             materials: BTreeMap::new(),
             module_groups: BTreeMap::new(),
             projectile_speed_factor: 0.5,
             explosion_factors: [0.0; 4],
             stun_defaults: stun_defaults(None),
-        };
+        });
         let mut shell = Element::new();
         shell.add_children("kind", Value::String("ARMOR_PIERCING".into()));
         shell.add_children("caliber", Value::Integer(100));
@@ -732,12 +753,14 @@ mod tests {
         let mut local_shot = Element::new();
         local_shot.add_children("gravity", Value::Integer(16));
 
-        let inherited = materials
-            .shell_ballistics(None, Some(&shared_shot), &shell, false)
+        let inherited = mechanic
+            .asks(|materials| materials.shell_ballistics(None, Some(&shared_shot), &shell, false))
             .unwrap();
         assert_eq!((inherited.speed, inherited.gravity), (400.0, 2.0));
-        let overridden = materials
-            .shell_ballistics(Some(&local_shot), Some(&shared_shot), &shell, false)
+        let overridden = mechanic
+            .asks(|materials| {
+                materials.shell_ballistics(Some(&local_shot), Some(&shared_shot), &shell, false)
+            })
             .unwrap();
         assert_eq!((overridden.speed, overridden.gravity), (400.0, 4.0));
     }
@@ -766,6 +789,7 @@ pub fn shell_damage(
 #[cfg(test)]
 mod nominal_damage_tests {
     use super::*;
+    use wot_screenplay::Actor;
     #[test]
     fn shell_damage_prefers_gun_overrides_and_uses_nominal_short_range_damage() {
         fn definition(armor: Value) -> Element {
@@ -776,13 +800,25 @@ mod nominal_damage_tests {
             definition
         }
 
-        let shell = definition(Value::Integer(90));
+        let gunner = Actor::named("Gunner").who_can(definition(Value::Integer(90)));
         let shared = definition(Value::Integer(100));
         let local = definition(Value::String("125 80".into()));
-        assert_eq!(shell_damage(None, None, &shell), Some(90));
-        assert_eq!(shell_damage(None, Some(&shared), &shell), Some(100));
-        assert_eq!(shell_damage(Some(&local), Some(&shared), &shell), Some(125));
+        assert_eq!(
+            gunner.asks(|shell| shell_damage(None, None, shell)),
+            Some(90)
+        );
+        assert_eq!(
+            gunner.asks(|shell| shell_damage(None, Some(&shared), shell)),
+            Some(100)
+        );
+        assert_eq!(
+            gunner.asks(|shell| shell_damage(Some(&local), Some(&shared), shell)),
+            Some(125)
+        );
         let invalid = definition(Value::Integer(-1));
-        assert_eq!(shell_damage(Some(&invalid), Some(&shared), &shell), None);
+        assert_eq!(
+            gunner.asks(|shell| shell_damage(Some(&invalid), Some(&shared), shell)),
+            None
+        );
     }
 }

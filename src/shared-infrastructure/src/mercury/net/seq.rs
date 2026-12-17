@@ -144,32 +144,52 @@ impl SeqAlloc {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn invalid_value() {
-        assert!(Seq::new(0).is_some());
-        assert!(Seq::new(0x0FFF_FFFF).is_some());
-        assert!(Seq::new(0x1000_0000).is_none());
+        let receiver = Actor::named("Receiver").who_can(Seq::new);
+        assert!(receiver.reads(0).is_some());
+        assert!(receiver.reads(0x0FFF_FFFF).is_some());
+        assert!(receiver.reads(0x1000_0000).is_none());
     }
 
     #[test]
     fn ordering() {
+        let receiver = Actor::named("Receiver").who_can(Seq::wrapping_cmp);
         const ZERO: Seq = Seq(0);
         const HALF: Seq = Seq(0x0800_0000);
         const FULL: Seq = Seq(0x0FFF_FFFF);
 
         assert_eq!(ZERO - 1, FULL);
 
-        assert_eq!(Seq::wrapping_cmp(ZERO + 0, ZERO + 1), Ordering::Less);
-        assert_eq!(Seq::wrapping_cmp(ZERO + 0, ZERO - 1), Ordering::Greater);
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 0, ZERO + 1)),
+            Ordering::Less
+        );
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 0, ZERO - 1)),
+            Ordering::Greater
+        );
 
-        assert_eq!(Seq::wrapping_cmp(ZERO + 0, HALF - 1 + 0), Ordering::Less);
-        assert_eq!(Seq::wrapping_cmp(ZERO + 0, HALF - 1 + 1), Ordering::Greater); // Because we are too far.
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 0, HALF - 1 + 0)),
+            Ordering::Less
+        );
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 0, HALF - 1 + 1)),
+            Ordering::Greater
+        ); // Because we are too far.
 
         // Check that the limit of less/greater is moving, relative.
-        assert_eq!(Seq::wrapping_cmp(ZERO + 1, HALF - 1 + 1), Ordering::Less);
-        assert_eq!(Seq::wrapping_cmp(ZERO + 1, HALF - 1 + 2), Ordering::Greater);
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 1, HALF - 1 + 1)),
+            Ordering::Less
+        );
+        assert_eq!(
+            receiver.asks(|compare| compare(ZERO + 1, HALF - 1 + 2)),
+            Ordering::Greater
+        );
     }
 }

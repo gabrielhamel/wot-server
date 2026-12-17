@@ -8,6 +8,7 @@ mod tests {
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use std::net::{IpAddr, SocketAddr};
     use tracing_subscriber::prelude::*;
+    use wot_screenplay::Actor;
 
     #[tokio::test]
     async fn exports_client_ip_through_http_listener_with_safe_proxy_fallbacks() {
@@ -60,7 +61,9 @@ mod tests {
                     }),
                 )
                 .layer(middleware::from_fn_with_state(trusted, set_browser_headers));
-            let service = TowerToHyperService::new(router.layer(axum::Extension(peer)));
+            let mut browser = Actor::named("Browser").who_can(TowerToHyperService::new(
+                router.layer(axum::Extension(peer)),
+            ));
             let mut request = Request::builder().uri("/");
             for value in forwarded {
                 request = request.header("x-forwarded-for", value);
@@ -68,8 +71,8 @@ mod tests {
             request = request
                 .header("forwarded", "for=203.0.113.99")
                 .header("x-real-ip", "203.0.113.99");
-            let response = service
-                .call(request.body(Body::empty()).unwrap())
+            let response = browser
+                .attempts_to(|service| service.call(request.body(Body::empty()).unwrap()))
                 .await
                 .unwrap();
             assert_eq!(response.status().as_u16(), status);
@@ -113,11 +116,15 @@ mod tests {
             listener, router, "admin", stopped,
         ));
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let client = stream.local_addr().unwrap();
-        stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\ntraceparent: 00-abcdef0123456789abcdef0123456789-1234567890abcdef-01\r\nX-Forwarded-For: 203.0.113.99\r\n\r\n").await.unwrap();
+        let mut browser = Actor::named("Direct HTTP client")
+            .who_can(tokio::net::TcpStream::connect(address).await.unwrap());
+        let client = browser.asks(|stream| stream.local_addr()).unwrap();
+        browser.attempts_to_async(async |stream| stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\ntraceparent: 00-abcdef0123456789abcdef0123456789-1234567890abcdef-01\r\nX-Forwarded-For: 203.0.113.99\r\n\r\n").await).await.unwrap();
         let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.unwrap();
+        browser
+            .attempts_to_async(async |stream| stream.read_to_end(&mut response).await)
+            .await
+            .unwrap();
         stop.send(()).unwrap();
         server.await.unwrap();
         assert!(response.starts_with(b"HTTP/1.1 200"));

@@ -52,10 +52,13 @@ fn drives_through_breakable_scenery_but_steers_around_a_vehicle_in_the_same_path
         layout: &layout,
         loadout: &loadout,
     };
-    let mut bot = Controller::default();
+    let mut driver = commander();
 
-    let push = bot.decide(&env, &state, &poses).unwrap().drive;
-    assert!(bot.crushing_scenery());
+    let push = driver
+        .attempts_to(respond_to(&env, &state, &poses))
+        .unwrap()
+        .drive;
+    assert!(driver.asks(Controller::crushing_scenery));
     assert_eq!(
         (push.throttle, push.steering, push.speed),
         (Throttle::Forward, Steering::Straight, DriveSpeed::Full)
@@ -66,13 +69,19 @@ fn drives_through_breakable_scenery_but_steers_around_a_vehicle_in_the_same_path
         track_half_width: 1.5,
         ..Default::default()
     });
-    let detour = bot.decide(&env, &state, &poses).unwrap().drive;
-    assert!(!bot.crushing_scenery());
+    let detour = driver
+        .attempts_to(respond_to(&env, &state, &poses))
+        .unwrap()
+        .drive;
+    assert!(!driver.asks(Controller::crushing_scenery));
     assert_ne!(detour.steering, Steering::Straight);
     poses.visible.clear();
     map.remaining.set(0);
-    let open = bot.decide(&env, &state, &poses).unwrap().drive;
-    assert!(!bot.crushing_scenery());
+    let open = driver
+        .attempts_to(respond_to(&env, &state, &poses))
+        .unwrap()
+        .drive;
+    assert!(!driver.asks(Controller::crushing_scenery));
     assert_eq!(
         (open.throttle, open.steering, open.speed),
         (Throttle::Forward, Steering::Straight, DriveSpeed::Half)
@@ -98,10 +107,13 @@ fn a_failed_push_avoids_that_fragment_and_allows_others_after_reversing() {
         layout: &layout,
         loadout: &loadout,
     };
-    let mut bot = Controller::default();
+    let mut driver = commander();
     let mut step = |tick| {
         poses.tick = tick;
-        bot.decide(&env, &state, &poses).unwrap().drive
+        driver
+            .attempts_to(respond_to(&env, &state, &poses))
+            .unwrap()
+            .drive
     };
     assert_eq!(step(10).speed, DriveSpeed::Full);
     assert_eq!(step(13).throttle, Throttle::Reverse);

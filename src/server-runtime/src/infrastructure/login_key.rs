@@ -58,9 +58,11 @@ pub(crate) fn load_login_key(path: &Path) -> Result<Arc<RsaPrivateKey>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn startup_reuses_existing_private_key_and_exports_matching_public_key() {
+        let mut operator = Actor::named("Operator").who_can(load_login_key);
         use rsa::pkcs8::DecodePublicKey;
         let directory = std::env::temp_dir().join(format!(
             "wot-server-key-{}-{}",
@@ -77,8 +79,8 @@ mod tests {
             .to_pkcs8_pem(LineEnding::LF)
             .unwrap();
         std::fs::write(&path, fixture.as_bytes()).unwrap();
-        let first = load_login_key(&path).unwrap();
-        let second = load_login_key(&path).unwrap();
+        let first = operator.attempts_to(|load| load(&path)).unwrap();
+        let second = operator.attempts_to(|load| load(&path)).unwrap();
         assert_eq!(*first, *second);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), *fixture);
         let public = RsaPublicKey::from_public_key_pem(
@@ -88,7 +90,7 @@ mod tests {
         assert_eq!(public, RsaPublicKey::from(&*first));
         let alternate_path = directory.join("private.pubkey");
         std::fs::write(&alternate_path, fixture.as_bytes()).unwrap();
-        load_login_key(&alternate_path).unwrap();
+        operator.attempts_to(|load| load(&alternate_path)).unwrap();
         assert_eq!(std::fs::read_to_string(&alternate_path).unwrap(), *fixture);
         assert!(directory.join("private.pubkey.pubkey").exists());
         std::fs::remove_dir_all(directory).unwrap();

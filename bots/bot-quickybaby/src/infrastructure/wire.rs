@@ -183,8 +183,11 @@ fn drive_command(drive: DriveInput) -> api::Drive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
     #[test]
     fn unknown_or_out_of_range_appearance_falls_back_without_truncating_the_ids() {
+        let observer = Actor::named("Observer").who_can(appearance);
         let wire = api::VehicleAppearance {
             nation: 2,
             type_id: 258,
@@ -192,7 +195,7 @@ mod tests {
             turret: 400,
             gun: 1024,
         };
-        let model = appearance(wire).unwrap();
+        let model = observer.reads(wire).unwrap();
         assert_eq!(
             (
                 model.nation,
@@ -203,13 +206,18 @@ mod tests {
             ),
             (2, 258, 5, 400, 1024)
         );
-        assert!(appearance(api::VehicleAppearance { nation: 31, ..wire }).is_none());
         assert!(
-            appearance(api::VehicleAppearance {
-                turret: 65_536,
-                ..wire
-            })
-            .is_none()
+            observer
+                .reads(api::VehicleAppearance { nation: 31, ..wire })
+                .is_none()
+        );
+        assert!(
+            observer
+                .reads(api::VehicleAppearance {
+                    turret: 65_536,
+                    ..wire
+                })
+                .is_none()
         );
     }
 }

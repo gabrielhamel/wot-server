@@ -78,29 +78,35 @@ impl<K: Send + 'static, T: Send + 'static> ParallelJobs<K, T> {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use wot_screenplay::Actor;
 
     #[tokio::test]
     async fn blocked_work_does_not_delay_other_completions_or_bypass_capacity() {
-        let mut jobs = ParallelJobs::new(2, 2);
+        let mut scheduler = Actor::named("Scheduler").who_can(ParallelJobs::new(2, 2));
         let runtime = Handle::current();
         let (started, starting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel::<()>();
-        assert!(jobs.submit(&runtime, 1, move || {
-            started.send(()).unwrap();
-            let _ = blocked.recv_timeout(Duration::from_secs(5));
-        }));
+        assert!(
+            scheduler.attempts_to(|jobs| jobs.submit(&runtime, 1, move || {
+                started.send(()).unwrap();
+                let _ = blocked.recv_timeout(Duration::from_secs(5));
+            }))
+        );
         starting.await.unwrap();
-        assert!(jobs.submit(&runtime, 2, || ()));
-        assert!(!jobs.submit(&runtime, 3, || ()));
-        let second = tokio::time::timeout(Duration::from_secs(2), jobs.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        assert!(scheduler.attempts_to(|jobs| jobs.submit(&runtime, 2, || ())));
+        assert!(!scheduler.attempts_to(|jobs| jobs.submit(&runtime, 3, || ())));
+        let second = tokio::time::timeout(
+            Duration::from_secs(2),
+            scheduler.attempts_to(ParallelJobs::recv),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(second.key, 2);
         second.result.unwrap();
 
         drop(release);
-        let first = jobs.recv().await.unwrap();
+        let first = scheduler.attempts_to(ParallelJobs::recv).await.unwrap();
         assert_eq!(first.key, 1);
         first.result.unwrap();
     }

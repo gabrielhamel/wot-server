@@ -271,10 +271,11 @@ impl GarageCatalog {
 mod tests {
     use super::*;
     use wot_resources::pxml::Element;
+    use wot_screenplay::Actor;
 
     #[test]
     fn store_requires_private_and_test_variants_to_have_a_price_above_100() {
-        let mut vehicle = VehicleOffer {
+        let mut dealer = Actor::named("Dealer").who_can(VehicleOffer {
             key: String::new(),
             name: String::new(),
             price: None,
@@ -284,30 +285,34 @@ mod tests {
             tags: BTreeSet::new(),
             forbidden_for_battle: false,
             acquisition_unavailable: false,
-        };
-        let undefined = vehicle.definition_price;
+        });
+        let undefined = dealer.asks(|vehicle| vehicle.definition_price);
         for tag in ["private", "testTank"] {
-            vehicle.tags = BTreeSet::from([tag.to_owned()]);
-            vehicle.definition_price = undefined;
-            assert!(vehicle.grantable());
-            assert!(!vehicle.store_eligible());
+            dealer.attempts_to(|vehicle| vehicle.tags = BTreeSet::from([tag.to_owned()]));
+            dealer.attempts_to(|vehicle| vehicle.definition_price = undefined);
+            assert!(dealer.asks(VehicleOffer::grantable));
+            assert!(!dealer.asks(VehicleOffer::store_eligible));
             for currency in ["gold", "credits"] {
                 for (amount, eligible) in [(1, false), (100, false), (101, true)] {
-                    vehicle.definition_price = Price { currency, amount };
-                    assert!(vehicle.grantable());
+                    dealer.attempts_to(|vehicle| {
+                        vehicle.definition_price = Price { currency, amount }
+                    });
+                    assert!(dealer.asks(VehicleOffer::grantable));
                     assert_eq!(
-                        vehicle.store_eligible(),
+                        dealer.asks(VehicleOffer::store_eligible),
                         eligible,
                         "{tag}: {amount} {currency}"
                     );
                 }
             }
         }
-        vehicle.tags.clear();
-        vehicle.definition_price = Price {
-            currency: "gold",
-            amount: 1,
-        };
-        assert!(vehicle.store_eligible());
+        dealer.attempts_to(|vehicle| vehicle.tags.clear());
+        dealer.attempts_to(|vehicle| {
+            vehicle.definition_price = Price {
+                currency: "gold",
+                amount: 1,
+            }
+        });
+        assert!(dealer.asks(VehicleOffer::store_eligible));
     }
 }

@@ -141,13 +141,14 @@ impl EquippedVehicle {
 mod tests {
     use super::*;
     use wot_bot_protocol as api;
+    use wot_screenplay::Actor;
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn equipped_vehicle_identifiers_resolve_gun_geometry_and_chassis_from_client_resources() {
         let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
         let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
-        let models = CombatModels::load(&resources).unwrap();
+        let mechanic = Actor::named("Mechanic").who_can(CombatModels::load(&resources).unwrap());
         let stock = resources.stock_vehicle("ussr", "R02_SU-85").unwrap();
         let compact = |id: u16, kind| (i32::from(id) << 8) | (i32::from(stock.nation) << 4) | kind;
         let wire = api::Loadout {
@@ -161,7 +162,9 @@ mod tests {
             ..Default::default()
         };
         let equipped = EquippedVehicle::from_loadout(&wire).unwrap();
-        let loadout = equipped.read(&resources, &models).unwrap();
+        let loadout = mechanic
+            .asks(|models| equipped.read(&resources, models))
+            .unwrap();
         let (left, right) = loadout.gun_yaw_limits.unwrap();
         assert!(left < 0.0 && right > 0.0 && right - left < std::f32::consts::PI);
         assert!(loadout.gun_min_pitch.len() >= 2 && loadout.gun_max_pitch.len() >= 2);
@@ -216,12 +219,13 @@ mod tests {
             );
         }
         assert!(
-            EquippedVehicle {
-                chassis: equipped.gun,
-                ..equipped
-            }
-            .read(&resources, &models)
-            .is_err()
+            mechanic
+                .asks(|models| EquippedVehicle {
+                    chassis: equipped.gun,
+                    ..equipped
+                }
+                .read(&resources, models))
+                .is_err()
         );
     }
 }

@@ -306,8 +306,11 @@ pub(super) fn buy_vehicle(args: &[i32]) -> Option<ProgressionCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
+
     #[test]
     fn malformed_commands_do_not_prevent_valid_requests() {
+        let gateway = Actor::named("Gateway").who_can(equip);
         for args in [
             vec![],
             vec![1, 2, 3],
@@ -316,12 +319,13 @@ mod tests {
             vec![1, 2, 3, 0, 1, 0],
             vec![1, -2, 3, 0, 0, 0],
         ] {
-            assert!(equip(&args).is_none());
+            assert!(gateway.reads(&args).is_none());
         }
-        assert!(equip(&[1, 2, 3, 0, 0, 0]).is_some());
+        assert!(gateway.reads(&[1, 2, 3, 0, 0, 0]).is_some());
     }
     #[test]
     fn rejects_malformed_vehicle_purchases_then_accepts_native_options() {
+        let gateway = Actor::named("Gateway").who_can(buy_vehicle);
         for args in [
             vec![],
             vec![1, 2065, 17, 0, -1],
@@ -333,14 +337,14 @@ mod tests {
             vec![1, 2065, 17, 0, 7, 0],
             vec![1, i32::MIN, 17, 0, -1, 0],
         ] {
-            assert!(buy_vehicle(&args).is_none(), "{args:?}");
+            assert!(gateway.reads(&args).is_none(), "{args:?}");
         }
         for args in [
             [1, 2065, 17, 0, -1, 0],
             [1, 2065, 0, -1, -1, 0],
             [1, 2065, 1, 2, -1, 0],
         ] {
-            assert!(buy_vehicle(&args).is_some());
+            assert!(gateway.reads(&args).is_some());
         }
     }
 }

@@ -198,26 +198,40 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn selects_a_local_store_url_using_the_listener_and_client() {
         let wildcard = StoreOrigin::Listener("0.0.0.0:43210".parse().unwrap());
         let lan = StoreOrigin::Listener("192.168.50.3:8080".parse().unwrap());
         let loopback = StoreOrigin::Listener("127.0.0.1:8080".parse().unwrap());
-        let local_client = "127.0.0.1:42000".parse().unwrap();
-        let lan_client = "192.168.50.42:42000".parse().unwrap();
-        let public_client = "198.51.100.42:42000".parse().unwrap();
+        let local_buyer = Actor::named("Local buyer").who_can("127.0.0.1:42000".parse().unwrap());
+        let lan_buyer = Actor::named("LAN buyer").who_can("192.168.50.42:42000".parse().unwrap());
+        let public_buyer =
+            Actor::named("Public buyer").who_can("198.51.100.42:42000".parse().unwrap());
 
         assert_eq!(
-            wildcard.for_client(local_client),
+            local_buyer.asks(|&client| wildcard.for_client(client)),
             Some(("http://127.0.0.1:43210".into(), "127.0.0.1".into()))
         );
         assert_eq!(
-            lan.for_client(lan_client),
+            lan_buyer.asks(|&client| lan.for_client(client)),
             Some(("http://192.168.50.3:8080".into(), "192.168.50.3".into()))
         );
-        assert!(loopback.for_client(lan_client).is_none());
-        assert!(lan.for_client(public_client).is_none());
-        assert!(wildcard.for_client(public_client).is_none());
+        assert!(
+            lan_buyer
+                .asks(|&client| loopback.for_client(client))
+                .is_none()
+        );
+        assert!(
+            public_buyer
+                .asks(|&client| lan.for_client(client))
+                .is_none()
+        );
+        assert!(
+            public_buyer
+                .asks(|&client| wildcard.for_client(client))
+                .is_none()
+        );
     }
 }

@@ -435,13 +435,14 @@ impl TankmanDescr {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn int_descr() {
+        let reader = Actor::named("Reader").who_can(IntCompactDescr::from_int);
         // The T110E4 sent with the vehicle commands.
-        let cd = IntCompactDescr::from_int(13089);
+        let cd = reader.reads(13089);
         assert_eq!(
             cd,
             IntCompactDescr {
@@ -456,13 +457,14 @@ mod tests {
             nation: 3,
             id: 7,
         };
-        assert_eq!(IntCompactDescr::from_int(big.to_int()), big);
+        assert_eq!(reader.reads(big.to_int()), big);
     }
 
     #[test]
     fn vehicle_descr() {
+        let client = Actor::named("Client").who_can(VehicleDescr::decode);
         let raw = b"!3g\x00\xa3\x00\xcd\x00\x0b\x00X\x004\x01\x07f\x00R\x00M\x00";
-        let descr = VehicleDescr::decode(raw).unwrap();
+        let descr = client.reads(raw).unwrap();
         assert_eq!((descr.nation, descr.type_id), (2, 51));
         assert_eq!(
             (descr.chassis, descr.engine, descr.fuel_tank, descr.radio),
@@ -476,7 +478,7 @@ mod tests {
     #[test]
     fn vehicle_descr_gap() {
         // A device in the first of three slots only.
-        let descr = VehicleDescr {
+        let client = Actor::named("Client").who_can(VehicleDescr {
             nation: 0,
             type_id: 300,
             chassis: 1,
@@ -488,18 +490,19 @@ mod tests {
             optional_devices: vec![None, None, Some(9)],
             extra_flags: 0,
             extra: vec![],
-        };
-        let raw = descr.encode();
+        });
+        let raw = client.asks(VehicleDescr::encode);
         assert_eq!(raw[0], 0x03);
         assert_eq!(raw[raw.len() - 3], 0b100);
-        assert_eq!(VehicleDescr::decode(&raw).unwrap(), descr);
+        assert_eq!(VehicleDescr::decode(&raw).unwrap(), *client.ability());
     }
 
     #[test]
     fn tankman_descr() {
+        let client = Actor::named("Client").who_can(TankmanDescr::decode);
         let raw =
             b"(\x043\t\x86\xa0\x05\t\x06&') \x01]\x02\xce\x00\x15\x00\x00\x17\xcfB\x00\x04\x00";
-        let descr = TankmanDescr::decode(raw).unwrap();
+        let descr = client.reads(raw).unwrap();
         assert_eq!(
             (descr.nation, descr.vehicle_type_id, descr.role),
             (2, 51, 4)

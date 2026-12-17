@@ -229,11 +229,11 @@ fn read_external_parent(
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::mercury::script::def::{Method, Property, PropertyFlags, VariableHeaderSize};
     use crate::mercury::script::ty::TyKind;
     use wot_resources::pxml::{self, Value};
+    use wot_screenplay::Actor;
 
     #[test]
     fn loads_definitions_and_component_metadata_from_a_bundle() {
@@ -265,7 +265,9 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             pxml::to_writer(std::fs::File::create(path).unwrap(), &definition).unwrap();
         }
-        let model = load(&ResourceBundle::open(directory.path()).unwrap()).unwrap();
+        let client =
+            Actor::named("Client").who_can(ResourceBundle::open(directory.path()).unwrap());
+        let model = client.asks(load).unwrap();
         assert!(model.entities.is_empty());
         let [component] = model.static_components.as_slice() else {
             panic!("expected one loaded component");
@@ -320,34 +322,39 @@ mod tests {
     /// therefore come before parents, and the child stays last.
     #[test]
     fn parents_are_folded_in_ahead_of_the_child() {
-        let mut child = iface(
+        let mut loader = Actor::named("Interface loader").who_can(iface(
             "HeroTank",
             &["ChildIface"],
             "vehicleGunPitch",
             "childMethod",
-        );
+        ));
 
         // Applied the way a chain resolves: nearest ancestor first, each prepend pushing
         // the older generation further to the front.
-        prepend_interface(
-            &mut child,
-            iface(
-                "ClientSelectableCameraVehicle",
-                &["ParentIface"],
-                "modelName",
-                "parentMethod",
-            ),
-        );
-        prepend_interface(
-            &mut child,
-            iface(
-                "ClientSelectableObject",
-                &["GrandIface"],
-                "edgeMode",
-                "grandMethod",
-            ),
-        );
+        loader.attempts_to(|child| {
+            prepend_interface(
+                child,
+                iface(
+                    "ClientSelectableCameraVehicle",
+                    &["ParentIface"],
+                    "modelName",
+                    "parentMethod",
+                ),
+            )
+        });
+        loader.attempts_to(|child| {
+            prepend_interface(
+                child,
+                iface(
+                    "ClientSelectableObject",
+                    &["GrandIface"],
+                    "edgeMode",
+                    "grandMethod",
+                ),
+            )
+        });
 
+        let child = loader.into_ability();
         assert_eq!(
             &*child.name, "HeroTank",
             "folding must not rename the child"
@@ -390,7 +397,7 @@ mod tests {
     #[test]
     fn flatten_resolves_chains_in_any_declaration_order() {
         // Deliberately declared child-first, deepest-first.
-        let mut entities = vec![
+        let mut loader = Actor::named("Entity loader").who_can(vec![
             entity(
                 1,
                 iface("HeroTank", &[], "vehicleGunPitch", "childMethod"),
@@ -407,14 +414,18 @@ mod tests {
                 iface("Sibling", &[], "siblingProp", "siblingMethod"),
                 Some("Selectable"),
             ),
-        ];
+        ]);
 
         // No entity here has an out-of-`entities` parent, so the resolver is never called.
-        flatten_parents(&mut entities, |name, _| {
-            panic!("unexpected external parent {name}")
-        })
-        .unwrap();
+        loader
+            .attempts_to(|entities| {
+                flatten_parents(entities, |name, _| {
+                    panic!("unexpected external parent {name}")
+                })
+            })
+            .unwrap();
 
+        let entities = loader.into_ability();
         assert_eq!(
             entities[0]
                 .interface

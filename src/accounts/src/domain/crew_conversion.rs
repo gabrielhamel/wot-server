@@ -91,6 +91,7 @@ impl CrewRoster {
 mod tests {
     use super::*;
     use crate::{CrewPassport, CrewSeat, CrewTraining};
+    use wot_screenplay::Actor;
 
     struct Catalog;
 
@@ -138,9 +139,15 @@ mod tests {
         }
     }
 
+    fn convert_crew(
+        depot: &mut BTreeMap<i32, u32>,
+    ) -> impl FnOnce(&mut CrewRoster) -> Result<(), ProgressionError> {
+        move |crew| crew.convert_undertrained(depot, &Catalog)
+    }
+
     #[test]
     fn converts_only_standard_active_barracks_members_below_the_limit_and_returns_skins() {
-        let mut crew = CrewRoster::default();
+        let mut player = Actor::named("Player").who_can(CrewRoster::default());
         for candidate in [
             CrewMember {
                 skin: Some(7),
@@ -167,16 +174,20 @@ mod tests {
             },
             member(0),
         ] {
-            crew.insert(candidate).unwrap();
+            player.attempts_to(|crew| crew.insert(candidate)).unwrap();
         }
         let mut depot = BTreeMap::from([(7, 2)]);
-        crew.convert_undertrained(&mut depot, &Catalog).unwrap();
+        player.attempts_to(convert_crew(&mut depot)).unwrap();
         assert_eq!(
-            crew.members.keys().copied().collect::<Vec<_>>(),
+            player
+                .asks(|crew| &crew.members)
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
             [2, 3, 4, 5]
         );
         assert_eq!(depot, BTreeMap::from([(7, 3), (100_000, 2), (20_000, 1)]));
-        crew.convert_undertrained(&mut depot, &Catalog).unwrap();
+        player.attempts_to(convert_crew(&mut depot)).unwrap();
         assert_eq!(depot[&7], 3);
     }
 
@@ -192,12 +203,16 @@ mod tests {
             (250_000, [0, 2, 3]),
             (250_001, [1, 0, 1]),
         ] {
-            let mut crew = CrewRoster::default();
-            crew.insert(member(total / 2)).unwrap();
-            crew.insert(member(total - total / 2)).unwrap();
+            let mut player = Actor::named("Player").who_can(CrewRoster::default());
+            player
+                .attempts_to(|crew| crew.insert(member(total / 2)))
+                .unwrap();
+            player
+                .attempts_to(|crew| crew.insert(member(total - total / 2)))
+                .unwrap();
             let mut depot = BTreeMap::new();
-            crew.convert_undertrained(&mut depot, &Catalog).unwrap();
-            assert!(crew.members.is_empty());
+            player.attempts_to(convert_crew(&mut depot)).unwrap();
+            assert!(player.asks(|crew| &crew.members).is_empty());
             let expected = [250_000, 100_000, 20_000]
                 .into_iter()
                 .zip(counts)
@@ -209,17 +224,20 @@ mod tests {
 
     #[test]
     fn xp_shares_round_down_per_member_and_rewards_stay_with_each_nation() {
-        let mut crew = CrewRoster::default();
+        let mut player = Actor::named("Player").who_can(CrewRoster::default());
         for nation in [0, 0, 1] {
-            crew.insert(CrewMember {
-                nation,
-                specialization: 2,
-                ..member(20_001)
-            })
-            .unwrap();
+            player
+                .attempts_to(|crew| {
+                    crew.insert(CrewMember {
+                        nation,
+                        specialization: 2,
+                        ..member(20_001)
+                    })
+                })
+                .unwrap();
         }
         let mut depot = BTreeMap::new();
-        crew.convert_undertrained(&mut depot, &Catalog).unwrap();
+        player.attempts_to(convert_crew(&mut depot)).unwrap();
         assert_eq!(depot, BTreeMap::from([(20_000, 1), (1_020_000, 1)]));
     }
 
@@ -229,17 +247,20 @@ mod tests {
             (2, 1, ProgressionError::CatalogUnavailable),
             (0, u32::MAX, ProgressionError::InvalidRequest),
         ] {
-            let mut crew = CrewRoster::default();
-            crew.insert(CrewMember {
-                nation,
-                skin: Some(7),
-                ..member(1)
-            })
-            .unwrap();
-            let before = crew.clone();
+            let mut player = Actor::named("Player").who_can(CrewRoster::default());
+            player
+                .attempts_to(|crew| {
+                    crew.insert(CrewMember {
+                        nation,
+                        skin: Some(7),
+                        ..member(1)
+                    })
+                })
+                .unwrap();
+            let before = player.asks(Clone::clone);
             let mut depot = BTreeMap::from([(20_000, existing)]);
-            assert_eq!(crew.convert_undertrained(&mut depot, &Catalog), Err(error));
-            assert_eq!(crew, before);
+            assert_eq!(player.attempts_to(convert_crew(&mut depot)), Err(error));
+            assert_eq!(player.ability(), &before);
             assert_eq!(depot, BTreeMap::from([(20_000, existing)]));
         }
     }

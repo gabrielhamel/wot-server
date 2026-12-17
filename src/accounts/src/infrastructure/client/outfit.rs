@@ -566,12 +566,16 @@ fn write_varint(bytes: &mut Vec<u8>, mut value: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wot_screenplay::Actor;
 
     #[test]
     fn reads_grouped_surfaces_and_ignores_the_vehicle_default_emblem() {
+        let client = Actor::named("Client").who_can(decode);
         // OUTFIT, camouflage and decal fields, then one entry in each array.
         let raw = [4, 12, 1, 1, 228, 118, 1, 3, 72, 16];
-        let decoded = decode(&raw, Some(72)).unwrap();
+        let decoded = client
+            .asks(|decode_outfit| decode_outfit(&raw, Some(72)))
+            .unwrap();
         let expected = Camouflage {
             id: 15_204,
             palette: 0,
@@ -584,14 +588,23 @@ mod tests {
                 .map(|(_, surface)| (surface, expected))
                 .collect()
         );
-        assert_eq!(decode(&encode(&decoded), None), Some(decoded));
-        assert_eq!(decode(&raw, Some(73)), None);
+        assert_eq!(
+            client.asks(|decode_outfit| decode_outfit(&encode(&decoded), None)),
+            Some(decoded)
+        );
+        assert_eq!(
+            client.asks(|decode_outfit| decode_outfit(&raw, Some(73))),
+            None
+        );
     }
 
     #[test]
     fn projected_decals_decode_native_defaults_and_keep_slot_order() {
+        let client = Actor::named("Client").who_can(decode);
         let raw = [4, 32, 2, 5, 8, 157, 117, 15, 8, 1, 152, 117, 2];
-        let outfit = decode(&raw, None).unwrap();
+        let outfit = client
+            .asks(|decode_outfit| decode_outfit(&raw, None))
+            .unwrap();
         assert_eq!(
             outfit.projection_decals,
             vec![
@@ -609,8 +622,15 @@ mod tests {
                 },
             ],
         );
-        assert_eq!(decode(&encode(&outfit), None), Some(outfit));
-        assert!(decode(&[4, 32, 4], None).is_none());
+        assert_eq!(
+            client.asks(|decode_outfit| decode_outfit(&encode(&outfit), None)),
+            Some(outfit)
+        );
+        assert!(
+            client
+                .asks(|decode_outfit| decode_outfit(&[4, 32, 4], None))
+                .is_none()
+        );
     }
 
     #[test]
@@ -632,37 +652,44 @@ mod tests {
             ]
             .into(),
         );
-        let outfits = battle_outfits(&cosmetics, 3, None);
+        let player = Actor::named("Player").who_can(cosmetics);
+        let outfits = player.asks(|state| battle_outfits(state, 3, None));
         let selected = decode(&outfits.summer, None).unwrap();
         assert_eq!(selected.style, common.style);
         assert_eq!(selected.paints, summer.paints);
         assert_eq!(decode(&outfits.winter, None).unwrap(), common);
-        let locked = battle_outfits(&cosmetics, 3, Some(986));
+        let locked = player.asks(|state| battle_outfits(state, 3, Some(986)));
         assert_eq!(locked.summer, encode_style(986));
     }
 
     #[test]
     fn round_trips_a_style_in_the_common_outfit() {
+        let client = Actor::named("Client").who_can(decode_outfits);
         let raw = [4, 16, 0xa3, 2];
-        let outfits = decode_outfits(&[15], [raw.as_slice()].into_iter(), None).unwrap();
+        let outfits = client
+            .asks(|decode_layout| decode_layout(&[15], [raw.as_slice()].into_iter(), None))
+            .unwrap();
         let outfit = &outfits[&OutfitSeason::Common];
         assert_eq!(outfit.style, Some(291));
         assert_eq!(encode(outfit), raw);
-        assert!(decode_outfits(&[2], [raw.as_slice()].into_iter(), None).is_none());
+        assert!(
+            client
+                .asks(|decode_layout| decode_layout(&[2], [raw.as_slice()].into_iter(), None))
+                .is_none()
+        );
     }
 
     #[test]
     fn decodes_style_markers_as_seasonal_replacements() {
+        let client = Actor::named("Client").who_can(decode_outfits);
         let common = [4, 16, 0xa3, 2];
         let different_style = [4, 16, 0xa4, 2];
         let summer_with_effect = [4, 17, 1, 3, 0xa3, 2];
+        let payloads = [summer_with_effect.as_slice(), &common, &common, &common];
         let seasons = [2, 15, 4, 1];
-        let layouts = decode_outfits(
-            &seasons,
-            [summer_with_effect.as_slice(), &common, &common, &common].into_iter(),
-            None,
-        )
-        .unwrap();
+        let layouts = client
+            .asks(|decode_layout| decode_layout(&seasons, payloads.iter().copied(), None))
+            .unwrap();
         assert_eq!(layouts.len(), 4);
         assert_eq!(layouts[&OutfitSeason::Common].style, Some(291));
         assert_eq!(layouts[&OutfitSeason::Summer].style, None);
@@ -671,11 +698,16 @@ mod tests {
         assert!(layouts[&OutfitSeason::Desert].is_empty());
 
         let mismatched = [different_style.as_slice(), &common];
-        assert!(decode_outfits(&[1, 15], mismatched.into_iter(), None).is_none());
+        assert!(
+            client
+                .asks(|decode_layout| decode_layout(&[1, 15], mismatched.iter().copied(), None))
+                .is_none()
+        );
     }
 
     #[test]
     fn rejects_invalid_seasons_and_unbounded_or_overlapping_components() {
+        let client = Actor::named("Client").who_can(decode);
         let overlap = [4, 4, 2, 1, 2, 5, 3, 16];
         let invalid = [
             overlap.as_slice(),
@@ -688,7 +720,10 @@ mod tests {
             &[4, 128, 4, 2, 3, 1, 16, 3, 1, 16], // Duplicate attachment anchor.
         ];
         for payload in invalid {
-            assert_eq!(decode(payload, None), None);
+            assert_eq!(
+                client.asks(|decode_outfit| decode_outfit(payload, None)),
+                None
+            );
         }
         for seasons in [[2, 2], [15, 15], [8, 2]] {
             assert_eq!(

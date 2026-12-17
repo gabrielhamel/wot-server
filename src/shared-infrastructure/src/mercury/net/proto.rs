@@ -1199,13 +1199,13 @@ impl Fragments {
 
 #[cfg(test)]
 mod tests {
-
     use opentelemetry::metrics::MeterProvider;
     use opentelemetry_sdk::metrics::{
         InMemoryMetricExporter, SdkMeterProvider,
         data::{AggregatedMetrics, MetricData},
     };
     use std::net::{Ipv4Addr, SocketAddr};
+    use wot_screenplay::Actor;
 
     use super::*;
     use crate::mercury::net::element::DebugElementFixed;
@@ -1236,13 +1236,17 @@ mod tests {
 
     /// What an endpoint receives doesn't number what it sends: the other end would wait
     /// forever for the numbers skipped.
+
     #[test]
     fn endpoint_numbers_independently() {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
         let first = next_reliable(&mut Protocol::new(), addr);
-        let mut server = Protocol::new();
-        accept_ten(&mut server, addr);
-        assert_eq!(next_reliable(&mut server, addr), first);
+        let mut gateway = Actor::named("Gateway").who_can(Protocol::new());
+        gateway.attempts_to(|server| accept_ten(server, addr));
+        assert_eq!(
+            gateway.attempts_to(|server| next_reliable(server, addr)),
+            first
+        );
     }
 
     #[test]
@@ -1252,12 +1256,13 @@ mod tests {
             .with_periodic_exporter(exporter.clone())
             .build();
         let meter = provider.meter("mercury-test");
-        let mut server = Protocol::new();
-        server.configure_metrics(&meter, "base");
-        let mut other_listener = Protocol::new();
-        other_listener.configure_metrics(&meter, "base");
+        let mut gateway = Actor::named("Gateway").who_can(Protocol::new());
+        gateway.attempts_to(|server| server.configure_metrics(&meter, "base"));
+        let mut other_gateway = Actor::named("Other gateway").who_can(Protocol::new());
+        other_gateway
+            .attempts_to(|other_listener| other_listener.configure_metrics(&meter, "base"));
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
-        accept_ten(&mut server, addr);
+        gateway.attempts_to(|server| accept_ten(server, addr));
 
         let packet = |sequence| {
             let mut packet = Packet::new();
@@ -1268,12 +1273,28 @@ mod tests {
             packet
         };
         for sequence in [8, 7, 10] {
-            assert!(server.accept(packet(Seq::ZERO + sequence), addr).is_err());
+            assert!(
+                gateway
+                    .attempts_to(|server| server.accept(packet(Seq::ZERO + sequence), addr))
+                    .is_err()
+            );
         }
-        assert!(server.accept(packet(Seq::ZERO + 9), addr).is_ok());
+        assert!(
+            gateway
+                .attempts_to(|server| server.accept(packet(Seq::ZERO + 9), addr))
+                .is_ok()
+        );
         // A new channel expects the last reliable sequence to be MAX.
-        assert!(other_listener.accept(packet(Seq::ZERO), addr).is_err());
-        assert!(other_listener.accept(packet(Seq::ZERO - 1), addr).is_ok());
+        assert!(
+            other_gateway
+                .attempts_to(|other_listener| other_listener.accept(packet(Seq::ZERO), addr))
+                .is_err()
+        );
+        assert!(
+            other_gateway
+                .attempts_to(|other_listener| other_listener.accept(packet(Seq::ZERO - 1), addr))
+                .is_ok()
+        );
 
         provider.force_flush().unwrap();
         let exports = exporter.get_finished_metrics().unwrap();

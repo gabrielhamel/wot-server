@@ -795,8 +795,8 @@ fn collect_data_props(
 
 #[cfg(test)]
 mod tests {
-
     use crate::mercury::script::{Arg, Interface, Method, TyKind, TySystem, VariableHeaderSize};
+    use wot_screenplay::Actor;
 
     use super::*;
 
@@ -846,6 +846,20 @@ mod tests {
             interface,
             has_client_class: true,
         }
+    }
+
+    fn properties(
+        interfaces: &[Interface],
+        components: &[Component],
+    ) -> impl FnOnce(&Interface) -> Vec<PropertyDef> {
+        move |entity| build_property_table(interfaces, entity, components)
+    }
+
+    fn base_methods(
+        interfaces: &[Interface],
+        components: &[Component],
+    ) -> impl FnOnce(&Interface) -> Vec<MethodDef> {
+        move |entity| build_method_table(interfaces, entity, base_methods_of, components)
     }
 
     /// Static-component properties continue the entity's client-server id space, appended
@@ -902,7 +916,8 @@ mod tests {
             ),
         ];
 
-        let table = build_property_table(&[], &entity, &components);
+        let client = Actor::named("Client").who_can(entity);
+        let table = client.asks(properties(&[], &components));
         let names: Vec<&str> = table.iter().map(|p| &*p.name).collect();
 
         assert_eq!(
@@ -994,7 +1009,8 @@ mod tests {
             },
         ];
 
-        let table = build_method_table(&[], &entity, base_methods_of, &components);
+        let client = Actor::named("Client").who_can(entity);
+        let table = client.asks(base_methods(&[], &components));
         let names: Vec<&str> = table.iter().map(|m| &*m.name).collect();
 
         assert_eq!(
@@ -1078,7 +1094,8 @@ mod tests {
             },
         ];
 
-        let table = build_method_table(&[], &entity, base_methods_of, &components);
+        let client = Actor::named("Client").who_can(entity);
+        let table = client.asks(base_methods(&[], &components));
         let names: Vec<&str> = table.iter().map(|m| &*m.name).collect();
 
         assert_eq!(
@@ -1122,7 +1139,8 @@ mod tests {
         );
 
         let interfaces = vec![iface];
-        let table = build_method_table(&interfaces, &entity, base_methods_of, &[]);
+        let client = Actor::named("Client").who_can(entity);
+        let table = client.asks(base_methods(&interfaces, &[]));
 
         let names: Vec<&str> = table.iter().map(|m| &*m.name).collect();
         assert_eq!(
@@ -1162,7 +1180,8 @@ mod tests {
             property("modelName", u8_ty.clone()),
         ];
 
-        let table = build_property_table(&[], &entity, &[]);
+        let client = Actor::named("Client").who_can(entity);
+        let table = client.asks(properties(&[], &[]));
 
         let names: Vec<&str> = table.iter().map(|p| &*p.name).collect();
         assert_eq!(

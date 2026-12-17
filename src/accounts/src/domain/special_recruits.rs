@@ -68,10 +68,11 @@ impl CrewRoster {
 mod tests {
     use super::*;
     use crate::domain::ProgressionError;
+    use wot_screenplay::Actor;
 
     #[test]
     fn special_recruit_uses_the_first_compatible_specialization_and_its_own_passport() {
-        let recruit = special_recruit();
+        let mut admin = Actor::named("Admin").who_can(special_recruit());
         let compatible = recruit_vehicle();
         let candidates = [
             CrewVehicle {
@@ -92,12 +93,14 @@ mod tests {
             },
             compatible,
         ];
-        let (crew, id) = CrewRoster::default()
-            .grant_special_recruit(recruit, candidates.into_iter(), 1)
+        let (crew, id) = admin
+            .attempts_to(|&mut recruit| {
+                CrewRoster::default().grant_special_recruit(recruit, candidates.into_iter(), 1)
+            })
             .unwrap();
         let member = &crew.members[&id];
         assert_eq!(member.specialization, 42);
-        assert_eq!(member.passport, recruit.passport);
+        assert_eq!(member.passport, admin.asks(|recruit| recruit.passport));
         assert_eq!(member.special_recruit, Some(99));
         assert_eq!(member.role, 1);
         assert!(member.female);
@@ -105,24 +108,32 @@ mod tests {
         assert_eq!(member.training, CrewTraining::default());
 
         assert!(matches!(
-            crew.grant_special_recruit(recruit, std::iter::empty(), 0),
+            admin.attempts_to(|&mut recruit| crew.grant_special_recruit(
+                recruit,
+                std::iter::empty(),
+                0
+            )),
             Err(GrantError::SpecialRecruitOwned),
         ));
     }
 
     #[test]
     fn special_recruit_requires_a_compatible_specialization_and_a_free_berth() {
-        let recruit = special_recruit();
+        let mut admin = Actor::named("Admin").who_can(special_recruit());
         assert!(matches!(
-            CrewRoster::default().grant_special_recruit(recruit, std::iter::empty(), 1),
+            admin.attempts_to(|&mut recruit| CrewRoster::default().grant_special_recruit(
+                recruit,
+                std::iter::empty(),
+                1
+            )),
             Err(GrantError::SpecialRecruitVehicle),
         ));
         assert!(matches!(
-            CrewRoster::default().grant_special_recruit(
+            admin.attempts_to(|&mut recruit| CrewRoster::default().grant_special_recruit(
                 recruit,
                 std::iter::once(recruit_vehicle()),
                 0
-            ),
+            )),
             Err(GrantError::Vehicle(ProgressionError::NoFreeBerth)),
         ));
     }

@@ -168,6 +168,7 @@ fn add_proceeds(credits: i64, unit: i64, count: u32) -> Result<i64, ProgressionE
 mod tests {
     use super::*;
     use crate::{Balances, OwnedVehicle};
+    use wot_screenplay::Actor;
 
     struct Prices;
     impl VehicleSaleCatalog for Prices {
@@ -230,12 +231,16 @@ mod tests {
 
     #[test]
     fn sells_previous_depot_stock_before_returning_loaded_shells_and_charges_for_demounting() {
-        let settled = settle(10).unwrap();
+        let mut seller = Actor::named("Seller").who_can(settle);
+        let settled = seller.attempts_to(|settle| settle(10)).unwrap();
         assert_eq!(settled.balances.credits, 212);
         assert_eq!(settled.balances.gold, 0);
         assert_eq!(settled.depot_shells.get(&2), Some(&9));
         assert_eq!(settled.progression.depot.get(&3), Some(&1));
         assert!(settled.vehicles.is_empty());
-        assert_eq!(settle(9).unwrap_err(), ProgressionError::NotEnoughSaleGold);
+        assert_eq!(
+            seller.attempts_to(|settle| settle(9)).unwrap_err(),
+            ProgressionError::NotEnoughSaleGold
+        );
     }
 }
