@@ -1,10 +1,6 @@
-use super::super::{Exported, collect, remote_parent, string_attribute, unsigned_attribute};
+use super::super::{remote_parent, string_attribute, unsigned_attribute};
 use super::*;
-use std::{
-    fs,
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{fs, path::Path};
 
 const GATE: u32 = 77;
 const TARGET_BEHIND_WALL: u32 = 11;
@@ -212,32 +208,7 @@ impl Connection {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "Requires WOT_QUICKYBABY_BIN and WOT_RESOURCE_DIR with a Lakeville elevation tile"]
-async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
-    let resources = cover_bundle();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = listener.local_addr().unwrap();
-    let (connection, mut connected) = mpsc::channel(1);
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(BotConnectorServer::new(CoverRange(connection)))
-            .serve_with_incoming(TcpListenerStream::new(listener)),
-    );
-
-    let exported = Arc::new(Mutex::new(Exported::default()));
-    let collector = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let collector_address = collector.local_addr().unwrap();
-    let router = axum::Router::new()
-        .fallback(collect)
-        .with_state(exported.clone());
-    tokio::spawn(async move { axum::serve(collector, router).await.unwrap() });
-    let _bot =
-        PackagedBot::start_with_resources(endpoint, Some(collector_address), resources.path());
-    let mut connection = tokio::time::timeout(Duration::from_secs(15), connected.recv())
-        .await
-        .unwrap()
-        .unwrap();
+async fn target_behind_wall(connection: &mut Connection) -> (api::State, u32) {
     let mut assignment = assignment(10);
     let mut state = assignment.state.take().unwrap();
     state.roster.retain(|row| row.vehicle != 12);
@@ -252,9 +223,63 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
     assignment.state = Some(state.clone());
     assignment.poses = Some(connection.poses.clone());
     connection.send(Message::BattleStarted(assignment)).await;
+    (state, shell_id)
+}
+
+fn switch_to_gate(mut state: api::State) -> impl AsyncFnOnce(&mut Connection) {
+    async move |connection| {
+        state.visible[0].health = 0;
+        state.visible.push(api::VehicleContact {
+            vehicle: TARGET_BEHIND_GATE,
+            health: 40,
+            ..Default::default()
+        });
+        connection.state(&state).await;
+        connection.poses = lane(TARGET_BEHIND_GATE, 50.0);
+        connection.pose().await;
+    }
+}
+
+async fn destroy_gate(connection: &mut Connection) {
+    let tick = connection.tick;
+    connection
+        .send(Message::SceneryChanged(api::SceneryChanged {
+            tick,
+            fragments: vec![api::DestroyedFragment {
+                native: GATE,
+                part: 1,
+            }],
+            traceparent: Some(TRACEPARENT.into()),
+        }))
+        .await;
+    connection.pose().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires WOT_QUICKYBABY_BIN and WOT_RESOURCE_DIR with a Lakeville elevation tile"]
+async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
+    let resources = cover_bundle();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (connection, mut connected) = mpsc::channel(1);
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(BotConnectorServer::new(CoverRange(connection)))
+            .serve_with_incoming(TcpListenerStream::new(listener)),
+    );
+
+    let (exported, collector_address) = start_collector().await;
+    let _bot =
+        PackagedBot::start_with_resources(endpoint, Some(collector_address), resources.path());
+    let connection = tokio::time::timeout(Duration::from_secs(15), connected.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut range = Actor::named("Range operator").who_can(connection);
+    let (state, shell_id) = range.attempts_to_async(target_behind_wall).await;
     let blocked_tick = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            connection.pose().await;
+            range.attempts_to_async(Connection::pose).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
             if let Some(tick) = exported.lock().unwrap().spans.iter().find_map(|span| {
                 (span.name == "bot.decide"
@@ -271,34 +296,21 @@ async fn packaged_quickybaby_clears_a_gate_and_resumes_fire_only_on_a_lane_witho
     .await
     .expect("the packaged bot must process the solid wall before changing lanes");
 
-    state.visible[0].health = 0;
-    state.visible.push(api::VehicleContact {
-        vehicle: TARGET_BEHIND_GATE,
-        health: 40,
-        ..Default::default()
-    });
-    connection.state(&state).await;
-    connection.poses = lane(TARGET_BEHIND_GATE, 50.0);
-    connection.pose().await;
+    range.attempts_to_async(switch_to_gate(state)).await;
     assert!(
-        matches!(connection.next_gun_action().await, Action::Fire(_)),
+        matches!(
+            range.attempts_to_async(Connection::next_gun_action).await,
+            Action::Fire(_)
+        ),
         "loaded AP should clear the gate"
     );
 
-    let tick = connection.tick;
-    connection
-        .send(Message::SceneryChanged(api::SceneryChanged {
-            tick,
-            fragments: vec![api::DestroyedFragment {
-                native: GATE,
-                part: 1,
-            }],
-            traceparent: Some(TRACEPARENT.into()),
-        }))
-        .await;
-    connection.pose().await;
+    range.attempts_to_async(destroy_gate).await;
     assert!(
-        matches!(connection.next_gun_action().await, Action::Fire(_)),
+        matches!(
+            range.attempts_to_async(Connection::next_gun_action).await,
+            Action::Fire(_)
+        ),
         "the bot should fire again at the exposed target"
     );
 

@@ -28,6 +28,67 @@ pub struct CosmeticFixtures {
     pub has_stat_trackers: bool,
 }
 
+impl CosmeticFixtures {
+    pub fn from_resources(resources: &wot_resources::ResourceBundle) -> Self {
+        use wot_resources::catalog::CustomizationTable;
+        let has_exterior_styles = resources
+            .customization()
+            .contains(CustomizationTable::Styles);
+        let has_extension_styles = resources.customization_extensions().any(|extension| {
+            extension.extension() == Some("last_stand")
+                && extension.contains(CustomizationTable::Styles)
+        });
+        let has_inscriptions = has_extension_styles
+            && resources
+                .customization()
+                .contains(CustomizationTable::PersonalNumbers);
+        let has_effects = has_inscriptions
+            && resources
+                .customization()
+                .contains(CustomizationTable::Modifications);
+        let has_decals = has_effects
+            && resources
+                .customization()
+                .contains(CustomizationTable::ProjectionDecals);
+        let has_paints = has_decals
+            && resources
+                .customization()
+                .contains(CustomizationTable::Paints);
+        let has_attachments = has_extension_styles
+            && resources
+                .customization()
+                .contains(CustomizationTable::Attachments);
+        let has_stat_trackers = has_attachments
+            && resources
+                .customization()
+                .contains(CustomizationTable::StatTrackers);
+        Self {
+            has_exterior_styles,
+            has_extension_styles,
+            has_inscriptions,
+            has_effects,
+            has_decals,
+            has_paints,
+            has_attachments,
+            has_stat_trackers,
+        }
+    }
+
+    pub fn expected_revision(&self, has_camouflage: bool) -> i64 {
+        if has_camouflage {
+            11 + i64::from(self.has_extension_styles)
+                + 5 * i64::from(self.has_inscriptions)
+                + 3 * i64::from(self.has_effects)
+                + 4 * i64::from(self.has_decals)
+                + 3 * i64::from(self.has_paints)
+                + 4 * i64::from(self.has_attachments)
+                + 4 * i64::from(self.has_stat_trackers)
+        } else {
+            7
+        }
+    }
+}
+
 pub fn exercise(
     peer: &mut Peer,
     dispatch: &ScriptDispatch,

@@ -44,6 +44,52 @@ Graphviz on PATH. The renderer validates CML, checks the pinned Context Mapper
 archive's SHA-256, normalizes randomized graph attributes and publishes SVGs
 only after all models render. The workflow regenerates them on `main`.
 
+## Writing a Screenplay test
+
+Start with the role whose behavior the test exercises. Give that **actor** an
+**ability**, such as a garage connection, a loaded magazine or access to a
+rendered page. A **task** changes state or performs an interaction. A
+**question** reads an observation. Keep the expected outcome in the test so
+the reader can see what distinguishes success from failure.
+
+In the [ammunition tests](../src/battles/src/domain/ammunition.rs), firing
+leaves two rounds in the magazine. Advancing the clock by five seconds restores
+the third round. The same tasks exercise different guns and reload times.
+
+```rust
+let mut loader = Actor::named("Loader")
+    .who_can(Ammunition::new(vec![(10, 1)], gun.capacity, true));
+
+assert!(loader.attempts_to(fire(&gun, now)).is_ok());
+assert_eq!(loader.asks(loaded_rounds(10)), 2);
+assert!(loader.attempts_to(advance_to(&gun, now + Duration::from_secs(5))));
+assert_eq!(loader.asks(loaded_rounds(10)), 3);
+```
+
+The [Rust actor](../tools/wot-screenplay/src/lib.rs) is a development dependency.
+Tasks take a mutable reference to the ability and questions take a shared one.
+Both can return values, including borrowed results and errors. Use
+`attempts_to_async` and `asks_async` for operations that await I/O. For a
+single-input decoder, give the actor the decoder and call `reads(payload)`.
+Compile-fail doctests still exercise the compiler directly.
+
+Keep tasks beside the tests that share them. Compose existing steps when a
+workflow repeats. For example, [entering the garage](../tests/support/player_actions.rs)
+combines requesting a ticket with handing it to BaseApp. A test that needs
+to make a grant during handoff can perform the two tasks separately. Give
+concurrent players their own actors and keep trace and persistence checks
+at the point where the result becomes observable.
+
+The [browser actor](../src/server-runtime/src/infrastructure/web/test/screenplay.ts)
+performs tasks in order. The [browser interactions](../src/server-runtime/src/infrastructure/web/test/browser.ts)
+use Testing Library controls. Compose them with `sequence` for actions such
+as [granting a resource](../src/player-administration/src/presentation/web/grants.web.test.tsx).
+
+```ts
+await operator.attemptsTo(openGarage("Demo Commander"), grantResource(25));
+expect(await operator.asks(message("Could not reach the server."))).toBeVisible();
+```
+
 ## Browser pages
 
 Rust builds of the server need Node.js and npm for the web bundle. To run

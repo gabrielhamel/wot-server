@@ -1,5 +1,7 @@
 use super::{
-    Peer, ammunition_flow, camouflage_flow, dict, equipment_flow, player_fixture, telemetry_capture,
+    Peer, ammunition_flow, camouflage_flow, dict,
+    player_actions::{enter_garage, player, sync_garage},
+    player_fixture, telemetry_capture,
 };
 use axum::{
     Router,
@@ -9,7 +11,6 @@ use axum::{
 use opentelemetry::trace::{SpanId, TraceId};
 use serde_json::{Value, json};
 use std::{
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,26 +18,63 @@ use std::{
     time::{Duration, Instant},
 };
 use tower::ServiceExt;
-use wot_accounts::test_support::{Accounts, GarageCatalog, PostgresAccounts};
+use wot_accounts::test_support::{Accounts, GarageCatalog};
 use wot_platform::client_formats::pickle::Value as Pickle;
-use wot_platform::mercury::{
-    app::{dispatch::ScriptDispatch, login::element::LoginResponse},
-    script::Value as WireValue,
-};
+use wot_platform::mercury::{app::dispatch::ScriptDispatch, script::Value as WireValue};
 use wot_player_sessions::{Gateway, GatewayConfig};
+
+use wot_screenplay::Actor;
+
+struct StoreSession<'a> {
+    router: &'a Router,
+    token: Option<&'a str>,
+    runtime: &'a tokio::runtime::Handle,
+}
+
+fn shopper<'a>(
+    router: &'a Router,
+    runtime: &'a tokio::runtime::Handle,
+    token: Option<&'a str>,
+) -> Actor<StoreSession<'a>> {
+    Actor::named("Store customer").who_can(StoreSession {
+        router,
+        token,
+        runtime,
+    })
+}
+
+fn store_catalog(shop: &StoreSession<'_>) -> (StatusCode, Value) {
+    shop.runtime
+        .block_on(store_request(shop.router, shop.token, None))
+}
+
+fn place_order(order: &Value) -> impl FnOnce(&mut StoreSession<'_>) -> (StatusCode, Value) {
+    move |shop| {
+        shop.runtime
+            .block_on(store_request(shop.router, shop.token, Some(order)))
+    }
+}
+
+fn race_orders(
+    order: &Value,
+) -> impl FnOnce(&mut StoreSession<'_>) -> ((StatusCode, Value), (StatusCode, Value)) {
+    move |shop| {
+        shop.runtime.block_on(async {
+            tokio::join!(
+                store_request(shop.router, shop.token, Some(order)),
+                store_request(shop.router, shop.token, Some(order)),
+            )
+        })
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn store_purchase_updates_the_garage_and_rejects_replay() {
     telemetry_capture::exporter();
-    let database_url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
-    let resource_dir = std::env::var("WOT_RESOURCE_DIR").unwrap();
-    let resources = wot_resources::ResourceBundle::open(Path::new(&resource_dir)).unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(&database_url, 4)
-            .await
-            .unwrap(),
-    );
+    let server = player_fixture::TestServer::from_environment();
+    let resources = server.resources();
+    let repository = server.repository(4).await;
     let accounts = Accounts::new(repository.clone());
     let expiry_test_db = repository.connection_pool();
     let username = format!(
@@ -169,10 +207,8 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
     let runtime = tokio::runtime::Handle::current();
     let exercise = tokio::task::spawn_blocking(move || {
-        let request = |token: Option<&str>, order: Option<&Value>| {
-            runtime.block_on(store_request(&router, token, order))
-        };
-        assert_eq!(request(None, None).0, StatusCode::UNAUTHORIZED);
+        let visitor = shopper(&router, &runtime, None);
+        assert_eq!(visitor.asks(store_catalog).0, StatusCode::UNAUTHORIZED);
         let before = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         let checkout = || runtime.block_on(checkout_access.checkout(
             wot_player_sessions::contract::StoreCustomer::Dashboard(account_id),
@@ -193,24 +229,20 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert_eq!(after.balances.gold, before.balances.gold);
         assert_eq!(after.progression.premium_expires_at, before.progression.premium_expires_at);
         let connect = || {
-            let mut peer = Peer::new(None);
-            let LoginResponse::Success(ticket) = peer.authenticate(login, &username, "store")
-            else {
-                panic!("Expected a garage handoff");
-            };
-            peer.handoff(ticket);
-            peer.until(&dispatch, |p| p.created && p.shown);
-            let state = equipment_flow::full_cache(&mut peer, &dispatch);
-            let token = peer
+            let mut customer = player("Store customer");
+            customer.attempts_to(enter_garage(&dispatch, login, &username, "store"));
+            let state = customer.attempts_to(sync_garage(&dispatch));
+            let token = customer.asks(|peer| peer
                 .shop_url
                 .as_ref()
                 .unwrap()
                 .strip_prefix("http://192.168.1.3:8081/shop/#")
                 .unwrap()
-                .to_owned();
-            (peer, token, state)
+                .to_owned());
+            (customer.into_ability(), token, state)
         };
         let (mut peer, token, state) = connect();
+        let mut customer = shopper(&router, &runtime, Some(&token));
         let expect_tech_tree_unlocks = |data: &Pickle| {
             let Pickle::Set(unlocks) = dict(&dict(data, "economics"), "unlocks") else {
                 panic!("Expected Tech Tree economics unlocks");
@@ -227,7 +259,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         ]);
         peer.until(&dispatch, |peer| peer.responses.contains(&(809, 0)));
         expect_tech_tree_unlocks(&ammunition_flow::receipt(&peer, 809));
-        let (status, catalog) = request(Some(&token), None);
+        let (status, catalog) = customer.asks(store_catalog);
         assert_eq!(status, StatusCode::OK);
         let offers = catalog["offers"].as_array().unwrap();
         for hidden in [test_tank, t30_fl, t22] {
@@ -280,34 +312,29 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let mut unknown_currency = order.clone();
         unknown_currency["price"]["currency"] = json!("free_xp");
         assert_eq!(
-            request(Some(&token), Some(&unknown_currency)).0,
+            customer.attempts_to(place_order(&unknown_currency)).0,
             StatusCode::BAD_REQUEST
         );
         assert_invalid_store_order_trace();
         let mut wrong_price = order.clone();
         wrong_price["price"]["amount"] = json!(cost - 1);
         assert_eq!(
-            request(Some(&token), Some(&wrong_price)).0,
+            customer.attempts_to(place_order(&wrong_price)).0,
             StatusCode::CONFLICT
         );
         assert_store_quote_rejection(account_id, item as i32, ("credits", cost - 1), 409, "stale");
         let mut unknown = order.clone();
         unknown["item"] = json!(-42);
         assert_eq!(
-            request(Some(&"A".repeat(43)), Some(&unknown)).0,
+            shopper(&router, &runtime, Some(&"A".repeat(43))).attempts_to(place_order(&unknown)).0,
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(
-            request(Some(&token), Some(&unknown)).0,
+            customer.attempts_to(place_order(&unknown)).0,
             StatusCode::NOT_FOUND
         );
 
-        let (first, second) = runtime.block_on(async {
-            tokio::join!(
-                store_request(&router, Some(&token), Some(&order)),
-                store_request(&router, Some(&token), Some(&order)),
-            )
-        });
+        let (first, second) = customer.attempts_to(race_orders(&order));
         let (committed, rejected) = if first.0 == StatusCode::OK {
             (first, second)
         } else {
@@ -330,13 +357,13 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             Pickle::I64(credits - cost)
         );
         assert_depot_item(&diff, item);
-        assert_eq!(request(Some(&token), Some(&order)).0, StatusCode::CONFLICT);
+        assert_eq!(customer.attempts_to(place_order(&order)).0, StatusCode::CONFLICT);
         let persisted = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         assert_eq!(persisted.revision, revision + 1);
         assert_eq!(persisted.balances.credits, credits - cost);
         let new_order = json!({"item": item, "price": offer["price"], "revision": committed.1["revision"]});
         assert_eq!(
-            request(Some(&token), Some(&new_order)).0,
+            customer.attempts_to(place_order(&new_order)).0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
         let offers = committed.1["offers"].as_array().unwrap();
@@ -345,7 +372,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         ).unwrap();
         let locked_order = json!({"item": locked["item"], "price": locked["price"], "revision": committed.1["revision"]});
         assert_eq!(
-            request(Some(&token), Some(&locked_order)).0,
+            customer.attempts_to(place_order(&locked_order)).0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
         for (category, count) in [
@@ -388,7 +415,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert_eq!(premium_offer["price"], json!({"currency": "gold", "amount": 250}));
         let mut premium_order = json!({"item": -1, "price": premium_offer["price"], "revision": committed.1["revision"]});
         let before = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
-        let (status, activated) = request(Some(&token), Some(&premium_order));
+        let (status, activated) = customer.attempts_to(place_order(&premium_order));
         assert_eq!(status, StatusCode::OK);
         assert!(!runtime.block_on(accounts.save_progression(&stale_premium)).unwrap());
         let expiry = activated["premium_expires_at"].as_u64().unwrap();
@@ -397,9 +424,9 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let premium_diff = next_update(&mut peer, &dispatch, revision + 2);
         assert_eq!(dict(&dict(&premium_diff, "premium"), "premMask"), Pickle::I64(2));
         assert_eq!(dict(&dict(&premium_diff, "stats"), "gold"), Pickle::I64(11950));
-        assert_eq!(request(Some(&token), Some(&premium_order)).0, StatusCode::CONFLICT);
+        assert_eq!(customer.attempts_to(place_order(&premium_order)).0, StatusCode::CONFLICT);
         premium_order["revision"] = activated["revision"].clone();
-        let (status, extended) = request(Some(&token), Some(&premium_order));
+        let (status, extended) = customer.attempts_to(place_order(&premium_order));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(extended["premium_expires_at"], expiry + 86_400);
         let premium_diff = next_update(&mut peer, &dispatch, revision + 3);
@@ -408,12 +435,12 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let bond_item = extended["offers"].as_array().unwrap().iter()
             .find(|offer| offer["category"] == "bond_vehicles" && offer["name"] == "TOG II*").unwrap();
         let bond_order = json!({"item": bond_item["item"], "price": bond_item["price"], "revision": extended["revision"]});
-        let (status, purchased) = request(Some(&token), Some(&bond_order));
+        let (status, purchased) = customer.attempts_to(place_order(&bond_order));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(find_offer(&purchased, bond_item["item"].as_i64().unwrap())["availability"], "in_garage");
         let mut duplicate = bond_order.clone();
         duplicate["revision"] = purchased["revision"].clone();
-        let (status, reason) = request(Some(&token), Some(&duplicate));
+        let (status, reason) = customer.attempts_to(place_order(&duplicate));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(reason, "This vehicle is already in your garage.");
         assert_owned_vehicle_rejection(account_id, bond_item["item"].as_i64().unwrap());
@@ -437,7 +464,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             let rows = [(1, outfit), (2, outfit), (4, outfit), (15, outfit)];
             camouflage_flow::send_outfits(&mut peer, &dispatch, request_id, inventory_id, &rows, -1);
             let style_order = json!({"item": style_item, "price": store_style["price"], "revision": fitted["revision"]});
-            let (status, styled) = request(Some(&token), Some(&style_order));
+            let (status, styled) = customer.attempts_to(place_order(&style_order));
             assert_eq!(status, StatusCode::OK);
             assert_eq!(find_offer(&styled, style_item)["in_depot"], 1);
 
@@ -447,16 +474,16 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             let diff = next_update(&mut peer, &dispatch, revision + 1);
             assert_style_fitted(&diff, vehicle_type, style_id, outfit, true);
             camouflage_flow::send_outfits(&mut peer, &dispatch, request_id + 3, inventory_id, &rows, 0);
-            fitted = request(Some(&token), None).1;
+            fitted = customer.asks(store_catalog).1;
             assert_eq!(fitted["revision"], (revision + 1).to_string());
             assert_eq!(find_offer(&fitted, style_item)["in_depot"], 0);
 
             let empty = [(15, &[][..]), (1, &[][..]), (2, &[][..]), (4, &[][..])];
             camouflage_flow::send_outfits(&mut peer, &dispatch, request_id + 4, inventory_id, &empty, 0);
-            let removed = request(Some(&token), None).1;
+            let removed = customer.asks(store_catalog).1;
             assert_eq!(find_offer(&removed, style_item)["in_depot"], 1);
             camouflage_flow::send_outfits(&mut peer, &dispatch, request_id + 5, inventory_id, &rows, 0);
-            fitted = request(Some(&token), None).1;
+            fitted = customer.asks(store_catalog).1;
             assert_eq!(fitted["revision"], (revision + 3).to_string());
             assert_eq!(find_offer(&fitted, style_item)["in_depot"], 0);
             assert_style_traces(account_id, request_id, style_id);
@@ -475,30 +502,30 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let buy_su = json!({"item": su_gold["item"], "price": su_gold["price"], "revision": fitted["revision"]});
         let mut wrong_currency = buy_su.clone();
         wrong_currency["price"]["currency"] = json!("bonds");
-        assert_eq!(request(Some(&token), Some(&wrong_currency)).0, StatusCode::CONFLICT);
+        assert_eq!(customer.attempts_to(place_order(&wrong_currency)).0, StatusCode::CONFLICT);
         assert_store_quote_rejection(account_id, su_gold["item"].as_i64().unwrap() as i32, ("bonds", 2900), 409, "stale");
-        let (status, purchased_su) = request(Some(&token), Some(&buy_su));
+        let (status, purchased_su) = customer.attempts_to(place_order(&buy_su));
         assert_eq!(status, StatusCode::OK);
         assert!(su_offers(&purchased_su).iter().all(|offer| offer["availability"] == "in_garage"));
-        assert_eq!(request(Some(&token), Some(&buy_su)).0, StatusCode::CONFLICT);
+        assert_eq!(customer.attempts_to(place_order(&buy_su)).0, StatusCode::CONFLICT);
         let su_revision = purchased_su["revision"].as_str().unwrap().parse::<i64>().unwrap();
         let diff = next_update(&mut peer, &dispatch, su_revision);
         assert_eq!(dict(&dict(&diff, "stats"), "gold"), Pickle::I64(8800));
         assert_eq!(dict(&dict(&diff, "stats"), "crystal"), Pickle::I64(0));
         super::depot_flow::send_array(&mut peer, &dispatch, 816, 301, &[1, bz176, 0, 0, -1, 0], -1);
         let buy_bz = json!({"item": bz176, "price": bz_offer["price"], "revision": purchased_su["revision"]});
-        let (status, purchased_bz) = request(Some(&token), Some(&buy_bz));
+        let (status, purchased_bz) = customer.attempts_to(place_order(&buy_bz));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(find_offer(&purchased_bz, i64::from(bz176))["availability"], "in_garage");
-        assert_eq!(request(Some(&token), Some(&buy_bz)).0, StatusCode::CONFLICT);
+        assert_eq!(customer.attempts_to(place_order(&buy_bz)).0, StatusCode::CONFLICT);
         let diff = next_update(&mut peer, &dispatch, su_revision + 1);
         assert_eq!(dict(&dict(&diff, "stats"), "gold"), Pickle::I64(0));
         premium_order["revision"] = purchased_bz["revision"].clone();
-        assert_eq!(request(Some(&token), Some(&premium_order)).0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(customer.attempts_to(place_order(&premium_order)).0, StatusCode::UNPROCESSABLE_ENTITY);
 
         peer.disconnect();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while request(Some(&token), None).0 != StatusCode::UNAUTHORIZED {
+        while customer.asks(store_catalog).0 != StatusCode::UNAUTHORIZED {
             assert!(
                 std::time::Instant::now() < deadline,
                 "Disconnected Store token still accepted"
@@ -506,20 +533,21 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         let (mut reconnected, fresh_token, state) = connect();
+        let mut returning = shopper(&router, &runtime, Some(&fresh_token));
         assert_ne!(fresh_token, token);
         assert_depot_item(&state, item);
         for (_, _, _, vehicle_type, style_id, outfit) in styles {
             assert_style_fitted(&state, vehicle_type, style_id, outfit, false);
         }
         assert_eq!(dict(&dict(&state, "premium"), "premMask"), Pickle::I64(2));
-        assert_eq!(request(Some(&fresh_token), None).1["premium_expires_at"], expiry + 86_400);
+        assert_eq!(returning.asks(store_catalog).1["premium_expires_at"], expiry + 86_400);
         assert_eq!(
-            request(Some(&fresh_token), Some(&order)).0,
+            returning.attempts_to(place_order(&order)).0,
             StatusCode::CONFLICT
         );
         reconnected.disconnect();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while request(Some(&fresh_token), None).0 != StatusCode::UNAUTHORIZED {
+        while returning.asks(store_catalog).0 != StatusCode::UNAUTHORIZED {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -534,6 +562,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
                 .execute(&expiry_test_db)
         ).unwrap();
         let (mut expiring, expiry_token, state) = connect();
+        let mut subscriber = shopper(&router, &runtime, Some(&expiry_token));
         assert_eq!(dict(&dict(&state, "premium"), "premMask"), Pickle::I64(2));
         let current = dict(&state, "rev");
         expiring.until(&dispatch, |peer| {
@@ -542,7 +571,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
                     && dict(&dict(&ammunition_flow::pickle_value(&args[0]), "premium"), "premMask") == Pickle::I64(0)
             })
         });
-        let (status, expired) = request(Some(&expiry_token), None);
+        let (status, expired) = subscriber.asks(store_catalog);
         assert_eq!(status, StatusCode::OK);
         assert!(expired["premium_expires_at"].is_null());
         let persisted = runtime.block_on(accounts.snapshot(account_id)).unwrap();
@@ -564,7 +593,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         super::depot_flow::send_array(&mut expiring, &dispatch, 814, 301, &[1, pz_s35, 0, 0, -1, 0], 0);
         let diff = next_update(&mut expiring, &dispatch, persisted.revision + 2);
         assert_eq!(dict(&dict(&diff, "stats"), "gold"), Pickle::I64(300));
-        let (_, current_store) = request(Some(&expiry_token), None);
+        let (_, current_store) = subscriber.asks(store_catalog);
         assert_eq!(find_offer(&current_store, i64::from(pz_s35))["availability"], "in_garage");
         super::depot_flow::send_array(&mut expiring, &dispatch, 815, 301, &[1, pz_s35, 0, 0, -1, 0], -1);
         let saved = runtime.block_on(accounts.snapshot(account_id)).unwrap();
@@ -578,10 +607,10 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             "price": offer["price"],
             "revision": current_store["revision"],
         });
-        let (status, purchased) = request(Some(&expiry_token), Some(&order));
+        let (status, purchased) = subscriber.attempts_to(place_order(&order));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(find_offer(&purchased, improved_item)["in_depot"], 1);
-        assert_eq!(request(Some(&expiry_token), Some(&order)).0, StatusCode::CONFLICT);
+        assert_eq!(subscriber.attempts_to(place_order(&order)).0, StatusCode::CONFLICT);
         let diff = next_update(&mut expiring, &dispatch, saved.revision + 1);
         assert_eq!(dict(&dict(&diff, "stats"), "crystal"), Pickle::I64(saved.balances.bonds - improved_price));
         assert_depot_item(&diff, improved_item);
@@ -597,7 +626,7 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
             (beijing_opera, 5, StatusCode::CONFLICT),
         ] {
             let order = json!({"item": item, "price": {"currency": "gold", "amount": amount}, "revision": purchased["revision"]});
-            assert_eq!(request(Some(&expiry_token), Some(&order)).0, expected);
+            assert_eq!(subscriber.attempts_to(place_order(&order)).0, expected);
         }
         let saved = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         assert_eq!(saved.revision, persisted.revision);
@@ -605,18 +634,18 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         assert_store_quote_rejection(account_id, test_tank, ("gold", 100), 404, "offer_unavailable");
         assert_store_quote_rejection(account_id, t22, ("gold", 5), 404, "offer_unavailable");
 
-        let skin_catalog = request(Some(&expiry_token), None).1;
+        let skin_catalog = subscriber.asks(store_catalog).1;
         let birthday = skin_catalog["offers"].as_array().unwrap().iter()
             .find(|offer| offer["name"] == "Birthday Skill4ltu").unwrap();
         let birthday_item = birthday["item"].as_i64().unwrap();
         let before = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         let buy_birthday = json!({"item": birthday_item, "price": birthday["price"], "revision": skin_catalog["revision"]});
-        let (status, with_skin) = request(Some(&expiry_token), Some(&buy_birthday));
+        let (status, with_skin) = subscriber.attempts_to(place_order(&buy_birthday));
         assert_eq!(status, StatusCode::OK, "{with_skin}");
         assert_eq!(find_offer(&with_skin, birthday_item)["in_depot"], 1);
         let diff = next_update(&mut expiring, &dispatch, before.revision + 1);
         assert_eq!(dict(&dict(&diff, "stats"), "credits"), Pickle::I64(before.balances.credits - 50_000));
-        assert_eq!(request(Some(&expiry_token), Some(&buy_birthday)).0, StatusCode::CONFLICT);
+        assert_eq!(subscriber.attempts_to(place_order(&buy_birthday)).0, StatusCode::CONFLICT);
         assert_store_traces(account_id, birthday_item, "credits", 50_000, "accounts.crew_skins.check_purchase_limit");
 
         let curated = with_skin["offers"].as_array().unwrap().iter()
@@ -624,12 +653,12 @@ async fn store_purchase_updates_the_garage_and_rejects_replay() {
         let curated_item = curated["item"].as_i64().unwrap();
         assert_eq!(curated["price"], json!({"currency": "gold", "amount": 200}));
         let quoted = json!({"item": curated_item, "price": curated["price"], "revision": with_skin["revision"]});
-        let (status, purchased_skin) = request(Some(&expiry_token), Some(&quoted));
+        let (status, purchased_skin) = subscriber.attempts_to(place_order(&quoted));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(find_offer(&purchased_skin, curated_item)["in_depot"], 1);
         let bought_in_store = runtime.block_on(accounts.snapshot(account_id)).unwrap();
         assert_eq!((bought_in_store.balances.gold, bought_in_store.balances.credits), (100, 50_000));
-        assert_eq!(request(Some(&expiry_token), Some(&quoted)).0, StatusCode::CONFLICT);
+        assert_eq!(subscriber.attempts_to(place_order(&quoted)).0, StatusCode::CONFLICT);
         assert_store_traces(account_id, curated_item, "gold", 200, "accounts.crew_skins.check_purchase_limit");
 
         super::depot_flow::send_four(&mut expiring, &dispatch, 818, 302, [1, curated_item, 1, 0], 0);

@@ -11,6 +11,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+use wot_screenplay::Actor;
 
 struct WebFixture {
     directory: PathBuf,
@@ -27,9 +28,7 @@ impl Drop for WebFixture {
     }
 }
 
-#[test]
-#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
-fn admin_and_shop_share_one_listener_with_separate_authorization() {
+fn launch_web_server() -> (WebFixture, SocketAddr) {
     let resources = fs::canonicalize(std::env::var_os("WOT_RESOURCE_DIR").unwrap()).unwrap();
     let database_url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
     let suffix = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
@@ -52,7 +51,6 @@ fn admin_and_shop_share_one_listener_with_separate_authorization() {
         .unwrap()
         .local_addr()
         .unwrap();
-    let admin_cookie = "wot_admin_session=not-a-session";
     let key = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
     let key_path = fixture.directory.join("web-test-login.pem");
     let log_path = fixture.directory.join("server.log");
@@ -100,35 +98,72 @@ fn admin_and_shop_share_one_listener_with_separate_authorization() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    (fixture, address)
+}
+
+#[test]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
+fn admin_and_shop_share_one_listener_with_separate_authorization() {
+    let (_server, address) = launch_web_server();
+    let visitor = Actor::named("Visitor").who_can(address);
+    let admin_cookie = "wot_admin_session=not-a-session";
     for route in ["/dashboard", "/dashboard/", "/shop", "/shop/"] {
-        let page = get(address, route, None);
+        let page = visitor.asks(get(route, None));
         assert!(page.starts_with("HTTP/1.1 200"), "{route}: {page}");
         assert!(page.contains("Shared UI entry"));
         assert!(page.contains("cache-control: no-store"));
     }
-    let shop = get(address, "/shop/", None);
+    let shop = visitor.asks(get("/shop/", None));
     assert!(shop.contains("script-src 'self';"));
     assert!(shop.contains("style-src 'self' 'unsafe-inline'; font-src 'self';"));
     assert!(!shop.contains("script-src 'self' 'unsafe-inline'"));
     assert!(shop.contains("form-action 'none'"));
     for route in ["/dashboard", "/dashboard/"] {
-        let dashboard = get(address, route, None);
+        let dashboard = visitor.asks(get(route, None));
         assert!(dashboard.contains("form-action 'self'"));
     }
     for route in ["/admin", "/admin/"] {
-        assert!(get(address, route, None).starts_with("HTTP/1.1 404"));
+        assert!(visitor.asks(get(route, None)).starts_with("HTTP/1.1 404"));
     }
-    let root = get(address, "/", None);
+    let root = visitor.asks(get("/", None));
     assert!(root.starts_with("HTTP/1.1 307") && root.contains("location: /dashboard/"));
-    assert!(get(address, "/assets/test.js", None).starts_with("HTTP/1.1 200"));
-    assert!(get(address, "/api/admin/session", None).starts_with("HTTP/1.1 200"));
-    assert!(get(address, "/api/admin/players", None).starts_with("HTTP/1.1 401"));
-    assert!(get(address, "/api/admin/me/shop/catalog", None).starts_with("HTTP/1.1 401"));
-    assert!(get(address, "/api/shop/catalog", Some(admin_cookie)).starts_with("HTTP/1.1 401"));
-    assert!(get(address, "/api/shop/missing", None).starts_with("HTTP/1.1 404"));
+    assert!(
+        visitor
+            .asks(get("/assets/test.js", None))
+            .starts_with("HTTP/1.1 200")
+    );
+    assert!(
+        visitor
+            .asks(get("/api/admin/session", None))
+            .starts_with("HTTP/1.1 200")
+    );
+    assert!(
+        visitor
+            .asks(get("/api/admin/players", None))
+            .starts_with("HTTP/1.1 401")
+    );
+    assert!(
+        visitor
+            .asks(get("/api/admin/me/shop/catalog", None))
+            .starts_with("HTTP/1.1 401")
+    );
+    assert!(
+        visitor
+            .asks(get("/api/shop/catalog", Some(admin_cookie)))
+            .starts_with("HTTP/1.1 401")
+    );
+    assert!(
+        visitor
+            .asks(get("/api/shop/missing", None))
+            .starts_with("HTTP/1.1 404")
+    );
 }
 
-fn get(address: SocketAddr, path: &str, cookie: Option<&str>) -> String {
+fn get(path: &str, cookie: Option<&str>) -> impl FnOnce(&SocketAddr) -> String {
+    move |address| request(*address, path, cookie)
+}
+
+fn request(address: SocketAddr, path: &str, cookie: Option<&str>) -> String {
     let mut stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))

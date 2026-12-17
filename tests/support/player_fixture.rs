@@ -4,6 +4,39 @@ use argon2::{
     password_hash::{SaltString, rand_core::OsRng},
 };
 use wot_accounts::test_support::PostgresAccounts;
+use wot_screenplay::Actor;
+
+pub struct TestServer {
+    pub database_url: String,
+    resource_dir: std::path::PathBuf,
+}
+
+impl TestServer {
+    pub fn from_environment() -> Self {
+        Self {
+            database_url: std::env::var("WOT_TEST_DATABASE_URL").expect("WOT_TEST_DATABASE_URL"),
+            resource_dir: std::env::var_os("WOT_RESOURCE_DIR")
+                .expect("WOT_RESOURCE_DIR")
+                .into(),
+        }
+    }
+
+    pub fn resources(&self) -> wot_resources::ResourceBundle {
+        wot_resources::ResourceBundle::open(&self.resource_dir).unwrap()
+    }
+
+    pub async fn repository(&self, connections: u32) -> PostgresAccounts {
+        PostgresAccounts::new(
+            wot_server_runtime::test_support::connect_database(&self.database_url, connections)
+                .await
+                .unwrap(),
+        )
+    }
+}
+
+pub fn server_operator() -> Actor<TestServer> {
+    Actor::named("Server operator").who_can(TestServer::from_environment())
+}
 
 pub async fn insert_player(
     repository: &PostgresAccounts,

@@ -106,8 +106,9 @@ tests/support/ammunition_flow.rs, invoked by the PostgreSQL encrypted garage tes
 sends rejected requests followed by unload/reload/replacement commands. It checks
 actual update packets, depot deletions, balances, purchase receipts, idempotency
 and full resynchronization. Reconnecting yields the identical saved cache.
-tests/garage.rs also reopens the database pool, races two commits from one
-revision and checks rollback when ownership disappears.
+The [garage test](../tests/garage.rs) reopens the database pool. Its
+[persistence checks](../tests/support/garage_persistence.rs) race two commits
+from one revision and verify rollback when ownership disappears.
 
 These are PostgreSQL and real Mercury transport tests with synthetic peers and
 installed client resources. The ammunition panel has not yet been visually tested

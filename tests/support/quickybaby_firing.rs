@@ -1,4 +1,5 @@
-use super::PackagedBot;
+use super::{Exported, PackagedBot, collect};
+use std::{net::SocketAddr, sync::Mutex};
 use std::{
     sync::{Arc, LazyLock},
     time::Duration,
@@ -13,6 +14,7 @@ use wot_bot_protocol::{
     command::Action,
     server_message::Message,
 };
+use wot_screenplay::Actor;
 
 struct FiringRange(mpsc::Sender<api::Seat>);
 
@@ -320,20 +322,7 @@ fn aligned_poses(bot_id: u32) -> api::Poses {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "Requires WOT_QUICKYBABY_BIN and WOT_RESOURCE_DIR with Lakeville geometry"]
-async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_reload() {
-    use super::{Exported, Value, attribute, collect, string_attribute, unsigned_attribute};
-    use std::sync::{Arc, Mutex};
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let (observed, mut fired) = mpsc::channel(1);
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(BotConnectorServer::new(FiringRange(observed)))
-            .serve_with_incoming(TcpListenerStream::new(listener)),
-    );
+async fn start_collector() -> (Arc<Mutex<Exported>>, SocketAddr) {
     let exported = Arc::new(Mutex::new(Exported::default()));
     let collector = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let collector_address = collector.local_addr().unwrap();
@@ -342,24 +331,31 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
         .with_state(exported.clone());
     tokio::spawn(async move { axum::serve(collector, router).await.unwrap() });
 
-    let mut connector = PackagedBot::start(address, Some(collector_address));
+    (exported, collector_address)
+}
+
+struct FiringObserver {
+    fired: mpsc::Receiver<api::Seat>,
+    connector: PackagedBot,
+    exported: Arc<Mutex<Exported>>,
+}
+
+async fn wait_for_both_shots(observer: &mut FiringObserver) -> [api::Seat; 2] {
+    let fired = &mut observer.fired;
     let mut seats = tokio::time::timeout(Duration::from_secs(30), async {
         [fired.recv().await.unwrap(), fired.recv().await.unwrap()]
     })
     .await
     .unwrap();
     seats.sort_by_key(|seat| seat.bot_id);
-    assert_eq!(
-        seats,
-        [10, 12].map(|bot_id| api::Seat {
-            battle_id: 1,
-            bot_id
-        })
-    );
+    seats
+}
+
+async fn await_export(observer: &mut FiringObserver) {
     // The firing range closes the stream after both shots. QuickyBaby flushes OTLP before exiting.
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Some(status) = connector.child.try_wait().unwrap() {
+            if let Some(status) = observer.connector.child.try_wait().unwrap() {
                 assert!(status.success());
                 break;
             }
@@ -368,7 +364,37 @@ async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_rel
     })
     .await
     .expect("connector must finish exporting after the server closes the stream");
-    let exported = exported.lock().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires WOT_QUICKYBABY_BIN and WOT_RESOURCE_DIR with Lakeville geometry"]
+async fn packaged_quickybaby_teammates_focus_the_lower_hp_enemy_and_wait_for_reload() {
+    use super::{Value, attribute, string_attribute, unsigned_attribute};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (observed, fired) = mpsc::channel(1);
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(BotConnectorServer::new(FiringRange(observed)))
+            .serve_with_incoming(TcpListenerStream::new(listener)),
+    );
+    let (exported, collector_address) = start_collector().await;
+    let mut referee = Actor::named("Firing range observer").who_can(FiringObserver {
+        fired,
+        connector: PackagedBot::start(address, Some(collector_address)),
+        exported,
+    });
+    let seats = referee.attempts_to_async(wait_for_both_shots).await;
+    assert_eq!(
+        seats,
+        [10, 12].map(|bot_id| api::Seat {
+            battle_id: 1,
+            bot_id
+        })
+    );
+    referee.attempts_to_async(await_export).await;
+    let exported = referee.asks(|observer| observer.exported.lock().unwrap());
     let spans = &exported.spans;
     let target = &range_vehicle(10).stock;
     let model_loads: Vec<_> = spans

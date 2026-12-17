@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use wot_platform::client_formats::pickle;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_platform::mercury::script::{PythonValue, StringValue, Value};
+use wot_screenplay::Actor;
 
 use std::sync::{Arc, Mutex};
 use wot_accounts::contract::{DirectoryLookup, PlayerDirectory};
@@ -482,6 +483,43 @@ async fn contact_accounts(pool: &sqlx::PgPool) -> (String, [i64; 2]) {
     (fixture, players.try_into().expect("Expected two accounts"))
 }
 
+struct Contacts<'a> {
+    service: &'a wot_social::contract::SocialService,
+    owner: i64,
+}
+
+fn edit_contact(
+    peer: i64,
+    change: wot_social::contract::ContactChange,
+) -> impl AsyncFnOnce(&mut Contacts<'_>) -> wot_social::contract::ContactEdit {
+    async move |contacts: &mut Contacts<'_>| {
+        contacts
+            .service
+            .change(contacts.owner, peer, change)
+            .await
+            .unwrap()
+    }
+}
+
+fn friendship(
+    peer: i64,
+    action: wot_social::contract::FriendshipAction,
+) -> impl AsyncFnOnce(
+    &mut Contacts<'_>,
+) -> wot_social::contract::FriendshipChange<wot_social::contract::FriendshipRoster> {
+    async move |contacts: &mut Contacts<'_>| {
+        contacts
+            .service
+            .friendship(contacts.owner, peer, action)
+            .await
+            .unwrap()
+    }
+}
+
+async fn roster(contacts: &Contacts<'_>) -> anyhow::Result<Vec<wot_social::contract::Contact>> {
+    contacts.service.roster(contacts.owner).await
+}
+
 #[tokio::test]
 #[ignore = "Requires WOT_TEST_DATABASE_URL with a migrated Social and Accounts database"]
 async fn committed_contact_edit_survives_a_failed_roster_lookup() {
@@ -495,6 +533,10 @@ async fn committed_contact_edit_survives_a_failed_roster_lookup() {
     let [owner, peer] = &players;
     let directory = RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()));
     let social = wot_social::postgres::service(pool.clone(), directory.clone());
+    let mut player = Actor::named("Contact owner").who_can(Contacts {
+        service: &social,
+        owner: *owner,
+    });
     directory.fail_next_lookup(&[*peer]);
     let listed = EditedContact::Listed {
         player: Player {
@@ -504,36 +546,32 @@ async fn committed_contact_edit_survives_a_failed_roster_lookup() {
         ignored: false,
     };
     assert_eq!(
-        social
-            .change(*owner, *peer, ContactChange::Friend)
-            .await
-            .unwrap(),
+        player
+            .attempts_to_async(edit_contact(*peer, ContactChange::Friend))
+            .await,
         ContactEdit::Changed(listed.clone())
     );
-    assert!(social.roster(*owner).await.is_err());
+    assert!(player.asks_async(roster).await.is_err());
     assert_eq!(
-        social
-            .change(*owner, *peer, ContactChange::Friend)
-            .await
-            .unwrap(),
+        player
+            .attempts_to_async(edit_contact(*peer, ContactChange::Friend))
+            .await,
         ContactEdit::Unchanged(listed)
     );
     assert_eq!(
-        social
-            .change(*owner, *peer, ContactChange::RemoveIgnored)
-            .await
-            .unwrap(),
+        player
+            .attempts_to_async(edit_contact(*peer, ContactChange::RemoveIgnored))
+            .await,
         ContactEdit::Unchanged(EditedContact::Removal {
             peer: *peer,
             still_listed_as_friend: true
         })
     );
-    assert_eq!(social.roster(*owner).await.unwrap()[0].player.id, *peer);
+    assert_eq!(player.asks_async(roster).await.unwrap()[0].player.id, *peer);
     assert_eq!(
-        social
-            .change(*owner, *peer, ContactChange::RemoveFriend)
-            .await
-            .unwrap(),
+        player
+            .attempts_to_async(edit_contact(*peer, ContactChange::RemoveFriend))
+            .await,
         ContactEdit::Changed(EditedContact::Removal {
             peer: *peer,
             still_listed_as_friend: false
@@ -560,10 +598,17 @@ async fn friendship_acknowledgement_uses_the_committed_roster() {
     let (fixture, [requester, recipient]) = contact_accounts(&pool).await;
     let directory = RosterReadFailure::new(wot_accounts::test_support::directory(pool.clone()));
     let social = wot_social::postgres::service(pool.clone(), directory.clone());
-    social
-        .friendship(requester, recipient, FriendshipAction::Request)
+    let mut sender = Actor::named("Friendship requester").who_can(Contacts {
+        service: &social,
+        owner: requester,
+    });
+    let mut receiver = Actor::named("Friendship recipient").who_can(Contacts {
+        service: &social,
+        owner: recipient,
+    });
+    sender
+        .attempts_to_async(friendship(recipient, FriendshipAction::Request))
         .await
-        .unwrap()
         .committed()
         .unwrap();
 
@@ -577,27 +622,29 @@ async fn friendship_acknowledgement_uses_the_committed_roster() {
         peer_name: Some(format!("contact_owner_{fixture}")),
     };
     assert_eq!(
-        social
-            .friendship(recipient, requester, FriendshipAction::Accept)
-            .await
-            .unwrap(),
+        receiver
+            .attempts_to_async(friendship(requester, FriendshipAction::Accept))
+            .await,
         FriendshipChange::Changed(accepted.clone())
     );
-    assert!(social.player(requester).await.is_err());
-    assert_eq!(
-        social
-            .friendship(recipient, requester, FriendshipAction::Accept)
+    assert!(
+        receiver
+            .asks_async(async |contacts| contacts.service.player(requester).await)
             .await
-            .unwrap(),
+            .is_err()
+    );
+    assert_eq!(
+        receiver
+            .attempts_to_async(friendship(requester, FriendshipAction::Accept))
+            .await,
         FriendshipChange::Unchanged(accepted)
     );
 
     directory.fail_next_lookup(&[requester, recipient]);
     assert_eq!(
-        social
-            .friendship(requester, recipient, FriendshipAction::Remove)
-            .await
-            .unwrap(),
+        sender
+            .attempts_to_async(friendship(recipient, FriendshipAction::Remove))
+            .await,
         FriendshipChange::Changed(FriendshipRoster {
             states: FriendshipStates {
                 owner: None,
@@ -607,15 +654,14 @@ async fn friendship_acknowledgement_uses_the_committed_roster() {
             peer_name: None,
         })
     );
-    assert!(social.roster(requester).await.unwrap().is_empty());
+    assert!(sender.asks_async(roster).await.unwrap().is_empty());
     assert_eq!(
-        social.roster(recipient).await.unwrap()[0].friendship,
+        receiver.asks_async(roster).await.unwrap()[0].friendship,
         Friendship::Saved
     );
-    social
-        .friendship(recipient, requester, FriendshipAction::Remove)
+    receiver
+        .attempts_to_async(friendship(requester, FriendshipAction::Remove))
         .await
-        .unwrap()
         .committed()
         .unwrap();
     sqlx::query("DELETE FROM accounts.accounts WHERE id=ANY($1)")

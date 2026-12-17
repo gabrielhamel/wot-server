@@ -11,7 +11,6 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -19,8 +18,8 @@ use std::{
 };
 use tokio_stream::wrappers::ReceiverStream;
 use wot_accounts::test_support::{
-    self as accounts, Accounts, CosmeticState, GarageCatalog, OutfitSeason, PostgresAccounts,
-    PostgresPlayers, VehicleAmmunition, VehicleOutfit,
+    self as accounts, Accounts, CosmeticState, GarageCatalog, OutfitSeason, PostgresPlayers,
+    VehicleAmmunition, VehicleOutfit,
 };
 use wot_battles::contract::bots::{
     BotAction, BotCombatEvent, BotCommand, BotControlError, BotEvent, BotId, BotSession,
@@ -38,21 +37,65 @@ mod quickybaby_trace;
 use super::training_room_flow::gun_markers;
 use quickybaby_trace::{TracedConnector, verify_connector_traces};
 
+use super::player_actions::{enter_garage, player, sync_garage};
+use wot_screenplay::Actor;
+
+struct BattleDashboard<'a> {
+    api: &'a TowerToHyperService<axum::Router>,
+    runtime: &'a tokio::runtime::Handle,
+    cookie: &'a str,
+}
+
+impl BattleDashboard<'_> {
+    fn request(&self, method: &str, path: &str, body: Json) -> (u16, Json) {
+        let req = Request::builder()
+            .method(method)
+            .uri(format!("/api/admin{path}"))
+            .header("cookie", self.cookie)
+            .header("content-type", "application/json")
+            .header("x-wot-admin", "1")
+            .header(
+                "traceparent",
+                "00-29c2a78c107b11efaef448210f071ee0-2a70f170c9056666-01",
+            )
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        self.runtime.block_on(async {
+            let response =
+                tokio::time::timeout(std::time::Duration::from_secs(45), self.api.call(req))
+                    .await
+                    .expect("dashboard request timed out")
+                    .unwrap();
+            let status = response.status().as_u16();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Json>(&body).unwrap())
+        })
+    }
+}
+
+fn battle_options(dashboard: &BattleDashboard<'_>) -> (u16, Json) {
+    dashboard.request("GET", "/battles", Json::Null)
+}
+
+fn bot_connectors(dashboard: &BattleDashboard<'_>) -> (u16, Json) {
+    dashboard.request("GET", "/battles/bot-connectors", Json::Null)
+}
+
+fn loadout_for(path: &str) -> impl FnOnce(&BattleDashboard<'_>) -> (u16, Json) {
+    move |dashboard| dashboard.request("GET", path, Json::Null)
+}
+
+fn launch_battle(settings: Json) -> impl FnOnce(&mut BattleDashboard<'_>) -> (u16, Json) {
+    move |dashboard| dashboard.request("POST", "/battles", settings)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with Training terrain"]
 async fn dashboard_launches_player_and_bots_with_health_settings() {
     let exporter = telemetry_capture::exporter();
-    let resources =
-        wot_resources::ResourceBundle::open(Path::new(&std::env::var("WOT_RESOURCE_DIR").unwrap()))
-            .unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(
-            &std::env::var("WOT_TEST_DATABASE_URL").unwrap(),
-            8,
-        )
-        .await
-        .unwrap(),
-    );
+    let server = player_fixture::TestServer::from_environment();
+    let resources = server.resources();
+    let repository = server.repository(8).await;
     let prefix = format!(
         "admin_battle_{}",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
@@ -227,30 +270,23 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     let runtime = tokio::runtime::Handle::current();
     let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
-        let mut peer = Peer::new(None);
-        peer.connect(login, &login_name, "password");
-        peer.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut peer, &script);
-
-        let request = |method: &str, path: &str, cookie: &str, body: Json| {
-            let req = Request::builder().method(method)
-                .uri(format!("/api/admin{path}"))
-                .header("cookie", cookie)
-                .header("content-type", "application/json")
-                .header("x-wot-admin", "1")
-                .header("traceparent", "00-29c2a78c107b11efaef448210f071ee0-2a70f170c9056666-01")
-                .body(Body::from(body.to_string())).unwrap();
-            runtime.block_on(async {
-                let response = tokio::time::timeout(std::time::Duration::from_secs(45), api.call(req))
-                    .await.expect("dashboard request timed out").unwrap();
-                let status = response.status().as_u16();
-                let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-                (status, serde_json::from_slice::<Json>(&body).unwrap())
-            })
+        let connect_driver = |name, username: &str| {
+            let mut driver = player(name);
+            driver.attempts_to(enter_garage(&script, login, username, "password"));
+            driver.attempts_to(sync_garage(&script));
+            driver.into_ability()
         };
+        let mut peer = connect_driver("Host", &login_name);
+
         let cookie = format!("wot_admin_session={secret}");
-        assert_eq!(request("GET", "/battles", "", Json::Null).0, 401);
-        let (status, options) = request("GET", "/battles", &cookie, Json::Null);
+        let mut admin = Actor::named("Battle administrator").who_can(BattleDashboard {
+            api: &api, runtime: &runtime, cookie: &cookie,
+        });
+        let visitor = Actor::named("Visitor").who_can(BattleDashboard {
+            api: &api, runtime: &runtime, cookie: "",
+        });
+        assert_eq!(visitor.asks(battle_options).0, 401);
+        let (status, options) = admin.asks(battle_options);
         assert_eq!(status, 200, "{options}");
         assert_eq!(options["players"][0]["id"], account);
         assert_eq!(options["limits"], json!({
@@ -343,7 +379,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(maps.iter().any(|map| map["id"] == arena && map["name"].as_str().unwrap().contains("Encounter")));
         let bot = options["custom_vehicles"].as_array().unwrap().iter()
             .find(|entry| entry["key"] == tank).unwrap()["id"].as_i64().unwrap();
-        let (status, loadout) = request("GET", &format!("/battles/vehicles/{bot}"), &cookie, Json::Null);
+        let (status, loadout) = admin.asks(loadout_for(&format!("/battles/vehicles/{bot}")));
         assert_eq!(status, 200, "{loadout}");
         let hardening = loadout["equipment"].as_array().unwrap().iter()
             .find(|entry| entry["name"].as_str().unwrap().contains("Improved Hardening")).unwrap()["id"].clone();
@@ -376,21 +412,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 {"team": 2, "loadout": {"vehicle": bot}},
             ],
         });
-        assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(battle.clone())).0, 400);
         assert_eq!(peer.resets, 0);
         battle["bots"][0]["behavior"] = json!("stationary");
         let mut invalid_behavior = battle.clone();
         invalid_behavior["bots"][0]["behavior"] = json!("unknown");
-        assert_eq!(request("POST", "/battles", &cookie, invalid_behavior).0, 422);
+        assert_eq!(admin.attempts_to(launch_battle(invalid_behavior)).0, 422);
         battle["bots"][0]["loadout"]["equipment"] = json!([hardening]);
         battle["bots"][0]["loadout"]["consumables"] = json!([consumable]);
         battle["bots"][0]["loadout"]["crew_perks"] = json!([[9]]);
         let mut off_step = battle.clone();
         off_step["duration_seconds"] = json!(301);
-        assert_eq!(request("POST", "/battles", &cookie, off_step).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(off_step)).0, 400);
         let mut over_limit = battle.clone();
         over_limit["bots"].as_array_mut().unwrap().resize(30, battle["bots"][1].clone());
-        assert_eq!(request("POST", "/battles", &cookie, over_limit).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(over_limit)).0, 400);
         for (field, value) in [
             ("crew_perk_efficiency", json!([101])),
             ("hit_points", json!(0)),
@@ -400,17 +436,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ] {
             let mut invalid = battle.clone();
             invalid["bots"][1]["loadout"][field] = value;
-            assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400, "{field}");
+            assert_eq!(admin.attempts_to(launch_battle(invalid)).0, 400, "{field}");
         }
         let (bot_modules, bot_shell, _) = alternative_gun(&garage, &loadout, bot);
         let mut wrong_module = battle.clone();
         wrong_module["bots"][1]["loadout"]["modules"] = json!({"Engine": loadout["stock_modules"]["Gun"]});
-        assert_eq!(request("POST", "/battles", &cookie, wrong_module).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(wrong_module)).0, 400);
         battle["bots"][1]["loadout"]["modules"] = bot_modules;
         battle["bots"][1]["loadout"]["hit_points"] = json!(71);
         let mut invalid_ramming = battle.clone();
         invalid_ramming["bots"][1]["loadout"]["ramming_dealt_multiplier"] = json!(-0.25);
-        assert_eq!(request("POST", "/battles", &cookie, invalid_ramming).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(invalid_ramming)).0, 400);
         battle["bots"][1]["loadout"]["ramming_dealt_multiplier"] = json!(1.5);
         battle["bots"][1]["loadout"]["ramming_received_multiplier"] = json!(0.0);
         battle["bots"][1]["loadout"]["equipment"] = json!([spall_liner]);
@@ -456,7 +492,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             let mut invalid = battle.clone();
             let invalid_spotting_order = parameters.get("spotting_near_metres").is_some();
             invalid["parameters"] = parameters;
-            let (status, rejection) = request("POST", "/battles", &cookie, invalid);
+            let (status, rejection) = admin.attempts_to(launch_battle(invalid));
             assert_eq!(status, 400);
             let message = rejection["message"].as_str().unwrap();
             assert!(!message.is_empty());
@@ -506,14 +542,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let mut unready = battle.clone();
         unready["parameters"]["ramming_damage_per_kilojoule"] = json!(f64::from(f32::MAX));
         unready["players"][0]["inventory_id"] = json!(2);
-        let (status, rejected) = request("POST", "/battles", &cookie, unready);
+        let (status, rejected) = admin.attempts_to(launch_battle(unready));
         assert_eq!(status, 409);
         assert!(rejected["message"].as_str().unwrap().contains("Crew incomplete"));
 
         let custom_tank = options["custom_vehicles"].as_array().unwrap().iter()
             .find(|vehicle| vehicle["key"] == "usa:A01_T1_Cunningham").unwrap()["id"].as_i64().unwrap();
         let (status, custom_options) =
-            request("GET", &format!("/battles/vehicles/{custom_tank}"), &cookie, Json::Null);
+            admin.asks(loadout_for(&format!("/battles/vehicles/{custom_tank}")));
         assert_eq!(status, 200, "{custom_options}");
         let (custom_modules, custom_shell, _) = alternative_gun(&garage, &custom_options, custom_tank);
         let custom_loadout = json!({
@@ -521,13 +557,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         });
         let mut ambiguous = battle.clone();
         ambiguous["players"][0]["loadout"] = custom_loadout.clone();
-        assert_eq!(request("POST", "/battles", &cookie, ambiguous).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(ambiguous)).0, 400);
         for loadout in [Json::Null, custom_loadout.clone()] {
             let mut invalid = battle.clone();
             invalid["players"][0]["inventory_id"] = Json::Null;
             invalid["players"][0]["loadout"] = loadout;
             invalid["players"][0]["owned_overrides"] = custom_loadout.clone();
-            let (status, error) = request("POST", "/battles", &cookie, invalid);
+            let (status, error) = admin.attempts_to(launch_battle(invalid));
             assert_eq!(status, 400);
             assert!(error["message"].as_str().unwrap().contains("Observer"));
         }
@@ -535,18 +571,18 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         battle["players"][0]["loadout"] = custom_loadout.clone();
         let mut invalid = battle.clone();
         invalid["players"][0]["loadout"]["hit_points"] = json!(0);
-        assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(invalid)).0, 400);
         let custom: wot_accounts::contract::CustomBattleLoadout =
             serde_json::from_value(custom_loadout).unwrap();
         let descriptor = garage.custom_battle_vehicle(&custom, None).unwrap().unwrap().descriptor;
 
         let parameter_count = battle["parameters"].as_object().unwrap().len();
-        let (status, launched) = request("POST", "/battles", &cookie, battle.clone());
+        let (status, launched) = admin.attempts_to(launch_battle(battle.clone()));
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 1);
         let battle_id = launched["battle_id"].as_u64().unwrap();
-        assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 409);
-        let (status, busy) = request("GET", "/battles", &cookie, Json::Null);
+        assert_eq!(admin.attempts_to(launch_battle(battle.clone())).0, 409);
+        let (status, busy) = admin.asks(battle_options);
         assert_eq!(status, 200);
         assert_eq!(busy["players"][0]["unavailable_reason"], "In battle");
 
@@ -765,13 +801,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.created && p.shown);
         peer.clear_resource(617);
         equipment_flow::full_cache(&mut peer, &script);
-        let (status, back_in_garage) = request("GET", "/battles", &cookie, Json::Null);
+        let (status, back_in_garage) = admin.asks(battle_options);
         assert_eq!(status, 200);
         assert!(back_in_garage["players"][0]["unavailable_reason"].is_null());
         assert_eq!(back_in_garage["players"][0]["vehicles"], options["players"][0]["vehicles"]);
         let owned_path = format!("/battles/players/{account}/vehicles/3");
-        assert_eq!(request("GET", &owned_path, "", Json::Null).0, 401);
-        let (status, owned) = request("GET", &owned_path, &cookie, Json::Null);
+        assert_eq!(visitor.asks(loadout_for(&owned_path)).0, 401);
+        let (status, owned) = admin.asks(loadout_for(&owned_path));
         assert_eq!(status, 200, "{owned}");
         assert_eq!(owned["current"]["vehicle"], styled_type);
         assert_eq!(owned["current"]["modules"], owned["stock_modules"]);
@@ -784,26 +820,26 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         });
         let mut invalid = battle.clone();
         invalid["players"][0]["owned_overrides"]["vehicle"] = json!(custom_tank);
-        assert_eq!(request("POST", "/battles", &cookie, invalid).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(invalid)).0, 400);
         battle["parameters"].as_object_mut().unwrap().remove("spotting_system");
         battle["parameters"]["max_hp"] = json!(1);
-        assert_eq!(request("GET", "/battles/bot-connectors", "", Json::Null).0, 401);
-        assert_eq!(request("GET", "/battles/bot-connectors", &cookie, Json::Null).1, json!([]));
+        assert_eq!(visitor.asks(bot_connectors).0, 401);
+        assert_eq!(admin.asks(bot_connectors).1, json!([]));
         battle["bots"][1]["behavior"] = json!("connector");
         battle["bots"][1]["connector_id"] = json!("invalid connector");
-        assert_eq!(request("POST", "/battles", &cookie, battle.clone()).0, 400);
+        assert_eq!(admin.attempts_to(launch_battle(battle.clone())).0, 400);
         battle["bots"][1]["connector_id"] = json!("0123456789abcdef0123456789abcdef");
-        let (status, stale_connector) = request("POST", "/battles", &cookie, battle.clone());
+        let (status, stale_connector) = admin.attempts_to(launch_battle(battle.clone()));
         assert_eq!(status, 409, "{stale_connector}");
         assert!(stale_connector["message"].as_str().unwrap().contains("Bot 2"));
         let (grpc_commands, mut grpc, registration) = connect_bot(&runtime, bot_address, "QuickyBaby", None);
 
-        assert_eq!(request("GET", "/battles/bot-connectors", &cookie, Json::Null).1, json!([
+        assert_eq!(admin.asks(bot_connectors).1, json!([
             {"id": registration.session_id, "name": "QuickyBaby"},
         ]));
         battle["bots"][1]["connector_id"] = json!(registration.session_id);
         let stress_loadout = battle["bots"][0]["loadout"].clone();
-        let (status, owned_battle) = request("POST", "/battles", &cookie, battle);
+        let (status, owned_battle) = admin.attempts_to(launch_battle(battle));
         assert_eq!(status, 200, "{owned_battle}");
         peer.until(&script, |p| p.resets == 3);
         peer.enable_entities();
@@ -882,17 +918,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         for (id, count) in counts {
             assert_eq!(peer.vehicle_position_frames[&id] - count, 5);
         }
-        let mut guest = Peer::new(None);
-        guest.connect(login, &guest_login, "password");
-        guest.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut guest, &script);
+        let mut guest = connect_driver("Guest", &guest_login);
         let (stall_commands, mut stalled, stall_registration) = connect_bot(&runtime, bot_address, "Slow reader", Some(1024));
-        let (status, parallel) = request("POST", "/battles", &cookie, json!({
+        let (status, parallel) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": guest_account, "team": 1, "inventory_id": 1}],
             "bots": [{"team": 2, "behavior": "connector", "connector_id": stall_registration.session_id,
                       "loadout": stress_loadout}],
-        }));
+        })));
         assert_eq!(status, 200, "{parallel}");
         let (stalled_seat, _) = wait_grpc_event(&runtime, &mut stalled, |event| matches!(event, GrpcEvent::BattleStarted(_)));
         let stalled_seat = stalled_seat.unwrap();
@@ -964,7 +997,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(stressed_updates <= normal_updates * 2, "native updates stalled");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
+            let (_, choices) = admin.asks(bot_connectors);
             if choices.as_array().unwrap().iter().all(|choice| choice["id"] != stall_registration.session_id) {
                 break;
             }
@@ -987,7 +1020,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         drop(grpc_commands);
         drop(grpc);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while request("GET", "/battles/bot-connectors", &cookie, Json::Null).1 != json!([]) {
+        while admin.asks(bot_connectors).1 != json!([]) {
             assert!(std::time::Instant::now() < deadline, "connector remained listed");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -995,7 +1028,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.until(&script, |p| p.created && p.shown);
         peer.clear_resource(617);
         equipment_flow::full_cache(&mut peer, &script);
-        let (status, unchanged) = request("GET", &owned_path, &cookie, Json::Null);
+        let (status, unchanged) = admin.asks(loadout_for(&owned_path));
         assert_eq!(status, 200, "{unchanged}");
         assert_eq!(unchanged["current"], owned["current"]);
         peer.command(&script, "doCmdIntArr", vec![
@@ -1004,18 +1037,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             Value::Seq([1, -1, -1, 0, 1].into_iter().map(Value::Int32).collect()),
         ]);
         peer.until(&script, |p| p.responses.contains(&(683, 0)));
-        let (status, after_crew_change) = request("GET", "/battles", &cookie, Json::Null);
+        let (status, after_crew_change) = admin.asks(battle_options);
         assert_eq!(status, 200);
         let vehicles = after_crew_change["players"][0]["vehicles"].as_array().unwrap();
         assert_eq!(vehicles.iter().find(|vehicle| vehicle["id"] == 1).unwrap()["unavailable_reason"], "Crew incomplete");
         metrics.assert_snapshot(2, 0, true);
 
-        let mut teammate = Peer::new(None);
-        teammate.connect(login, &teammate_login, "password");
-        teammate.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut teammate, &script);
+        let mut teammate = connect_driver("Teammate", &teammate_login);
         let chat_starts = [peer.methods.len(), teammate.methods.len(), guest.methods.len()];
-        let (status, launched) = request("POST", "/battles", &cookie, json!({
+        let (status, launched) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [
                 {"account_id": account, "team": 1, "tactical_unit": 1, "inventory_id": 3},
@@ -1024,7 +1054,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ],
             "bots": [],
             "parameters": {"results_seconds": 0, "countdown_seconds": 0, "global_chat_enabled": 0},
-        }));
+        })));
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 3);
         for (client, reset) in [(&mut peer, 5), (&mut guest, 3), (&mut teammate, 1)] {
@@ -1055,18 +1085,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let mut connector = TracedConnector::start(&runtime, bot_address);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let connector_id = loop {
-            let (_, choices) = request("GET", "/battles/bot-connectors", &cookie, Json::Null);
+            let (_, choices) = admin.asks(bot_connectors);
             if let Some(choice) = choices.as_array().unwrap().iter().find(|choice| choice["name"] == "QuickyBaby") {
                 break choice["id"].clone();
             }
             assert!(std::time::Instant::now() < deadline && connector.running(), "QuickyBaby failed to register");
             std::thread::sleep(std::time::Duration::from_millis(25));
         };
-        let mut traced_peer = Peer::new(None);
-        traced_peer.connect(login, &traced_login, "password");
-        traced_peer.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut traced_peer, &script);
-        let (status, traced) = request("POST", "/battles", &cookie, json!({
+        let mut traced_peer = connect_driver("Traced player", &traced_login);
+        let (status, traced) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": traced_player, "team": 1, "inventory_id": 1}],
             "bots": [
@@ -1075,7 +1102,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 {"team": 2, "behavior": "connector", "connector_id": connector_id, "loadout": {"vehicle": bot}}
             ],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
-        }));
+        })));
         assert_eq!(status, 200, "{traced}");
         traced_peer.until(&script, |p| p.resets == 1);
         traced_peer.enable_entities();
@@ -1098,11 +1125,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.enable_entities();
         traced_peer.until(&script, |p| p.created && p.shown);
         equipment_flow::full_cache(&mut traced_peer, &script);
-        let mut interrupted = Peer::new(None);
-        interrupted.connect(login, &interrupted_login, "password");
-        interrupted.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut interrupted, &script);
-        let launch_pair = || request("POST", "/battles", &cookie, json!({
+        let mut interrupted = connect_driver("Interrupted player", &interrupted_login);
+        let pair_settings = || json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [
                 {"account_id": interrupted_account, "team": 1, "inventory_id": 1},
@@ -1110,12 +1134,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ],
             "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
             "parameters": {"countdown_seconds": 0, "results_seconds": 0},
-        }));
+        });
         let (projecting, resume) = telemetry_capture::pause_next_transition(
             "accounts.admin_battle_vehicle", Some(interrupted_account),
         );
         std::thread::scope(|scope| {
-            let launch = scope.spawn(launch_pair);
+            let launch = scope.spawn(|| admin.attempts_to(launch_battle(pair_settings())));
             projecting.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             // The unrelated garage must finish a fresh request while projection is still paused.
             peer.clear_resource(617);
@@ -1133,15 +1157,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         });
         let (preparing, resume) = telemetry_capture::pause_admin_preparation();
         std::thread::scope(|scope| {
-            let launch = scope.spawn(launch_pair);
+            let launch = scope.spawn(|| admin.attempts_to(launch_battle(pair_settings())));
             if preparing.recv_timeout(std::time::Duration::from_secs(10)).is_err() {
                 drop(resume);
                 panic!("Launch did not reach arena preparation: {:?}", launch.join().unwrap());
             }
-            let mut replacement = Peer::new(None);
-            replacement.connect(login, &interrupted_login, "password");
-            replacement.until(&script, |p| p.created && p.shown);
-            equipment_flow::full_cache(&mut replacement, &script);
+            let replacement = connect_driver("Replacement session", &interrupted_login);
             drop(resume);
             let (status, rejected) = launch.join().unwrap();
             assert_eq!(status, 409, "{rejected}");
@@ -1149,7 +1170,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             interrupted = replacement;
         });
         handoff_disconnects.disconnect_next(interrupted_account);
-        let (status, partial) = launch_pair();
+        let (status, partial) = admin.attempts_to(launch_battle(pair_settings()));
         assert_eq!(status, 200, "{partial}");
         assert_eq!(partial["players_handed_off"], 1);
         traced_peer.until(&script, |p| p.resets == 3);
@@ -1158,12 +1179,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(interrupted.resets, 0);
         traced_peer.command(&script, "leaveArena", vec![]);
         traced_peer.until(&script, |p| p.resets == 4);
-        let mut recovered = Peer::new(None);
-        recovered.connect(login, &interrupted_login, "password");
-        recovered.until(&script, |p| p.created && p.shown);
-        equipment_flow::full_cache(&mut recovered, &script);
+        let mut recovered = connect_driver("Recovered player", &interrupted_login);
 
-        let (status, observer_battle) = request("POST", "/battles", &cookie, json!({
+        let (status, observer_battle) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": null}],
             "bots": [
@@ -1172,7 +1190,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                 {"team": 2, "loadout": {"vehicle": bot}}
             ],
             "parameters": {"countdown_seconds": 0}
-        }));
+        })));
         assert_eq!(status, 200, "{observer_battle}");
         recovered.until(&script, |p| p.resets == 1);
         recovered.enable_entities();
@@ -1187,28 +1205,22 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.until(&script, |p| p.created && p.shown);
         equipment_flow::full_cache(&mut recovered, &script);
         handoff_disconnects.disconnect_next(interrupted_account);
-        let (status, failure) = request("POST", "/battles", &cookie, json!({
+        let (status, failure) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": 1}],
             "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
-        }));
+        })));
         assert_eq!(status, 500);
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
-        let reconnect = |username: &str| {
-            let mut peer = Peer::new(None);
-            peer.connect(login, username, "password");
-            peer.until(&script, |p| p.created && p.shown);
-            equipment_flow::full_cache(&mut peer, &script);
-            peer
-        };
+        let reconnect = |username: &str| connect_driver("Returning player", username);
         let _traced = reconnect(&traced_login);
         let _interrupted = reconnect(&interrupted_login);
         peer.disconnect();
         let mut host = reconnect(&guest_login);
         let mut guest = reconnect(&teammate_login);
         assert_stopped_worker_releases_launches(
-            |method, body| request(method, "/battles", &cookie, body),
+            |method, body| admin.asks(|dashboard| dashboard.request(method, "/battles", body)),
             [traced_player, interrupted_account], arena, bot,
             |interrupt| super::training_room_flow::assert_worker_stop_releases_round(
                 &mut host, &mut guest, &script, || interrupt.send(()).unwrap()

@@ -1,7 +1,9 @@
+use super::player_actions::{
+    enter_garage, enter_with, player, request_ticket, save_setting, sync_garage,
+};
 use super::{Peer, Pickle, Value, dict, equipment_flow, player_fixture, telemetry_capture};
 use opentelemetry_sdk::trace::SpanData;
 use std::{
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -48,15 +50,12 @@ struct SessionFixture {
     account_id: i64,
 }
 
-async fn session_fixture(max_clients: usize) -> SessionFixture {
-    let url = std::env::var("WOT_TEST_DATABASE_URL").unwrap();
-    let directory = std::env::var("WOT_RESOURCE_DIR").unwrap();
-    let resources = wot_resources::ResourceBundle::open(Path::new(&directory)).unwrap();
-    let repository = PostgresAccounts::new(
-        wot_server_runtime::test_support::connect_database(&url, 6)
-            .await
-            .unwrap(),
-    );
+async fn session_fixture(
+    server: &player_fixture::TestServer,
+    max_clients: usize,
+) -> SessionFixture {
+    let resources = server.resources();
+    let repository = server.repository(6).await;
     let username = format!(
         "garage_{}",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
@@ -117,7 +116,7 @@ async fn overlapping_logins_refresh_only_the_account_whose_garage_changed() {
         username,
         account_id,
         ..
-    } = session_fixture(2).await;
+    } = session_fixture(&player_fixture::TestServer::from_environment(), 2).await;
     let other_name = format!("{username}_other");
     let other_id = player_fixture::insert_player(
         &repository,
@@ -139,11 +138,10 @@ async fn overlapping_logins_refresh_only_the_account_whose_garage_changed() {
                 let gate = telemetry_capture::pause_next_transition("accounts.prepare", Some(id));
                 let script = &script;
                 let client = scope.spawn(move || {
-                    let mut peer = Peer::new(None);
-                    peer.connect(login, name, "takeover");
-                    peer.until(script, |p| p.created && p.shown);
-                    let cache = equipment_flow::full_cache(&mut peer, script);
-                    peer.disconnect();
+                    let mut peer = player("Peer session");
+                    peer.attempts_to(enter_garage(script, login, name, "takeover"));
+                    let cache = peer.attempts_to(sync_garage(script));
+                    peer.attempts_to(Peer::disconnect);
                     dict(&cache, "rev")
                 });
                 (gate, client)
@@ -237,7 +235,7 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
         username,
         account_id,
         ..
-    } = session_fixture(1).await;
+    } = session_fixture(&player_fixture::TestServer::from_environment(), 1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
     let grants = gateway.player_grants();
@@ -258,31 +256,21 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
     let (sent, requested) = tokio::sync::oneshot::channel();
     let (start, proceed) = std::sync::mpsc::channel();
     let exercise = tokio::task::spawn_blocking(move || {
-        let mut original = Peer::new(None);
-        original.connect(login, &username, "takeover");
-        original.until(&script, |p| p.created && p.shown);
-        original.command(
-            &script,
-            "doCmdIntArr",
-            vec![
-                Value::Int16(3200),
-                Value::Int16(1600),
-                Value::Seq(vec![Value::Int32(12), Value::Int32(22)]),
-            ],
-        );
+        let mut original = player("Original session");
+        original.attempts_to(enter_garage(&script, login, &username, "takeover"));
+        original.attempts_to(save_setting(&script, 3200, 12, 22));
         sent.send(()).unwrap();
         proceed.recv_timeout(Duration::from_secs(10)).unwrap();
-        let mut replacement = Peer::new(None);
-        replacement.connect(login, &username, "takeover");
-        replacement.until(&script, |p| p.created && p.shown);
-        let state = equipment_flow::full_cache(&mut replacement, &script);
+        let mut replacement = player("Replacement session");
+        replacement.attempts_to(enter_garage(&script, login, &username, "takeover"));
+        let state = replacement.attempts_to(sync_garage(&script));
         assert_eq!(
             dict(&state, "intUserSettings"),
             wot_platform::pickle!({12: 22})
         );
         assert_eq!(dict(&state, "rev"), Pickle::I64(2));
-        assert_kicked(&mut original, &script);
-        replacement.disconnect();
+        original.attempts_to(|peer| assert_kicked(peer, &script));
+        replacement.attempts_to(Peer::disconnect);
     });
 
     let wait_pool = pool.clone();
@@ -409,7 +397,6 @@ async fn replacement_waits_for_account_write_and_loads_its_revision() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn replayed_grants_recover_stale_garages_and_tickets() {
-    use wot_platform::mercury::app::login::element::LoginResponse;
     use wot_player_sessions::contract::GrantDelivery;
 
     let exporter = telemetry_capture::exporter();
@@ -420,7 +407,7 @@ async fn replayed_grants_recover_stale_garages_and_tickets() {
         script,
         username,
         account_id,
-    } = session_fixture(1).await;
+    } = session_fixture(&player_fixture::TestServer::from_environment(), 1).await;
     let (login, _) = gateway.addresses().unwrap();
     let grants = gateway.player_grants();
     let stop = Arc::new(AtomicBool::new(false));
@@ -464,27 +451,22 @@ async fn replayed_grants_recover_stale_garages_and_tickets() {
             );
         };
 
-        let mut original = Peer::new(None);
-        let LoginResponse::Success(ticket) = original.authenticate(login, &username, "takeover")
-        else {
-            panic!("Expected a handoff ticket")
-        };
+        let mut original = player("Original session");
+        let ticket = original.attempts_to(request_ticket(login, &username, "takeover"));
         // Model a durable commit whose acknowledgement never reached this gateway.
         commit_outside_gateway(1);
         replay(1, 2);
-        original.handoff(ticket);
-        original.until(&script, |peer| peer.created && peer.shown);
-        check_cache(&mut original, 2, 7);
+        original.attempts_to(enter_with(ticket, &script));
+        original.attempts_to(|peer| check_cache(peer, 2, 7));
 
         commit_outside_gateway(2);
         replay(2, 3);
-        let mut fresh = Peer::new(None);
-        fresh.connect(login, &username, "takeover");
-        fresh.until(&script, |peer| peer.created && peer.shown);
-        check_cache(&mut fresh, 3, 14);
+        let mut fresh = player("Fresh session");
+        fresh.attempts_to(enter_garage(&script, login, &username, "takeover"));
+        fresh.attempts_to(|peer| check_cache(peer, 3, 14));
         replay(1, 2);
-        check_cache(&mut fresh, 3, 14);
-        fresh.disconnect();
+        fresh.attempts_to(|peer| check_cache(peer, 3, 14));
+        fresh.attempts_to(Peer::disconnect);
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -526,19 +508,31 @@ async fn replayed_grants_recover_stale_garages_and_tickets() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn settings_diff_with_a_stale_base_recovers_the_committed_garage() {
-    check_settings_recovery(SettingsFault::StaleRevision).await;
+    player_fixture::server_operator()
+        .attempts_to_async(async |server| {
+            check_settings_recovery(server, SettingsFault::StaleRevision).await
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn settings_projection_failure_recovers_the_committed_garage() {
-    check_settings_recovery(SettingsFault::MissingVehicle).await;
+    player_fixture::server_operator()
+        .attempts_to_async(async |server| {
+            check_settings_recovery(server, SettingsFault::MissingVehicle).await
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR"]
 async fn unchanged_settings_with_a_stale_garage_recover_the_current_revision() {
-    check_settings_recovery(SettingsFault::UnchangedWithStaleSession).await;
+    player_fixture::server_operator()
+        .attempts_to_async(async |server| {
+            check_settings_recovery(server, SettingsFault::UnchangedWithStaleSession).await
+        })
+        .await;
 }
 
 enum SettingsFault {
@@ -558,7 +552,7 @@ async fn set_fixture_vehicle(pool: &sqlx::PgPool, account_id: i64, catalog_key: 
     assert_eq!(update.rows_affected(), 1);
 }
 
-async fn check_settings_recovery(fault: SettingsFault) {
+async fn check_settings_recovery(server: &player_fixture::TestServer, fault: SettingsFault) {
     let spans = telemetry_capture::exporter();
     let SessionFixture {
         gateway,
@@ -567,17 +561,16 @@ async fn check_settings_recovery(fault: SettingsFault) {
         username,
         account_id,
         ..
-    } = session_fixture(1).await;
+    } = session_fixture(server, 1).await;
     let pool = repository.connection_pool();
     let (login, _) = gateway.addresses().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
     let exercise = tokio::task::spawn_blocking(move || {
-        let mut original = Peer::new(None);
-        original.connect(login, &username, "takeover");
-        original.until(&script, |peer| peer.created && peer.shown);
-        let initial = equipment_flow::full_cache(&mut original, &script);
+        let mut original = player("Original session");
+        original.attempts_to(enter_garage(&script, login, &username, "takeover"));
+        let initial = original.attempts_to(sync_garage(&script));
         assert_eq!(dict(&initial, "rev"), Pickle::I64(1));
 
         let runtime = tokio::runtime::Handle::current();
@@ -605,15 +598,7 @@ async fn check_settings_recovery(fault: SettingsFault) {
                 (2, wot_platform::pickle!({22: 32}))
             }
         };
-        original.command(
-            &script,
-            "doCmdIntArr",
-            vec![
-                Value::Int16(3201),
-                Value::Int16(1600),
-                Value::Seq(vec![Value::Int32(22), Value::Int32(32)]),
-            ],
-        );
+        original.attempts_to(save_setting(&script, 3201, 22, 32));
         let deadline = Instant::now() + Duration::from_secs(10);
         let (completion, command_trace) = loop {
             let finished = spans.get_finished_spans().unwrap();
@@ -712,10 +697,9 @@ async fn check_settings_recovery(fault: SettingsFault) {
                 "usa:A01_T1_Cunningham",
             ));
         }
-        let mut fresh = Peer::new(None);
-        fresh.connect(login, &username, "takeover");
-        fresh.until(&script, |p| p.created && p.shown);
-        let state = equipment_flow::full_cache(&mut fresh, &script);
+        let mut fresh = player("Fresh session");
+        fresh.attempts_to(enter_garage(&script, login, &username, "takeover"));
+        let state = fresh.attempts_to(sync_garage(&script));
         assert_eq!(dict(&state, "rev"), Pickle::I64(expected_revision));
         assert_eq!(dict(&state, "intUserSettings"), expected_settings);
         let admits = spans.get_finished_spans().unwrap();
@@ -727,7 +711,7 @@ async fn check_settings_recovery(fault: SettingsFault) {
                     && has(span, "input.revision", &expected_revision.to_string())
                     && has(span, "output.outcome", "admitted"))
         );
-        fresh.disconnect();
+        fresh.attempts_to(Peer::disconnect);
     })
     .await;
     stop.store(true, Ordering::Relaxed);
