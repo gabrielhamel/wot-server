@@ -13,3 +13,6 @@ tracing.workspace = true
 wot-accounts.workspace = true
 wot-platform.workspace = true
 wot-shared-kernel.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

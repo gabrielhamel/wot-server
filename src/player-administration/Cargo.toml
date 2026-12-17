@@ -21,6 +21,7 @@ wot-store.workspace = true
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 opentelemetry.workspace = true

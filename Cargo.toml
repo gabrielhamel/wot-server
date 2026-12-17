@@ -22,6 +22,7 @@ members = [
   "tools/wot-game-client",
   "tools/wot-login-key",
   "tools/wot-replay",
+  "tools/wot-screenplay",
   "tools/wot-server-list",
 ]
 resolver = "3"
@@ -106,6 +107,7 @@ wot-platform = { path = "src/shared-infrastructure" }
 wot-player-administration = { path = "src/player-administration" }
 wot-player-sessions = { path = "src/player-sessions" }
 wot-resources = { path = "src/resources" }
+wot-screenplay = { path = "tools/wot-screenplay" }
 wot-server-runtime = { path = "src/server-runtime" }
 wot-shared-kernel = { path = "src/shared-kernel" }
 wot-social = { path = "src/social" }
@@ -163,6 +165,7 @@ tokio.workspace = true
 wot-server-runtime.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 axum.workspace = true
 tempfile = "3.27.0"
 tokio-stream.workspace = true

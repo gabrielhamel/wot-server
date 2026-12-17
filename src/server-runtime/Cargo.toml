@@ -38,5 +38,6 @@ wot-social.workspace = true
 wot-web-build.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tower.workspace = true

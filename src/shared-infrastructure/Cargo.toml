@@ -30,6 +30,7 @@ tracing.workspace = true
 wot-telemetry.workspace = true
 
 [dev-dependencies]
+wot-screenplay.workspace = true
 tempfile = "3.27.0"
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-opentelemetry.workspace = true
