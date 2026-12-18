@@ -1,4 +1,5 @@
 pub(crate) mod admin_battles;
+pub(crate) mod connectors;
 use std::collections::BTreeMap;
 use wot_accounts::contract::{AccountView, GameAccounts, SettingsOutcome};
 pub(crate) mod grants;

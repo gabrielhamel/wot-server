@@ -55,6 +55,16 @@ impl GatewayMetrics {
     }
 
     pub fn assert_snapshot(&self, players: u64, battles: u64, has_battle_ticks: bool) {
+        self.assert_sessions(players, 0, battles, has_battle_ticks);
+    }
+
+    pub fn assert_sessions(
+        &self,
+        players: u64,
+        temporary: u64,
+        battles: u64,
+        has_battle_ticks: bool,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             self.exporter.reset();
@@ -73,7 +83,11 @@ impl GatewayMetrics {
                 }
                 data => panic!("expected a gauge for {name}, got {data:?}"),
             };
-            let observed = (gauge("wot.players.online"), gauge("wot.battles.running"));
+            let observed = (
+                gauge("wot.players.online"),
+                gauge("wot.battle.temporary_sessions"),
+                gauge("wot.battles.running"),
+            );
             let has_samples = |name| {
                 metric(name).is_some_and(|metric| {
                     assert_eq!(metric.unit(), "s");
@@ -86,14 +100,14 @@ impl GatewayMetrics {
             };
             let duration = has_samples("wot.battle.tick.duration");
             let delay = has_samples("wot.battle.tick.delay");
-            if observed == (players, battles)
+            if observed == (players, temporary, battles)
                 && (duration, delay) == (has_battle_ticks, has_battle_ticks)
             {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "expected {players} players, {battles} battles, and battle tick samples={has_battle_ticks}; observed {observed:?}, duration samples={duration}, delay samples={delay}"
+                "expected {players} players, {temporary} temporary sessions, {battles} battles, and battle tick samples={has_battle_ticks}; observed {observed:?}, duration samples={duration}, delay samples={delay}"
             );
             std::thread::sleep(Duration::from_millis(25));
         }

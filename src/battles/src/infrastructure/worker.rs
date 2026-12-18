@@ -1,17 +1,13 @@
 //! Owns the live simulation and queues work for the Mercury adapter.
 
 use super::{
-    AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, BotAssignment, BotConnectors,
-    ParticipantDeparture, ParticipantId, PreparedBattle, TICK,
-    bots::{BotConnection, BotInput},
+    AvatarAction, AvatarCommand, BattleRuntime, BattleSimulation, ParticipantDeparture,
+    ParticipantId, PreparedBattle, TICK,
     delivery::{ArenaDelivery, BattleDelivery, BattlePositions, QueuedDelivery},
     preparation::{BattlePrepared, PreparationWorker},
     wire::{ArenaWire, EntryBootstrap},
 };
-use crate::application::{
-    BattleEntityIds, BattleLaunch, BattlePreparationId, VehicleControl,
-    bots::{BotId, BotSeat},
-};
+use crate::application::{BattleEntityIds, BattleLaunch, BattlePreparationId, VehicleControl};
 use std::{
     collections::BTreeMap,
     net::SocketAddrV4,
@@ -26,7 +22,6 @@ use tracing::{Span, error};
 use wot_platform::work::{Completion, ParallelJobs};
 
 const COMMAND_CAPACITY: usize = 1024;
-const BOT_COMMAND_CAPACITY: usize = 128;
 const DELIVERY_CAPACITY: usize = 4096;
 const ENTRY_CAPACITY: usize = 256;
 const ENTRY_CONCURRENCY: usize = 4;
@@ -35,26 +30,17 @@ pub(super) type EntryJobs = ParallelJobs<(ParticipantId, u32), anyhow::Result<En
 
 enum SimulationWork {
     Command(Option<TracedCommand>),
-    BotInput(Span, BotInput),
     Entry(Completion<(ParticipantId, u32), anyhow::Result<EntryBootstrap>>),
     Tick,
 }
 
 pub(super) enum BattleCommand {
-    Start(Box<PreparedBattle>, Vec<BotAssignment>),
+    Start(Box<PreparedBattle>),
+    CloseArena(u32),
     Enter(ParticipantId),
     Avatar(ParticipantId, u32, AvatarCommand),
     Vehicle(VehicleControl),
     Disconnect(ParticipantId),
-    ListBots {
-        battle: u32,
-        reply: tokio::sync::oneshot::Sender<Result<Vec<BotSeat>, super::BotControlError>>,
-    },
-    AttachBot {
-        battle: u32,
-        bot: BotId,
-        reply: tokio::sync::oneshot::Sender<Result<BotConnection, super::BotControlError>>,
-    },
 }
 
 pub(super) type TracedCommand = (Span, BattleCommand);
@@ -80,14 +66,8 @@ pub struct BattleStart(mpsc::OwnedPermit<TracedCommand>);
 
 impl BattleStart {
     pub fn start(self, battle: PreparedBattle) {
-        self.start_with_connectors(battle, Vec::new());
-    }
-
-    pub fn start_with_connectors(self, battle: PreparedBattle, assignments: Vec<BotAssignment>) {
-        self.0.send((
-            Span::current(),
-            BattleCommand::Start(Box::new(battle), assignments),
-        ));
+        self.0
+            .send((Span::current(), BattleCommand::Start(Box::new(battle))));
     }
 }
 
@@ -116,8 +96,6 @@ struct AvailableMap {
 
 pub struct BattleWorker {
     commands: mpsc::Sender<TracedCommand>,
-    bot_commands: mpsc::Sender<(Span, BotInput)>,
-    connectors: BotConnectors,
     outputs: mpsc::Receiver<BattleOutput>,
     preparation: PreparationWorker,
     active: Arc<AtomicUsize>,
@@ -159,8 +137,6 @@ impl BattleWorker {
         preparation: PreparationWorker,
     ) -> Self {
         let (commands, inbox) = mpsc::channel(COMMAND_CAPACITY);
-        let (bot_commands, bot_inbox) = mpsc::channel(BOT_COMMAND_CAPACITY);
-        let bot_control = super::BotControl(commands.downgrade(), bot_commands.downgrade());
         let (outbox, outputs) = mpsc::channel(DELIVERY_CAPACITY);
         let active = Arc::new(AtomicUsize::new(0));
         let worker_active = Arc::clone(&active);
@@ -172,7 +148,7 @@ impl BattleWorker {
         let handle = runtime.clone();
         let task = runtime.spawn_blocking(move || {
             simulation.run(
-                (inbox, bot_inbox, bot_control),
+                inbox,
                 QueuedDelivery::new(address, outbox),
                 &worker_active,
                 &handle,
@@ -180,22 +156,12 @@ impl BattleWorker {
         });
         Self {
             commands,
-            bot_commands,
-            connectors: BotConnectors::default(),
             outputs,
             preparation,
             active,
             maps,
             task,
         }
-    }
-
-    pub fn bot_control(&self) -> super::BotControl {
-        super::BotControl(self.commands.downgrade(), self.bot_commands.downgrade())
-    }
-
-    pub fn bot_connectors(&self) -> BotConnectors {
-        self.connectors.clone()
     }
 
     pub fn has_maps(&self) -> bool {
@@ -258,6 +224,11 @@ impl BattleWorker {
         Ok(BattleStart(self.commands.clone().try_reserve_owned()?))
     }
 
+    /// Finish an active arena and return the remaining participants after the results period.
+    pub fn close_arena(&self, battle_id: u32) -> Result<(), BattleQueueError> {
+        self.send(BattleCommand::CloseArena(battle_id))
+    }
+
     pub fn enter(&self, participant: ParticipantId) -> Result<(), BattleQueueError> {
         self.send(BattleCommand::Enter(participant))
     }
@@ -312,11 +283,7 @@ impl BattleWorker {
 impl BattleSimulation {
     fn run(
         mut self,
-        (mut commands, mut bot_commands, bot_control): (
-            mpsc::Receiver<TracedCommand>,
-            mpsc::Receiver<(Span, BotInput)>,
-            super::BotControl,
-        ),
+        mut commands: mpsc::Receiver<TracedCommand>,
         mut delivery: QueuedDelivery,
         active: &AtomicUsize,
         runtime: &Handle,
@@ -326,7 +293,6 @@ impl BattleSimulation {
         while !delivery.outbox.is_closed() {
             let now = Instant::now();
             if now >= deadline {
-                self.reap_bots(&mut delivery);
                 if !self.active.is_empty() {
                     for battle_id in self.tick_with_delivery(&mut delivery, now) {
                         self.return_round(&mut delivery, battle_id);
@@ -348,17 +314,11 @@ impl BattleSimulation {
                     command = commands.recv() => SimulationWork::Command(command),
                     Some(completion) = entries.recv() => SimulationWork::Entry(completion),
                     _ = tokio::time::sleep_until(deadline.into()) => SimulationWork::Tick,
-                    Some((parent, input)) = bot_commands.recv() => SimulationWork::BotInput(parent, input),
                 }
             });
             match work {
                 SimulationWork::Command(Some((parent, command))) => {
-                    parent.in_scope(|| {
-                        self.apply(&mut delivery, &entries, runtime, &bot_control, command)
-                    });
-                }
-                SimulationWork::BotInput(parent, input) => {
-                    parent.in_scope(|| self.apply_bot_input(&mut delivery, input, Instant::now()));
+                    parent.in_scope(|| self.apply(&mut delivery, &entries, runtime, command));
                 }
                 SimulationWork::Command(None) => break,
                 SimulationWork::Entry(completion) => {
@@ -387,42 +347,11 @@ impl BattleSimulation {
         delivery: &mut QueuedDelivery,
         entries: &EntryJobs,
         runtime: &Handle,
-        bot_control: &super::BotControl,
         command: BattleCommand,
     ) {
         match command {
-            BattleCommand::Start(battle, assignments) => {
-                let battle_id = battle.id();
-                self.start(*battle);
-                for assignment in assignments {
-                    let bot = assignment.bot();
-                    let span = tracing::info_span!(
-                        "battles.bot.assign",
-                        ddd.bounded_context.name = "battles",
-                        input.battle.id = battle_id,
-                        input.entity_id = bot.0,
-                        input.bot.connector_id = assignment.connector(),
-                        output.outcome = tracing::field::Empty,
-                        otel.status_code = tracing::field::Empty,
-                    );
-                    span.in_scope(|| {
-                        match self.attach_bot_seat(delivery, battle_id, bot, Instant::now(), true) {
-                            Ok(connection) => {
-                                span.record("output.outcome", "assigned");
-                                assignment.deliver(
-                                    battle_id,
-                                    bot_control.session(battle_id, bot, connection),
-                                );
-                            }
-                            Err(error) => {
-                                span.record("output.outcome", "assignment_failed");
-                                span.record("otel.status_code", "ERROR");
-                                error!(%error, "Could not assign bot seat");
-                            }
-                        }
-                    });
-                }
-            }
+            BattleCommand::Start(battle) => self.start(*battle),
+            BattleCommand::CloseArena(battle_id) => self.close_arena(delivery, battle_id),
             BattleCommand::Enter(participant) => {
                 self.queue_entry(delivery, entries, runtime, participant);
             }
@@ -439,19 +368,31 @@ impl BattleSimulation {
             BattleCommand::Disconnect(participant) => {
                 self.remove_participant_with_delivery(delivery, participant);
             }
-            BattleCommand::ListBots { battle, reply } => {
-                let _ = reply.send(self.list_bots(battle));
-            }
-            BattleCommand::AttachBot { battle, bot, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.attach_bot(delivery, battle, bot, Instant::now()));
-                }
-            }
         }
     }
 
+    #[tracing::instrument(name = "battles.close_arena", skip_all, fields(
+        ddd.bounded_context.name = "battles", input.battle.id = battle_id,
+        output.outcome = tracing::field::Empty
+    ))]
+    pub(super) fn close_arena(&mut self, delivery: &mut impl ArenaDelivery, battle_id: u32) {
+        let span = Span::current();
+        let Some(battle) = self.active.get_mut(&battle_id) else {
+            span.record("output.outcome", "arena_unavailable");
+            return;
+        };
+        let previous = battle.round.phase;
+        let now = Instant::now();
+        if !battle.round.close(now) {
+            span.record("output.outcome", "already_finished");
+            return;
+        }
+        battle.publish_period(delivery, battle_id, now, previous);
+        span.record("output.outcome", "finished");
+    }
+
     pub(super) fn return_round(&mut self, delivery: &mut QueuedDelivery, battle_id: u32) {
-        let Some(mut battle) = self.active.remove(&battle_id) else {
+        let Some(battle) = self.active.remove(&battle_id) else {
             return;
         };
         let span = tracing::info_span!(
@@ -465,15 +406,10 @@ impl BattleSimulation {
             "otel.status_code" = tracing::field::Empty,
         );
         span.in_scope(|| {
-            let result = battle
-                .round
-                .outcome()
-                .unwrap_or(super::RoundOutcome::TimeLimit);
-            battle.finish_bots(delivery, self.wire.as_deref(), Instant::now(), result);
             let participants: Vec<_> = battle
                 .players
                 .into_iter()
-                .filter(|(_, player)| player.entry.is_some() && !player.departed)
+                .filter(|(_, player)| !player.departed)
                 .map(|(participant, player)| {
                     self.engagements.remove(&participant);
                     delivery.observer_huds().remove(participant);
@@ -525,12 +461,9 @@ mod tests {
     #[tokio::test]
     async fn commands_respect_reserved_capacity_without_waiting() {
         let (commands, mut inbox) = mpsc::channel(1);
-        let (bot_commands, _bot_inbox) = mpsc::channel(1);
         let (_outbox, outputs) = mpsc::channel(1);
         let mut host = wot_screenplay::Actor::named("Arena host").who_can(BattleWorker {
             commands,
-            bot_commands,
-            connectors: BotConnectors::default(),
             outputs,
             preparation: PreparationWorker::spawn(&Handle::current(), |_, _| {
                 Ok(BattlePreparation::Rejected(

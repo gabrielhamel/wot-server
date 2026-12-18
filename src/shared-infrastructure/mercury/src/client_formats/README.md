@@ -11,6 +11,6 @@ decoded definitions.
 | `pickle/` | Encode server payloads and decode bounded pickle data without executing it. |
 | `util/` | Binary read/write primitives and wire diagnostics. |
 
-Player Sessions owns the script ABI and Mercury framing. Accounts owns the garage cache
-projection. The shared codecs are independent of both contexts and their domain
+Mercury owns the shared script ABI and packet framing. Player Sessions owns
+admission policy. Accounts owns the garage cache projection. The shared codecs are independent of both contexts and their domain
 models. See [third-party notices](../../../../../THIRD_PARTY_NOTICES.md) for provenance.

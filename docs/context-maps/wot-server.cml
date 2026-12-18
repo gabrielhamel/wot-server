@@ -27,7 +27,7 @@ ContextMap Server {
     implementationTechnology = "Common client-format codecs and PostgreSQL span adapter"
   }
   Platform [U] -> [D] PlayerSessions {
-    implementationTechnology = "Common Mercury transport and client-format codecs, with blocking-work span propagation"
+    implementationTechnology = "Shared wot-mercury UDP transport and script dispatch, client-format codecs and blocking-work span propagation"
   }
   Platform [U] -> [D] Battles {
     implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including postmortem target selection, observer camera samples and auto-aim. The Battles Mercury adapter decodes native messenger actions into typed chat and ping commands. Mercury delivers Avatar vehicle attachments and relative poses."
@@ -39,7 +39,7 @@ ContextMap Server {
     implementationTechnology = "Common PostgreSQL span adapter"
   }
   Platform [U] -> [D] BotController {
-    implementationTechnology = "The standalone wot-telemetry library supplies OTLP providers and W3C trace context"
+    implementationTechnology = "The wot-mercury library supplies the same Mercury packet codecs, channel and script dispatch as the server. The standalone wot-telemetry library supplies OTLP providers and W3C trace context."
   }
   GameClient [U] -> [D,ACL] BinaryMapping {
     implementationTechnology = "Read-only AMD64 PE; evidence-bearing offline investigation models"
@@ -57,7 +57,7 @@ ContextMap Server {
     implementationTechnology = "Ordered script definitions, extension-aware parent resolution and component client class presence supply the Mercury ABI builder."
   }
   GameResources [U] -> [D] BotController {
-    implementationTechnology = "QuickyBaby resolves arena layout, terrain and collision from the selected arena ID. It resolves mounted armor, gun geometry, track width and shell ballistics from rendered or equipped module IDs in its local client catalog."
+    implementationTechnology = "The wot-client library loads ordered script definitions for native entity decoding. QuickyBaby resolves arena layout, terrain and collision from the selected arena ID. It resolves mounted armor, gun geometry, track width and shell ballistics from rendered or equipped module IDs in its local client catalog."
   }
   GameClient [U] -> [D,ACL] PlayerSessions {
     implementationTechnology = "Mercury UDP login, handoff, session replacement notices, garage, Random Battle queue commands and callbacks, shared Training Room RPCs, invitations, BW_CHAT2 room messages and garage-to-arena handoff; native Store token and configured host in the browser allowlist"
@@ -68,17 +68,17 @@ ContextMap Server {
   GameClient [U] -> [D,ACL] Battles {
     implementationTechnology = "Native Avatar and Vehicle control methods, owner-only auto-aim loss feedback, arena lifecycle events and replication of vehicle state, projectile tracers, impacts and scenery destruction over Mercury"
   }
-  Battles [U,OHS,PL] -> [D,ACL] BotController {
-    implementationTechnology = "Bidirectional gRPC and Protobuf registration, selected arena and equipped item identifiers, player-scoped live observations including own drowning warnings and gun lock, rendered vehicle appearance and witnessed native scenery destruction, private first-spot and spotting-assist ribbons, immediate ramming criticals and grouped ramming damage with native totals and hit counts, coalesced poses and ordered per-seat command outcomes across concurrent arenas."
+  PlayerSessions [U,OHS,PL] -> [D,ACL] BotController {
+    implementationTechnology = "The gRPC connector manages registration, one temporary login per assignment, connection failure and cancellation. Each assigned client uses its own Mercury UDP session with LoginApp and BaseApp for arena entry, readiness, native battle packets and controls. Stationary clients connect over loopback."
   }
   Battles [U,OHS,PL] -> [D,ACL] PlayerSessions {
-    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and field-specific validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, native Training Room and dashboard loadout projection on the bounded preparation worker, opaque preparation IDs used by Player Sessions to correlate results with Random Battle matches, room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster, optional team-scoped tactical units and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, bot seats with idle controls or assignments reserved on a selected or randomly available connector, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
+    implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and field-specific validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, native Training Room and dashboard loadout projection on the bounded preparation worker, opaque preparation IDs used by Player Sessions to correlate results with Random Battle matches, room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster, optional team-scoped tactical units and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, one participant identity and native entry path for every seat, a combatant and team query on the prepared roster, an arena closure command preserving the final outcome, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
     implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes and passes the supplied grant operation ID to Accounts. A replay returns the original revision and current garage to the dashboard. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors and accepts a team, optional tactical unit and observer, owned or custom vehicle seat per player. Player Sessions reports battle parameter errors with the affected keys and returns the roster handoff result to the launch workflow."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes and passes the supplied grant operation ID to Accounts. A replay returns the original revision and current garage to the dashboard. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, lists live bot connectors, accepts stationary or assigned bot seats and accepts a team, optional tactical unit and observer, owned or custom vehicle seat per player. Player Sessions reports battle parameter errors with the affected keys and returns the roster handoff result to the launch workflow."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
@@ -121,11 +121,11 @@ BoundedContext Accounts {
   domainVisionStatement = "Own durable identity, password hashes, player roles, dashboard sessions, balances, vehicle ownership, integer preferences, tank/module research, vehicle purchases and sales, installed modules, mounted equipment, consumables and directives, loaded ammunition, shared depot stock and sales, cosmetic ownership and seasonal and common outfits, crew rosters and training, Premium Account expiry, and revisions in PostgreSQL; project snapshots into versioned garage caches."
 }
 BoundedContext PlayerSessions {
-  domainVisionStatement = "Own live player admission, expiring handoff tickets, session lifecycle, garage write coordination, native Store token access, timed Random Battle matchmaking and garage-to-arena handoff and delivery of garage, room and chat updates."
+  domainVisionStatement = "Own live player admission, connector reservations, temporary battle logins, expiring handoff tickets, session lifecycle, garage write coordination, native Store token access, timed Random Battle matchmaking and garage-to-arena handoff and delivery of garage, room and chat updates."
 }
 
 BoundedContext Battles {
-  domainVisionStatement = "Own live arenas, participants, vehicle simulation, projectile flight, combat resolution, native replication and bot sessions. Battles routes team, global and tactical-unit messages and validates player pings against the sending seat. Auto-aim follows the tracked vehicle's visible pose. Battles updates the gun dispersion circle as the vehicle moves, traverses and fires, and applies the arena Combat RNG setting when selecting a launch direction. Shells advance alongside vehicles and resolve the first reached contact. The round decides its result from the clock, surviving teams and the event that triggered the check. The drowning rule uses the arena clock to determine when continuous immersion is lethal. The worker preserves simulation order and publishes the result."
+  domainVisionStatement = "Own live arenas, participants, vehicle simulation, projectile flight, combat resolution and native replication for all participants. Battles routes team, global and tactical-unit messages and validates player pings against the sending seat. Auto-aim follows the tracked vehicle's visible pose. Battles updates the gun dispersion circle as the vehicle moves, traverses and fires, and applies the arena Combat RNG setting when selecting a launch direction. Shells advance alongside vehicles and resolve the first reached contact. The round decides its result from the clock, surviving teams and the event that triggered the check. The drowning rule uses the arena clock to determine when continuous immersion is lethal. The worker preserves simulation order and publishes the result."
 }
 
 BoundedContext Social {
@@ -149,9 +149,9 @@ BoundedContext SharedKernel {
 }
 
 BoundedContext Platform {
-  domainVisionStatement = "Supply reusable Mercury transport, tracing adapters and client-format codecs independently of the server's domain models."
+  domainVisionStatement = "Supply the shared wot-mercury transport and script dispatch, tracing adapters and client-format codecs independently of the server's domain models."
 }
 
 BoundedContext BotController {
-  domainVisionStatement = "An external process registers a named connector and drives its assigned battle seats using player-scoped observations. QuickyBaby is the standalone reference client. It coordinates teammates, selects targets from its own contacts, estimates armor and ammunition effects from local client data, checks map geometry and traces per-seat commands."
+  domainVisionStatement = "Run one wot-client Mercury session per assigned seat. Stationary clients complete arena entry and readiness. QuickyBaby registers a named connector and drives its seats from decoded native packets. It coordinates teammates, selects targets from its own contacts, estimates armor and ammunition effects from local client data, checks map geometry and traces per-seat commands."
 }

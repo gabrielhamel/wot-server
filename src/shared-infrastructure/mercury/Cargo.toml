@@ -1,0 +1,30 @@
+[package]
+name = "wot-mercury"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[features]
+integration-test-support = []
+
+[dependencies]
+wot-resources = { workspace = true, features = ["script"] }
+base64.workspace = true
+blowfish.workspace = true
+byteorder.workspace = true
+glam.workspace = true
+indexmap.workspace = true
+opentelemetry.workspace = true
+paste.workspace = true
+rsa.workspace = true
+sha1.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true
+tempfile = "3.27.0"
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true

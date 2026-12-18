@@ -12,7 +12,7 @@ fn collision(
             gravity_mps2: 0.0,
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters);
         battle.physics = physics::ArenaPhysics::new(
             &battle.ground,
             &battle.obstacles,
@@ -440,7 +440,7 @@ fn a_driver_can_drive_clear_of_a_stationary_vehicle_beneath_the_tracks() {
         pressure_damage_per_kns: 0.0,
         ..Default::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, None);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
     battle.physics = physics::ArenaPhysics::new(
         &battle.ground,
         &battle.obstacles,
@@ -527,7 +527,7 @@ fn repeated_enemy_pressure_restarts_overturned_recovery_while_the_tank_is_statio
         recovery_time_seconds: 10.0,
         ..Default::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, None);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
     battle.physics = physics::ArenaPhysics::new(
         &battle.ground,
         &battle.obstacles,
@@ -578,7 +578,7 @@ fn an_allied_driver_can_interrupt_recovery_with_a_slow_push() {
         recovery_time_seconds: 10.0,
         ..Default::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 1, 2], parameters, None);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 1, 2], parameters);
     battle.physics = physics::ArenaPhysics::new(
         &battle.ground,
         &battle.obstacles,
@@ -678,7 +678,7 @@ fn pressure_at_recovery_expiry_only_allows_an_unharmed_vehicle_to_stand_up() {
             settle_time_seconds: 10_000.0,
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(&[1, team, 2], parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(&[1, team, 2], parameters);
         battle.physics = physics::ArenaPhysics::new(
             &battle.ground,
             &battle.obstacles,

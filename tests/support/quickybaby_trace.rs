@@ -20,46 +20,10 @@ use opentelemetry_proto::tonic::{
     },
     common::v1::{KeyValue, any_value::Value},
     resource::v1::Resource,
-    trace::v1::{Span, SpanFlags, status},
+    trace::v1::{Span, SpanFlags},
 };
 use opentelemetry_sdk::trace::SpanData;
 use prost::Message;
-use tokio_stream::{StreamExt, wrappers::TcpListenerStream};
-use wot_bot_protocol::{self as bot_api, bot_connector_client::BotConnectorClient, client_message};
-
-#[path = "quickybaby_firing.rs"]
-mod quickybaby_firing;
-
-#[derive(Clone)]
-struct RejectFirstCommand(SocketAddr);
-
-#[tonic::async_trait]
-impl bot_api::bot_connector_server::BotConnector for RejectFirstCommand {
-    type OpenStream = tonic::Streaming<bot_api::ServerMessage>;
-
-    async fn open(
-        &self,
-        request: tonic::Request<tonic::Streaming<bot_api::ClientMessage>>,
-    ) -> Result<tonic::Response<Self::OpenStream>, tonic::Status> {
-        let mut server = BotConnectorClient::connect(format!("http://{}", self.0))
-            .await
-            .map_err(|error| tonic::Status::unavailable(error.to_string()))?;
-        let (metadata, _, input) = request.into_parts();
-        let mut reject = true;
-        let mut request =
-            tonic::Request::new(input.take_while(Result::is_ok).filter_map(move |message| {
-                let mut message = message.ok()?;
-                if let Some(client_message::Message::Command(command)) = &mut message.message
-                    && std::mem::take(&mut reject)
-                {
-                    command.action = None;
-                }
-                Some(message)
-            }));
-        *request.metadata_mut() = metadata;
-        server.open(request).await
-    }
-}
 
 #[derive(Default)]
 struct Exported {
@@ -134,7 +98,6 @@ fn assert_service(resource: Option<Resource>) {
 pub(super) struct TracedConnector {
     bot: PackagedBot,
     exported: Arc<Mutex<Exported>>,
-    proxy: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     collector: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -213,16 +176,7 @@ impl TracedConnector {
     pub(super) fn start(runtime: &tokio::runtime::Handle, bot_address: SocketAddr) -> Self {
         let exported = Arc::new(Mutex::new(Exported::default()));
         let collector_state = exported.clone();
-        let (proxy_address, proxy, collector_address, collector) = runtime.block_on(async {
-            let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let proxy_address = proxy_listener.local_addr().unwrap();
-            let proxy = tokio::spawn(
-                tonic::transport::Server::builder()
-                    .add_service(bot_api::bot_connector_server::BotConnectorServer::new(
-                        RejectFirstCommand(bot_address),
-                    ))
-                    .serve_with_incoming(TcpListenerStream::new(proxy_listener)),
-            );
+        let (collector_address, collector) = runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let collector_address = listener.local_addr().unwrap();
             let collector = tokio::spawn(async move {
@@ -232,12 +186,11 @@ impl TracedConnector {
                 )
                 .await
             });
-            (proxy_address, proxy, collector_address, collector)
+            (collector_address, collector)
         });
         Self {
-            bot: PackagedBot::start(proxy_address, Some(collector_address)),
+            bot: PackagedBot::start(bot_address, Some(collector_address)),
             exported,
-            proxy,
             collector,
         }
     }
@@ -255,8 +208,17 @@ impl TracedConnector {
             .spans
             .iter()
             .filter(|span| {
-                span.name == "bot.command.send"
-                    && string_attribute(span, "input.command.kind") == Some("drive")
+                span.name == "client.command"
+                    && string_attribute(span, "input.method") == Some("vehicle_moveWith")
+                    && string_attribute(span, "output.outcome") == Some("sent")
+                    && exported.spans.iter().any(|parent| {
+                        parent.name == "bot.command.send"
+                            && parent.span_id == span.parent_span_id
+                            && exported.spans.iter().any(|ancestor| {
+                                ancestor.name == "bot.decide"
+                                    && ancestor.span_id == parent.parent_span_id
+                            })
+                    })
             })
             .filter_map(|span| unsigned_attribute(span, "input.entity_id"))
             .collect();
@@ -275,17 +237,20 @@ impl TracedConnector {
                 ));
             }
         }
-        for (outcome, reason) in [("accepted", "accepted"), ("rejected", "invalid_command")] {
-            if command_receipt(&exported.spans, outcome, reason).is_none() {
-                return Some(format!("QuickyBaby {outcome} command trace for {reason}"));
-            }
+        if exported
+            .spans
+            .iter()
+            .filter(|s| s.name == "bot.connect")
+            .count()
+            < expected_peers.len()
+        {
+            return Some("QuickyBaby native session startup traces".into());
         }
         [
             "wot.bot.registrations",
             "wot.bot.active_seats",
             "wot.bot.decision.duration",
             "wot.bot.commands",
-            "wot.bot.command.round_trip",
             "wot.bot.connections",
             "wot.bot.connection.events",
         ]
@@ -301,7 +266,6 @@ impl TracedConnector {
 
 impl Drop for TracedConnector {
     fn drop(&mut self) {
-        self.proxy.abort();
         self.collector.abort();
     }
 }
@@ -322,7 +286,7 @@ pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
     );
     let server: Vec<_> = server
         .iter()
-        .filter(|span| span.name.starts_with("battles.bot."))
+        .filter(|span| span.name.starts_with("player_sessions.bot."))
         .cloned()
         .map(Span::from)
         .collect();
@@ -334,83 +298,67 @@ pub(super) fn verify_connector_traces(connector: &[Span], server: &[SpanData]) {
         string_attribute(register, "output.outcome"),
         Some("registered")
     );
-    child(&server, "battles.bot.register", register, true, None);
-
-    for (outcome, reason) in [("accepted", "accepted"), ("rejected", "invalid_command")] {
-        let receive = command_receipt(connector, outcome, reason).unwrap();
-        let decision = connector
-            .iter()
-            .find(|span| span.name == "bot.decide" && span.trace_id == receive.trace_id)
-            .unwrap();
-        let request = attribute(&receive.attributes, "input.request_id").unwrap();
-        let sent = child(
-            connector,
-            "bot.command.send",
-            decision,
-            false,
-            Some(request),
-        );
-        let submit = child(&server, "battles.bot.submit", sent, true, Some(request));
-        let parent = if outcome == "accepted" {
-            child(&server, "battles.bot.command", submit, false, Some(request))
-        } else {
-            assert_eq!(
-                string_attribute(submit, "output.outcome"),
-                Some("invalid_command")
-            );
-            assert_eq!(
-                submit.status.as_ref().unwrap().code,
-                status::StatusCode::Error as i32
-            );
-            submit
-        };
-        let delivery = child(
-            &server,
-            "battles.bot.delivery",
-            parent,
-            false,
-            Some(request),
-        );
-        assert_eq!(
-            string_attribute(delivery, "output.outcome"),
-            Some("delivered")
-        );
-        assert_eq!(
-            string_attribute(delivery, "input.bot.event"),
-            Some("command_result")
-        );
-        assert_eq!(receive.parent_span_id, delivery.span_id);
-        assert!(remote_parent(receive));
-    }
-}
-
-fn command_receipt<'a>(spans: &'a [Span], outcome: &str, reason: &str) -> Option<&'a Span> {
-    spans.iter().find(|span| {
-        span.name == "bot.command.receive"
-            && string_attribute(span, "output.outcome") == Some(outcome)
-            && string_attribute(span, "output.reason") == Some(reason)
-    })
-}
-
-fn child<'a>(
-    spans: &'a [Span],
-    name: &str,
-    parent: &Span,
-    remote: bool,
-    request: Option<&Value>,
-) -> &'a Span {
-    let span = spans
+    let registered = server
         .iter()
         .find(|span| {
-            span.name == name
-                && span.parent_span_id == parent.span_id
-                && request
-                    .is_none_or(|id| attribute(&span.attributes, "input.request_id") == Some(id))
+            span.name == "player_sessions.bot.register" && span.parent_span_id == register.span_id
         })
-        .unwrap_or_else(|| panic!("missing {name} child of {}", parent.name));
-    assert_eq!(span.trace_id, parent.trace_id, "{name}");
-    assert_eq!(remote_parent(span), remote, "{name}");
-    span
+        .unwrap();
+    assert_eq!(registered.trace_id, register.trace_id);
+    assert!(remote_parent(registered));
+
+    let mut admitted = BTreeSet::new();
+    for startup in connector.iter().filter(|span| span.name == "bot.connect") {
+        assert!(remote_parent(startup));
+        assert_eq!(string_attribute(startup, "output.outcome"), Some("started"));
+        let assignment = server
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.bot.assign" && span.span_id == startup.parent_span_id
+            })
+            .expect("each headless client should be linked to its own server assignment");
+        assert_eq!(assignment.trace_id, startup.trace_id);
+        assert!(admitted.insert(assignment.span_id.clone()));
+    }
+    assert_eq!(admitted.len(), 3);
+
+    let mut driven = BTreeSet::new();
+    for sent in connector.iter().filter(|span| {
+        span.name == "client.command"
+            && string_attribute(span, "input.method") == Some("vehicle_moveWith")
+    }) {
+        let Some(command) = connector
+            .iter()
+            .find(|span| span.span_id == sent.parent_span_id)
+        else {
+            continue;
+        };
+        assert_eq!(command.name, "bot.command.send");
+        assert_eq!(string_attribute(command, "output.outcome"), Some("queued"));
+        assert_eq!(
+            string_attribute(command, "input.command.kind"),
+            Some("drive")
+        );
+        let Some(decision) = connector
+            .iter()
+            .find(|span| span.span_id == command.parent_span_id)
+        else {
+            continue;
+        };
+        assert_eq!(decision.name, "bot.decide");
+        assert_eq!(decision.trace_id, sent.trace_id);
+        assert_eq!(command.trace_id, sent.trace_id);
+        assert!(!remote_parent(sent));
+        assert_eq!(string_attribute(sent, "output.outcome"), Some("sent"));
+        let entity = unsigned_attribute(sent, "input.entity_id").unwrap();
+        assert_eq!(unsigned_attribute(command, "input.entity_id"), Some(entity));
+        assert_eq!(
+            unsigned_attribute(decision, "input.entity_id"),
+            Some(entity)
+        );
+        driven.insert(entity);
+    }
+    assert_eq!(driven.len(), 3);
 }
 
 fn remote_parent(span: &Span) -> bool {

@@ -18,7 +18,7 @@ pub(crate) struct Assignment {
     pub state: State,
 }
 
-pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const GUN_FEEDBACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
@@ -49,9 +49,13 @@ pub(crate) struct Command {
 }
 
 struct PendingGunCommand {
-    request: u64,
     sent: Instant,
-    track_target: Option<u32>,
+    waiting_for: GunFeedback,
+}
+
+enum GunFeedback {
+    Shell(i32),
+    Shot { track_target: Option<u32> },
 }
 
 #[derive(Clone, Copy)]
@@ -80,8 +84,8 @@ pub(crate) struct Bot {
     pub assignment: Assignment,
     controller: Controller,
     last_hull: Option<HullSample>,
-    previous_drive: Option<(DriveInput, u64)>,
-    previous_aim: Option<(Vec3, u64)>,
+    previous_drive: Option<DriveInput>,
+    previous_aim: Option<Vec3>,
     request_id: u64,
 }
 
@@ -190,17 +194,17 @@ impl Bot {
             let gun_ready = self
                 .pending_gun
                 .as_ref()
-                .is_none_or(|command| started.duration_since(command.sent) >= COMMAND_TIMEOUT);
+                .is_none_or(|command| started.duration_since(command.sent) >= GUN_FEEDBACK_TIMEOUT);
             let actions = [
                 decision
                     .select_shell
                     .filter(|_| gun_ready)
                     .map(Action::SelectShell),
-                (self.previous_drive.map(|(drive, _)| drive) != Some(decision.drive))
+                (self.previous_drive != Some(decision.drive))
                     .then_some(Action::Drive(decision.drive)),
                 decision
                     .aim
-                    .filter(|aim| self.previous_aim.map(|(point, _)| point) != Some(*aim))
+                    .filter(|aim| self.previous_aim != Some(*aim))
                     .map(|point| {
                         if self.assignment.loadout.artillery {
                             Action::AimStrategic(point)
@@ -225,22 +229,24 @@ impl Bot {
                 }
                 self.request_id = request;
                 match action {
-                    Action::Drive(drive) => self.previous_drive = Some((drive, request)),
-                    Action::Aim(aim) | Action::AimStrategic(aim) => {
-                        self.previous_aim = Some((aim, request))
+                    Action::Drive(drive) => self.previous_drive = Some(drive),
+                    Action::Aim(aim) | Action::AimStrategic(aim) => self.previous_aim = Some(aim),
+                    Action::SelectShell(shell) => {
+                        self.pending_gun = Some(PendingGunCommand {
+                            sent: started,
+                            waiting_for: GunFeedback::Shell(shell),
+                        });
                     }
-                    Action::SelectShell(_) | Action::Fire => {
+                    Action::Fire => {
                         let track_target = decision.target.filter(|_| {
-                            matches!(action, Action::Fire)
-                                && decision
-                                    .shot
-                                    .as_ref()
-                                    .is_some_and(|shot| shot.intent == ShotIntent::Track)
+                            decision
+                                .shot
+                                .as_ref()
+                                .is_some_and(|shot| shot.intent == ShotIntent::Track)
                         });
                         self.pending_gun = Some(PendingGunCommand {
-                            request,
                             sent: started,
-                            track_target,
+                            waiting_for: GunFeedback::Shot { track_target },
                         });
                     }
                 }
@@ -248,20 +254,31 @@ impl Bot {
         });
     }
 
-    pub(crate) fn command_result(&mut self, request: u64, outcome: &str) {
-        if outcome != "accepted" {
-            self.previous_drive.take_if(|(_, id)| *id == request);
-            self.previous_aim.take_if(|(_, id)| *id == request);
-        }
-        if self
-            .pending_gun
-            .as_ref()
-            .is_some_and(|gun| gun.request == request)
-            && let Some(gun) = self.pending_gun.take()
-            && outcome == "fired"
-            && let Some(target) = gun.track_target
+    pub(crate) fn observe_state(&mut self, state: State) {
+        if let Some(PendingGunCommand {
+            waiting_for: GunFeedback::Shell(shell),
+            ..
+        }) = &self.pending_gun
+            && state
+                .own
+                .as_ref()
+                .is_some_and(|own| own.selected_shell == *shell)
         {
-            self.controller.track_shot_fired(target);
+            self.pending_gun = None;
+        }
+        self.assignment.state = state;
+    }
+
+    pub(crate) fn observe_shot(&mut self) {
+        if let Some(PendingGunCommand {
+            waiting_for: GunFeedback::Shot { track_target },
+            ..
+        }) = self.pending_gun.as_ref()
+        {
+            if let Some(target) = track_target {
+                self.controller.track_shot_fired(*target);
+            }
+            self.pending_gun = None;
         }
     }
 }

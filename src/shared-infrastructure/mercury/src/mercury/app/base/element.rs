@@ -2,12 +2,14 @@
 
 use std::io::{self, Read, Write};
 
-use super::super::dispatch::{MethodCall, MethodDef};
+use super::super::dispatch::{EntityDispatch, MethodCall, MethodDef};
+use super::super::entity::ScriptArgs;
 use crate::client_formats::util::io::WgReadExt;
 use crate::mercury::net::codec::SimpleCodec;
 use crate::mercury::net::element::{
     DebugElementFixed, DebugElementVariable16, Element, ElementLength, SimpleElement,
 };
+use crate::mercury::script::Value;
 
 pub mod id {
 
@@ -273,5 +275,89 @@ impl Element<()> for CellMethodFrame {
             argument_bytes,
             payload,
         })
+    }
+}
+
+/// Client call to an exposed Base or Cell method. The Cell target is zero
+/// for the player's Avatar, or the selected entity ID for a Vehicle call.
+pub struct ClientMethod<'a> {
+    method: &'a MethodDef,
+    id: u8,
+    sub: Option<u8>,
+    target: Option<u32>,
+    args: Vec<Value>,
+}
+
+impl<'a> ClientMethod<'a> {
+    pub fn bind<A: ScriptArgs>(
+        schema: &'a EntityDispatch,
+        name: &str,
+        target: Option<u32>,
+        args: A,
+    ) -> io::Result<Self> {
+        let (methods, range) = if target.is_some() {
+            (&schema.cell_methods, id::CELL_ENTITY_METHOD)
+        } else {
+            (&schema.base_methods, id::BASE_ENTITY_METHOD)
+        };
+        let (index, method) = methods
+            .iter()
+            .enumerate()
+            .find(|(_, method)| method.name.as_ref() == name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown client method"))?;
+        if method.args.len() != A::TYPES.len()
+            || !method
+                .args
+                .iter()
+                .zip(A::TYPES)
+                .all(|(ty, arg)| (arg.check)(ty))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid client method arguments",
+            ));
+        }
+        let count = u16::try_from(methods.len()).map_err(io::Error::other)?;
+        if count > u16::from(range.slots_count()) * 255 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let (id, sub) =
+            range.from_exposed_id(count, u16::try_from(index).map_err(io::Error::other)?);
+        Ok(Self {
+            method,
+            id,
+            sub,
+            target,
+            args: args.into_values(&method.args),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.method.name
+    }
+}
+
+impl Element<()> for ClientMethod<'_> {
+    fn write_length(&self, _: &()) -> io::Result<ElementLength> {
+        Ok(ElementLength::Variable16)
+    }
+
+    fn write(&self, writer: &mut dyn Write, _: &()) -> io::Result<u8> {
+        if let Some(target) = self.target {
+            writer.write_all(&target.to_le_bytes())?;
+        }
+        if let Some(sub) = self.sub {
+            writer.write_all(&[sub])?;
+        }
+        self.method.write_args(writer, &self.args)?;
+        Ok(self.id)
+    }
+
+    fn read_length(_: &(), _: u8) -> io::Result<ElementLength> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn read(_: &mut dyn Read, _: &(), _: usize, _: u8) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 }

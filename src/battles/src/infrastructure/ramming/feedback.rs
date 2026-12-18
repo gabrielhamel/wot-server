@@ -11,7 +11,6 @@ pub(in crate::infrastructure) struct RammingFeedback {
 struct Pending {
     feedback: DamageFeedback,
     last_hit: Instant,
-    identified_at_contact: bool,
     span: Span,
 }
 
@@ -22,7 +21,6 @@ impl RammingFeedback {
         peer: ParticipantId,
         hit: DamageFeedback,
         now: Instant,
-        identified_at_contact: bool,
     ) -> io::Result<()> {
         // The battle roster bounds each seat to two directions per contact partner.
         let groups = self.recipients.entry(peer).or_default();
@@ -35,7 +33,6 @@ impl RammingFeedback {
             {
                 pending.feedback.amount = amount;
                 pending.feedback.count = count;
-                pending.identified_at_contact &= identified_at_contact;
                 pending.last_hit = now;
                 return Ok(());
             }
@@ -55,7 +52,6 @@ impl RammingFeedback {
         groups.push(Pending {
             feedback: hit,
             last_hit: now,
-            identified_at_contact,
             span,
         });
         Ok(())
@@ -100,19 +96,9 @@ fn deliver(
     for other in rest {
         first.span.follows_from(other.span.id());
     }
-    let bot = delivery.bot(peer).is_some();
-    let result = first.span.in_scope(|| {
-        delivery.send_damage_feedbacks(
-            peer,
-            due.iter().map(|g| {
-                let mut event = g.feedback;
-                if bot && event.received && !g.identified_at_contact {
-                    event.other_vehicle = 0;
-                }
-                event
-            }),
-        )
-    });
+    let result = first
+        .span
+        .in_scope(|| delivery.send_damage_feedbacks(peer, due.iter().map(|g| g.feedback)));
     for group in due {
         group
             .span

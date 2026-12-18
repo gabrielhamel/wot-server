@@ -70,12 +70,12 @@ mod tests {
         domain::{Layout, Loadout},
     };
     use glam::Vec2;
-    use wot_bot_protocol as api;
+    use wot_client as api;
     use wot_screenplay::Actor;
 
     fn assigned(entity: u32, team: u32, tick: u32, visible: u32) -> Bot {
         let state = api::State {
-            phase: api::RoundPhase::Active as i32,
+            phase: api::RoundPhase::Active,
             roster: vec![api::RosterEntry {
                 vehicle_type_id: Some(1),
                 vehicle: entity,

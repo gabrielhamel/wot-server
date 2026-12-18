@@ -6,7 +6,7 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
     let late = ParticipantId(4);
     let far = ParticipantId(5);
     let strategic = ParticipantId(6);
-    let bot = ParticipantId(7);
+    let second_recorder = ParticipantId(7);
     let rebound = ParticipantId(8);
     let spans = record_flight(|| {
         let (id, mut battle, wire) = flight_battle_with_teams(20.0, &[1, 2, 2, 2, 2, 2, 2, 2]);
@@ -28,7 +28,7 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
             (late, late_center, false),
             (far, far_center, true),
             (strategic, far_center, false),
-            (bot, near_center, false),
+            (second_recorder, near_center, false),
             (rebound, far_center, false),
         ] {
             let viewer = battle.players.get_mut(&seat).unwrap();
@@ -39,9 +39,6 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
             }
             if [strategic, rebound].contains(&seat) {
                 viewer.tank.performance.as_mut().unwrap().artillery = true;
-            }
-            if seat == bot {
-                viewer.entry = None;
             }
         }
         let mut delivery = ImpactDelivery::default();
@@ -155,7 +152,7 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
             assert!((max_range - remaining - travelled).abs() < 0.02);
         }
         assert!(!delivery.tracer_recipients.contains(&far));
-        assert!(!delivery.tracer_recipients.contains(&bot));
+        assert_eq!(tracer(second_recorder), hidden);
         assert!(!delivery.tracer_recipients.contains(&rebound));
     });
     let request = spans
@@ -167,13 +164,13 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
         request.span_context.trace_id(),
         shot.span_context.trace_id()
     );
-    assert_eq!(field(shot, "output.tracer.recipients"), "5");
+    assert_eq!(field(shot, "output.tracer.recipients"), "6");
     let delayed: Vec<_> = spans
         .iter()
         .filter(|s| s.name == "battles.artillery_tracer")
         .collect();
-    assert_eq!(delayed.len(), 3);
-    for seat in [far, bot, rebound] {
+    assert_eq!(delayed.len(), 4);
+    for seat in [far, rebound] {
         assert!(
             !delayed
                 .iter()
@@ -198,7 +195,14 @@ fn artillery_tracers_follow_the_shell_into_each_recorders_view() {
     assert!((140.0..141.0).contains(&travelled), "{travelled}");
     assert!((travelled + remaining - 1000.0).abs() < 0.02);
     assert!((speed - 100_f32.hypot(14.0)).abs() < 0.01);
-    for seat in [SHOOTER, VICTIM, NEARBY_VICTIM, late, strategic] {
+    for seat in [
+        SHOOTER,
+        VICTIM,
+        NEARBY_VICTIM,
+        late,
+        strategic,
+        second_recorder,
+    ] {
         let packet = spans
             .iter()
             .find(|s| {

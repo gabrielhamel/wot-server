@@ -15,17 +15,14 @@ rapier3d = "0.36.1"
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-stream.workspace = true
-tonic.workspace = true
-wot-bot-protocol.workspace = true
-opentelemetry.workspace = true
-tracing-opentelemetry.workspace = true
 tracing.workspace = true
 wot-platform.workspace = true
 wot-resources = { workspace = true, features = ["maps","catalog"] }
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
+opentelemetry.workspace = true
+tracing-opentelemetry.workspace = true
 wot-screenplay.workspace = true
 wot-resources = { workspace = true, features = ["script","map-test-support"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }

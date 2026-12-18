@@ -31,7 +31,6 @@ pub enum VehicleCommand {
     Drive(u8),
     AimRelative(Vec3),
     AimWorld(Vec3),
-    AimStrategic { point: Vec3, zoom: u8 },
     AimAngles { yaw: f32, pitch: f32 },
     AutoAim { target: u32, magnetic: bool },
     Shoot,

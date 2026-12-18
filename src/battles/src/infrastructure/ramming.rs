@@ -431,13 +431,9 @@ impl VehicleImpact {
                 }
                 for victim in hits {
                     if let Some(feedback) = victim.feedback(viewer) {
-                        battle.ramming_feedback.record(
-                            delivery,
-                            peer,
-                            feedback,
-                            clock.0,
-                            viewer.visible_vehicles.contains(&feedback.other_vehicle),
-                        )?;
+                        battle
+                            .ramming_feedback
+                            .record(delivery, peer, feedback, clock.0)?;
                     }
                 }
                 Ok(())
@@ -502,29 +498,15 @@ impl RammedVehicle {
                 .filter(|hit| matches!(hit.damage, crate::domain::devices::DeviceDamage::Critical))
                 .fold(self.criticals.destroyed, |count, _| count.saturating_add(1));
             if criticals > 0 {
-                if let Some(bot) = delivery.bot(peer) {
-                    let vehicle = if viewer.visible_vehicles.contains(&feedback.other_vehicle) {
-                        feedback.other_vehicle
-                    } else {
-                        0
-                    };
-                    bot.send_combat(crate::application::bots::BotCombatEvent::CriticalHit {
-                        vehicle,
+                delivery.send_avatar(
+                    peer,
+                    AvatarUpdate::BattleEvents(vec![avatar::BattleEvent::critical_hit(
+                        feedback.other_vehicle,
                         criticals,
-                        received: feedback.received,
-                        reason: self.reason,
-                    });
-                } else {
-                    delivery.send_avatar(
-                        peer,
-                        AvatarUpdate::BattleEvents(vec![avatar::BattleEvent::critical_hit(
-                            feedback.other_vehicle,
-                            criticals,
-                            feedback.received,
-                            DamageSource::Ramming,
-                        )]),
-                    )?;
-                }
+                        feedback.received,
+                        DamageSource::Ramming,
+                    )]),
+                )?;
             }
         }
         Ok(())

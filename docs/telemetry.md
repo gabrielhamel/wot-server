@@ -16,7 +16,8 @@ collector. Each series describes one server process.
 | Metric                                | Type      | Unit        | Measurement                                                                                                                                                               |
 | ------------------------------------- | --------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wot.server.uptime`                   | Gauge     | Seconds     | Time since telemetry started.                                                                                                                                             |
-| `wot.players.online`                  | Gauge     | Players     | Authenticated game sessions across the garage and battles, using the same count as in-game server stats. Pending login tickets are excluded.                              |
+| `wot.players.online`                  | Gauge     | Players     | Persistent account sessions across the garage and battles, using the same count as in-game server stats.                              |
+| `wot.battle.temporary_sessions` | Gauge | Sessions | Active temporary arena sessions. Reservations and login tickets are excluded. |
 | `wot.battles.running`                 | Gauge     | Battles     | Activated arenas with participants, from loading through the departure of the last participant, including countdown and results.                                          |
 | `wot.battle.tick.duration`            | Histogram | Seconds     | Time for the worker to advance all active arenas and enqueue their outputs, including waits for output capacity.                                                          |
 | `wot.battle.tick.delay`               | Histogram | Seconds     | Time between the scheduled tick deadline and the worker starting arena processing.                                                                                        |
@@ -44,7 +45,7 @@ delivery spans and position snapshot socket outcomes are recorded in the
 gateway when it drains the queue. See the [metric instruments](../src/player-sessions/src/infrastructure/gateway/metrics.rs)
 and [battle scheduler](../src/battles/src/infrastructure/worker.rs).
 
-The [Mercury receive check](../src/shared-infrastructure/src/mercury/net/proto.rs)
+The [Mercury receive check](../src/shared-infrastructure/mercury/src/mercury/net/proto.rs)
 counts each rejected packet once. The `direction` label is `behind` or
 `ahead` in Mercury's wrapping sequence space. Both series start at zero.
 The counter measures this specific transport rejection. Establishing packet
@@ -55,7 +56,7 @@ query drops per five minutes by direction:
 sum by (direction) (increase(wot_mercury_reliable_sequence_drops{job="wot-server"}[5m]))
 ```
 
-The [Mercury transport instruments](../src/shared-infrastructure/src/mercury/net/telemetry.rs)
+The [Mercury transport instruments](../src/shared-infrastructure/mercury/src/mercury/net/telemetry.rs)
 report ACK RTT as seen by the server. This includes time spent scheduling the
 client ACK and waiting for the server to process it. Single and cumulative
 ACKs use the `ack.kind` label. A cumulative ACK records one sample per newly
@@ -158,7 +159,7 @@ port, the port bound for both BaseApp UDP and native XMPP TCP and the number
 of automatic port retries after TCP collisions. A fixed port collision fails
 startup.
 
-When the client enables entities, `player_sessions.enable` records the
+When a garage client enables entities, `player_sessions.enable` records the
 Account version field name, static component count, Training Room visibility
 and Description field availability for the queued Account creation. Its
 `player_sessions.encode_garage` child times Account encoding on the blocking
@@ -195,65 +196,56 @@ countdown and results durations, the health switches, and the regeneration
 delay. It shares the launch trace with native client entry. The launch response records the allocated battle ID and count
 of client handoffs queued.
 
-Bot control records discovery and attachment separately from gameplay inputs.
-The worker carries each `battles.bot.command` span across the queue and runs
-the shared `battles.control` operation as its child. Delivery spans keep their
-causal parent through the controller's receive call. Command results report
-the public gameplay outcome. Projectile prediction remains internal even when
-a trace records a planned contact. Ordered delivery marks a full queue as an
-error and detaches the controller.
+The dashboard launch trace carries the connector seat count through the
+browser, HTTP handler and gateway. Battles traces the full roster as ordinary
+participants. [Player Sessions](../src/player-sessions/src/infrastructure/connectors/mod.rs)
+accepts a W3C parent on gRPC registration. The connector’s `bot.register`
+parents `player_sessions.bot.register`. A duplicate display name returns
+`ALREADY_EXISTS` with `output.outcome=duplicate_name`.
+`player_sessions.bot.connect` covers the management stream lifetime.
 
-The dashboard launch trace carries the count of connector-assigned seats
-through the browser, HTTP handler, gateway and arena preparation. The gRPC
-registration accepts a W3C trace parent. Duplicate display names return gRPC
-`ALREADY_EXISTS` and mark `battles.bot.register` as an error with
-`output.outcome=duplicate_name`. `battles.bot.connect` covers the
-registration lifetime and records the disconnect outcome. `battles.bot.assign`
-and snapshot delivery retain the admin launch trace. `battles.bot.submit`
-links gRPC input to the battle command, simulation and command result;
-`battles.bot.delivery` remains open until the response is polled by gRPC.
+For each [temporary login](../src/player-sessions/src/infrastructure/gateway/temporary.rs),
+`player_sessions.bot.assign` carries the launch trace to the invitation and
+the corresponding `game.authenticate` span. A successful temporary login records
+`temporary_admission`. The client’s `player_sessions.enable` span reports
+`awaiting_arena` while the gateway prepares the handoff. The assignment records the
+participant ID and whether an external connector handles the seat. The
+temporary username, password, ticket, keys and assignment payload stay out of
+telemetry. An external assignment carries the W3C parent to `bot.connect`,
+which starts a `bot.participant` task. A stationary client runs directly
+under the assignment. In either case `client.session` spans the Mercury
+session and adds the arena and vehicle IDs on entry.
 
 QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
 default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search
-for `{ resource.service.name = "wot-bot-quickybaby" && name = "bot.command.receive" }`.
-Open the trace to follow `bot.decide`, `bot.command.send`,
-`battles.bot.submit`, `battles.bot.command`, `battles.bot.delivery`, and
-`bot.command.receive`. A rejection before the worker goes directly from
-submission to delivery. Registration uses its own trace across
-`bot.register` and `battles.bot.register`. See [Bot control](bot-control.md#trace-propagation)
-for the wire contract.
+for `{ resource.service.name = "wot-bot-quickybaby" && name = "client.command" }`.
+Follow `bot.decide` → `bot.command.send` → `client.command` to distinguish a
+local queue rejection from a successful native UDP send. The native wire
+format carries no trace headers or command receipts. Server-side handling
+uses the ordinary game command trace. Correlate the arena ID, vehicle entity,
+method and tick with the client trace. See the [cross-process trace test](../tests/support/quickybaby_trace.rs)
+and [bot control guide](bot-control.md).
 
 The decision span records the vehicle role and, when a shot is chosen, its
 shell and intended effect. A qualifying local armor estimate adds its conditional
-penetration probability. `bot.load_visible_model` identifies the public
-parts used for a model lookup. `bot.load_ammunition` records the first local
-lookup for an equipped gun and counts the stocked shell types it resolved.
-Both report `loaded` or `unavailable`. Switching
-ammunition and aiming in strategic view follow the ordinary command trace.
+penetration probability. One `bot.load_map` span covers the local geometry load
+shared by seats on an active map variant. `bot.load_visible_model` identifies
+the public parts used for a model lookup. `bot.load_ammunition` reports the
+number of stocked shell types with usable local ballistics and whether the
+mounted parts supplied the gun geometry.
 
-When a seat witnesses a native destruction, `battles.bot.scenery` parents
-`battles.bot.delivery`. The W3C parent in the message continues that trace
-through the connector's `bot.observe_scenery`. A break observed at the time
-of destruction retains the native `battles.scenery` cause. Later observations
-follow the seat’s current projection. A decision reports whether the bot is
-driving through a destructible and how many fragments the chosen shell meets.
-A shot spent removing cover carries the intent `clear_cover`.
-
-The connector and server initialize OTLP and propagate W3C parents through the
-shared `wot-telemetry` library. One `bot.load_map` span covers the local geometry
-load shared by seats on the same active map variant. The connector resolves the
-variant from the public arena ID. Its `bot.load_ammunition` span records whether
-the mounted vehicle parts supplied the gun geometry and how many carried shell
-types have usable local ballistics. Resource-reader warnings
-and exporter diagnostics follow the owning process's log filter.
+`battles.scenery` traces native destruction delivery to every entered client.
+QuickyBaby records counts of decoded object and part pairs and newly remembered
+pairs on `bot.observe_scenery` for each seat. Decisions report whether the tank
+is driving through a destructible and how many fragments the chosen shell
+meets. A shot spent removing cover carries the intent `clear_cover`.
 
 | QuickyBaby metric | Unit | Meaning |
 | --- | --- | --- |
 | `wot.bot.registrations` | attempts | Registration attempts by `outcome` (`registered` or `failed`). |
-| `wot.bot.active_seats` | seats | Assigned seats in the process. Seats are removed on closure or stream shutdown. |
+| `wot.bot.active_seats` | seats | Active arena seats in the process. Each seat is removed when its native session ends. |
 | `wot.bot.decision.duration` | seconds | Controller evaluation duration for each processed pose, with buckets from 0.1 ms through 1 s. |
-| `wot.bot.commands` | commands | Command outcomes and bounded failure reasons. A queued command times out after 5 seconds. Closing its seat or stream marks it abandoned. Late and duplicate replies count separately as untracked results.
-| `wot.bot.command.round_trip` | seconds | Monotonic time from enqueue to a matching reply before the deadline, by accepted or rejected outcome. |
+| `wot.bot.commands` | commands | Local enqueue attempts by `outcome` (`queued`, `queue_full` or `queue_closed`). The `reason` label identifies the action. |
 | `wot.bot.connections` | connections | Registered streams currently open. |
 | `wot.bot.connection.events` | events | Registration, shutdown, unexpected EOF, and connection failures by bounded reason, including gRPC status categories. |
 
@@ -517,10 +509,7 @@ simultaneous fire deaths likewise links its result to all lethal fire ticks in t
 span counts intended and successfully queued recipients. Outcomes are `allied_contact`, `no_damage`, `damaged` and
 `delivery_failed`. A failed enqueue marks the span as an error and disconnects
 the affected peer. Loadout projection records the outgoing, incoming, suspension and armor ramming modifiers,
-and arena preparation records the two effective damage settings. An immediate
-ramming critical-hit cue reaches the connector under a child
-`battles.bot.delivery` span with the critical count, direction and
-opponent ID visible to that seat.
+and arena preparation records the two effective damage settings.
 
 A `battles.ramming_feedback` span starts as a child of the first eligible
 impact for a seat, opponent and direction. It stays open through the native
@@ -625,9 +614,9 @@ outcomes.
 
 Battle preparation traces the map geometry and the number of height tiles,
 driving surface tiles and obstacle instances loaded from the extracted resource bundle. A native `setClientReady`
-command parents the nested roster update and generation commit for both
-peers. When the last human becomes ready, that command also parents
-`battles.period` with `output.phase=countdown`. Each human's reliable
+command parents the nested roster update and generation commit for each
+recipient. When the last participant becomes ready, that command also parents
+`battles.period` with `output.phase=countdown`. Each participant's reliable
 `updateArena` delivery is a child of that period span. Battle preparation
 records the selected dog-tag background and engraving IDs used in Vehicle creation.
 Departure records the retained roster readiness on
@@ -651,11 +640,14 @@ of spans.
 `battles.period` records the winner, finish reason and delivery count at the
 transition to the finished phase. The reliable outcome messages, coast-down
 pose replication and scheduled return to the garage retain that trace.
-`battles.close_round` counts the human participants in the batch. It parents
-each player's `player_sessions.return_from_battle` reset. The next
-`player_sessions.enable` uses that reset as its parent and retains it through
-Account encoding, creation and `showGUI` delivery. An early exit keeps the
-same garage trace under its `leaveArena` command.
+If Player Sessions requests closure, `battles.close_arena` records whether
+the arena was still active and parents the period transition when it ends
+an undecided round. `battles.close_round` counts the roster and remaining
+sessions in the return batch. It parents each `player_sessions.return_from_battle`
+reset. Temporary sessions end with `temporary_closed`. For a garage return,
+the next `player_sessions.enable` uses that reset as its parent and retains it
+through Account encoding, creation and `showGUI` delivery. An early exit keeps
+the same garage trace under its `leaveArena` command.
 
     game.command                                  [accountPrebattle_sendPrebattleInvites]
       player_sessions.commands.command
@@ -998,10 +990,6 @@ enqueue. It records the actual HP loss, number of source spotters and
 successful recipients. A failed enqueue marks the span as an error and
 disconnects the affected seat.
 
-A connector's live first-spot and spotting-assist ribbons use
-`battles.bot.delivery` under the originating spotting tick or assist. The
-delivery records the credited vehicle and, for an assist, the credited HP.
-
 `battles.spotting` covers one arena tick's detection checks, direct allied radio links,
 visibility transitions and Sixth Sense scheduling. Movement and successful
 shot spans are carried into the tick. The pass counts newly firing vehicles whose
@@ -1027,7 +1015,7 @@ and counts the clients needing and receiving hazard updates. Fatal health
 delivery follows the countdown clears under the death span. A parked
 spectator’s final HUD update and automatic refocus share the death trace.
 `battles.remove_participant`
-keeps the active session count. When the last human combatant on a team leaves,
+keeps the active session count. When the last combatant on a team leaves,
 `battles.abandon_team` records the affected team and destroyed vehicle count.
 `battles.siege_state` traces the driver's switch countdown and the public
 state of each visible vehicle. Both the start and the completion are children
@@ -1079,8 +1067,9 @@ and any outstanding preparation. Queue statistics use a separate
 At the deadline, `player_sessions.match_random_battle` is a child of the
 oldest selected player's wait and links the other selected players' waits.
 Its `player_sessions.start_random_battle` child covers preparation through
-handoff. `battles.reserve_random_bot` records each controller assignment
-decision. The bounded preparation worker carries the launch span into
+handoff. It counts reserved connector seats. Each temporary login carries
+a child `player_sessions.bot.assign` span. The bounded preparation worker
+carries the launch span into
 `player_sessions.form_random_battle` and `battles.prepare`. The gateway
 resumes the launch span for the handoff and outgoing arena creation delivery.
 A stale preparation or busy worker leaves the ticket available for a later

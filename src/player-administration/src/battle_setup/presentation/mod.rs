@@ -267,6 +267,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 ), err)]
 pub(crate) async fn start(
     State(state): State<BattleSetupState>,
+    budget: Option<axum::Extension<wot_platform::http::ResponseBudget>>,
     body: Result<Json<AdminBattleSetup>, JsonRejection>,
 ) -> Result<Json<BattleLaunchReceipt>, ApiError> {
     let span = tracing::Span::current();
@@ -312,10 +313,13 @@ pub(crate) async fn start(
     );
     span.record("input.battle.parameters.count", setup.parameters.len());
     let requested = setup.players.len();
-    let receipt = service(&state)?
-        .start(setup.try_into().map_err(battle_error)?)
-        .await
-        .map_err(battle_error)?;
+    let setup = TrainingBattleSetup::try_from(setup).map_err(battle_error)?;
+    if !setup.bots.is_empty()
+        && let Some(budget) = budget
+    {
+        budget.extend();
+    }
+    let receipt = service(&state)?.start(setup).await.map_err(battle_error)?;
     span.record("output.battle.id", receipt.battle_id);
     span.record("output.players.handoff_count", receipt.players_handed_off);
     span.record(

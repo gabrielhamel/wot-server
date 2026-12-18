@@ -23,6 +23,7 @@ RUN --mount=type=cache,id=wot-cargo-registry,target=/usr/local/cargo/registry,sh
     --mount=type=cache,id=wot-npm-cache,target=/root/.npm,sharing=locked \
     cargo clean --release -p wot-server -p wot-server-runtime -p wot-web-build -p wot-resources \
         -p wot-accounts -p wot-battles -p wot-platform -p wot-player-administration \
+        -p wot-bot-protocol -p wot-mercury -p wot-client \
         -p wot-player-sessions -p wot-shared-kernel -p wot-social \
         -p wot-store -p wot-telemetry -p wot-training-rooms && \
     cargo build --locked --release --bin wot-server && \

@@ -9,7 +9,7 @@ use super::{
         drowning::DrownWarning,
         parameters::BattleParameters,
         recovery::OverturnStatus,
-        round::{Round, RoundEvent, RoundOutcome, RoundPhase},
+        round::{Round, RoundEvent, RoundPhase},
         vehicle::Tank,
     },
 };
@@ -44,8 +44,6 @@ use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 mod auto_aim;
 mod avatar;
 mod battle_chat;
-mod bots;
-mod connectors;
 mod consumables;
 mod controls;
 mod delivery;
@@ -78,12 +76,9 @@ mod vehicle_damage;
 mod wire;
 mod worker;
 
-pub use bots::{BotControl, BotControlError, BotSession};
-pub use connectors::{BotAssignment, BotConnectorChoice, BotConnectors};
 pub use delivery::BattleDelivery;
 pub use preparation::{BattlePreparation, BattlePrepared};
 pub use worker::{BattleOutput, BattleQueueError, BattleStart, BattleWorker};
-pub use wot_resources::maps::MapGeometry as BotMap;
 
 pub use crate::domain::parameters::TICK;
 
@@ -96,7 +91,6 @@ struct Entrant {
     tactical_unit: Option<std::num::NonZeroU8>,
     is_host: bool,
     observer: bool,
-    bot_behavior: Option<crate::contract::BotBehavior>,
     customization_display_type: u8,
     vehicle: VehicleLoadout,
     avatar_id: u32,
@@ -108,11 +102,7 @@ struct Entrant {
 
 impl Entrant {
     fn avatar_session_id(&self) -> String {
-        if self.bot_behavior.is_some() {
-            String::new()
-        } else {
-            self.avatar_id.to_string()
-        }
+        self.avatar_id.to_string()
     }
 
     fn initial_health(&self) -> i16 {
@@ -148,14 +138,6 @@ impl Entrant {
         tank
     }
 
-    fn bot_loadout(&self) -> crate::application::bots::BotLoadout {
-        crate::application::bots::BotLoadout {
-            vehicle_type_id: self.vehicle.vehicle_type_id,
-            fittings: self.vehicle.fittings.clone(),
-            outfit: self.vehicle.outfits.for_season(self.season).to_vec(),
-        }
-    }
-
     fn initial_gun_angles(&self) -> u16 {
         self.tank().packed_gun_angles()
     }
@@ -170,7 +152,6 @@ impl Entrant {
             tactical_unit: None,
             is_host: true,
             observer: false,
-            bot_behavior: None,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
                 fittings: Default::default(),
@@ -228,13 +209,9 @@ struct Participant {
     name: String,
     tactical_unit: Option<std::num::NonZeroU8>,
     chat: crate::chat::domain::ParticipantChat,
-    vehicle_type_id: Option<i64>,
-    appearance: Option<wot_resources::catalog::VehicleAppearance>,
     roster_row: usize,
     team: u8,
-    entry: Option<Arc<ArenaEntry>>,
-    connector_seat: bool,
-    bot_loadout: Option<crate::application::bots::BotLoadout>,
+    entry: Arc<ArenaEntry>,
     entry_pending: bool,
     departed: bool,
     death: Option<vehicle_damage::VehicleDeath>,
@@ -327,7 +304,8 @@ impl Battle {
     }
 
     fn ticks(&self, now: Instant) -> u32 {
-        bots::battle_tick(self.started_at, now)
+        let ticks = now.saturating_duration_since(self.started_at).as_millis() / TICK.as_millis();
+        u32::try_from(ticks).unwrap_or(u32::MAX)
     }
 
     fn check_round_result(
@@ -382,7 +360,7 @@ impl Battle {
             let result =
                 wire::send_round_period(delivery, client, &self.round, self.ticks(now), now)
                     .and_then(|()| match self.round.phase {
-                        _ if player.entry.is_none() || player.departed => Ok(()),
+                        _ if player.departed => Ok(()),
                         RoundPhase::Countdown => self.send_prebattle_markers(
                             delivery,
                             battle_id,
@@ -423,6 +401,15 @@ pub struct PreparedBattle {
 }
 
 impl PreparedBattle {
+    /// Return the playing seats and their assigned teams, excluding observers.
+    pub fn combatants(&self) -> impl Iterator<Item = (ParticipantId, u8)> + '_ {
+        self.battle
+            .players
+            .iter()
+            .filter(|(_, player)| !player.observer)
+            .map(|(&id, player)| (id, player.team))
+    }
+
     /// Allocate native chunk controllers from the gateway's arena entity ID sequence.
     pub fn assign_scenery_entities(&mut self, allocate: impl FnMut() -> u32) {
         self.battle.areas.assign(&self.battle.obstacles, allocate);
@@ -485,9 +472,6 @@ impl BattleRuntime {
     #[tracing::instrument(name = "battles.prepare", skip_all, fields(
         ddd.bounded_context.name = "battles", input.arena_type_id = launch.arena_type,
         input.round_length.seconds = launch.duration.as_secs(), input.players.count = launch.participants.len(),
-        input.bots.connector_count = launch.participants.iter().filter(|player|
-            player.bot_behavior == Some(crate::contract::BotBehavior::Connector)
-        ).count(),
         input.battle.spotting_system = launch.parameters.spotting_system.name(),
         input.battle.horsepower_multiplier = launch.parameters.horsepower_multiplier,
         input.battle.hull_rotation_speed_multiplier = launch.parameters.hull_rotation_speed_multiplier,
@@ -639,7 +623,6 @@ impl BattleRuntime {
                     tactical_unit: player.tactical_unit,
                     is_host: player.is_host,
                     observer: player.observer,
-                    bot_behavior: player.bot_behavior,
                     customization_display_type: player.customization_display_type,
                     vehicle: player.vehicle,
                     avatar_id: ids.avatar,
@@ -674,30 +657,22 @@ impl BattleRuntime {
                         tactical_unit: player.tactical_unit,
                         chat: Default::default(),
                         name: player.name.clone(),
-                        vehicle_type_id: player.vehicle.vehicle_type_id,
-                        appearance: wot_resources::catalog::VehicleAppearance::from_descriptor(
-                            &player.vehicle.descriptor,
-                        ),
                         roster_row,
                         team: player.team,
-                        entry: player
-                            .bot_behavior
-                            .is_none()
-                            .then(|| {
-                                wire.entry(battle_id, arena_type, launch.mode, player, &roster)
-                                    .map(Arc::new)
-                            })
-                            .transpose()?,
-                        connector_seat: player.bot_behavior
-                            == Some(crate::contract::BotBehavior::Connector),
-                        bot_loadout: player.bot_behavior.map(|_| player.bot_loadout()),
+                        entry: Arc::new(wire.entry(
+                            battle_id,
+                            arena_type,
+                            launch.mode,
+                            player,
+                            &roster,
+                        )?),
                         entry_pending: false,
                         departed: false,
                         death: None,
                         drowning: None,
                         tracked_by: [None; 2],
                         entered: false,
-                        ready: player.bot_behavior.is_some(),
+                        ready: false,
                         tank,
                         last_targeting,
                         targeting_parent: None,
@@ -816,10 +791,8 @@ impl BattleSimulation {
         let now = Instant::now();
         battle.started_at = now;
         battle.round.deadline = now + battle.round.load_timeout;
-        for (&client, player) in &battle.players {
-            if player.entry.is_some() {
-                self.engagements.insert(client, id);
-            }
+        for &client in battle.players.keys() {
+            self.engagements.insert(client, id);
         }
         self.active.insert(id, battle);
         tracing::Span::current().record("output.outcome", "activated");
@@ -846,9 +819,7 @@ impl BattleSimulation {
         else {
             return;
         };
-        let Some(entry) = player.entry.clone() else {
-            return;
-        };
+        let entry = Arc::clone(&player.entry);
         let span = tracing::info_span!(
             parent: battle.launch.as_ref().unwrap_or(&tracing::Span::none()),
             "battles.enter",
@@ -1074,7 +1045,7 @@ impl BattleSimulation {
                     }
                 }
                 for other in battle.players.values() {
-                    if other.ready && other.entry.is_some() {
+                    if other.ready {
                         wire.roster_ready(delivery, client, battle.roster_count, other.roster_row)?;
                     }
                     if let Some(death) = other.death {
@@ -1112,7 +1083,7 @@ impl BattleSimulation {
                 if battle
                     .players
                     .values()
-                    .all(|player| player.entered || player.entry.is_none() || player.departed)
+                    .all(|player| player.entered || player.departed)
                 {
                     battle.launch = None;
                 }
@@ -1256,7 +1227,6 @@ impl BattleSimulation {
             if let Some(wire) = &self.wire {
                 battle.advance_spotting(delivery, wire, battle_id, now, &movement);
             }
-            battle.publish_bot_observations(delivery, self.wire.as_deref(), now, &movement);
             let movement: Vec<_> = movement
                 .into_iter()
                 .map(|(entity_id, command)| {
@@ -1277,12 +1247,9 @@ impl BattleSimulation {
                     position: player.vehicle.position,
                     direction: player.vehicle.direction,
                 });
-                if player.entered && player.entry.is_some() {
+                if player.entered {
                     recipients.push((id, player.visible_vehicles.clone(), player.detached_camera));
-                } else if player.entry.is_some()
-                    && !player.departed
-                    && now >= battle.started_at + battle.round.load_timeout
-                {
+                } else if !player.departed && now >= battle.started_at + battle.round.load_timeout {
                     delivery.disconnect(id);
                 }
             }
@@ -1351,11 +1318,7 @@ impl BattleSimulation {
         if !observer && let Some(wire) = &self.wire {
             battle.end_driver_camera(delivery, wire, vehicle);
         }
-        let connected = battle
-            .players
-            .values()
-            .filter(|p| p.entry.is_some() && !p.departed)
-            .count();
+        let connected = battle.players.values().filter(|p| !p.departed).count();
         span.record("output.battle.id", id);
         span.record("output.players.count", connected);
         let now = Instant::now();
@@ -1365,82 +1328,16 @@ impl BattleSimulation {
             && !battle
                 .players
                 .values()
-                .any(|p| p.team == team && !p.observer && p.entry.is_some() && !p.departed)
+                .any(|p| p.team == team && !p.observer && !p.departed)
         {
             battle.abandon_team(delivery, wire, id, team, now);
         }
         if connected == 0 {
-            let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, self.wire.as_deref(), now, outcome);
             self.active.remove(&id);
-        } else if battle
-            .players
-            .values()
-            .all(|p| p.entered || p.entry.is_none() || p.departed)
-        {
+        } else if battle.players.values().all(|p| p.entered || p.departed) {
             battle.launch = None;
         }
         Some(if entered {
-            ParticipantDeparture::Entered
-        } else {
-            ParticipantDeparture::Loading
-        })
-    }
-
-    fn remove_battle_participant(
-        &mut self,
-        delivery: &mut impl ArenaDelivery,
-        id: u32,
-        client: ParticipantId,
-    ) -> Option<ParticipantDeparture> {
-        let battle = self.active.get_mut(&id)?;
-        let removed = battle.players.remove(&client)?;
-        delivery.observer_huds().remove(client);
-        let span = tracing::Span::current();
-        span.record("output.battle.id", id);
-        span.record("output.players.count", battle.players.len());
-        if battle
-            .players
-            .values()
-            .all(|player| player.entry.is_none() || player.departed)
-        {
-            let outcome = battle.round.outcome_on_last_departure();
-            battle.finish_bots(delivery, self.wire.as_deref(), Instant::now(), outcome);
-            self.active.remove(&id);
-        } else {
-            if let Some(wire) = &self.wire {
-                battle.refocus_followers(
-                    delivery,
-                    wire,
-                    removed.vehicle.entity_id,
-                    "target_removed",
-                );
-            }
-            for (&peer, player) in &mut battle.players {
-                if player.entered
-                    && player.visible_vehicles.remove(&removed.vehicle.entity_id)
-                    && let Err(error) = delivery.send_arena_element(
-                        peer,
-                        LeaveArenaEntity {
-                            entity_id: removed.vehicle.entity_id,
-                        },
-                    )
-                {
-                    span.record("otel.status_code", "ERROR");
-                    error!(%error, "Could not remove departed battle vehicle");
-                }
-            }
-            if battle
-                .players
-                .values()
-                .all(|p| p.entered || p.entry.is_none() || p.departed)
-            {
-                battle.launch = None;
-            }
-            let now = Instant::now();
-            battle.check_round_result(delivery, id, now, RoundEvent::ParticipantDeparted);
-        }
-        Some(if removed.entered {
             ParticipantDeparture::Entered
         } else {
             ParticipantDeparture::Loading

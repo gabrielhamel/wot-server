@@ -14,7 +14,7 @@ fn drop_vehicle(
             fall_damage_scale: if damage_enabled { 0.12 } else { 0.0 },
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters);
         battle.physics = physics::ArenaPhysics::new(
             &battle.ground,
             &battle.obstacles,

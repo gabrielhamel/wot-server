@@ -3,7 +3,6 @@ use super::{
     TracedCompletion,
 };
 use blowfish::Blowfish;
-use rsa::rand_core::{OsRng, RngCore};
 use std::{
     net::SocketAddr,
     sync::Arc,
@@ -139,7 +138,7 @@ impl Gateway {
         }
         if previous.is_none()
             && ticket.is_none()
-            && self.sessions.len() + self.tickets.len() >= self.config.max_clients
+            && self.admitted_count() >= self.config.max_clients
         {
             span.record("output.outcome", "full");
             self.login
@@ -159,10 +158,12 @@ impl Gateway {
                 return;
             }
         };
-        let mut key = OsRng.next_u32();
-        while key == 0 || self.tickets.contains_key(&key) {
-            key = OsRng.next_u32();
-        }
+        let Some(key) = self.fresh_ticket_key() else {
+            span.record("output.outcome", "ticket_unavailable");
+            self.login
+                .answer_login_error(addr, LoginError::BaseAppOverload, String::new());
+            return;
+        };
         if self
             .login
             .answer_login_success(addr, destination, key, String::new())
@@ -315,6 +316,13 @@ impl Gateway {
     }
 
     pub(super) fn remove_session(&mut self, client: ClientKey) {
+        if let Some(participant) = self.temporary.remove(client) {
+            if self.battle_clients.remove(&participant).is_some() {
+                self.battle_departures
+                    .push_back((participant, tracing::Span::current()));
+            }
+            return;
+        }
         if let Some(session) = self.sessions.get(&client) {
             let participant = ParticipantId(session.generation);
             self.xmpp.revoke(session.account.snapshot.id());
@@ -327,6 +335,7 @@ impl Gateway {
                 self.battle_departures
                     .push_back((participant, tracing::Span::current()));
             }
+            self.release_owner(participant);
             self.sessions.remove(&client);
         }
     }

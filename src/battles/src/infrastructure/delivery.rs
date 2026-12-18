@@ -1,10 +1,10 @@
-//! Arena output delivery to native clients and bot controllers.
+//! Arena output delivery to native clients.
 
 use super::{
-    AvatarUpdate, ParticipantId, ScriptValue, bots::BotPeer, mercury::MercuryArena,
-    wire::EntryBootstrap, worker::BattleOutput,
+    AvatarUpdate, ParticipantId, ScriptValue, mercury::MercuryArena, wire::EntryBootstrap,
+    worker::BattleOutput,
 };
-use crate::application::{bots::BotCombatEvent, feedback::DamageFeedback};
+use crate::application::feedback::DamageFeedback;
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -58,15 +58,6 @@ impl ObserverHuds {
 
 pub(super) trait ArenaDelivery {
     fn observer_huds(&mut self) -> &mut ObserverHuds;
-    fn bot(&mut self, _participant: ParticipantId) -> Option<&mut BotPeer> {
-        None
-    }
-    fn close_bot(&mut self, _participant: ParticipantId) {}
-    fn bot_combat(&mut self, participant: ParticipantId, event: BotCombatEvent) {
-        if let Some(peer) = self.bot(participant) {
-            peer.send_combat(event);
-        }
-    }
     fn send_damage_feedback(
         &mut self,
         participant: ParticipantId,
@@ -79,12 +70,6 @@ pub(super) trait ArenaDelivery {
         participant: ParticipantId,
         feedback: impl IntoIterator<Item = DamageFeedback>,
     ) -> io::Result<()> {
-        if let Some(peer) = self.bot(participant) {
-            for event in feedback {
-                peer.send_combat(event.into());
-            }
-            return Ok(());
-        }
         let events = feedback.into_iter().map(Into::into).collect();
         self.send_avatar(participant, AvatarUpdate::BattleEvents(events))
     }
@@ -220,7 +205,6 @@ impl BattlePositions {
 pub(super) struct QueuedDelivery {
     pub(super) address: SocketAddrV4,
     pub(super) outbox: mpsc::Sender<BattleOutput>,
-    pub(super) bots: HashMap<ParticipantId, BotPeer>,
     observer_huds: ObserverHuds,
 }
 
@@ -229,7 +213,6 @@ impl QueuedDelivery {
         Self {
             address,
             outbox,
-            bots: HashMap::new(),
             observer_huds: ObserverHuds::default(),
         }
     }
@@ -239,9 +222,6 @@ impl QueuedDelivery {
         participant: ParticipantId,
         action: impl FnOnce(&mut MercuryArena<'_>) -> io::Result<()> + Send + 'static,
     ) -> io::Result<()> {
-        if self.bots.contains_key(&participant) {
-            return Ok(());
-        }
         self.outbox
             .blocking_send(BattleOutput::Deliver(BattleDelivery {
                 participant,
@@ -257,19 +237,7 @@ impl ArenaDelivery for QueuedDelivery {
         &mut self.observer_huds
     }
 
-    fn bot(&mut self, participant: ParticipantId) -> Option<&mut BotPeer> {
-        self.bots.get_mut(&participant)
-    }
-
-    fn close_bot(&mut self, participant: ParticipantId) {
-        self.bots.remove(&participant);
-    }
-
     fn disconnect(&mut self, participant: ParticipantId) {
-        if let Some(peer) = self.bot(participant) {
-            peer.stop();
-            return;
-        }
         let _ = self.send(participant, move |adapter| {
             adapter.disconnect(participant);
             Ok(())
@@ -295,10 +263,6 @@ impl ArenaDelivery for QueuedDelivery {
     }
 
     fn send_avatar(&mut self, participant: ParticipantId, update: AvatarUpdate) -> io::Result<()> {
-        if let Some(bot) = self.bots.get_mut(&participant) {
-            update.publish_bot_combat(|event| bot.send_combat(event));
-            return Ok(());
-        }
         self.send(participant, move |adapter| {
             adapter.send_avatar(participant, update)
         })

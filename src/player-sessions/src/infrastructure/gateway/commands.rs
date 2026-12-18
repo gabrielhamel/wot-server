@@ -13,9 +13,7 @@ impl Gateway {
                 .span
                 .record("user.id", session.account.snapshot.id().to_string());
         }
-        if let Some(session) = session.filter(|session| session.location == SessionLocation::Arena)
-        {
-            let participant = ParticipantId(session.generation);
+        if let Some(participant) = self.arena_participant(event.client) {
             event.span.in_scope(|| {
                 let entity_id = event.entity.id().0;
                 let adapter = MercuryArena::new(&mut self.base, &self.battle_clients);

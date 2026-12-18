@@ -207,7 +207,7 @@ impl Battle {
         let mut queued = 0;
         let mut failed = false;
         for (&peer, player) in &mut self.players {
-            let presence = if player.departed || player.entry.is_none() {
+            let presence = if player.departed {
                 ChatPresence::Absent
             } else if player.entered {
                 ChatPresence::Entered

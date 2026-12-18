@@ -64,9 +64,6 @@ docker run --rm --name wot-server \
   --advertised-base 192.168.1.10:20017
 ```
 
-To run a bot connector on the Docker host, publish the gRPC listener with
-`-p 127.0.0.1:20018:20018/tcp`. See [Bot control](bot-control.md).
-
 Pass the Docker host address and port reachable by game clients to
 `--advertised-base`. The HTTP port mapping above publishes the dashboard on
 the host's loopback interface. See the [admin guide](admin.md) for HTTPS
@@ -81,9 +78,22 @@ Tagged releases build the ARM64 bot with
 [`bots/bot-quickybaby/Dockerfile`](../bots/bot-quickybaby/Dockerfile) and the
 repository root as the build context. The release workflow checks that the
 image includes the tested resource bundle and registers QuickyBaby with the
-packaged server before pushing. The executable loads its terrain, scenery,
-vehicle models and ammunition from that bundle at runtime. Deploy it from
-`ghcr.io/gabrielhamel/wot-bot-quickybaby`.
+packaged server before pushing. The executable loads the Mercury protocol
+definitions, terrain, scenery, vehicle models and ammunition from that bundle.
+
+The management listener defaults to `127.0.0.1:20018`. Share the network
+namespace of the running server to reach the listener and game sockets on
+loopback. This is also how the release workflow tests registration.
+
+```sh
+docker run --rm --network container:wot-server \
+  ghcr.io/gabrielhamel/wot-bot-quickybaby:latest
+```
+
+For a separate network, configure mutual TLS on both processes, mount their
+respective PEM files and set `--bot-bind` on the server. Each assigned client
+must also be able to reach the server's LoginApp and BaseApp over UDP.
+See [Bot control](bot-control.md) and the [QuickyBaby guide](../bots/bot-quickybaby/README.md).
 
 GitHub creates a new personal container package with private visibility.
 After the first push, set the dedicated package visibility to **Public** in

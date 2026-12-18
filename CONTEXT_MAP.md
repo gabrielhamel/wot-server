@@ -20,7 +20,7 @@ share the equipped vehicle fittings, performance and seasonal outfit types.
 Battles and QuickyBaby use the Shared Kernel's gun-angle solver for ballistic
 aiming with the equipped shell and current hull pose.
 [Platform](src/shared-infrastructure/README.md) supplies shared codecs to Accounts and
-Player Sessions, shared Mercury transport to Player Sessions and Battles, bounded HTTP serving to the shared web listener, and
+Player Sessions, [Mercury transport and script dispatch](src/shared-infrastructure/mercury/README.md) to Player Sessions, Battles and the standalone client library, bounded HTTP serving to the shared web listener, and
 tracing adapters to runtime infrastructure and server composition. The admin and Store browser views use Platform's TypeScript HTTP transport, telemetry and theme. Both support boundaries are independent of their consumers.
 
 [Accounts](src/accounts/README.md) publishes commands, read operations and an
@@ -39,7 +39,7 @@ Accounts reports whether a settings write changed the garage and returns the rev
 Player Sessions acknowledges an unchanged write without sending a garage delta.
 Player Sessions publishes Premium Account
 activation, renewal and expiry to the garage. Both contexts use the shared
-[client formats](src/shared-infrastructure/src/infrastructure/client_formats/README.md) infrastructure.
+[client formats](src/shared-infrastructure/mercury/src/client_formats/README.md) infrastructure.
 
 [Store](src/store/README.md) selects the directives offered for credits or bonds,
 sets its bond vehicle and curated crew skin prices, and validates quotes for both storefronts.
@@ -61,7 +61,7 @@ Player Sessions resolves those seats to live sessions and garage loadouts.
 bundle for the server and QuickyBaby. [Game Resources](src/resources/README.md)
 owns discovery, extension lookup, file decoding and read-only geometry queries.
 Accounts uses its catalog readers to build garage projections. Platform builds the
-Mercury ABI from ordered script definitions for Player Sessions. Battles uses the
+Mercury ABI from ordered script definitions for the server and the standalone client library. Battles uses the
 arena catalog and immutable map geometry to build each simulation. QuickyBaby
 resolves the selected arena ID to its local bounds, spawns and geometry for
 steering and shot checks. Equipped module IDs select the track width, gun limits
@@ -88,11 +88,19 @@ the winner and finish reason from the surviving teams, triggering event and
 clock. The wire adapter encodes the result for delivery.
 Player Sessions rechecks the room confirmation, live session identities and garage revisions,
 hands off the roster once and records which admissions transferred for either launch path, assigns scenery controller IDs and delivers arena updates via BaseApp. Battles validates the combined round phases before preparing either launch. Its parameter validation identifies the fields an administrator needs to correct. Battles reports the active
-arena count and worker tick timings for telemetry. Battles publishes the
-[Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
-such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
-policy and uses the shared [telemetry library](src/shared-infrastructure/telemetry/) to continue command traces
-across the gRPC stream. Player Administration lists live connectors and sends selected assignments through Player Sessions.
+arena count and worker tick timings for telemetry.
+
+Player Administration lists live [bot connectors](docs/bot-control.md) through
+Player Sessions. Player Sessions reserves assignments and issues a temporary
+login per seat at launch. The [connector protocol](src/bot-protocol/) carries
+registration, connection instructions, failures and cancellation over gRPC.
+[QuickyBaby](bots/bot-quickybaby/README.md) runs its own decision policy.
+Player Sessions starts stationary clients on loopback. Both use
+[`wot-client`](bots/wot-client/) for a separate Mercury UDP connection per
+seat to LoginApp and BaseApp. Arena entry, readiness, replication and commands
+follow the native game protocol. Battles receives one roster of participants
+and publishes the combatants and their teams through the prepared arena. Player Sessions manages
+the temporary sessions and can ask Battles to close an arena.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
 membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its

@@ -369,10 +369,6 @@ impl Battle {
                     tracer_peers.push(peer);
                 }
                 if participant.visible_vehicles.contains(&entity_id) {
-                    delivery.bot_combat(
-                        peer,
-                        crate::application::bots::BotCombatEvent::ShotFired { vehicle: entity_id },
-                    );
                     delivery.arena_vehicle_method(
                         peer,
                         entity_id,
@@ -1069,10 +1065,6 @@ impl Battle {
         artillery: bool,
     ) -> bool {
         let visible = recipient.visible_vehicles.contains(&shooter);
-        // A rendered tracer can cross the screen without revealing its shooter's identity or muzzle.
-        if recipient.entry.is_none() && !visible {
-            return false;
-        }
         if artillery {
             return (visible || self.viewpoint(recipient).team == team || shot.ricocheted)
                 && recipient

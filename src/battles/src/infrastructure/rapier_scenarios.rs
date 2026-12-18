@@ -96,7 +96,6 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
                             tactical_unit: None,
                             is_host: i == 1,
                             observer: false,
-                            bot_behavior: None,
                             customization_display_type: 0,
                             vehicle,
                         }

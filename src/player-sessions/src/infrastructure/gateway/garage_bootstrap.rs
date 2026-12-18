@@ -30,6 +30,11 @@ impl Gateway {
 
     fn queue_entity_bootstrap(&mut self, client: ClientKey) -> Result<()> {
         let span = tracing::Span::current();
+        if let Some(participant) = self.temporary.enable(client) {
+            span.record("input.participant.id", participant.0);
+            span.record("output.outcome", "awaiting_arena");
+            return Ok(());
+        }
         let Some(session) = self.sessions.get_mut(&client) else {
             span.record("output.outcome", "stale");
             return Ok(());

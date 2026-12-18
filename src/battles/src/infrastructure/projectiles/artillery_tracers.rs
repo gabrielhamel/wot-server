@@ -138,9 +138,6 @@ impl Battle {
                 continue;
             }
             let visible = player.visible_vehicles.contains(&context.attacker);
-            if player.entry.is_none() && !visible {
-                continue;
-            }
             let viewpoint = self.viewpoint(player);
             if viewpoint.vehicle.entity_id == context.attacker
                 && tracer

@@ -1,4 +1,5 @@
 mod bootstrap;
+mod connectors;
 mod gateway;
 mod schema;
 pub use gateway::{BindBattles, Gateway, GatewayAccounts, GatewayConfig};

@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use tokio::{runtime::Builder, sync::watch, task::JoinHandle};
-use wot_battles::contract::bots::BotConnectors;
+use wot_player_sessions::contract::BotConnectors;
 
 pub(crate) struct BotListener(TcpListener);
 

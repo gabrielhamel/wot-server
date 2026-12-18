@@ -9,12 +9,14 @@ members = [
   "src/server-runtime",
   "src/server-runtime/src/infrastructure/web",
   "src/shared-infrastructure",
+  "src/shared-infrastructure/mercury",
   "src/shared-infrastructure/telemetry",
   "src/shared-kernel",
   "src/social",
   "src/store",
   "src/training-rooms",
   "bots/bot-quickybaby",
+  "bots/wot-client",
   "tools/wot-binary-map",
   "tools/wot-context-maps",
   "tools/wot-e2e",
@@ -67,6 +69,7 @@ quick-xml = "0.38"
 reqwest = { version = "0.13", default-features = false }
 roxmltree = "0.20"
 rsa = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1 = "0.10"
@@ -92,7 +95,7 @@ tokio = { version = "1", features = [
   "io-util",
 ] }
 tokio-stream = { version = "0.1", features = ["net"] }
-tonic = "0.14"
+tonic = { version = "0.14", features = ["tls-ring"] }
 tonic-prost = "0.14"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6.11", features = ["fs"] }
@@ -103,6 +106,8 @@ unicode-properties = { version = "0.1", default-features = false, features = ["g
 wot-accounts = { path = "src/accounts" }
 wot-battles = { path = "src/battles" }
 wot-bot-protocol = { path = "src/bot-protocol" }
+wot-client = { path = "bots/wot-client" }
+wot-mercury = { path = "src/shared-infrastructure/mercury" }
 wot-platform = { path = "src/shared-infrastructure" }
 wot-player-administration = { path = "src/player-administration" }
 wot-player-sessions = { path = "src/player-sessions" }
@@ -171,6 +176,7 @@ tempfile = "3.27.0"
 tokio-stream.workspace = true
 tonic.workspace = true
 wot-bot-protocol.workspace = true
+wot-client.workspace = true
 tower.workspace = true
 opentelemetry.workspace = true
 prost.workspace = true

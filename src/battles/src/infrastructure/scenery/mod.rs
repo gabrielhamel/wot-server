@@ -4,15 +4,11 @@ use super::obstacles::{Breakage, COLUMN_PART, FIRST_MODULE, FRAGILE_PART, TREE_P
 use super::*;
 use std::f32::consts::{PI, TAU};
 
-mod bot_view;
 mod wire;
-use bot_view::RenderedFragment;
-pub(super) use bot_view::SceneryView;
 
 #[derive(Default)]
 pub(super) struct SceneryAreas {
     chunks: BTreeMap<u16, Area>,
-    rendered: Vec<RenderedFragment>,
 }
 
 #[derive(Default)]
@@ -147,7 +143,6 @@ impl Battle {
         let mut replicated = 0_usize;
         let mut trees = 0_usize;
         let mut columns = 0_usize;
-        let first = self.areas.rendered.len();
         for &broken in breaks {
             let Breakage {
                 native,
@@ -176,11 +171,6 @@ impl Battle {
             };
             if record {
                 columns += usize::from(part == COLUMN_PART);
-                if let Some(point) = self.obstacles.fragment_point(native, part) {
-                    self.areas
-                        .rendered
-                        .push(RenderedFragment::new(native, part, point));
-                }
                 changed.entry(chunk).or_insert(first_break);
                 replicated += 1;
                 if matches!(cause, BreakageCause::Shot { .. })
@@ -193,12 +183,7 @@ impl Battle {
         let span = tracing::Span::current();
         let mut delivered = 0_usize;
         let mut failed = false;
-        let tick = self.ticks(Instant::now());
-        for (&peer, viewer) in self.players.iter().filter(|(_, player)| player.entered) {
-            if let Some(bot) = delivery.bot(peer) {
-                self.publish_visible_scenery(viewer, bot, tick, Some(first));
-                continue;
-            }
+        for (&peer, _) in self.players.iter().filter(|(_, player)| player.entered) {
             for (&chunk, &create) in &changed {
                 let Some(area) = self.areas.chunks.get(&chunk) else {
                     continue;

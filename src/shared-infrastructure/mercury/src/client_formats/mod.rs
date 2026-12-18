@@ -4,4 +4,4 @@ pub use wot_resources::{gettext, pxml};
 pub mod pickle;
 pub(crate) mod util;
 
-pub use util::io::WgWriteExt;
+pub use util::io::{WgReadExt, WgWriteExt};

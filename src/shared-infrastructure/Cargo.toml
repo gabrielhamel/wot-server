@@ -5,33 +5,19 @@ edition = "2024"
 license = "MIT"
 
 [features]
-integration-test-support = []
+integration-test-support = ["wot-mercury/integration-test-support"]
 
 [dependencies]
-wot-resources = { workspace = true, features = ["script"] }
-anyhow.workspace = true
+wot-mercury.workspace = true
 axum.workspace = true
-base64.workspace = true
-blowfish.workspace = true
-byteorder.workspace = true
-glam.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-indexmap.workspace = true
 opentelemetry.workspace = true
-paste.workspace = true
-rsa.workspace = true
-sha1.workspace = true
-smallvec.workspace = true
 sqlx.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 wot-telemetry.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 wot-screenplay.workspace = true
-tempfile = "3.27.0"
-opentelemetry_sdk = { workspace = true, features = ["testing"] }
-tracing-opentelemetry.workspace = true
-tracing-subscriber.workspace = true

@@ -12,7 +12,7 @@ fn stack(
             friendly_fire,
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters);
         battle.physics = physics::ArenaPhysics::new(
             &battle.ground,
             &battle.obstacles,

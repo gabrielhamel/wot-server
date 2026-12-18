@@ -1,20 +1,13 @@
 use std::{collections::HashSet, time::Duration};
 
-pub(crate) mod bots;
 mod commands;
 pub(crate) mod feedback;
 
 pub use commands::{AvatarCommand, RemoteCamera, VehicleCommand, VehicleControl};
 
-/// Identifies a live admission generation or a bot in the battle worker.
+/// Identifies a live admission generation in the battle worker.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ParticipantId(pub u64);
-
-impl ParticipantId {
-    pub fn bot(vehicle_entity: u32) -> Self {
-        Self(u64::MAX - u64::from(vehicle_entity))
-    }
-}
 
 pub const RANDOM_TEAM_SIZE: usize = 15;
 
@@ -50,7 +43,6 @@ pub struct BattleParticipant {
     pub tactical_unit: Option<std::num::NonZeroU8>,
     pub is_host: bool,
     pub observer: bool,
-    pub bot_behavior: Option<bots::BotBehavior>,
     pub customization_display_type: u8,
     pub vehicle: VehicleLoadout,
 }
@@ -96,10 +88,6 @@ impl BattleLaunch {
         let mut ids = HashSet::new();
         let valid = self.participants.len() == reserved
             && self.participants.len() <= 256
-            && self
-                .participants
-                .iter()
-                .any(|player| player.bot_behavior.is_none())
             && self.participants.iter().all(|player| {
                 ids.insert(player.id)
                     && matches!(player.team, 1 | 2)

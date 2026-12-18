@@ -22,11 +22,8 @@ mod tactical_pings;
 
 use crate::infrastructure::test_telemetry::*;
 use crate::{
-    application::{
-        BattleParticipant,
-        bots::{BotCombatEvent, BotDevice, BotDeviceChange},
-    },
-    domain::round::RoundWinner,
+    application::BattleParticipant,
+    domain::round::{RoundOutcome, RoundWinner},
     infrastructure::{
         avatar::ShotResult,
         delivery::{BattlePositions, QueuedDelivery},
@@ -51,7 +48,7 @@ const VICTIM: ParticipantId = ParticipantId(2);
 const NEARBY_VICTIM: ParticipantId = ParticipantId(3);
 
 fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
-    prepare_projectile_battle(teams, BattleParameters::default(), None)
+    prepare_projectile_battle(teams, BattleParameters::default())
 }
 
 fn battle_runtime() -> BattleRuntime {
@@ -66,7 +63,6 @@ fn battle_runtime() -> BattleRuntime {
 fn battle_launch(
     teams: &[u8],
     parameters: BattleParameters,
-    last_bot: Option<crate::contract::BotBehavior>,
 ) -> (BattleLaunch, Vec<BattleEntityIds>) {
     (
         BattleLaunch {
@@ -81,20 +77,14 @@ fn battle_launch(
                     let player = index as u64 + 1;
                     let mut vehicle = Entrant::sample().vehicle;
                     vehicle.performance = Some(profile());
-                    let bot_behavior = last_bot.filter(|_| index + 1 == teams.len());
                     BattleParticipant {
-                        id: if bot_behavior.is_some() {
-                            ParticipantId::bot(player as u32 * 10 + 2)
-                        } else {
-                            ParticipantId(player)
-                        },
+                        id: ParticipantId(player),
                         account_id: player as i64,
                         name: format!("Player {player}"),
                         team,
                         tactical_unit: None,
                         is_host: index == 0,
                         observer: false,
-                        bot_behavior,
                         customization_display_type: 0,
                         vehicle,
                     }
@@ -115,7 +105,7 @@ fn battle_launch(
 fn random_launch_requires_fifteen_combatants_on_each_team() {
     use crate::contract::RANDOM_TEAM_SIZE;
     let teams: Vec<_> = (0..RANDOM_TEAM_SIZE).flat_map(|_| [1, 2]).collect();
-    let (launch, ids) = battle_launch(&teams, Default::default(), None);
+    let (launch, ids) = battle_launch(&teams, Default::default());
     let mut host = Actor::named("Random battle host").who_can(launch);
     let roster_check = |launch: &BattleLaunch| launch.validate(ids.len());
     host.ability_mut().mode = BattleMode::Random { battle_level: 5 };
@@ -145,7 +135,7 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
     use tokio::{runtime::Handle, time::timeout};
 
     async fn prepare(worker: &mut BattleWorker, duration: Duration) -> BattlePreparation {
-        let (mut launch, ids) = battle_launch(&[1, 2], Default::default(), None);
+        let (mut launch, ids) = battle_launch(&[1, 2], Default::default());
         launch.duration = duration;
         let id = worker.prepare(launch, ids).unwrap();
         timeout(Duration::from_secs(30), async {
@@ -189,11 +179,10 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
 pub(super) fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
-    last_bot: Option<crate::contract::BotBehavior>,
 ) -> (u32, Battle, Arc<ArenaWire>) {
     let mut runtime = battle_runtime();
     let wire = runtime.wire.clone().unwrap();
-    let (launch, ids) = battle_launch(teams, parameters, last_bot);
+    let (launch, ids) = battle_launch(teams, parameters);
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
         panic!("expected prepared arena")
     };
@@ -209,7 +198,7 @@ pub(super) fn prepare_projectile_battle(
     for (&id, participant) in &mut battle.players {
         participant.visible_vehicles = visible.clone();
         participant.ready = true;
-        participant.entered = participant.entry.is_some();
+        participant.entered = true;
         participant.tank.position = if id == SHOOTER {
             Vec3::ZERO
         } else {
@@ -319,7 +308,6 @@ struct ImpactDelivery {
     auto_aim_losses: Vec<(ParticipantId, u8)>,
     reject_auto_aim_loss: Option<ParticipantId>,
     track_updates: Vec<(ParticipantId, u8, Vec<u8>)>,
-    device_changes: Vec<(ParticipantId, BotDevice, BotDeviceChange, Option<u32>)>,
     impacts: Vec<(ParticipantId, Vec<ScriptValue>)>,
     reject_nrl_node: Option<[u8; 2]>,
     positions: Option<BattlePositions>,
@@ -328,18 +316,6 @@ struct ImpactDelivery {
 impl ArenaDelivery for ImpactDelivery {
     fn observer_huds(&mut self) -> &mut delivery::ObserverHuds {
         &mut self.observer_huds
-    }
-
-    fn bot_combat(&mut self, recipient: ParticipantId, event: BotCombatEvent) {
-        if let BotCombatEvent::DeviceChanged {
-            device,
-            change,
-            attacker,
-        } = event
-        {
-            self.device_changes
-                .push((recipient, device, change, attacker));
-        }
     }
 
     fn disconnect(&mut self, participant: ParticipantId) {
@@ -1345,7 +1321,6 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             .visible_vehicles
             .contains(&shooter_id)
     );
-    let left_and_right = [BotDevice::LeftTrack, BotDevice::RightTrack];
     let extras = wire.track_extras;
     let target = &mut battle.players.get_mut(&VICTIM).unwrap().tank;
     target.position = Vec3::new(8.0, 0.0, 0.0);
@@ -1471,15 +1446,6 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
                 assert_eq!(row["damageIndex"], ScriptValue::UInt8(damage_code));
                 assert_eq!(row["entityID"], ScriptValue::Int32(12));
             }
-            let change = if damage_code == 3 {
-                BotDeviceChange::Damaged
-            } else {
-                BotDeviceChange::Broken
-            };
-            assert_eq!(
-                std::mem::take(&mut delivery.device_changes),
-                left_and_right.map(|device| (VICTIM, device, change, Some(shooter_id)))
-            );
             let target = &battle.players[&VICTIM].tank;
             assert_eq!(target.condition.immobilized(), damage_code == 4);
             assert_eq!(target.health, if damage_code == 3 { 99 } else { 98 });
@@ -1546,10 +1512,13 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             }
         }
         let repair_deadlines = |battle: &Battle| {
-            battle
-                .bot_state(&battle.players[&VICTIM], None)
-                .own
-                .device_repairs_end_at_ms
+            TRACKS.map(|track| {
+                battle.players[&VICTIM]
+                    .tank
+                    .condition
+                    .repair(track)
+                    .map(|(_, deadline)| deadline)
+            })
         };
         let original = repair_deadlines(&battle);
         delivery.track_updates.clear();
@@ -1563,7 +1532,6 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
         official.attempts_to(advance_shells_to(now));
         assert_eq!(official.asks(health_of(VICTIM)), 98);
         assert!(property_updates(&delivery, "vehicleDamageInfoList").is_empty());
-        assert!(delivery.device_changes.is_empty());
         let restarted = repair_deadlines(&battle);
         assert!(restarted[0].unwrap() > original[0].unwrap());
         assert_eq!(restarted[1..], original[1..]);
@@ -1597,15 +1565,6 @@ fn shot_breaks_both_tracks_and_repair_restores_drive_with_client_feedback() {
             assert_eq!(rows[0][0]["extraIndex"], ScriptValue::UInt8(extras[side]));
             assert_eq!(rows[0][0]["damageIndex"], ScriptValue::UInt8(15));
             assert_eq!(rows[0][0]["entityID"], ScriptValue::Int32(0));
-            assert_eq!(
-                std::mem::take(&mut delivery.device_changes),
-                [(
-                    VICTIM,
-                    left_and_right[side],
-                    BotDeviceChange::RepairedCritical,
-                    None
-                )]
-            );
             assert_eq!(
                 public_updates(&delivery),
                 [(SHOOTER, state.clone()), (VICTIM, state)]
@@ -1939,7 +1898,7 @@ fn engine_fire_battle() -> (u32, Battle, Arc<ArenaWire>) {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn max_hp_and_regeneration_apply_independently_to_players_and_bots() {
+fn max_hp_and_regeneration_apply_to_every_participant() {
     for (max_hp, regeneration) in [(false, false), (true, false), (false, true), (true, true)] {
         let parameters = BattleParameters {
             max_hp,
@@ -1947,13 +1906,7 @@ fn max_hp_and_regeneration_apply_independently_to_players_and_bots() {
             regeneration_delay_seconds: 2,
             ..BattleParameters::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(
-            &[1, 2, 2],
-            parameters,
-            Some(crate::contract::BotBehavior::Stationary),
-        );
-        let bot = ParticipantId::bot(32);
-        assert!(battle.players[&bot].entry.is_none());
+        let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2, 2], parameters);
         let expected = if max_hp { i16::MAX } else { 100 };
         let (_, vehicle) = wire.dispatch.entity_from_name("Vehicle").unwrap();
         let now = battle.started_at;
@@ -2000,7 +1953,13 @@ fn max_hp_and_regeneration_apply_independently_to_players_and_bots() {
             delivery.heals.iter().any(|(_, entity, _)| *entity == 32),
             regeneration
         );
-        assert!(delivery.heals.iter().all(|(peer, _, _)| *peer != bot));
+        assert_eq!(
+            delivery
+                .heals
+                .iter()
+                .any(|(peer, _, _)| *peer == NEARBY_VICTIM),
+            regeneration
+        );
     }
 }
 
@@ -2768,19 +2727,12 @@ fn spotting_delivers_vehicle_transitions_and_preserves_the_movement_trace() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn bot_visibility_reaps_stalled_controllers_and_preserves_uncontrolled_vehicles() {
-    use crate::contract::bots::{BotCombatEvent, BotId};
-
+fn contact_loss_and_disconnect_clear_tracking_and_held_controls() {
     let parameters = BattleParameters {
         spotting_retention_ticks: 0,
         ..BattleParameters::default()
     };
-    let (id, mut battle, wire) = prepare_projectile_battle(
-        &[1, 2],
-        parameters,
-        Some(crate::contract::BotBehavior::Stationary),
-    );
-    let bot = ParticipantId::bot(22);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
     let start = battle.started_at + Duration::from_secs(1);
     for player in battle.players.values_mut() {
         player.vehicle.position = player.tank.position;
@@ -2788,43 +2740,28 @@ fn bot_visibility_reaps_stalled_controllers_and_preserves_uncontrolled_vehicles(
     }
     let mut simulation = BattleSimulation {
         active: [(id, battle)].into(),
-        engagements: [(SHOOTER, id)].into(),
+        engagements: [(SHOOTER, id), (VICTIM, id)].into(),
         wire: Some(wire.clone()),
     };
     let (outbox, _outputs) = tokio::sync::mpsc::channel(256);
     let mut delivery = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
-    let controller = simulation
-        .attach_bot(&mut delivery, id, BotId(22), start)
-        .unwrap();
     let battle = simulation.active.get_mut(&id).unwrap();
-    assert_eq!(battle.players[&bot].visible_vehicles, HashSet::from([22]));
     let mut official = referee(id, &wire, battle, &mut delivery);
     official.attempts_to(update_visibility_at(start));
-    assert!(official.asks(sees(bot, 12)));
-    let human = battle.players.get_mut(&SHOOTER).unwrap();
-    human.tank.position = Vec3::Z * 800.0;
-    human.vehicle.position = human.tank.position;
+    assert!(official.asks(sees(VICTIM, 12)));
+    let shooter = battle.players.get_mut(&SHOOTER).unwrap();
+    shooter.tank.position = Vec3::Z * 800.0;
+    shooter.vehicle.position = shooter.tank.position;
     let mut official = referee(id, &wire, battle, &mut delivery);
     official.attempts_to(update_visibility_at(start + Duration::from_secs(1)));
-    assert!(!official.asks(sees(bot, 12)));
-    assert!(!battle.players[&bot].minimap_positions.contains_key(&12));
+    assert!(!official.asks(sees(VICTIM, 12)));
+    assert!(!battle.players[&VICTIM].minimap_positions.contains_key(&12));
 
-    let driver = battle.players.get_mut(&bot).unwrap();
+    let driver = battle.players.get_mut(&VICTIM).unwrap();
     assert!(driver.tank.drive(1));
-    for _ in 0..256 {
-        delivery.bot_combat(bot, BotCombatEvent::SixthSense);
-    }
-    assert!(delivery.bot(bot).unwrap().closed());
-    simulation.reap_bots(&mut delivery);
-    assert!(delivery.bot(bot).is_none());
-    let driver = &simulation.active[&id].players[&bot];
+    simulation.remove_participant_with_delivery(&mut delivery, VICTIM);
+    let driver = &simulation.active[&id].players[&VICTIM];
     assert!(!driver.entered);
     assert!(driver.ready);
     assert!(!driver.tank.is_driving());
-    drop(controller);
-    assert!(
-        simulation
-            .attach_bot(&mut delivery, id, BotId(22), start)
-            .is_ok()
-    );
 }

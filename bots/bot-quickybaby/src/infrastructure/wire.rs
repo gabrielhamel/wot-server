@@ -1,7 +1,7 @@
 use crate::domain::{DriveInput, DriveSpeed, Steering, Throttle};
 use anyhow::{Context, Result};
-use glam::{Vec2, Vec3};
-use wot_bot_protocol as api;
+use glam::Vec2;
+use wot_client as api;
 use wot_resources::maps::ArenaLayout;
 
 use crate::{application::Assignment, domain};
@@ -27,7 +27,7 @@ pub(crate) fn assignment(started: api::BattleStarted, layout: &ArenaLayout) -> R
 impl From<api::State> for domain::State {
     fn from(state: api::State) -> Self {
         Self {
-            active: state.phase == api::RoundPhase::Active as i32,
+            active: state.phase == api::RoundPhase::Active,
             roster: state
                 .roster
                 .into_iter()
@@ -63,7 +63,7 @@ impl From<api::State> for domain::State {
                 .map(|contact| domain::Contact {
                     vehicle: contact.vehicle,
                     health: contact.health,
-                    appearance: contact.appearance.and_then(appearance),
+                    appearance: contact.appearance,
                     immobilized: contact.broken_tracks.into_iter().any(|broken| broken),
                 })
                 .collect(),
@@ -93,49 +93,23 @@ impl From<api::Poses> for domain::Poses {
     }
 }
 
-impl From<crate::application::Command> for api::Command {
-    fn from(command: crate::application::Command) -> Self {
-        use api::command::Action;
-        let action = match command.action {
-            crate::application::Action::SelectShell(shell) => Action::SelectShell(shell),
-            crate::application::Action::Drive(drive) => Action::Drive(drive_command(drive)),
-            crate::application::Action::Aim(point) => Action::AimWorld(world_point(point)),
-            crate::application::Action::AimStrategic(point) => {
-                Action::AimStrategic(api::StrategicAim {
-                    point: Some(world_point(point)),
-                    zoom: 40,
-                })
-            }
-            crate::application::Action::Fire => Action::Fire(api::Empty {}),
-        };
-        Self {
-            seat: Some(api::Seat {
-                battle_id: command.battle,
-                bot_id: command.bot,
-            }),
-            request_id: command.request,
-            action: Some(action),
-            traceparent: None,
+impl From<crate::application::Action> for api::Action {
+    fn from(action: crate::application::Action) -> Self {
+        use crate::application::Action;
+        match action {
+            Action::SelectShell(shell) => Self::SelectShell(shell),
+            Action::Drive(drive) => Self::Drive(drive_command(drive)),
+            Action::Aim(point) => Self::AimWorld(point),
+            Action::AimStrategic(point) => Self::AimStrategic { point, zoom: 40 },
+            Action::Fire => Self::Fire,
         }
     }
-}
-
-fn appearance(value: api::VehicleAppearance) -> Option<wot_resources::catalog::VehicleAppearance> {
-    let nation = u8::try_from(value.nation).ok()?;
-    wot_resources::NATIONS.get(usize::from(nation))?;
-    Some(wot_resources::catalog::VehicleAppearance {
-        nation,
-        type_id: u16::try_from(value.type_id).ok()?,
-        chassis: u16::try_from(value.chassis).ok()?,
-        turret: u16::try_from(value.turret).ok()?,
-        gun: u16::try_from(value.gun).ok()?,
-    })
 }
 
 fn pose(value: api::Pose) -> domain::Pose {
     domain::Pose {
         vehicle: value.vehicle,
-        position: value.position.map(vector),
+        position: value.position,
         roll: value.roll,
         pitch: value.pitch,
         yaw: value.yaw,
@@ -143,18 +117,6 @@ fn pose(value: api::Pose) -> domain::Pose {
         gun_pitch: value.gun_pitch,
         ..Default::default()
     }
-}
-
-fn world_point(point: Vec3) -> api::Vector3 {
-    api::Vector3 {
-        x: point.x,
-        y: point.y,
-        z: point.z,
-    }
-}
-
-fn vector(value: api::Vector3) -> Vec3 {
-    Vec3::new(value.x, value.y, value.z)
 }
 
 fn drive_command(drive: DriveInput) -> api::Drive {
@@ -173,9 +135,9 @@ fn drive_command(drive: DriveInput) -> api::Drive {
         DriveSpeed::Half => api::DriveSpeed::Half,
     };
     api::Drive {
-        throttle: throttle.into(),
-        steering: steering.into(),
-        speed: speed.into(),
+        throttle,
+        steering,
+        speed,
         brake: drive.brake,
     }
 }
@@ -186,38 +148,38 @@ mod tests {
     use wot_screenplay::Actor;
 
     #[test]
-    fn unknown_or_out_of_range_appearance_falls_back_without_truncating_the_ids() {
-        let observer = Actor::named("Observer").who_can(appearance);
-        let wire = api::VehicleAppearance {
+    fn native_contacts_keep_the_mounted_model_only_while_visible() {
+        let observer = Actor::named("Observer").who_can(domain::State::from);
+        let model = api::VehicleAppearance {
             nation: 2,
             type_id: 258,
             chassis: 5,
             turret: 400,
             gun: 1024,
         };
-        let model = observer.reads(wire).unwrap();
-        assert_eq!(
-            (
-                model.nation,
-                model.type_id,
-                model.chassis,
-                model.turret,
-                model.gun
-            ),
-            (2, 258, 5, 400, 1024)
-        );
-        assert!(
-            observer
-                .reads(api::VehicleAppearance { nation: 31, ..wire })
-                .is_none()
-        );
-        assert!(
-            observer
-                .reads(api::VehicleAppearance {
-                    turret: 65_536,
-                    ..wire
-                })
-                .is_none()
-        );
+        let mut state = api::State {
+            phase: api::RoundPhase::Active,
+            visible: vec![api::VehicleContact {
+                vehicle: 10,
+                appearance: Some(model),
+                broken_tracks: vec![false, true],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let known = observer.reads(state.clone());
+        assert_eq!(known.visible[0].appearance, Some(model));
+        assert!(known.visible[0].immobilized);
+
+        state.visible.clear();
+        state.minimap.push(api::MinimapContact {
+            vehicle: 10,
+            x_metres: -1,
+            z_metres: 5,
+            health: 42,
+        });
+        let distant = observer.reads(state);
+        assert!(distant.visible.is_empty());
+        assert_eq!(distant.minimap[0].position, Vec2::new(-1.0, 5.0));
     }
 }

@@ -23,7 +23,7 @@ fn flight_battle_with_parameters(
     teams: &[u8],
     parameters: BattleParameters,
 ) -> (u32, Battle, Arc<ArenaWire>) {
-    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters, None);
+    let (id, mut battle, wire) = prepare_projectile_battle(teams, parameters);
     let gun = &mut battle
         .players
         .get_mut(&SHOOTER)
@@ -79,12 +79,8 @@ fn move_target(battle: &mut Battle, x: f32) {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_to_a_bot() {
-    for (bot, visible, receives_tracer) in [
-        (false, false, true),
-        (true, false, false),
-        (true, true, true),
-    ] {
+fn native_tracer_crosses_the_view_even_when_the_shooter_is_unspotted() {
+    for visible in [false, true] {
         let (id, mut battle, wire) = flight_battle(0.0);
         let shooter = &battle.players[&SHOOTER];
         let entity = shooter.vehicle.entity_id;
@@ -95,9 +91,6 @@ fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_t
             .sync_physics(position, Vec3::ZERO, 0.0, 0.0, false);
         viewer.vehicle.position = position;
         viewer.vehicle.direction = Vec3::ZERO;
-        if bot {
-            viewer.entry = None;
-        }
         if visible {
             viewer.visible_vehicles.insert(entity);
         } else {
@@ -111,25 +104,76 @@ fn hidden_tracer_visual_does_not_disclose_a_shooters_identity_and_exact_origin_t
                 .unwrap(),
             "launched"
         );
-        assert_eq!(
-            delivery.tracer_recipients.contains(&VICTIM),
-            receives_tracer
-        );
+        assert!(delivery.tracer_recipients.contains(&VICTIM));
     }
 }
 
 #[test]
-fn connector_loadout_is_independent_of_vehicle_performance_and_crew_size() {
-    let entrant = Entrant::sample();
-    let mut bot = Actor::named("Bot driver").who_can(entrant);
-    let loadout = bot.asks(Entrant::bot_loadout);
-    let entrant = bot.ability_mut();
-    entrant.parameters.fallback_turret_height_metres = 42.0;
-    entrant.vehicle.crew_size += 1;
-    let mut performance = profile();
-    performance.turret_pivot = Some(Vec3::new(0.0, 1.5, 0.1));
-    entrant.vehicle.performance = Some(performance);
-    assert_eq!(bot.asks(Entrant::bot_loadout), loadout);
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn native_scenery_updates_reach_distant_clients_and_persist_for_late_entry() {
+    let (_, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    let distant = battle.players.get_mut(&VICTIM).unwrap();
+    distant.visible_vehicles.clear();
+    distant.tank.position = Vec3::X * 1000.0;
+    distant.vehicle.position = distant.tank.position;
+    battle.players.get_mut(&NEARBY_VICTIM).unwrap().entered = false;
+    battle.obstacles = obstacles::Scenery::test_numbered_mesh(
+        Some(0x7f7f_0012),
+        obstacles::test_wall_faces(
+            [-2.0, 2.0],
+            [20.0, 20.0],
+            3.0,
+            Some((obstacles::FRAGILE_PART, 1)),
+        ),
+    );
+    battle.areas.assign(&battle.obstacles, || 100);
+    let mut referee = Actor::named("Scenery referee").who_can(battle);
+    let mut delivery = ImpactDelivery::default();
+    referee.attempts_to(|battle| {
+        let wall = battle
+            .obstacles
+            .intersect(Vec3::Y, Vec3::Z, 25.0)
+            .unwrap()
+            .fragment
+            .unwrap();
+        let broken = battle
+            .obstacles
+            .damage(wall, 1, scenery::BreakageCause::Shot { yaw: 0.0 });
+        battle.publish_breakages(&mut delivery, &wire, &broken);
+    });
+    let live: HashMap<_, _> = delivery
+        .track_updates
+        .iter()
+        .filter(|(_, kind, _)| *kind == ArenaEntityProperties::ID)
+        .map(|(recipient, _, bytes)| (*recipient, bytes))
+        .collect();
+    assert_eq!(live.len(), 2);
+    assert_eq!(live[&VICTIM], live[&SHOOTER]);
+    assert!(
+        live[&VICTIM]
+            .windows(4)
+            .any(|bytes| bytes == [1, 0, 0x12, 1])
+    );
+    assert!(
+        delivery
+            .track_updates
+            .iter()
+            .all(|(seat, _, _)| *seat != NEARBY_VICTIM)
+    );
+
+    let mut late = ImpactDelivery::default();
+    assert_eq!(
+        referee
+            .asks(|battle| battle.areas.snapshot(&mut late, &wire, NEARBY_VICTIM))
+            .unwrap(),
+        1
+    );
+    let [(NEARBY_VICTIM, CreateArenaEntity::ID, bytes)] = late.track_updates.as_slice() else {
+        panic!("expected the broken chunk at entry");
+    };
+    let chunk = <CreateArenaEntity as Codec<()>>::read(&mut bytes.as_slice(), &()).unwrap();
+    assert_eq!(chunk.entity_id, 100);
+    assert_eq!(&chunk.properties, live[&VICTIM]);
 }
 
 fn record_flight(run: impl FnOnce()) -> Vec<SpanData> {

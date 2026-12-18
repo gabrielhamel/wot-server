@@ -1,5 +1,4 @@
 use super::*;
-use crate::application::bots::{BotCombatEvent, BotDevice, BotDeviceChange};
 use crate::domain::{
     armor::{ArmorOutcome, ImpactSegment},
     devices::{DeviceEvent, ENGINE_AND_FUEL, TRACKS},
@@ -44,7 +43,7 @@ impl DamageInfoSource {
         }
     }
 
-    fn device_change(self, event: DeviceEvent) -> Option<(u8, BotDeviceChange)> {
+    fn device_change(self, event: DeviceEvent) -> Option<u8> {
         let (damaged, destroyed) = match self {
             Self::Shot(_) => (3, 4),
             Self::Ramming(_) => (5, 6),
@@ -52,10 +51,10 @@ impl DamageInfoSource {
             Self::Repair => (0, 1),
         };
         match event {
-            DeviceEvent::Damaged => Some((damaged, BotDeviceChange::Damaged)),
-            DeviceEvent::Broken => Some((destroyed, BotDeviceChange::Broken)),
-            DeviceEvent::RepairedCritical => Some((15, BotDeviceChange::RepairedCritical)),
-            DeviceEvent::Repaired => Some((16, BotDeviceChange::Repaired)),
+            DeviceEvent::Damaged => Some(damaged),
+            DeviceEvent::Broken => Some(destroyed),
+            DeviceEvent::RepairedCritical => Some(15),
+            DeviceEvent::Repaired => Some(16),
             DeviceEvent::RepairRestarted => None,
         }
     }
@@ -413,9 +412,6 @@ impl ArenaWire {
                 bytes: packed.to_le_bytes(),
             },
         )?;
-        if let Some(peer) = delivery.bot(client) {
-            peer.track_motion = Some(decode_track_motion(packed));
-        }
         Ok(())
     }
 
@@ -461,9 +457,6 @@ impl ArenaWire {
                 bytes: [gear],
             },
         )?;
-        if let Some(peer) = delivery.bot(client) {
-            peer.engine_gear = Some(gear);
-        }
         Ok(())
     }
 
@@ -886,16 +879,6 @@ impl ArenaWire {
         attacker: u32,
         reason: u8,
     ) -> Result<()> {
-        delivery.bot_combat(
-            peer,
-            crate::application::bots::BotCombatEvent::HealthChanged {
-                vehicle,
-                previous,
-                health,
-                attacker: (attacker != 0).then_some(attacker),
-                reason,
-            },
-        );
         self.vehicle_properties(
             delivery,
             peer,
@@ -1190,26 +1173,6 @@ impl ArenaWire {
                 component,
                 BTreeMap::from([("vehicleDamageInfoList", WireValue::Seq(damage_rows))]),
             )?;
-            for (device, event) in [
-                BotDevice::LeftTrack,
-                BotDevice::RightTrack,
-                BotDevice::Engine,
-                BotDevice::FuelTank,
-            ]
-            .into_iter()
-            .zip(events)
-            {
-                if let Some((_, change)) = event.and_then(|event| source.device_change(event)) {
-                    delivery.bot_combat(
-                        client,
-                        BotCombatEvent::DeviceChanged {
-                            device,
-                            change,
-                            attacker: (source.entity() != 0).then_some(source.entity()),
-                        },
-                    );
-                }
-            }
         }
         self.publish_own_properties(
             delivery,
@@ -1253,7 +1216,7 @@ impl ArenaWire {
             .into_iter()
             .chain(self.engine_and_fuel_extras());
         for ((device, extra), event) in devices.zip(extras).zip(events) {
-            if let Some((code, _)) = event.and_then(|event| source.device_change(event)) {
+            if let Some(code) = event.and_then(|event| source.device_change(event)) {
                 damage_rows.push(dict(
                     damage,
                     [
@@ -1428,15 +1391,6 @@ pub(super) fn pack_hull_aim(direction: Vec3, tracks: [f32; 2], rpm: f32) -> u64 
         | pack_angle(direction.x, 13) << 27
         | pitch << 15
         | pack_angle(direction.z, 15)
-}
-
-fn decode_track_motion(packed: u64) -> crate::application::bots::BotTrackMotion {
-    let bytes = packed.to_le_bytes();
-    crate::application::bots::BotTrackMotion {
-        speeds_mps: [bytes[5], bytes[6]].map(|code| f32::from(code) * (45.0 / 255.0) - 15.0),
-        relative_rpm: f32::from(bytes[7])
-            * (crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM / 255.0),
-    }
 }
 
 pub(in super::super) fn pack_wheel_speed(speed: f32) -> u8 {
@@ -1828,26 +1782,21 @@ mod impact_tests {
     use super::*;
 
     #[test]
-    fn bot_hull_motion_has_only_the_resolution_of_native_aux_physics_data() {
-        let tracks = [1.761, -2.467];
-        let rpm = 0.743;
-        let direction = Vec3::new(0.1, 0.2, 0.3);
-        let packed = pack_hull_aim(direction, tracks, rpm);
-        let bot = wot_screenplay::Actor::named("Bot driver").who_can(packed);
-        let motion = bot.asks(|&aim| decode_track_motion(aim));
-        let (decoded_tracks, decoded_rpm) = (motion.speeds_mps, motion.relative_rpm);
-        assert_ne!(tracks, decoded_tracks);
-        assert_ne!(rpm, decoded_rpm);
+    fn hull_motion_encodes_track_speed_and_rpm_at_native_resolution() {
+        let driver = wot_screenplay::Actor::named("Driver").who_can(Vec3::new(0.1, 0.2, 0.3));
+        let packed = driver.asks(|&direction| pack_hull_aim(direction, [1.761, -2.467], 0.743));
+        let bytes = packed.to_le_bytes();
+        let tracks = [bytes[5], bytes[6]].map(|code| f32::from(code) * (45.0 / 255.0) - 15.0);
+        let rpm =
+            f32::from(bytes[7]) * (crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM / 255.0);
+        assert_ne!(tracks, [1.761, -2.467]);
+        assert_ne!(rpm, 0.743);
         assert_eq!(
             packed,
-            pack_hull_aim(direction, decoded_tracks, decoded_rpm)
+            driver.asks(|&direction| pack_hull_aim(direction, tracks, rpm))
         );
-        let motion = decode_track_motion(pack_hull_aim(direction, [-100., 100.], 100.));
-        assert_eq!(motion.speeds_mps, [-15., 30.]);
-        assert_eq!(
-            motion.relative_rpm,
-            crate::domain::parameters::MAX_RELATIVE_ENGINE_RPM
-        );
+        let extreme = driver.asks(|&direction| pack_hull_aim(direction, [-100., 100.], 100.));
+        assert_eq!(&extreme.to_le_bytes()[5..], &[0, 255, 255]);
     }
 
     fn penetration(x: u8, damage: i16, effects: ShellEffects) -> ShotImpact {

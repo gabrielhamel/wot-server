@@ -36,6 +36,7 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
             "--",
             "--ignored",
         ][..],
+        &["-p", "wot-client", "--lib", "--", "--ignored"][..],
         &["-p", "bot-quickybaby", "--lib", "--", "--ignored"][..],
         &[
             "-p",
@@ -57,14 +58,6 @@ async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> R
             "--",
             "--ignored",
             "--exact",
-        ],
-        &[
-            "-p",
-            "wot-battles",
-            "--",
-            "--ignored",
-            "bots::observations::",
-            "driver_hazards_remain_private_until_a_death_is_announced_in_the_roster",
         ],
         &["-p", "wot-battles", "projectile_tests", "--", "--ignored"][..],
         &[

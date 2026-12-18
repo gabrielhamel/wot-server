@@ -23,7 +23,7 @@ mod spectator;
 pub(super) use spectator::place_avatar;
 mod spotting;
 
-pub(super) use round::{PeriodClock, round_outcome_fields, send_round_period};
+pub(super) use round::{round_outcome_fields, send_round_period};
 
 pub(super) use controls::ParkedHud;
 pub(super) use controls::{
@@ -446,27 +446,13 @@ impl ArenaWire {
                             "isAlive",
                             WireValue::UInt8(u8::from(player.initial_health() > 0)),
                         ),
-                        (
-                            "isAvatarReady",
-                            WireValue::UInt8(u8::from(player.bot_behavior.is_some())),
-                        ),
+                        ("isAvatarReady", WireValue::UInt8(0)),
                         (
                             "compDescr",
                             bytes(field(&rows.ty, "compDescr")?, &player.vehicle.descriptor),
                         ),
                         ("name", string(&player.name)),
-                        (
-                            "fakeName",
-                            if player.bot_behavior.is_some() {
-                                string(&format!(
-                                    "BotLoc_{} {}",
-                                    player.vehicle_id,
-                                    player.name.replace(' ', "_")
-                                ))
-                            } else {
-                                string(&player.name)
-                            },
-                        ),
+                        ("fakeName", string(&player.name)),
                         ("team", WireValue::Int8(i8::try_from(player.team)?)),
                         (
                             "prebattleID",
