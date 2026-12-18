@@ -18,4 +18,6 @@ runs:
         WOT_RESOURCE_DIR: ${{ inputs.resources }}
         SERVER_WORKSPACE: ${{ inputs.working-directory }}
       working-directory: ${{ github.workspace }}
-      run: cargo +stable e2e --workspace "$SERVER_WORKSPACE" test --resources "$WOT_RESOURCE_DIR"
+      run: |
+        cargo +stable run --locked --target-dir "$CARGO_TARGET_DIR/driver" -p wot-e2e -- \
+          --workspace "$SERVER_WORKSPACE" test --resources "$WOT_RESOURCE_DIR"

@@ -291,7 +291,9 @@ bundles, the native Cargo registry and the Rust toolchains under `/cache/wot`.
 Each job builds into a fresh Cargo target directory under `RUNNER_TEMP`.
 Cargo checks local crate freshness using file timestamps, so a shared target
 directory can reuse compiled crates from another checkout with the same package
-version. The daily workflow runs at 08:00 Europe/Paris and can also run
+version. The E2E tool builds in a separate subdirectory so its artifacts stay
+isolated from the server checkout, including when publishing an older release.
+The daily workflow runs at 08:00 Europe/Paris and can also run
 from the Actions tab.
 On the default branch it checks for a matching [release image](container.md)
 and publishes it if missing. The repository's `DISCORD_WEBHOOK_URL` Actions

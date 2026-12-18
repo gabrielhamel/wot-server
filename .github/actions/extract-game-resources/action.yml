@@ -39,4 +39,6 @@ runs:
       env:
         SERVER_WORKSPACE: ${{ inputs.working-directory }}
       working-directory: ${{ github.workspace }}
-      run: cargo +stable e2e --workspace "$SERVER_WORKSPACE" prepare --cache-root "$WOT_CI_CACHE"
+      run: |
+        cargo +stable run --locked --target-dir "$CARGO_TARGET_DIR/driver" -p wot-e2e -- \
+          --workspace "$SERVER_WORKSPACE" prepare --cache-root "$WOT_CI_CACHE"
