@@ -20,7 +20,7 @@ pub use value::{Global, Object, Value};
 /// token, a negative number say.
 ///
 /// ```
-/// let value = wot_platform::pickle!({"rate": 400, "costs": {7: (1500, 0)}, "loss": (-0.2), "none": None});
+/// let value = wot_mercury::pickle!({"rate": 400, "costs": {7: (1500, 0)}, "loss": (-0.2), "none": None});
 /// assert_eq!(value.to_string(), "{'costs': {7: (1500, 0)}, 'loss': -0.2, 'none': None, 'rate': 400}");
 /// ```
 #[macro_export]
