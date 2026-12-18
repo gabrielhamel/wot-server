@@ -650,6 +650,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(!driver.created && !driver.shown, "temporary client went through garage");
         let controlled = driver.cell.as_ref().unwrap().vehicle_id;
         let driver_avatar = driver.player_entity_id;
+        let player_avatar = peer.player_entity_id;
         assert!(bots.contains(&controlled));
         assert_eq!(roster(&script, &driver), roster(&script, &peer));
         driver.command(&script,"setClientReady",vec![]);
@@ -1096,7 +1097,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ),
         );
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar), parameter_count)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar), parameter_count)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1312,8 +1313,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
     let options = spans
         .iter()
-        .find(|span| span.name == "player_sessions.admin_battle_options")
-        .expect("battle options trace");
+        .find(|span| {
+            span.name == "player_sessions.admin_battle_options"
+                && span.span_context.trace_id()
+                    == opentelemetry::trace::TraceId::from_hex("29c2a78c107b11efaef448210f071ee0")
+                        .unwrap()
+        })
+        .expect("dashboard battle options trace");
     for (field, value) in [
         ("output.max_entrants", "30"),
         ("output.round_length.min.seconds", "300"),
@@ -1342,12 +1348,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         Some("200")
     );
     verify_connector_traces(&connector_spans, &spans);
-    let (battle, driver_avatar) = controlled_seat;
+    let (battle, driver_avatar, player_avatar) = controlled_seat;
     let player_shot_control = spans
         .iter()
         .find(|span| {
             span.name == "battles.control"
                 && get(span, "input.battle.id") == Some(battle.to_string())
+                && get(span, "input.entity_id") == Some(player_avatar.to_string())
                 && get(span, "rpc.method").as_deref() == Some("vehicle_shoot")
                 && spans.iter().any(|request| {
                     request.name == "game.cell_command"
