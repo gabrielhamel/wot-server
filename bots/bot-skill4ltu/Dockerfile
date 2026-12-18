@@ -28,7 +28,7 @@ WORKDIR /opt/bot-skill4ltu
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/bot-skill4ltu/
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /bot-skill4ltu ./bot-skill4ltu
-COPY .local/skill4ltu.onnx ./skill4ltu.onnx
+COPY bots/bot-skill4ltu/model/skill4ltu.onnx ./skill4ltu.onnx
 USER 10001:10001
 ENTRYPOINT ["/opt/bot-skill4ltu/bot-skill4ltu"]
 CMD ["--model=/opt/bot-skill4ltu/skill4ltu.onnx"]

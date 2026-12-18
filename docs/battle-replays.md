@@ -150,51 +150,6 @@ exercises both directions through the server and checks who receives team,
 tactical-unit and global messages. [Messenger provider](references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/provider.py) ·
 [Battle command serialization](references/wot-src/sources/res/scripts/client/messenger/proto/bw_chat2/battle_chat_cmd.py)
 
-## Training data feasibility across 30 recordings
-
-The [capture inventory](replay-samples/training-audit.csv) identifies each
-source in this directory by filename, SHA-256 and recorded client label.
-The offline audit used the Rust replay reader. No executable or rendered
-frames were available for comparison. The four type-2 training captures
-lack a final result block. The following counts cover the 26 type-1 battles.
-
-Match the recorder by name to the roster vehicle key. Sample every 200 ms
-from the period-3 update (Avatar method 58, update 3) until the earliest
-of nonpositive recorder HP (Vehicle method 4), period 4 or the last recorder
-world pose. Six HP cutoffs agree with the six deaths in the results.
-The inventory reports replay seconds for start and end. Replay 1746 has a
-zero-time battle start and only 530.935 s before period 4 for 565 s of
-reported life. Exclude it from timing-sensitive training.
-
-- Of 80,757 grid times, 80,284 have a recorder world pose at most 250 ms
-  old (fresh). The marker filter accepts 80,391 samples using the same age
-  limit, positive diameter, nonzero position and a vector at byte 32 of
-  record 0x1a within 0.01 of unit length. These are separate coverage counts.
-- Flags and gun count recorder property updates 15 and 13 respectively.
-  The last engineMode flags stayed unchanged without an update for one
-  second in 10,926 windows with fresh endpoint poses, forward or reverse
-  selected and over one metre of absolute longitudinal displacement.
-  Direction agreed with the initial hull axis projection in 10,924 windows.
-  This checks sustained motion only. It cannot date the player's keypress.
-- All 384,663 enemy pose records in these intervals fell inside entity
-  lifetimes (0x05 creation through 0x04 removal, processed in stream order).
-  Clear poses on removal. This test does not establish screen visibility,
-  current spotting, minimap-only contacts or whether a hull is a wreck.
-- The 873 recorder showTracer records (shot) give 867 distinct per-battle
-  shot IDs (unique). Counts match personal shots (result) in 25 battles,
-  523 shots total. Replay 1701 has 344 IDs for 626 reported shots.
-  Do not label missing tracers as negative fire examples in that battle.
-  In the 24 battles excluding 1701 and 1746, 470 of 471 first launches
-  have a positive-diameter marker with a near-unit direction strictly
-  earlier by at most 250 ms. Its median angular difference from initial
-  projectile velocity is 0.17 degrees. Dispersion and aim changes limit
-  inference of the intended target.
-
-Keep results out of model inputs. Split by battle before sampling. Use only
-past observations at prediction time and reserve future poses for labels.
-Map geometry and fitting data must be resolved from public resources.
-See the [bot observation contract](bot-control.md).
-
 ## Position record observed in the sample corpus
 
 Offsets are relative to the start of the payload. Keep unknown fields and

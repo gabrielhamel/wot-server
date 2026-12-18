@@ -19,6 +19,13 @@ fn rust_matches_pytorch_on_held_out_battles() -> anyhow::Result<()> {
         }
     }
     println!("{} matching windows", cases.len());
+    Ok(())
+}
+
+#[test]
+fn committed_model_drives_forward_from_rest() -> anyhow::Result<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("model/skill4ltu.onnx");
+    let model = Model::load(&path)?;
     let mut history = History::default();
     let pose = Pose {
         x: 0.,

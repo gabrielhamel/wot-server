@@ -40,8 +40,8 @@ The server starts with an empty connector list. See the [QuickyBaby guide](../bo
 for its behavior and startup options.
 
 [Skill4ltu](../bots/bot-skill4ltu/README.md) is a driving-only connector.
-Train its model from the supplied replays, then run
-`cargo run --locked -p bot-skill4ltu -- --model .local/skill4ltu.onnx`.
+Run the versioned model with
+`cargo run --locked -p bot-skill4ltu -- --model bots/bot-skill4ltu/model/skill4ltu.onnx`.
 It registers as **Skill4ltu** and uses only the assigned tank's pose history.
 
 ## Stream messages

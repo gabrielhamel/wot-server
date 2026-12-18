@@ -88,11 +88,10 @@ vehicle models and ammunition from that bundle at runtime. Deploy it from
 ## Skill4ltu image
 
 The [Skill4ltu build action](../.github/actions/build-skill4ltu/action.yml)
-trains on the checkout's replay samples with CPU PyTorch, checks ONNX parity
-and exercises the connector against Battles. Pull requests build a local
-ARM64 image and compare the packaged model byte for byte with the tested
-export. Python, training data and game resources stay outside the runtime
-image. See [local training and packaging](../bots/bot-skill4ltu/README.md#arm64-image).
+runs the connector against Battles with the [versioned ONNX model](../bots/bot-skill4ltu/model/skill4ltu.onnx).
+Pull requests and releases build an ARM64 image and compare the packaged
+model byte for byte with the Git checkout. Building the image requires
+neither training nor Python. See [local packaging](../bots/bot-skill4ltu/README.md#arm64-image).
 
 For releases containing the Skill4ltu Dockerfile, the publication workflow
 checks registration against the packaged server under QEMU. It publishes
