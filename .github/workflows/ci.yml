@@ -33,7 +33,7 @@ jobs:
         run: cargo +stable fmt --all --check
       - name: Check standalone bot dependencies
         run: |
-          dependencies=$(cargo tree --locked -p bot-quickybaby --target aarch64-unknown-linux-gnu -e normal --prefix none)
+          dependencies=$(cargo tree --locked -p bot-quickybaby -p bot-skill4ltu --target aarch64-unknown-linux-gnu -e normal --prefix none)
           if grep -E '^(wot-battles|wot-platform|rapier3d|sqlx)( |-)' <<< "$dependencies"; then
             echo "::error::The bot depends on a server-only crate"
             exit 1

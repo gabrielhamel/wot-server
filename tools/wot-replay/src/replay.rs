@@ -36,6 +36,10 @@ pub struct Metadata {
 
 impl Replay {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_header::<serde::de::IgnoredAny>(path).map(|(replay, _)| replay)
+    }
+
+    pub fn open_with_header<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(Self, T)> {
         let mut file = Vec::new();
         File::open(path)?
             .take(MAX_FILE_BYTES as u64 + 1)
@@ -50,8 +54,8 @@ impl Replay {
         let block_count = read_u32(&mut input)?;
         ensure!(block_count > 0, "missing replay metadata");
         let metadata_size = read_u32(&mut input)? as usize;
-        let metadata = serde_json::from_slice(take(&mut input, metadata_size)?)
-            .context("invalid replay metadata")?;
+        let header = take(&mut input, metadata_size)?;
+        let metadata = serde_json::from_slice(header).context("invalid replay metadata")?;
         for _ in 1..block_count {
             let length = read_u32(&mut input)? as usize;
             take(&mut input, length)?;
@@ -96,7 +100,7 @@ impl Replay {
             "replay stream sizes do not match the header"
         );
         stream.truncate(stream_size);
-        Ok(Self { metadata, stream })
+        Ok((Self { metadata, stream }, serde_json::from_slice(header)?))
     }
 
     pub fn records(&self) -> impl Iterator<Item = Result<Record<'_>>> {
@@ -165,10 +169,10 @@ pub struct Position {
     clock_seconds: f32,
     stream_offset: u64,
     pub entity_id: u32,
-    secondary_id: u32,
-    position_xyz: [f32; 3],
+    pub secondary_id: u32,
+    pub position_xyz: [f32; 3],
     position_error_xyz: [f32; 3],
-    yaw_pitch_roll: [f32; 3],
+    pub yaw_pitch_roll: [f32; 3],
     flags: u8,
 }
 

@@ -90,7 +90,7 @@ Player Sessions rechecks the room confirmation, live session identities and gara
 hands off the roster once and records which admissions transferred for either launch path, assigns scenery controller IDs and delivers arena updates via BaseApp. Battles validates the combined round phases before preparing either launch. Its parameter validation identifies the fields an administrator needs to correct. Battles reports the active
 arena count and worker tick timings for telemetry. Battles publishes the
 [Bot Protocol](src/bot-protocol/README.md) over gRPC to external controllers
-such as [QuickyBaby](bots/bot-quickybaby/README.md). The bot owns its decision
+such as [QuickyBaby](bots/bot-quickybaby/README.md) and [Skill4ltu](bots/bot-skill4ltu/README.md). The bot owns its decision
 policy and uses the shared [telemetry library](src/shared-infrastructure/telemetry/) to continue command traces
 across the gRPC stream. Player Administration lists live connectors and sends selected assignments through Player Sessions.
 

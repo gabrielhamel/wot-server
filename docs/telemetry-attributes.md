@@ -818,6 +818,8 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 
 | Attributes | Emission and meaning |
 | --- | --- |
+| `input.bot.name`, `output.outcome` | [Skill4ltu registration](../bots/bot-skill4ltu/src/infrastructure/session.rs) records the display name and registered or failed outcome. |
+| `input.battle.id`, `input.entity_id`, `input.arena.tick`, `input.request_id`, `output.throttle`, `output.steering`, `output.outcome` | [Skill4ltu driving](../bots/bot-skill4ltu/src/infrastructure/session.rs) records arena, seat, 100 ms tick and request ID on each attempt. Successful inference adds throttle (0 neutral, 1 forward, 2 reverse) and steering (0 straight, 1 left, 2 right). The outcome is the matched command result, inference or queue failure, timeout or abandonment. Receive spans include request ID, optional processing tick and outcome. |
 | `input.battle.id`, `output.bots.count`, `output.outcome` | [Bot discovery](../src/battles/src/infrastructure/bots.rs) records the requested arena and the discoverable bot count on success. |
 | `input.battle.id`, `input.entity_id`, `output.outcome` | [Bot attachment](../src/battles/src/infrastructure/bots.rs) records the arena and bot vehicle entity ID and the result of claiming the seat. |
 | `input.battle.id`, `input.entity_id`, `input.request_id`, `input.bot.action`, `output.outcome` | [Bot command](../src/battles/src/infrastructure/bots.rs) records the controller's request ID and typed action name. Outcomes include the gameplay result, repeated request, closed session and queue pressure. |

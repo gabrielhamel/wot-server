@@ -15,6 +15,7 @@ members = [
   "src/store",
   "src/training-rooms",
   "bots/bot-quickybaby",
+  "bots/bot-skill4ltu",
   "tools/wot-binary-map",
   "tools/wot-context-maps",
   "tools/wot-e2e",

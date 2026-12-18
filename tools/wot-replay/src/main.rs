@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-mod replay;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -10,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use replay::{Metadata, POSITION, Replay};
+use wot_replay::{Metadata, POSITION, Replay};
 
 #[derive(Parser)]
 #[command(about = "Inspect a World of Tanks battle replay offline")]

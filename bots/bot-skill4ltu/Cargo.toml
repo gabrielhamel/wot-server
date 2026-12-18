@@ -1,0 +1,27 @@
+[package]
+name = "bot-skill4ltu"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+opentelemetry.workspace = true
+opentelemetry-appender-tracing.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tract-onnx = "0.22"
+tracing-opentelemetry.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wot-bot-protocol.workspace = true
+wot-telemetry.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true
+wot-replay = { path = "../../tools/wot-replay" }
+serde_json.workspace = true
+flate2.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }

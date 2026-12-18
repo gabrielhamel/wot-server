@@ -69,6 +69,8 @@ mod ramming;
 mod rapier_scenarios;
 mod scenery;
 mod siege;
+#[cfg(test)]
+mod skill4ltu_tests;
 mod spotting;
 mod tactical_pings;
 mod terrain;

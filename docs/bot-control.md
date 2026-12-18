@@ -39,6 +39,11 @@ Use `--endpoint` and `--name` for a different server or display name.
 The server starts with an empty connector list. See the [QuickyBaby guide](../bots/bot-quickybaby/README.md)
 for its behavior and startup options.
 
+[Skill4ltu](../bots/bot-skill4ltu/README.md) is a driving-only connector.
+Train its model from the supplied replays, then run
+`cargo run --locked -p bot-skill4ltu -- --model .local/skill4ltu.onnx`.
+It registers as **Skill4ltu** and uses only the assigned tank's pose history.
+
 ## Stream messages
 
 Every seat event and command carries `(battle_id, bot_id)`. The battle ID is

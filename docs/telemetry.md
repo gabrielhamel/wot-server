@@ -213,6 +213,14 @@ and snapshot delivery retain the admin launch trace. `battles.bot.submit`
 links gRPC input to the battle command, simulation and command result;
 `battles.bot.delivery` remains open until the response is polled by gRPC.
 
+Skill4ltu uses the service name `wot-bot-skill4ltu`. Registration starts
+at `bot.register`. Each `bot.skill4ltu.drive` covers inference, queueing and
+the wait for the command result. The request trace crosses `battles.bot.submit`,
+`battles.bot.command` and `battles.bot.delivery` before `bot.command.receive`
+uses the returned parent. The `bot.skill4ltu.commands` counter counts matched
+responses by allowlisted outcome. Timeouts and abandoned commands close
+their pending decision spans with error status.
+
 QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
 default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search
 for `{ resource.service.name = "wot-bot-quickybaby" && name = "bot.command.receive" }`.
