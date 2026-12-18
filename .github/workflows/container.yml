@@ -121,6 +121,12 @@ jobs:
               echo "bot_tag=$bot_image:$prefix$ref_tag"
               echo "bot_latest=$bot_image:latest"
             fi
+            if [[ -f bots/bot-skill4ltu/Dockerfile ]]; then
+              skill_image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wot-bot-skill4ltu"
+              echo "skill_commit=$skill_image:$prefix$revision"
+              echo "skill_tag=$skill_image:$prefix$ref_tag"
+              echo "skill_latest=$skill_image:latest"
+            fi
             echo "revision=$revision"
             echo "commit=$commit_image"
             echo "game_version=$game_version"
@@ -135,6 +141,7 @@ jobs:
         env:
           TAG_IMAGE: ${{ steps.image.outputs.tag }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
+          SKILL_TAG_IMAGE: ${{ steps.image.outputs.skill_tag }}
         run: |
           response=$(mktemp)
           trap 'rm -f "$response"' EXIT
@@ -170,16 +177,19 @@ jobs:
           if [[ -n "$BOT_TAG_IMAGE" ]]; then
             check_image "$BOT_TAG_IMAGE" bot_exists true
           fi
+          if [[ -n "$SKILL_TAG_IMAGE" ]]; then
+            check_image "$SKILL_TAG_IMAGE" skill_exists true
+          fi
 
       - name: Run native E2E from the release checkout
-        if: steps.registry.outputs.server_exists != 'true' || (steps.image.outputs.bot_tag != '' && steps.registry.outputs.bot_exists != 'true')
+        if: steps.registry.outputs.server_exists != 'true' || (steps.image.outputs.bot_tag != '' && steps.registry.outputs.bot_exists != 'true') || (steps.image.outputs.skill_tag != '' && steps.registry.outputs.skill_exists != 'true')
         uses: ./.github/actions/run-e2e
         with:
           resources: ${{ steps.extract.outputs.resources }}
           working-directory: release
 
       - name: Stage the tested resource bundle
-        if: steps.registry.outputs.server_exists != 'true' || (steps.image.outputs.bot_tag != '' && steps.registry.outputs.bot_exists != 'true')
+        if: steps.registry.outputs.server_exists != 'true' || (steps.image.outputs.bot_tag != '' && steps.registry.outputs.bot_exists != 'true') || (steps.image.outputs.skill_tag != '' && steps.registry.outputs.skill_exists != 'true')
         id: resources
         env:
           RESOURCE_DIR: ${{ steps.extract.outputs.resources }}
@@ -248,14 +258,27 @@ jobs:
             tar -xO | jq -er '.game_version')
           test "$image_version" = "$BUNDLE_VERSION"
 
+      - name: Build and check the ARM64 Skill4ltu image
+        if: steps.image.outputs.skill_tag != '' && steps.registry.outputs.skill_exists != 'true'
+        id: build-skill
+        uses: ./.github/actions/build-skill4ltu
+        with:
+          working-directory: release
+          resources: ${{ steps.extract.outputs.resources }}
+          image: ${{ steps.image.outputs.skill_commit }}
+          version: ${{ steps.release.outputs.tag }}
+          game-version: ${{ steps.image.outputs.game_version }}
+
       - name: Check packaged server startup and bot registration
-        if: steps.build.outcome == 'success' || steps.build-bot.outcome == 'success'
+        if: steps.build.outcome == 'success' || steps.build-bot.outcome == 'success' || steps.build-skill.outcome == 'success'
         env:
           IMAGE: ${{ steps.image.outputs.commit }}
           TAG_IMAGE: ${{ steps.image.outputs.tag }}
           SERVER_BUILD: ${{ steps.build.outcome }}
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_BUILD: ${{ steps.build-bot.outcome }}
+          SKILL_IMAGE: ${{ steps.image.outputs.skill_commit }}
+          SKILL_BUILD: ${{ steps.build-skill.outcome }}
           QEMU_IMAGE: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           POSTGRES_IMAGE: docker.io/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
         run: |
@@ -302,21 +325,25 @@ jobs:
             docker logs "$smoke-server"
             exit 1
           fi
-          if [[ "$BOT_BUILD" == success ]]; then
+          if [[ "$BOT_BUILD" == success || "$SKILL_BUILD" == success ]]; then
             # Run the static emulator directly in the ARM64 root filesystem.
             # This pinned QEMU build expects the preserved guest argv[0].
             docker create --platform linux/amd64 --name "$smoke-qemu" "$QEMU_IMAGE" --version
             docker cp "$smoke-qemu:/usr/bin/qemu-aarch64" "$qemu_temp/qemu-aarch64"
             chmod 755 "$qemu_temp/qemu-aarch64"
+          fi
+          check_bot() {
+            local name="$1" image="$2" binary="$3"
+            shift 3
             docker create --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
               -e OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-              --entrypoint /tmp/wot-qemu-aarch64 "$BOT_IMAGE" \
-              /opt/bot-quickybaby/bot-quickybaby /opt/bot-quickybaby/bot-quickybaby \
-              --endpoint=http://server:20018
+              --entrypoint /tmp/wot-qemu-aarch64 "$image" \
+              "$binary" "$binary" \
+              --endpoint=http://server:20018 "$@"
             docker cp "$qemu_temp/qemu-aarch64" "$smoke-bot:/tmp/wot-qemu-aarch64"
             docker start "$smoke-bot"
             for attempt in {1..60}; do
-              if docker logs "$smoke-bot" 2>&1 | grep -F 'Registered QuickyBaby' >/dev/null; then
+              if docker logs "$smoke-bot" 2>&1 | grep -F "Registered $name" >/dev/null; then
                 break
               fi
               if [[ $attempt == 60 || $(docker inspect --format '{{.State.Running}}' "$smoke-bot") != true ]]; then
@@ -326,15 +353,23 @@ jobs:
               sleep 1
             done
             if docker logs "$smoke-bot" 2>&1 | grep -F 'OpenTelemetry export disabled' >/dev/null; then
-              echo "::error::Packaged QuickyBaby could not initialize OTLP."
+              echo "::error::Packaged $name could not initialize OTLP."
               docker logs "$smoke-bot"
               exit 1
             fi
+            docker rm -fv "$smoke-bot"
+          }
+          if [[ "$BOT_BUILD" == success ]]; then
+            check_bot QuickyBaby "$BOT_IMAGE" /opt/bot-quickybaby/bot-quickybaby
+          fi
+          if [[ "$SKILL_BUILD" == success ]]; then
+            check_bot Skill4ltu "$SKILL_IMAGE" /opt/bot-skill4ltu/bot-skill4ltu \
+              --model=/opt/bot-skill4ltu/skill4ltu.onnx
           fi
           docker stop "$smoke-server"
 
       - name: Publish to GitHub Container Registry
-        if: (steps.build.outcome == 'success' || steps.build-bot.outcome == 'success') && (github.event_name == 'push' || inputs.publish)
+        if: (steps.build.outcome == 'success' || steps.build-bot.outcome == 'success' || steps.build-skill.outcome == 'success') && (github.event_name == 'push' || inputs.publish)
         id: push
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -342,10 +377,14 @@ jobs:
           TAG_IMAGE: ${{ steps.image.outputs.tag }}
           LATEST_IMAGE: ${{ steps.image.outputs.latest }}
           PUBLISH_SERVER: ${{ steps.build.outcome }}
+          PUBLISH_SKILL: ${{ steps.build-skill.outcome }}
           PUBLISH_BOT: ${{ steps.build-bot.outcome }}
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
+          SKILL_TAG_IMAGE: ${{ steps.image.outputs.skill_tag }}
           BOT_LATEST_IMAGE: ${{ steps.image.outputs.bot_latest }}
+          SKILL_IMAGE: ${{ steps.image.outputs.skill_commit }}
+          SKILL_LATEST_IMAGE: ${{ steps.image.outputs.skill_latest }}
         run: |
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXX")
           export DOCKER_CONFIG
@@ -373,27 +412,48 @@ jobs:
             fi
           fi
 
-      - name: Verify the bot package is public
-        if: steps.push.outcome == 'success' && steps.build-bot.outcome == 'success'
+          if [[ "$PUBLISH_SKILL" == success ]]; then
+            publish "$SKILL_IMAGE" "$SKILL_LATEST_IMAGE" "$SKILL_TAG_IMAGE"
+            if [[ "$PUBLISH_SERVER" != success && "$PUBLISH_BOT" != success ]]; then
+              echo "published-image=$SKILL_TAG_IMAGE" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Verify published bot packages are public
+        if: steps.push.outcome == 'success'
         env:
+          BOT_BUILD: ${{ steps.build-bot.outcome }}
+          SKILL_BUILD: ${{ steps.build-skill.outcome }}
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
+          SKILL_TAG_IMAGE: ${{ steps.image.outputs.skill_tag }}
           BOT_LATEST_IMAGE: ${{ steps.image.outputs.bot_latest }}
+          SKILL_IMAGE: ${{ steps.image.outputs.skill_commit }}
+          SKILL_LATEST_IMAGE: ${{ steps.image.outputs.skill_latest }}
         run: |
-          package="${BOT_IMAGE#ghcr.io/}"
-          package="${package%:*}"
-          if ! token=$(curl --fail --silent --show-error --max-time 30 --get https://ghcr.io/token \
-            --data-urlencode 'service=ghcr.io' --data-urlencode "scope=repository:$package:pull" |
-            jq -er '.token | strings | select(length > 0)'); then
-            echo "::error::Anonymous pull check failed. On first publication set the wot-bot-quickybaby package visibility to Public."
-            exit 1
+          check_public() {
+            local package token ref
+            package="${1#ghcr.io/}"
+            package="${package%:*}"
+            if ! token=$(curl --fail --silent --show-error --max-time 30 --get https://ghcr.io/token \
+              --data-urlencode 'service=ghcr.io' --data-urlencode "scope=repository:$package:pull" |
+              jq -er '.token | strings | select(length > 0)'); then
+              echo "::error::Anonymous pull check failed. On first publication set the $package package visibility to Public."
+              exit 1
+            fi
+            for ref in "$@"; do
+              curl --fail --silent --show-error --max-time 30 --output /dev/null \
+                --header "Authorization: Bearer $token" \
+                --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$package/manifests/${ref##*:}"
+            done
+          }
+          if [[ "$BOT_BUILD" == success ]]; then
+            check_public "$BOT_IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE"
           fi
-          for ref in "$BOT_IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE"; do
-            curl --fail --silent --show-error --max-time 30 --output /dev/null \
-              --header "Authorization: Bearer $token" \
-              --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
-              "https://ghcr.io/v2/$package/manifests/${ref##*:}"
-          done
+          if [[ "$SKILL_BUILD" == success ]]; then
+            check_public "$SKILL_IMAGE" "$SKILL_TAG_IMAGE" "$SKILL_LATEST_IMAGE"
+          fi
 
       - name: Remove local image tags and staged resources
         if: always() && steps.resources.outcome != '' && steps.resources.outcome != 'skipped'
@@ -403,9 +463,12 @@ jobs:
           LATEST_IMAGE: ${{ steps.image.outputs.latest }}
           BOT_IMAGE: ${{ steps.image.outputs.bot_commit }}
           BOT_TAG_IMAGE: ${{ steps.image.outputs.bot_tag }}
+          SKILL_TAG_IMAGE: ${{ steps.image.outputs.skill_tag }}
           BOT_LATEST_IMAGE: ${{ steps.image.outputs.bot_latest }}
+          SKILL_IMAGE: ${{ steps.image.outputs.skill_commit }}
+          SKILL_LATEST_IMAGE: ${{ steps.image.outputs.skill_latest }}
         run: |
-          for image in "$TAG_IMAGE" "$LATEST_IMAGE" "$IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE" "$BOT_IMAGE"; do
+          for image in "$TAG_IMAGE" "$LATEST_IMAGE" "$IMAGE" "$BOT_TAG_IMAGE" "$BOT_LATEST_IMAGE" "$BOT_IMAGE" "$SKILL_TAG_IMAGE" "$SKILL_LATEST_IMAGE" "$SKILL_IMAGE"; do
             if [[ -n "$image" ]]; then docker image rm "$image" || true; fi
           done
           rm -rf -- resources

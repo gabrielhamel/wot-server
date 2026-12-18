@@ -85,6 +85,23 @@ packaged server before pushing. The executable loads its terrain, scenery,
 vehicle models and ammunition from that bundle at runtime. Deploy it from
 `ghcr.io/gabrielhamel/wot-bot-quickybaby`.
 
+## Skill4ltu image
+
+The [Skill4ltu build action](../.github/actions/build-skill4ltu/action.yml)
+trains on the checkout's replay samples with CPU PyTorch, checks ONNX parity
+and exercises the connector against Battles. Pull requests build a local
+ARM64 image and compare the packaged model byte for byte with the tested
+export. Python, training data and game resources stay outside the runtime
+image. See [local training and packaging](../bots/bot-skill4ltu/README.md#arm64-image).
+
+For releases containing the Skill4ltu Dockerfile, the publication workflow
+checks registration against the packaged server under QEMU. It publishes
+`ghcr.io/gabrielhamel/wot-bot-skill4ltu` with the same client-prefixed
+revision and release tags as QuickyBaby, plus `latest`. A missing bot image
+can be built independently using the existing server tag.
+
+## Bot package visibility
+
 GitHub creates a new personal container package with private visibility.
 After the first push, set the dedicated package visibility to **Public** in
 its GitHub package settings and rerun publication verification. The workflow

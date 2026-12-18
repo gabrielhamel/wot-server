@@ -63,6 +63,14 @@ jobs:
       - uses: ./.github/actions/run-e2e
         with:
           resources: ${{ steps.extract.outputs.resources }}
+      - uses: ./.github/actions/build-skill4ltu
+        with:
+          resources: ${{ steps.extract.outputs.resources }}
+          game-version: ${{ steps.extract.outputs.game-version }}
+          image: skill4ltu:ci-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Remove the local Skill4ltu image
+        if: always()
+        run: docker image rm "skill4ltu:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
 
   web:
     name: Web UI checks and tests

@@ -24,3 +24,5 @@ resources/*
 !resources/res/**
 **/.env
 **/.env.*
+
+!.local/skill4ltu.onnx

@@ -116,3 +116,18 @@ human signal. When the label changes, accuracy drops to 15.9% across 1,286
 throttle changes and 14.5% across 1,377 steering changes. Most correct
 predictions continue an existing maneuver. Use new battles and include
 transition accuracy when evaluating changes.
+
+## ARM64 image
+
+After training, build from the repository root with the exported model at
+`.local/skill4ltu.onnx`. Use a server endpoint reachable from the container.
+Passing arguments to Docker replaces the default model argument, so supply
+both options when changing the endpoint.
+
+```sh
+docker build --platform linux/arm64 -f bots/bot-skill4ltu/Dockerfile -t skill4ltu:local .
+docker run --rm --read-only --cap-drop=ALL --platform linux/arm64 skill4ltu:local \
+  --endpoint=http://host.docker.internal:20018 --model=/opt/bot-skill4ltu/skill4ltu.onnx
+```
+
+See [image publication](../../docs/container.md#skill4ltu-image) for CI checks and release tags.
