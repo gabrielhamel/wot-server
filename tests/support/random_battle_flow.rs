@@ -274,7 +274,23 @@ fn enter_arena(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
 }
 
 fn ready(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
-    move |peer| peer.command(script, "setClientReady", vec![])
+    move |peer| {
+        peer.command(script, "setClientReady", vec![]);
+        let ready_ack = peer.last_sent_reliable + 1;
+        peer.until_with_diagnostics(
+            script,
+            |p| {
+                p.snapshot_ack_through
+                    .is_some_and(|ack| ack.wrapping_cmp(ready_ack).is_ge())
+            },
+            |p| {
+                format!(
+                    " waiting for setClientReady ACK {ready_ack:?}, last snapshot ACK {:?}",
+                    p.snapshot_ack_through
+                )
+            },
+        );
+    }
 }
 
 fn await_countdown(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {

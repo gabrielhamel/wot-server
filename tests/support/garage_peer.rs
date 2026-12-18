@@ -24,6 +24,9 @@ use wot_platform::mercury::net::{
 };
 use wot_platform::mercury::script::{StringValue, Value};
 
+const RESEND_INTERVAL: Duration = Duration::from_millis(300);
+const RESEND_LIFETIME: Duration = Duration::from_secs(10);
+
 struct Method<'a> {
     methods: &'a [MethodDef],
     index: u16,
@@ -437,9 +440,10 @@ impl Peer {
                 "Timed out waiting for garage protocol{}",
                 diagnostics(self)
             );
-            self.socket
-                .set_recv_timeout(Some(Duration::from_millis(500)))
-                .unwrap();
+            for (addr, packet) in self.protocol.take_resends(RESEND_INTERVAL, RESEND_LIFETIME) {
+                self.socket.send(&packet, addr).unwrap();
+            }
+            self.socket.set_recv_timeout(Some(RESEND_INTERVAL)).unwrap();
             let Ok((packet, addr)) = self.socket.recv() else {
                 continue;
             };
@@ -1058,4 +1062,49 @@ impl Peer {
         ))
         .unwrap()
     }
+}
+
+#[test]
+fn garage_peer_retransmits_a_lost_reliable_command_while_waiting_for_a_reply() {
+    let mut server = PacketSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    server
+        .set_recv_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut peer = Peer::new(None);
+    peer.base = server.addr().unwrap();
+    peer.socket.set_encryption(peer.base, peer.cipher.clone());
+    server.set_encryption(peer.socket.addr().unwrap(), peer.cipher.clone());
+    peer.enable_entities();
+    let (lost, addr) = server.recv().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let (retry, sender) = server
+                .recv()
+                .expect("expected EnableEntities retransmission");
+            assert_eq!(sender, addr);
+            assert_eq!(retry.slice(), lost.slice());
+            let mut protocol = Protocol::new();
+            let mut channel = protocol.accept(retry, sender).unwrap();
+            let mut reply = Bundle::new();
+            reply
+                .element_writer()
+                .write_simple(client::arena::ResetEntities {
+                    keep_player_on_base: false,
+                })
+                .unwrap();
+            channel.prepare(&mut reply, true);
+            server.send_bundle(&reply, sender).unwrap();
+        });
+        peer.until_with_timeout(
+            &ScriptDispatch::new(Default::default()),
+            Duration::from_secs(3),
+            |peer| peer.resets == 1,
+            |_| " after a lost command".to_owned(),
+        );
+    });
+    assert!(
+        peer.protocol
+            .take_resends(Duration::ZERO, RESEND_LIFETIME)
+            .is_empty()
+    );
 }

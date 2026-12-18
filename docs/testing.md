@@ -232,12 +232,19 @@ assignment before login, observes separate UDP sockets for two valid assignments
 on the same registration, fails one handshake and cancels the other. It checks
 the assignment error status and each session's trace parents.
 
+The [garage test peer](../tests/support/garage_peer.rs) resends unacknowledged
+reliable Mercury packets every 300 ms for up to 10 seconds while waiting for
+the server. A loopback test discards the first encrypted `EnableEntities`
+packet, verifies the retry has the same sequence and payload, and checks that
+the server's acknowledgment stops retransmission.
+
 The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
 Battle button commands from an encrypted garage. It checks refusal of an
 unowned tank, cancellation, queue statistics and the oldest player's 30-second
 deadline. A solo player receives 29 stationary clients. A second match
 puts two humans on opposite teams and assigns 28 seats to one registered
-connector. All 28 clients enter over Mercury. Both matches check the
+connector. All 28 clients enter over Mercury. Each garage peer checks that
+a native snapshot acknowledges its `setClientReady` command. Both matches check the
 15-a-side roster, disabled global chat, the request-to-handoff trace and
 the 30-second prebattle countdown with
 Training Rooms disabled. The test traces all 30 deliveries back to the final
