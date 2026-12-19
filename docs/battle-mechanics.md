@@ -304,9 +304,12 @@ A dedicated observer starts on a living ally, preferring a ready tank in roster
 order. It can subsequently follow either team. If a followed vehicle dies or is
 removed, the server selects a surviving ally or returns the viewer to their own
 vehicle. A dedicated observer can press Space to use a driver's camera
-when the client supplies its mode, aim point and zoom. QuickyBaby sends
-a separate [`Vehicle.setRemoteCamera` sample](../bots/wot-client/src/infrastructure/controls.rs)
-alongside its strategic aim command. In strategic or artillery view,
+when the client supplies its mode, aim point and zoom. QuickyBaby detaches
+the artillery camera and moves it to the chosen aim point. With an observer
+in the roster it also sends a [`Vehicle.setRemoteCamera` sample](../bots/wot-client/src/infrastructure/controls.rs)
+alongside strategic aim and when its normal aim point changes. On returning
+to normal view it can derive a point along the gun from its own pose.
+In strategic or artillery view,
 the observer's camera can move in world space while the selected tank
 continues to supply visibility and HUD state. Returning to follow view
 reattaches the Avatar to the hull. When a driver disconnects, first-person
@@ -319,11 +322,11 @@ and reported ready. Destruction sets the roster's killed state independently.
 The native scoreboard dims a destroyed tank and uses a red cross for its
 status. A departing player's vehicle brakes and stays in the simulation. When
 the last connected combatant on a team leaves, its living tanks are destroyed
-and the client shows its localized lost-in-battle message. In a battle with
-temporary seats, Player Sessions disconnects a team's automated clients when
-its last human driver leaves and another human remains in the arena. When the
-last human leaves the arena, Player Sessions requests closure. An undecided
-round ends in a technical draw. A decided round retains its result and timer.
+and the client shows its localized lost-in-battle message. A temporary
+session counts as a connected combatant under the same rules as a garage
+session. If only bots remain, play continues until the ordinary elimination
+or time-limit condition. Departures that leave no surviving team produce a
+technical draw. A decided round retains its result and timer.
 
 ### Vehicle countdowns at destruction
 

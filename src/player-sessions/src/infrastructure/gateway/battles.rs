@@ -70,7 +70,6 @@ pub(super) struct GarageHandoff {
 pub(super) struct RosterHandoff {
     pub handed_off: usize,
     failed: Vec<ParticipantId>,
-    owners: Vec<ParticipantId>,
 }
 
 impl GarageHandoff {
@@ -104,26 +103,21 @@ impl Gateway {
         players: impl Iterator<Item = GarageHandoff>,
         room_id: Option<u32>,
     ) -> RosterHandoff {
-        let mut owners = Vec::new();
+        let mut handed_off = 0;
         let mut failed = Vec::new();
         for player in players {
             if self.handoff_to_arena(player, room_id) {
-                owners.push(player.participant);
+                handed_off += 1;
             } else {
                 failed.push(player.participant);
             }
         }
-        let handed_off = owners.len();
         let span = tracing::Span::current();
         span.record("output.players.handoff_count", handed_off);
         if !failed.is_empty() {
             span.record("otel.status_code", "ERROR");
         }
-        RosterHandoff {
-            handed_off,
-            failed,
-            owners,
-        }
+        RosterHandoff { handed_off, failed }
     }
 
     pub(super) fn activate_battle(
@@ -135,13 +129,7 @@ impl Gateway {
     ) -> usize {
         battle.assign_scenery_entities(|| self.base.reserve_entity_id());
         let clients = request
-            .map(|id| {
-                self.activate_temporary(
-                    id,
-                    &battle,
-                    handoff.owners.iter().chain(&handoff.failed).copied(),
-                )
-            })
+            .map(|id| self.activate_temporary(id))
             .unwrap_or_default();
         start.start(battle);
         for (participant, client) in clients {
@@ -150,7 +138,6 @@ impl Gateway {
         }
         let parent = tracing::Span::current();
         for participant in handoff.failed {
-            self.release_owner(participant);
             self.battle_departures
                 .push_back((participant, parent.clone()));
         }
@@ -257,7 +244,6 @@ impl Gateway {
                 } => {
                     parent.in_scope(|| {
                         for (participant, departure) in participants {
-                            self.temporary.round_ended(participant);
                             self.return_from_battle(participant, departure);
                         }
                     });
@@ -276,9 +262,6 @@ impl Gateway {
                 }
                 Err(BattleQueueError::Full | BattleQueueError::Closed) => break,
             }
-        }
-        if self.battle_departures.is_empty() {
-            self.close_unattended();
         }
         for _ in 0..PREPARATION_BUDGET {
             let Some(prepared) = self.battle_worker.try_prepared() else {
@@ -349,41 +332,32 @@ impl Gateway {
             return;
         };
         span.record("input.client.address", tracing::field::display(client));
-        if self.temporary.participant(client).is_some() {
-            if matches!(departure, ParticipantDeparture::Entered)
-                && let Err(error) = self
-                    .base
-                    .reset_player(client)
-                    .and_then(|()| self.base.flush_client(client))
-            {
-                span.record("otel.status_code", "ERROR");
-                error!(%error,"Could not deliver final arena reset");
-            }
-            self.temporary.remove(client);
+        if matches!(departure, ParticipantDeparture::Loading) {
             self.base.disconnect_client(client);
-            span.record("output.outcome", "temporary_closed");
+            span.record("output.outcome", "handoff_aborted");
             return;
         }
-        self.release_owner(participant);
-        match departure {
-            ParticipantDeparture::Entered => match self.base.reset_player(client) {
-                Ok(()) => {
-                    span.record("output.outcome", "garage_reset");
-                    if let Some(session) = self.sessions.get_mut(&client) {
-                        session.location = SessionLocation::AwaitingGarage;
-                        session.garage_return = Some(span.clone());
-                    }
+        let temporary = self.temporary.participant(client).is_some();
+        let reset = self.base.reset_player(client).and_then(|()| {
+            if temporary {
+                self.base.flush_client(client)?;
+            }
+            Ok(())
+        });
+        match reset {
+            Ok(()) if temporary => self.temporary.await_reset(client, span),
+            Ok(()) => {
+                span.record("output.outcome", "garage_reset");
+                if let Some(session) = self.sessions.get_mut(&client) {
+                    session.location = SessionLocation::AwaitingGarage;
+                    session.garage_return = Some(span);
                 }
-                Err(error) => {
-                    span.record("output.outcome", "return_failed");
-                    span.record("otel.status_code", "ERROR");
-                    error!(%error, "Could not return to the garage");
-                    self.base.disconnect_client(client);
-                }
-            },
-            ParticipantDeparture::Loading => {
+            }
+            Err(error) => {
+                span.record("output.outcome", "return_failed");
+                span.record("otel.status_code", "ERROR");
+                error!(%error, "Could not deliver final arena reset");
                 self.base.disconnect_client(client);
-                span.record("output.outcome", "handoff_aborted");
             }
         }
     }

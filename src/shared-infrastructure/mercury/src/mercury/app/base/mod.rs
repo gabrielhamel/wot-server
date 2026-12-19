@@ -829,6 +829,12 @@ impl App {
             .flush(key.addr, &mut self.protocol, &self.socket)
     }
 
+    /// Whether a flushed reliable bundle on the current session still needs acknowledgement.
+    pub fn has_pending_reliable(&self, key: ClientKey) -> bool {
+        self.client_keys.get(&key.addr) == Some(&key)
+            && self.protocol.pending_reliable(key.addr) != 0
+    }
+
     pub fn disconnect_client(&mut self, key: ClientKey) {
         if self.client_keys.get(&key.addr) != Some(&key) {
             return;

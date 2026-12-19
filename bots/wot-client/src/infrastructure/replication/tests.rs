@@ -6,20 +6,37 @@ use wot_screenplay::Actor;
 #[test]
 fn round_phase_decodes_only_bounded_native_period_messages() {
     fn payload(phase: i32) -> Vec<u8> {
-        let data = wot_mercury::pickle!(((phase), (100.0), (10), []));
+        let data = if phase == 4 {
+            wot_mercury::pickle!(((phase), (100.0), (60.0), (1, 1)))
+        } else {
+            wot_mercury::pickle!(((phase), (100.0), (10), []))
+        };
         let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&pickle::to_bytes(&data)).unwrap();
         encoder.finish().unwrap()
     }
     let driver = Actor::named("Driver").who_can(period);
-    assert_eq!(driver.reads(&payload(2)).unwrap(), RoundPhase::Countdown);
-    assert_eq!(driver.reads(&payload(3)).unwrap(), RoundPhase::Active);
-    assert_eq!(driver.reads(&payload(4)).unwrap(), RoundPhase::Finished);
+    for (id, phase, duration_seconds) in [
+        (2, RoundPhase::Countdown, 10.),
+        (3, RoundPhase::Active, 10.),
+        (4, RoundPhase::Finished, 60.),
+    ] {
+        assert_eq!(
+            driver.reads(&payload(id)).unwrap(),
+            (
+                phase,
+                PeriodClock {
+                    ends_at_seconds: 100.,
+                    duration_seconds
+                }
+            )
+        );
+    }
     assert!(driver.reads(&payload(5)).is_err());
     assert!(driver.reads(&[0x78, 0x9c]).is_err());
 }
 
-fn dispatch() -> ScriptDispatch {
+pub(super) fn dispatch() -> ScriptDispatch {
     let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
     let resources = wot_resources::ResourceBundle::open(std::path::Path::new(&path)).unwrap();
     ScriptDispatch::new(script::load(&resources).unwrap())
@@ -148,6 +165,13 @@ async fn each_replica_tracks_its_own_received_entities_through_the_final_reset()
         driver.asks(|world| world.state().phase),
         RoundPhase::Finished
     );
+    assert_eq!(
+        driver.asks(|world| world.state().result),
+        Some(RoundResult {
+            winner: 1,
+            reason: 1
+        })
+    );
     assert!(!driver.asks(World::finished));
     let mut reset = Bundle::new();
     reset
@@ -217,3 +241,5 @@ async fn scenery_updates_decode_native_ids_and_repeated_history_only_once() {
         ]
     );
 }
+
+mod native;

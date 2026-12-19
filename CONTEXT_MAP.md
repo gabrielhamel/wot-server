@@ -98,9 +98,9 @@ registration, connection instructions, failures and cancellation over gRPC.
 Player Sessions starts stationary clients on loopback. Both use
 [`wot-client`](bots/wot-client/) for a separate Mercury UDP connection per
 seat to LoginApp and BaseApp. Arena entry, readiness, replication and commands
-follow the native game protocol. Battles receives one roster of participants
-and publishes the combatants and their teams through the prepared arena. Player Sessions manages
-the temporary sessions and can ask Battles to close an arena.
+follow the native game protocol. Battles receives one roster of participants and determines when play ends
+from the same team, vehicle and clock rules for every seat. Player Sessions
+keeps temporary channels open through the final reliable reset.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
 membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its

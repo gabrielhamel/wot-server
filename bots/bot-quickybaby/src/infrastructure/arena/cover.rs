@@ -118,7 +118,10 @@ async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
     let mut range = Actor::named("Range operator").who_can(arena);
     let mut driver = RangeSeat::new(10);
     driver.poses = lane(TARGET_BEHIND_WALL, 10.0);
-    driver.state.roster.retain(|row| row.vehicle != 12);
+    driver
+        .state
+        .roster
+        .retain(|row| !matches!(row.vehicle, 12 | 14));
     driver
         .state
         .visible

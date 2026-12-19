@@ -79,6 +79,15 @@ The connector shares static map geometry and vehicle models across seats.
 Each seat records the native scenery changes it receives, including changes
 whose visual effects the graphical client may omit.
 
+An artillery driver detaches the camera for strategic aim, moves it to the
+chosen point and reattaches to the hull when leaving that view. QuickyBaby
+identifies dedicated observers by the observer vehicle descriptor from the
+local catalog. When one is present it relays strategic aim with mode 1 and
+zoom 40 and normal aim with mode 0 and zoom 12. Without an aim target it
+uses a point 100 metres along the observed gun direction when the muzzle
+can be located. These are controller choices. The graphical client's actual
+zoom, camera path and sampling cadence require a matching capture.
+
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces, logs and metrics to the same
 collector as the server. QuickyBaby defaults to `wot-bot-quickybaby` as its
 telemetry service name. See the [telemetry guide](../../docs/telemetry.md#trace-structure)

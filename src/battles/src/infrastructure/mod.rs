@@ -401,15 +401,6 @@ pub struct PreparedBattle {
 }
 
 impl PreparedBattle {
-    /// Return the playing seats and their assigned teams, excluding observers.
-    pub fn combatants(&self) -> impl Iterator<Item = (ParticipantId, u8)> + '_ {
-        self.battle
-            .players
-            .iter()
-            .filter(|(_, player)| !player.observer)
-            .map(|(&id, player)| (id, player.team))
-    }
-
     /// Allocate native chunk controllers from the gateway's arena entity ID sequence.
     pub fn assign_scenery_entities(&mut self, allocate: impl FnMut() -> u32) {
         self.battle.areas.assign(&self.battle.obstacles, allocate);

@@ -36,7 +36,6 @@ enum SimulationWork {
 
 pub(super) enum BattleCommand {
     Start(Box<PreparedBattle>),
-    CloseArena(u32),
     Enter(ParticipantId),
     Avatar(ParticipantId, u32, AvatarCommand),
     Vehicle(VehicleControl),
@@ -224,11 +223,6 @@ impl BattleWorker {
         Ok(BattleStart(self.commands.clone().try_reserve_owned()?))
     }
 
-    /// Finish an active arena and return the remaining participants after the results period.
-    pub fn close_arena(&self, battle_id: u32) -> Result<(), BattleQueueError> {
-        self.send(BattleCommand::CloseArena(battle_id))
-    }
-
     pub fn enter(&self, participant: ParticipantId) -> Result<(), BattleQueueError> {
         self.send(BattleCommand::Enter(participant))
     }
@@ -351,7 +345,6 @@ impl BattleSimulation {
     ) {
         match command {
             BattleCommand::Start(battle) => self.start(*battle),
-            BattleCommand::CloseArena(battle_id) => self.close_arena(delivery, battle_id),
             BattleCommand::Enter(participant) => {
                 self.queue_entry(delivery, entries, runtime, participant);
             }
@@ -369,26 +362,6 @@ impl BattleSimulation {
                 self.remove_participant_with_delivery(delivery, participant);
             }
         }
-    }
-
-    #[tracing::instrument(name = "battles.close_arena", skip_all, fields(
-        ddd.bounded_context.name = "battles", input.battle.id = battle_id,
-        output.outcome = tracing::field::Empty
-    ))]
-    pub(super) fn close_arena(&mut self, delivery: &mut impl ArenaDelivery, battle_id: u32) {
-        let span = Span::current();
-        let Some(battle) = self.active.get_mut(&battle_id) else {
-            span.record("output.outcome", "arena_unavailable");
-            return;
-        };
-        let previous = battle.round.phase;
-        let now = Instant::now();
-        if !battle.round.close(now) {
-            span.record("output.outcome", "already_finished");
-            return;
-        }
-        battle.publish_period(delivery, battle_id, now, previous);
-        span.record("output.outcome", "finished");
     }
 
     pub(super) fn return_round(&mut self, delivery: &mut QueuedDelivery, battle_id: u32) {

@@ -67,27 +67,30 @@ mod tests {
     use super::*;
     use crate::{
         application::Assignment,
-        domain::{Layout, Loadout},
+        domain::{Contact, Layout, Loadout, OwnVehicle, RosterEntry, State},
     };
     use glam::Vec2;
-    use wot_client as api;
     use wot_screenplay::Actor;
 
     fn assigned(entity: u32, team: u32, tick: u32, visible: u32) -> Bot {
-        let state = api::State {
-            phase: api::RoundPhase::Active,
-            roster: vec![api::RosterEntry {
-                vehicle_type_id: Some(1),
+        let state = State {
+            active: true,
+            roster: vec![RosterEntry {
                 vehicle: entity,
                 team,
                 ready: true,
-                ..Default::default()
+                destroyed: false,
+                observer: false,
             }],
-            own: Some(api::OwnVehicle {
+            own: Some(OwnVehicle {
                 health: 1,
-                ..Default::default()
+                gun_locked: false,
+                selected_shell: 1,
+                available_shells: vec![1],
+                loaded_shells: vec![],
+                reload_ends_at_ms: None,
             }),
-            visible: vec![api::VehicleContact {
+            visible: vec![Contact {
                 vehicle: visible,
                 health: 1,
                 ..Default::default()
@@ -95,7 +98,7 @@ mod tests {
             ..Default::default()
         };
         let mut bot = Bot::new(Assignment {
-            state: state.into(),
+            state,
             map_id: 1,
             layout: Layout {
                 bounds: [Vec2::ZERO; 2],

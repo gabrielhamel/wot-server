@@ -6,6 +6,11 @@ mod application;
 mod domain;
 mod infrastructure;
 mod loadout;
+mod native;
+mod nrl;
+
+pub use native::{MethodCall, NativeBundle, NativeElement, NativeProperty, Value};
+pub use nrl::{NrlChange, NrlEvent};
 
 pub use application::{Client, Login};
 pub use domain::*;

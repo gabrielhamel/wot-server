@@ -128,14 +128,6 @@ impl Round {
         self.outcome
     }
 
-    pub fn close(&mut self, now: Instant) -> bool {
-        if self.outcome.is_some() {
-            return false;
-        }
-        self.finish(now, RoundOutcome::Technical);
-        true
-    }
-
     pub fn ended(&self, now: Instant) -> bool {
         matches!(self.phase, RoundPhase::Finished) && now >= self.deadline
     }
@@ -190,21 +182,6 @@ mod tests {
     }
 
     #[test]
-    fn closing_an_unfinished_round_produces_a_technical_draw_once() {
-        let now = Instant::now();
-        let mut referee = Actor::named("Referee").who_can(Round::new(
-            now,
-            Duration::from_secs(300),
-            &BattleParameters::default(),
-        ));
-        referee.attempts_to(|round| round.close(now));
-        assert_eq!(referee.asks(Round::outcome), Some(RoundOutcome::Technical));
-        let end = referee.asks(|round| round.deadline);
-        referee.attempts_to(|round| round.close(now + Duration::from_secs(1)));
-        assert_eq!(referee.asks(|round| round.deadline), end);
-    }
-
-    #[test]
     fn departures_can_end_a_loading_round_and_its_result_is_final() {
         let now = Instant::now();
         let parameters = BattleParameters::default();
@@ -227,7 +204,6 @@ mod tests {
             [].into_iter()
         )));
         assert_eq!(referee.asks(Round::outcome), Some(outcome));
-        referee.attempts_to(|round| round.close(now + Duration::from_secs(1)));
         assert_eq!(
             referee.asks(|round| round.deadline),
             now + Duration::from_secs(parameters.results_seconds)

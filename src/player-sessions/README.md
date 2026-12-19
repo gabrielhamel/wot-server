@@ -80,7 +80,9 @@ the room cancellation, queue update or dashboard reply.
 Dashboard launch options publish the entrant cap and duration settings. The
 duration bounds and increment come from Training Rooms. Player Sessions owns connector
 identity, capacity and [temporary admission](../../docs/bot-control.md).
-It tracks which garage participants remain and closes unattended arenas.
+It leaves the round and team rules to Battles. A temporary client stays
+connected until its final reliable reset is acknowledged or a two-second
+deadline expires. During this interval the seat accepts no arena commands.
 
 | Layer | Responsibilities |
 | --- | --- |

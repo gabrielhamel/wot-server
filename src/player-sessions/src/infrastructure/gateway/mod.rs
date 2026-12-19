@@ -397,6 +397,7 @@ impl Gateway {
                 self.match_random_queue(Instant::now());
                 self.admissions.expire(Instant::now());
                 self.expire_premium();
+                self.temporary.finish_resets(&mut self.base, Instant::now());
                 self.base.disconnect_idle_clients(Duration::from_secs(120));
                 let now = Instant::now();
                 if let Some(metrics) = &self.metrics {

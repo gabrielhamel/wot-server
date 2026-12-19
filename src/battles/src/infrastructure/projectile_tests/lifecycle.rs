@@ -139,24 +139,36 @@ fn leaving_holds_the_tank_until_the_last_driver_leaves_its_team() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn arena_closure_publishes_one_result_and_returns_the_roster_after_the_results_period() {
-    let (id, battle, wire) = projectile_battle(&[1, 2]);
+fn time_limit_publishes_one_result_and_returns_the_roster_after_the_results_period() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    let limit = battle.started_at + TICK;
+    battle.round.deadline = limit;
     let mut host = Actor::named("Arena host").who_can(BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id), (VICTIM, id)].into(),
         wire: Some(wire),
     });
     let mut delivery = ImpactDelivery::default();
-    let analyst = telemetry_analyst("close-arena");
-    tracing::info_span!("game.close_arena").in_scope(|| {
-        for arena in [id, id, id + 1] {
-            host.attempts_to(|simulation| simulation.close_arena(&mut delivery, arena));
+    let analyst = telemetry_analyst("time-limit");
+    tracing::info_span!("game.tick").in_scope(|| {
+        for now in [limit, limit + TICK] {
+            let ending =
+                host.attempts_to(|simulation| simulation.tick_with_delivery(&mut delivery, now));
+            assert!(ending.is_empty());
         }
     });
     assert_eq!(delivery.round_results.len(), 2);
     for seat in [SHOOTER, VICTIM] {
-        assert!(delivery.round_results.contains(&(seat, 0, 5, 0)));
+        assert!(
+            delivery
+                .round_results
+                .iter()
+                .any(|&(recipient, winner, reason, _)| {
+                    (recipient, winner, reason) == (seat, 0, 3)
+                })
+        );
     }
+    drop(delivery);
     let deadline = host.asks(|simulation| simulation.active[&id].round.deadline);
     let (outbox, mut outputs) = tokio::sync::mpsc::channel(4);
     let mut queue = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
@@ -179,28 +191,14 @@ fn arena_closure_publishes_one_result_and_returns_the_roster_after_the_results_p
     assert!(outputs.try_recv().is_err());
 
     let spans = analyst.asks(finished_spans);
-    let request = spans.iter().find(|s| s.name == "game.close_arena").unwrap();
+    let request = spans.iter().find(|s| s.name == "game.tick").unwrap();
     let period = spans.iter().find(|s| s.name == "battles.period").unwrap();
     let closed = spans
         .iter()
         .find(|s| s.name == "battles.close_round")
         .unwrap();
     assert_eq!(closed.parent_span_id, period.span_context.span_id());
-    for outcome in ["finished", "already_finished", "arena_unavailable"] {
-        let span = spans
-            .iter()
-            .find(|s| {
-                s.name == "battles.close_arena"
-                    && s.attributes
-                        .iter()
-                        .any(|a| a.key.as_str() == "output.outcome" && a.value.as_str() == outcome)
-            })
-            .unwrap();
-        assert_eq!(span.parent_span_id, request.span_context.span_id());
-        if outcome == "finished" {
-            assert_eq!(period.parent_span_id, span.span_context.span_id());
-        }
-    }
+    assert_eq!(period.parent_span_id, request.span_context.span_id());
 }
 
 #[test]
@@ -371,16 +369,6 @@ fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
         panic!("expected prepared arena");
     };
-    assert_eq!(
-        prepared.combatants().collect::<HashMap<_, _>>(),
-        [
-            (VICTIM, 1),
-            (NEARBY_VICTIM, 2),
-            (ParticipantId(4), 1),
-            (ParticipantId(5), 2)
-        ]
-        .into()
-    );
     let PreparedBattle { id, mut battle } = *prepared;
     let observer = &battle.players[&SHOOTER];
     assert_eq!((observer.tank.health, observer.tank.max_health), (0, 1));

@@ -115,6 +115,12 @@ impl Protocol {
         self.channels.retain(|(peer, _), _| *peer != addr);
     }
 
+    pub(crate) fn pending_reliable(&self, addr: SocketAddr) -> usize {
+        self.channels
+            .get(&(addr, None))
+            .map_or(0, |channel| channel.off.out_reliable_packets.len())
+    }
+
     pub fn can_queue_reliable(&self, addr: SocketAddr, count: usize) -> bool {
         let total: usize = self
             .off_channels
@@ -126,10 +132,7 @@ impl Protocol {
                     .map(|channel| channel.off.out_reliable_packets.len()),
             )
             .sum();
-        let current = self
-            .channels
-            .get(&(addr, None))
-            .map_or(0, |channel| channel.off.out_reliable_packets.len());
+        let current = self.pending_reliable(addr);
         count <= limits::MAX_RELIABLE_OUTGOING.saturating_sub(current)
             && count <= limits::MAX_GLOBAL_RELIABLE_OUTGOING.saturating_sub(total)
     }
