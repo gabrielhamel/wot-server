@@ -57,9 +57,17 @@ actions and cadence independently of the graphical client's UI.
 bits accepted by Battles. Use `Action::Drive` for ordinary driving.
 `Action::Engine` exposes the [11 additional engine elements](src/infrastructure/controls/engine.rs)
 that BaseApp reads and skips. The caller supplies the body and chooses
-reliable or unreliable delivery. Fixed sizes are enforced by the types and
+delivery through the bundle. Fixed sizes are enforced by the types and
 the two variable bodies are limited to 65,535 bytes each. Neither session
 mode invents these samples or infers when the graphical client sends them.
+
+Single commands use reliable delivery. `Action::bundle(commands, reliable)`
+groups one or more actions in order under one session key. For example, put
+`Action::Engine(EngineElement::SendToCell)` before `Action::Fire` to send
+the marker and the shot together. A bundle can also select unreliable
+delivery for a single camera sample. Empty or nested groups and groups
+over the element limit are rejected. An oversized payload or fragment
+count discards the entire group before any datagram is sent.
 
 Run `cargo test -p wot-client` for the local encrypted UDP handshake and
 descriptor tests. With `WOT_RESOURCE_DIR` pointing at the extracted bundle,

@@ -222,7 +222,10 @@ QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
 default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search
 for `{ resource.service.name = "wot-bot-quickybaby" && name = "client.command" }`.
 Follow `bot.decide` → `bot.command.send` → `client.command` to distinguish a
-local queue rejection from a successful native UDP send. The native wire
+local queue rejection from a successful native UDP send. Explicit command
+groups have an ordered `client.command.encode` child for each attempted
+action. Check the parent for the send outcome because encoding can still
+fail on a later action in the group. The native wire
 format carries no trace headers or command receipts. Server-side handling
 uses the ordinary game command trace. Correlate the arena ID, vehicle entity,
 method and tick with the client trace. See the [cross-process trace test](../tests/support/quickybaby_trace.rs)

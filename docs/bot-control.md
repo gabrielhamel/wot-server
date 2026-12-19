@@ -103,8 +103,8 @@ battle chat, map pings, settings, simultaneous movement inputs and camera
 controls. Controllers can also supply the 11 additional [engine elements](../bots/wot-client/src/infrastructure/controls/engine.rs)
 that [BaseApp](../src/shared-infrastructure/mercury/src/mercury/app/base/mod.rs)
 currently reads and skips. Their contents and send times are caller supplied.
-The client
-automatically enables entities and signals readiness. The connector chooses
+`Action::bundle` preserves command order and sets reliability for the group.
+The client automatically enables entities and signals readiness. The connector chooses
 when to send gameplay actions. QuickyBaby uses the smaller observation stream
 from `Client::run`. Both modes share the receiver, replication and command
 encoder. A full local queue waits up to two seconds per item. A stalled or

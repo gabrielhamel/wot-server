@@ -20,7 +20,7 @@ fn dispatch() -> ScriptDispatch {
 
 fn encode(dispatch: &ScriptDispatch, action: Action) -> Bundle {
     let mut bundle = Bundle::new();
-    Input {
+    let encoding = Input {
         action,
         avatar: 19,
         seat: Seat {
@@ -31,6 +31,7 @@ fn encode(dispatch: &ScriptDispatch, action: Action) -> Bundle {
     }
     .encode(dispatch, &mut bundle, &Span::none())
     .unwrap();
+    assert_eq!(encoding, Encoding::Ready);
     bundle
 }
 
@@ -101,7 +102,13 @@ fn avatar_base_messages_round_trip_native_text_coordinates_and_request_ids() {
 
 fn cell_calls(dispatch: &ScriptDispatch, action: Action) -> Vec<(u32, String, Vec<u8>)> {
     let bundle = encode(dispatch, action);
-    let mut reader = bundle.element_reader();
+    read_cell_calls(dispatch, bundle.element_reader())
+}
+
+fn read_cell_calls(
+    dispatch: &ScriptDispatch,
+    mut reader: wot_mercury::mercury::net::bundle::BundleElementReader<'_>,
+) -> Vec<(u32, String, Vec<u8>)> {
     let mut calls = Vec::new();
     while let Some(NextElementReader::Element(element)) = reader.next_element() {
         let wire_id = element.id();
@@ -292,5 +299,73 @@ fn all_avatar_and_vehicle_cell_methods_preserve_targets_and_payloads() {
             (0, "vehicle_trackWorldPointWithGun".into(), xyz.to_vec()),
             (25, "setRemoteCamera".into(), sample(12.5, 40, 1))
         ]
+    );
+}
+
+#[test]
+fn command_groups_count_the_session_key_and_compound_actions() {
+    assert!(Action::bundle(vec![], true).is_none());
+    let full = Action::bundle(vec![Action::Fire; 255], true).unwrap();
+    assert!(Action::bundle(vec![full], true).is_none());
+    assert!(Action::bundle(vec![Action::Fire; 256], true).is_none());
+    let mut aim = vec![
+        Action::AimStrategic {
+            point: Vec3::Z,
+            zoom: 40
+        };
+        127
+    ];
+    aim.push(Action::Fire);
+    assert!(Action::bundle(aim.clone(), false).is_some());
+    aim.push(Action::Fire);
+    assert!(Action::bundle(aim, false).is_none());
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
+fn mixed_bundles_keep_the_cell_marker_and_commands_in_order_and_limit_fragments() {
+    use crate::EngineElement;
+    let schema = dispatch();
+    let action = Action::bundle(
+        vec![
+            Action::Engine(EngineElement::SendToCell),
+            Action::Fire,
+            Action::ServerMarker(true),
+            Action::Fire,
+        ],
+        false,
+    )
+    .unwrap();
+    let bundle = encode(&schema, action);
+    let mut reader = bundle.element_reader();
+    let Some(NextElementReader::Element(marker)) = reader.next_element() else {
+        panic!("missing marker")
+    };
+    marker
+        .read_simple::<wot_mercury::mercury::app::base::element::SendToCell>()
+        .unwrap();
+    assert_eq!(
+        read_cell_calls(&schema, reader),
+        [
+            (0, "vehicle_shoot".into(), vec![]),
+            (0, "setServerMarker".into(), vec![1]),
+            (0, "vehicle_shoot".into(), vec![]),
+        ]
+    );
+    let large = Action::Engine(EngineElement::RequestEntityUpdate(vec![1; 65535]));
+    let input = Input {
+        action: Action::bundle(vec![large; 6], true).unwrap(),
+        avatar: 19,
+        seat: Seat {
+            battle_id: 7,
+            bot_id: 25,
+        },
+        tick: 125,
+    };
+    assert_eq!(
+        input
+            .encode(&schema, &mut Bundle::new(), &Span::none())
+            .unwrap(),
+        Encoding::Oversized
     );
 }

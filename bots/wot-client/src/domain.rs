@@ -48,12 +48,18 @@ pub enum EngineElement {
     SendToCell,
 }
 
+/// Ordered commands sharing one session key and one delivery mode.
+/// Construct with `Action::bundle` to enforce Mercury's element limit.
+#[derive(Clone, Debug)]
+pub struct CommandBundle {
+    pub(crate) commands: Vec<Action>,
+    pub(crate) reliable: bool,
+}
+
 #[derive(Clone, Debug)]
 pub enum Action {
-    Engine {
-        element: EngineElement,
-        reliable: bool,
-    },
+    Bundle(CommandBundle),
+    Engine(EngineElement),
     Drive(Drive),
     /// Preserve simultaneous key presses from a native input sample.
     DriveFlags(DriveFlags),

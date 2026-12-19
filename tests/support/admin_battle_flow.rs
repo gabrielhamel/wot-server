@@ -1404,7 +1404,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for (method, outcome, request) in [
         ("ackPhysicsCorrection", "sent", None),
         ("vehicle_changeSetting", "sent", None),
-        ("setServerMarker", "sent", None),
+        ("bundle", "sent", None),
+        ("bundle", "payload_too_large", None),
         (
             "messenger_onActionByClient_chat2",
             "payload_too_large",
@@ -1420,6 +1421,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     && span.parent_span_id == native_session.parent_span_id
                     && span.span_context.trace_id() == native_session.span_context.trace_id()
                     && get(span, "input.method").as_deref() == Some(method)
+                    && get(span, "output.outcome").as_deref() == Some(outcome)
                     && get(span, "input.request_id").as_deref() == request
                     && get(span, "input.entity_id") == Some(opponent.bot_id.to_string())
             })
@@ -1436,6 +1438,35 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     .iter()
                     .all(|a| !a.value.to_string().contains("Defending the base"))
             );
+        }
+        if method == "bundle" {
+            assert_eq!(get(command, "input.command.count").as_deref(), Some("2"));
+            let sent = outcome == "sent";
+            assert_eq!(
+                get(command, "input.reliable").as_deref(),
+                Some(if sent { "true" } else { "false" })
+            );
+            let children = if sent {
+                [("sendToCell", "encoded"), ("setServerMarker", "encoded")]
+            } else {
+                [
+                    ("leaveArena", "encoded"),
+                    ("nrlMsgToCell", "payload_too_large"),
+                ]
+            };
+            for (index, (name, state)) in children.into_iter().enumerate() {
+                assert!(
+                    spans.iter().any(|child| {
+                        child.name == "client.command.encode"
+                            && child.parent_span_id == command.span_context.span_id()
+                            && child.span_context.trace_id() == command.span_context.trace_id()
+                            && get(child, "input.command.index") == Some(index.to_string())
+                            && get(child, "input.method").as_deref() == Some(name)
+                            && get(child, "output.outcome").as_deref() == Some(state)
+                    }),
+                    "missing bundle member {name}"
+                );
+            }
         }
         if method == "vehicle_changeSetting" {
             assert_eq!(get(command, "input.vehicle.setting").as_deref(), Some("2"));
@@ -2108,7 +2139,7 @@ async fn native_opponent(
     };
     let (_stop, cancel) = tokio::sync::watch::channel(false);
     let (events, mut incoming) = tokio::sync::mpsc::channel(32);
-    let (commands, actions) = tokio::sync::mpsc::channel(5);
+    let (commands, actions) = tokio::sync::mpsc::channel(6);
     let session = client.run_native(login, cancel, events, actions);
     let pilot = async {
         const TEXT: &str = "Defending the base";
@@ -2131,12 +2162,16 @@ async fn native_opponent(
                     result.unwrap();
                     assert!(info_received);
                     assert_eq!(avatar_cell, started.map(|seat: wot_client::Seat| seat.bot_id));
-                    send(Action::Engine {
-                        element: EngineElement::AckPhysicsCorrection,
-                        reliable: true,
-                    });
+                    send(Action::Engine(EngineElement::AckPhysicsCorrection));
+                    send(Action::bundle(vec![
+                        Action::Leave,
+                        Action::Engine(EngineElement::NrlMsgToCell(vec![0; 65536])),
+                    ], false).unwrap());
                     send(Action::set_autorotation(true));
-                    send(Action::ServerMarker(true));
+                    send(Action::bundle(vec![
+                        Action::Engine(EngineElement::SendToCell),
+                        Action::ServerMarker(true),
+                    ], true).unwrap());
                     send(Action::chat(ChatChannel::Team, 7267, "x".repeat(2049)));
                     send(Action::chat(ChatChannel::Team, 7266, TEXT));
                     sent = true;
