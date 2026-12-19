@@ -32,6 +32,7 @@ import {
   startBattle,
 } from "./test/training";
 import {
+  withBotOnlyBattle,
   withTrainingRoster,
   withLateConnector,
   withPreviousLaunch,
@@ -45,6 +46,79 @@ type Host = Awaited<ReturnType<typeof visitBattles>>;
 type TrainingRoster = ReturnType<typeof withTrainingRoster>;
 
 const chooseCustom = press("Choose custom tank for Commander");
+
+it("starts and restores a battle with only bots when no players are connected", async () => {
+  const telemetry = captureTraces();
+  const posts = withBotOnlyBattle();
+  const host = await visitBattles();
+  await host.attemptsTo(select(field("Map and battle type"), "Prokhorovka"));
+  const start = await host.asks(control("button", "Start battle"));
+  expect(start).toBeDisabled();
+
+  await host.attemptsTo(press("Add bot"), openPicker("Vehicle for Bot 1"), chooseTank("T-34"));
+  expect(await host.asks(field("Team for Bot 1"))).toHaveDisplayValue("Team 1");
+  expect(await host.asks(message("Assign a combat vehicle to Team 2."))).toBeVisible();
+  expect(start).toBeDisabled();
+  await host.attemptsTo(press("Add bot"), openPicker("Vehicle for Bot 2"), chooseTank("T-34"));
+  const secondTeam = await host.asks(field("Team for Bot 2"));
+  expect(secondTeam).toHaveDisplayValue("Team 2");
+  expect(start).toBeEnabled();
+  await host.attemptsTo(select(secondTeam, "Team 1"));
+  expect(start).toBeDisabled();
+  expect(posts).toHaveLength(0);
+
+  await host.attemptsTo(
+    select(secondTeam, "Team 2"),
+    select(field("Behavior for Bot 2"), "QuickyBaby"),
+    startBattle,
+  );
+  expect(await host.asks(message(/Bot 2's connector is disconnected/))).toBeVisible();
+  expect(battleEntries("history")).toHaveLength(0);
+  telemetry.expectRequest(
+    posts[0]?.trace ?? null,
+    "web.admin.start_battle",
+    "/api/admin/battles",
+    409,
+  );
+
+  await host.attemptsTo(startBattle);
+  expect(await host.asks(message("Battle started."))).toBeVisible();
+  expect(posts[1]?.body).toMatchObject({
+    arena_type: 5,
+    duration_seconds: 900,
+    players: [],
+    bots: [
+      { team: 1, behavior: "stationary", loadout: { vehicle: 81 } },
+      {
+        team: 2,
+        behavior: "connector",
+        connector_id: quickyBabyConnector.id,
+        loadout: { vehicle: 81 },
+      },
+    ],
+  });
+  const { parent } = telemetry.expectRequest(
+    posts[1]?.trace ?? null,
+    "web.admin.start_battle",
+    "/api/admin/battles",
+    200,
+  );
+  expect(parent?.attributes).toMatchObject({
+    "input.players.count": 0,
+    "input.bots.count": 2,
+    "input.bots.connector_count": 1,
+    "output.players.handoff_count": 0,
+    "output.battle.id": 7,
+  });
+  host.unmount();
+
+  const restored = await visitBattles();
+  expect(await restored.asks(message("Loaded from your last launched battle"))).toBeVisible();
+  expect(await restored.asks(field("Behavior for Bot 2"))).toHaveDisplayValue("QuickyBaby");
+  expect(await restored.asks(control("button", "Start battle"))).toBeEnabled();
+  await restored.attemptsTo(press("Battle history (1)"));
+  expect(await restored.asks(control("row", /Prokhorovka 0 2/))).toBeVisible();
+});
 
 it("starts Training with players and a customized bot", { timeout: 15_000 }, async () => {
   localStorage.setItem(lastBattleKey, "{invalid");

@@ -119,8 +119,12 @@ the dashboard supports sign-in over HTTP.
 
 Open **Admin → Battles** with Training enabled. Select the map and battle
 type, then enter a whole number from 5 to 30 for the round duration in minutes.
-Add one or more players connected to the game in their garage. Assign each
-player to a team and choose an owned vehicle or the Observer seat when
+You can launch a battle with only bots, even when nobody is connected to
+the game. For a bot duel, add two bots and choose a vehicle for each. The
+first two bots added to an empty roster default to opposite teams.
+
+To include players, select them from the connected garage sessions. Assign
+each player to a team and choose an owned vehicle or the Observer seat when
 available. The picker disables tanks with incomplete crews and shows why a
 tank or player is unavailable.
 Use **Tactical unit for …** to group players on the same team. Players in
@@ -222,8 +226,8 @@ is needed. Every driver uses the native client protocol, including idle
 Stationary drivers. The dashboard server allows up to 90 seconds for a launch
 with temporary seats. Allow that response time through any reverse proxy.
 
-Start with at least one connected player and a combat vehicle on each team.
-A single player can face a team of bots. The roster holds up to 30 entrants.
+Each team needs at least one combat vehicle. Observers count toward the
+30-entrant limit but cannot fill a team's only combat seat.
 The selected game clients transition directly from the garage to the Training
 arena. Players already in a Training Room or battle become available once
 they return to the garage and leave their room.
@@ -285,7 +289,7 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `GET /api/admin/battles` | Returns `maps`, connected `players` and their owned `vehicles`, with `unavailable_reason` for disabled choices, plus `observer_available`, `custom_vehicles`, tunable `parameters` and `limits`. The dashboard uses `limits.max_entrants` and the minimum, maximum, step and default duration in seconds. |
 | `GET /api/admin/battles/vehicles/{vehicle}` | Returns equipment and consumable slot counts, compatible items, perks by crew seat, `stock_hit_points`, `ammunition_capacity` and compatible `ammunition` entries with default round counts, and the stock modules, module choices and turret/gun combinations for the catalog vehicle. |
 | `GET /api/admin/battles/players/{account}/vehicles/{inventory}` | Returns the same loadout options, the connected player's equipped loadout in `current`, and `equipped_hit_points`. |
-| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id` and `players_handed_off` after queuing activation, `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
+| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id` and `players_handed_off` after queuing activation. Send `"players": []` for a bot-only battle. A successful launch then returns `players_handed_off: 0`. Returns `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
 | `GET /api/admin/vehicles` | `200 OK` with searchable vehicle entries containing `id`, `key`, `name` and `tier`. |
 | `GET /api/admin/crew-books`, `GET /api/admin/improved-equipment`, `GET /api/admin/bounty-equipment`, `GET /api/admin/experimental-equipment` | `200 OK` with grantable depot items containing `id` and `name`. |
 | `GET /api/admin/attachments` | `200 OK` with grantable 3D attachments containing `id`, `name`, and `max_owned` (null if the catalog sets no limit). |

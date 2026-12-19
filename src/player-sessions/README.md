@@ -68,7 +68,9 @@ rechecks garages after all temporary seats have joined.
 
 The roster handoff counts completed transfers
 and retains the failed seats for departure when the arena activates. A dashboard
-launch requires at least one successful transfer. A native room has already
+launch with selected garage players requires at least one successful transfer.
+A bot-only launch activates once every temporary session has enabled entities.
+It reports zero garage transfers. A native room has already
 acknowledged and committed the round, so it activates even if every transfer
 fails. Battles then processes those departures and releases the arena.
 A garage return begins a fresh

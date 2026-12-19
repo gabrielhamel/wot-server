@@ -15,8 +15,10 @@ same extracted EU resource bundle as the server.
 cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 ```
 
-Open **Admin → Battles**, select a connected player, add a bot and choose
-**QuickyBaby** under **Behavior**. The dropdown restores saved connectors
+Open **Admin → Battles**, select a map and add a bot to each team. Choose a
+vehicle for each bot and select **QuickyBaby** under **Behavior**. You can
+start the battle without a connected player or add players from their garages.
+The dropdown restores saved connectors
 by display name. Each live name must be unique. **Stationary** starts the
 same native client inside the server process, with its own UDP socket and
 idle controls. Both choices work without creating any accounts in advance.

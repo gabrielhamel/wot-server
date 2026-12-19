@@ -328,17 +328,37 @@ export function withPreviousLaunch() {
   };
 }
 
-function emptyRoster() {
+function emptyRoster(connectors: (typeof quickyBabyConnector)[] = []) {
   return http.get(`${origin}/battles`, () =>
     HttpResponse.json({
       ...standardBattle,
       parameters: [],
       players: [],
-      bot_connectors: [],
+      bot_connectors: connectors,
       custom_vehicles: [{ id: 81, name: "T-34" }],
       observer_available: false,
     }),
   );
+}
+
+export function withBotOnlyBattle() {
+  const posts: { trace: string | null; body: unknown }[] = [];
+  httpServer.use(
+    players(),
+    emptyRoster([quickyBabyConnector]),
+    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([quickyBabyConnector])),
+    http.post(`${origin}/battles`, async ({ request }) => {
+      posts.push({ trace: request.headers.get("traceparent"), body: await request.json() });
+      if (posts.length === 1) {
+        return HttpResponse.json(
+          { message: "Bot 2's connector is disconnected or at capacity." },
+          { status: 409 },
+        );
+      }
+      return HttpResponse.json({ battle_id: 7, players_handed_off: 0 });
+    }),
+  );
+  return posts;
 }
 
 export function withLegacyRoster() {

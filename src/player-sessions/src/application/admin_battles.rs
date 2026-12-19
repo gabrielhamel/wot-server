@@ -114,7 +114,7 @@ pub struct TrainingBattleBot {
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum TrainingBattleError {
     #[error(
-        "Select a map, a duration from {} to {} minutes, and vehicles on both teams. Include at least one connected player and no more than {} entrants.",
+        "Select a map and a duration from {} to {} minutes. Assign a combat vehicle to each team and include no more than {} entrants.",
         TRAINING_BATTLE_LIMITS.min_duration_seconds / 60,
         TRAINING_BATTLE_LIMITS.max_duration_seconds / 60,
         TRAINING_BATTLE_LIMITS.max_entrants

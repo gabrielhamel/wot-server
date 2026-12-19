@@ -12,7 +12,8 @@ grants through [Player Sessions](../player-sessions/README.md) to coordinate
 with live game sessions. It authenticates dashboard Store requests and delegates
 checkout to [Store](../store/README.md). The Battles page collects the
 operator's map, duration, teams, vehicles and overrides using the entrant and
-duration limits supplied by Player Sessions. The HTTP adapter
+duration limits supplied by Player Sessions. Each team needs a combat
+vehicle and both teams can consist entirely of bots. The HTTP adapter
 translates each player selection into an observer seat, an owned tank with
 optional edits, or a custom tank. It rejects conflicting choices before
 submitting the typed Training battle launch to Player Sessions. If Battles rejects a
