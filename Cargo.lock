@@ -290,6 +290,9 @@ dependencies = [
  "glam 0.29.3",
  "opentelemetry",
  "opentelemetry-appender-tracing",
+ "opentelemetry_sdk",
+ "rsa 0.8.2",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -297,6 +300,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "wot-bot-protocol",
+ "wot-client",
  "wot-resources",
  "wot-screenplay",
  "wot-shared-kernel",
@@ -2646,6 +2650,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -3462,6 +3467,7 @@ dependencies = [
  "socket2",
  "sync_wrapper",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tokio-util",
  "tower",
@@ -4111,12 +4117,9 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "tokio",
- "tokio-stream",
- "tonic",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "wot-bot-protocol",
  "wot-platform",
  "wot-resources",
  "wot-screenplay",
@@ -4146,6 +4149,23 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "wot-client"
+version = "0.54.1"
+dependencies = [
+ "anyhow",
+ "blowfish",
+ "flate2",
+ "glam 0.29.3",
+ "rsa 0.8.2",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wot-mercury",
+ "wot-resources",
+ "wot-screenplay",
 ]
 
 [[package]]
@@ -4221,17 +4241,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "wot-platform"
+name = "wot-mercury"
 version = "0.54.1"
 dependencies = [
- "anyhow",
- "axum",
  "base64 0.22.1",
  "blowfish",
  "byteorder",
  "glam 0.29.3",
- "hyper",
- "hyper-util",
  "indexmap",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -4239,14 +4255,27 @@ dependencies = [
  "rsa 0.8.2",
  "sha1",
  "smallvec",
- "sqlx",
  "tempfile",
  "thiserror 1.0.69",
- "tokio",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
  "wot-resources",
+ "wot-screenplay",
+]
+
+[[package]]
+name = "wot-platform"
+version = "0.54.1"
+dependencies = [
+ "axum",
+ "hyper",
+ "hyper-util",
+ "opentelemetry",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "wot-mercury",
  "wot-screenplay",
  "wot-telemetry",
 ]
@@ -4295,17 +4324,22 @@ dependencies = [
  "quick-xml",
  "roxmltree",
  "rsa 0.8.2",
+ "rustls",
  "serde",
  "serde_json",
  "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-stream",
+ "tonic",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
  "wot-accounts",
  "wot-battles",
+ "wot-bot-protocol",
+ "wot-client",
  "wot-platform",
  "wot-resources",
  "wot-screenplay",
@@ -4385,6 +4419,7 @@ dependencies = [
  "wot-accounts",
  "wot-battles",
  "wot-bot-protocol",
+ "wot-client",
  "wot-platform",
  "wot-player-administration",
  "wot-player-sessions",

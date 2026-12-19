@@ -358,7 +358,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     let player = battle.players.get_mut(&VICTIM).unwrap();
     player.entered = false;
     player.entry_pending = true;
-    let ScriptValue::Dict(avatar) = &player.entry.as_ref().unwrap().base_properties else {
+    let ScriptValue::Dict(avatar) = &player.entry.base_properties else {
         panic!("expected Avatar")
     };
     assert_eq!(
@@ -377,7 +377,7 @@ fn recovery_entry_keeps_deadline_and_training_capability_and_clears_after_delive
     player.tank.set_body_support(true);
     battle.started_at = Instant::now() - Duration::from_secs(8);
     let start = battle.started_at;
-    let bootstrap = player.entry.as_ref().unwrap().encode(
+    let bootstrap = player.entry.encode(
         &wire.dispatch,
         battle.map.geometry.clone(),
         std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
@@ -488,7 +488,7 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
             overturn_destruction_time_seconds: 1.0,
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
         battle.physics = physics::ArenaPhysics::new(
             &battle.ground,
             &battle.obstacles,
@@ -497,7 +497,7 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
         )
         .unwrap();
         let victim = battle.players.get_mut(&VICTIM).unwrap();
-        let ScriptValue::Dict(avatar) = &victim.entry.as_ref().unwrap().base_properties else {
+        let ScriptValue::Dict(avatar) = &victim.entry.base_properties else {
             panic!("expected Avatar");
         };
         assert_eq!(
@@ -532,18 +532,14 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
                 if victim.death.is_some() {
                     break;
                 }
-                let seat = battle.bot_state(victim, None).own;
-                let other = battle.bot_state(&battle.players[&SHOOTER], None).own;
-                assert_eq!(seat.gun_locked, victim.tank.gun_lock_active());
-                assert!(!other.gun_locked);
-                assert_eq!(
-                    other.overturn,
-                    crate::application::bots::BotOverturnStatus::Safe
-                );
+                let other = &battle.players[&SHOOTER];
+                assert_eq!(victim.last_gun_locked, victim.tank.gun_lock_active());
+                assert!(!other.last_gun_locked);
+                assert_eq!(other.last_overturn_status, OverturnStatus::Safe);
                 if victim.tank.is_resting_on_side() {
                     assert_eq!(
-                        seat.overturn,
-                        crate::application::bots::BotOverturnStatus::OnSide { ends_at_ms: None }
+                        victim.last_overturn_status,
+                        OverturnStatus::OnSide { countdown: None }
                     );
                 }
             }
@@ -773,7 +769,7 @@ fn drowning_and_overturn_in_one_tick_resolve_each_death_before_the_round_result(
             drowning_seconds: 1.0,
             ..Default::default()
         };
-        let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, None);
+        let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
         let max_x = if roof_in_water { 30.0 } else { 5.0 };
         battle.ground = Arc::new(
             terrain::Terrain::flat()

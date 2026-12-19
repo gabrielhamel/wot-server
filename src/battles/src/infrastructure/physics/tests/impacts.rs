@@ -27,7 +27,7 @@ impl Vehicles {
             ..
         } = Fixture::new(Vec3::Y * 5.0);
         physics.world.gravity = Vector::ZERO;
-        let peer = ParticipantId::bot(22);
+        let peer = ParticipantId(22);
         let mut other_tank = Tank::new(
             tank.parameters,
             Vec3::new(0.0, 5.0, 7.0),
@@ -87,10 +87,7 @@ fn approaching_vehicles_report_one_local_contact_for_both_then_rearm_after_separ
     let [impact] = impacts.as_slice() else {
         panic!("expected one impact, got {impacts:?}");
     };
-    assert_eq!(
-        impact.participants,
-        [ParticipantId(1), ParticipantId::bot(22)]
-    );
+    assert_eq!(impact.participants, [ParticipantId(1), ParticipantId(22)]);
     assert!(impact.substep > 0);
     assert!((impact.closing_speed_mps - 12.0).abs() < 0.05);
     assert!((impact.approach_mps[0] - 8.0).abs() < 0.05);
@@ -195,7 +192,7 @@ fn resting_on_another_vehicle_accumulates_only_vertical_support_until_separation
     let top_chassis = vehicles
         .physics
         .chassis
-        .get_mut(&ParticipantId::bot(22).0)
+        .get_mut(&ParticipantId(22).0)
         .unwrap();
     top_chassis.airborne_steps = 100;
     vehicles.states[1].record_landing(

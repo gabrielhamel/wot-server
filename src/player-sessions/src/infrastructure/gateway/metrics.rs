@@ -4,6 +4,7 @@ use wot_battles::contract::TICK;
 
 pub(super) struct GatewayMetrics {
     online_players: Gauge<u64>,
+    temporary_sessions: Gauge<u64>,
     running_battles: Gauge<u64>,
     tick_duration: Histogram<f64>,
     tick_delay: Histogram<f64>,
@@ -36,6 +37,11 @@ impl GatewayMetrics {
                 .with_unit("{player}")
                 .with_description("Current authenticated game sessions")
                 .build(),
+            temporary_sessions: meter
+                .u64_gauge("wot.battle.temporary_sessions")
+                .with_unit("{session}")
+                .with_description("Active temporary game sessions in arenas")
+                .build(),
             running_battles: meter
                 .u64_gauge("wot.battles.running")
                 .with_unit("{battle}")
@@ -53,8 +59,9 @@ impl GatewayMetrics {
         }
     }
 
-    pub(super) fn record_counts(&self, players: usize, battles: usize) {
+    pub(super) fn record_counts(&self, players: usize, temporary: usize, battles: usize) {
         self.online_players.record(players as u64, &[]);
+        self.temporary_sessions.record(temporary as u64, &[]);
         self.running_battles.record(battles as u64, &[]);
     }
 

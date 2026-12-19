@@ -184,16 +184,12 @@ fn lethal_fire_tick_clears_active_hazards_for_visible_clients_and_retries_overtu
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
-    let (id, mut battle, wire) = prepare_projectile_battle(
-        &[1, 2, 1],
-        BattleParameters::default(),
-        Some(crate::contract::BotBehavior::Stationary),
-    );
+fn spectator_of_a_parked_tank_receives_countdown_cancellation_before_refocus() {
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2, 1], BattleParameters::default());
     battle.players.get_mut(&SHOOTER).unwrap().tank.health = 0;
-    let bot = ParticipantId::bot(32);
-    let target = battle.players.get_mut(&bot).unwrap();
-    assert!(!target.entered);
+    let target = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
+    target.entered = false;
+    target.departed = true;
     target.tank.recovery.status = OverturnStatus::Blocked;
     target.drowning = Some(drowning::Drowning {
         pusher: None,
@@ -214,7 +210,7 @@ fn spectator_of_a_bot_receives_countdown_cancellation_before_refocus() {
     let now = battle.started_at + Duration::from_secs(1);
     let mut official = referee(id, &wire, &mut battle, &mut delivery);
     official.attempts_to(update_hazards_at(now));
-    assert_eq!(official.asks(health_of(bot)), 0);
+    assert_eq!(official.asks(health_of(NEARBY_VICTIM)), 0);
     assert_eq!(
         hazard_levels(&delivery, &wire, true, "drownLevel"),
         [(SHOOTER, 0)]
@@ -459,7 +455,7 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
     let player = battle.players.get_mut(&VICTIM).unwrap();
     player.entered = false;
     player.entry_pending = true;
-    let bootstrap = player.entry.as_ref().unwrap().encode(
+    let bootstrap = player.entry.encode(
         &wire.dispatch,
         battle.map.geometry.clone(),
         std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),

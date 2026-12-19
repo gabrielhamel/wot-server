@@ -4,6 +4,7 @@ pub use crate::application::admin_battles::{
     TrainingBattleError, TrainingBattleLaunches, TrainingBattleLimits, TrainingBattlePlayer,
     TrainingBattleSeat, TrainingBattleSetup,
 };
+pub use crate::application::connectors::BotConnectors;
 pub use crate::application::store::{
     GarageStoreAccess, StoreCheckout, StoreCustomer, StoreError, StoreToken,
 };

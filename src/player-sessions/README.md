@@ -29,7 +29,8 @@ resets together. As clients enable entities again, a bounded pool encodes up to
 four Account creations at a time. The gateway attaches completed Accounts to
 their current sessions and queues `showGUI` on each client's channel. The dashboard uses the same handoff from
 synchronized garages. Accounts projects temporary catalog tanks for connected
-players and bots, applies battle-only edits to owned tanks and forwards each bot’s selected behavior to Battles.
+players and bots and applies battle-only edits to owned tanks. Player Sessions
+resolves the selected connector and hands Battles a uniform participant roster.
 The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Accounts returns the revisions observed in the settings transaction. Repeating a saved preference on a current garage receives a successful acknowledgement without a cache update. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
 
 For a currency grant, Accounts publishes the currency and its resulting balance.
@@ -49,7 +50,7 @@ the refreshed garage on return.
 The [Random Battle queue](../../docs/battle-mechanics.md#random-battles) holds a
 player’s admission and selected inventory vehicle until cancellation, disconnect
 or arena handoff. Player Sessions groups waiting humans, balances the teams,
-selects the map and requests bot seats from Battles. Accounts supplies vehicle
+selects the map and fills empty seats with temporary sessions. Accounts supplies vehicle
 tiers, classes and equipped or stock battle loadouts.
 
 Each admission has one session location. Garage creation moves through awaiting entities,
@@ -61,8 +62,9 @@ delivery disconnects that transport.
 For a native Training Room, the bounded Battles preparation worker resolves the confirmed
 vehicle and observer seats while the gateway continues serving other clients. The same worker
 projects dashboard player and bot loadouts from the captured selections.
-Player Sessions returns seat-specific rejections to the dashboard. It reserves connectors only
-after rechecking the selected garages.
+Player Sessions returns seat-specific rejections to the dashboard. It reserves connector capacity
+before preparation and sends invitations once the arena is prepared. It
+rechecks garages after all temporary seats have joined.
 
 The roster handoff counts completed transfers
 and retains the failed seats for departure when the arena activates. A dashboard
@@ -76,8 +78,9 @@ gateway logs and ignores further results for that ID or any unknown ID. If a
 worker stops, each outstanding launch follows its own failure path, including
 the room cancellation, queue update or dashboard reply.
 Dashboard launch options publish the entrant cap and duration settings. The
-duration bounds and increment come from Training Rooms. Battles owns parsing
-for connector IDs and checks availability when Player Sessions reserves a seat.
+duration bounds and increment come from Training Rooms. Player Sessions owns connector
+identity, capacity and [temporary admission](../../docs/bot-control.md).
+It tracks which garage participants remain and closes unattended arenas.
 
 | Layer | Responsibilities |
 | --- | --- |
@@ -88,6 +91,8 @@ for connector IDs and checks availability when Player Sessions reserves a seat.
 | `infrastructure/gateway/` | UDP event loop, bounded async workers, ticket/session lifecycle and garage command translation. |
 | `domain/random_queue.rs`, `infrastructure/gateway/random_queue.rs`, `random_roster.rs` and `random_battle.rs` | Track queue deadlines, select teams and vehicles, prepare matches and recheck garage seats before handoff. |
 | `infrastructure/gateway/battles.rs` | Submit typed battle work, deliver queued outputs through the live BaseApp, and reset sessions for garage entry. |
+| [Connectors](src/application/connectors.rs) and [management](src/infrastructure/connectors/mod.rs) | Register names, reserve seats and issue invitations through the gRPC stream. |
+| [Temporary sessions](src/infrastructure/gateway/temporary.rs) | Admit a single Mercury session per invitation and release it on cancellation or round return. |
 | `infrastructure/gateway/admission.rs` | Authorize handoff, replace a previous session or ticket, and hold logins while an account write finishes. |
 | `infrastructure/gateway/training.rs` | Adapt the Training Rooms contract to native commands, check maps through Battles, and deliver room settings and roster updates. |
 | `application/admin_battles.rs` | Bounded request and reply contract for dashboard battle setup. |
@@ -118,8 +123,8 @@ ddd.bounded_context.name without architecture layer labels. The gateway exports
 its online session count, the active arena count from Battles, and shared battle
 tick timings and skipped intervals. See the [telemetry contract](../../docs/telemetry.md).
 
-The [server composition](../server-runtime/src/lib.rs) runs LoginApp and BaseApp together. Player Sessions uses [Platform Mercury](../shared-infrastructure/src/mercury) for shared UDP transport
-and shares the [client format codecs](../shared-infrastructure/src/infrastructure/client_formats/README.md)
+The [server composition](../server-runtime/src/lib.rs) runs LoginApp and BaseApp together. Player Sessions uses [Platform Mercury](../shared-infrastructure/mercury/src/mercury) for shared UDP transport
+and shares the [client format codecs](../shared-infrastructure/mercury/src/client_formats/README.md)
 with Accounts.
 
 | Term | Meaning |
@@ -133,6 +138,8 @@ with Accounts.
 | Account entity | Client protocol representation created after the client enables entities. |
 | Resource stream | CRC-described, fragmented transfer correlated with an account command request ID. |
 | Arena handoff | Transfer of a prepared garage player to a battle using the admission generation, garage entity and account revision selected at preparation. |
+| Connector | A registered controller process that accepts invitations to launch native clients. |
+| Temporary session | One in-memory admission for a single battle seat. It has no persistent account or garage. |
 | Admin battle launch | A direct handoff of selected garage sessions to a Training arena commissioned by the dashboard. |
 | Training Room | A discoverable lobby with one host and optional guests. Membership spans rounds and the host can close the room by leaving. |
 | Training channel | Live text conversation shared by Training Room members in the garage. |

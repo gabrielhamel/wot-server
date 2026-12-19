@@ -215,44 +215,6 @@ impl Battle {
                 VehicleCommand::AimWorld(point) if avatar_target => {
                     player.aim(Aim::WorldPoint(point), &operation).label()
                 }
-                VehicleCommand::AimStrategic { point, zoom } if avatar_target => {
-                    let sample = crate::application::RemoteCamera::strategic(
-                        now.saturating_duration_since(self.started_at).as_secs_f64(),
-                        point,
-                        zoom,
-                    );
-                    operation.record("input.camera.mode", sample.mode);
-                    operation.record("input.camera.zoom", zoom);
-                    if !player.entered
-                        || player.entry.is_some()
-                        || !player
-                            .tank
-                            .performance
-                            .as_ref()
-                            .is_some_and(|profile| profile.artillery)
-                    {
-                        "strategic_aim_unavailable"
-                    } else {
-                        match player.aim(Aim::WorldPoint(point), &operation) {
-                            AimDecision::Accepted => {
-                                let relay = self.relay_remote_camera(
-                                    delivery,
-                                    wire,
-                                    event.participant,
-                                    sample,
-                                );
-                                record_control_outcome(&operation, request, relay.label());
-                                return match relay {
-                                    observer_camera::CameraRelay::ObserverDeliveryFailed => {
-                                        AimDecision::Accepted.label()
-                                    }
-                                    other => other.label(),
-                                };
-                            }
-                            rejected => rejected.label(),
-                        }
-                    }
-                }
                 VehicleCommand::AimAngles { yaw, pitch } if avatar_target || vehicle_target => {
                     player
                         .aim(Aim::HullAngles { yaw, pitch }, &operation)

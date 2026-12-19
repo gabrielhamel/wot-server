@@ -36,6 +36,7 @@ mod settings;
 mod social;
 mod sockets;
 mod store;
+mod temporary;
 mod training;
 use crate::application::store::StoreToken;
 use admission::{DeferredLogin, LoginAttempt};
@@ -173,6 +174,8 @@ pub struct Gateway {
     deferred_logins: HashMap<SocketAddr, DeferredLogin>,
     tickets: HashMap<u32, Ticket>,
     sessions: HashMap<ClientKey, Session>,
+    connectors: crate::contract::BotConnectors,
+    temporary: temporary::TemporarySessions,
     battle_worker: BattleWorker,
     pending_battles: HashMap<BattlePreparationId, PendingBattle>,
     admin_battle_requests:
@@ -249,8 +252,9 @@ impl Gateway {
         };
         info!(login = %login.addr()?, base = %base_address, advertised_base = ?config.advertised_base, "Garage gateway ready");
         let battle_worker = battles.spawn_worker(&runtime, base_address);
+        let connectors = crate::contract::BotConnectors::default();
         let (admin_battles, admin_battle_requests) =
-            crate::contract::TrainingBattleLaunches::channel(battle_worker.bot_connectors());
+            crate::contract::TrainingBattleLaunches::channel(connectors.clone());
         if config.training_room_visible && !battle_worker.has_maps() {
             tracing::warn!(
                 "Training Room creation is unavailable. Re-extract the resource bundle with arena definitions."
@@ -274,6 +278,8 @@ impl Gateway {
             deferred_logins: HashMap::new(),
             tickets: HashMap::new(),
             sessions: HashMap::new(),
+            connectors,
+            temporary: Default::default(),
             battle_worker,
             pending_battles: HashMap::new(),
             admin_battles,
@@ -307,12 +313,8 @@ impl Gateway {
         Ok((self.login.addr()?, self.base.addr()?))
     }
 
-    pub fn bot_connectors(&self) -> wot_battles::contract::bots::BotConnectors {
-        self.battle_worker.bot_connectors()
-    }
-
-    pub fn bot_control(&self) -> wot_battles::contract::bots::BotControl {
-        self.battle_worker.bot_control()
+    pub fn bot_connectors(&self) -> crate::contract::BotConnectors {
+        self.connectors.clone()
     }
 
     pub fn training_battle_launches(&self) -> crate::contract::TrainingBattleLaunches {
@@ -327,7 +329,11 @@ impl Gateway {
         self.login.configure_metrics(meter);
         self.base.configure_metrics(meter);
         let metrics = metrics::GatewayMetrics::new(meter);
-        metrics.record_counts(self.sessions.len(), self.battle_worker.active_count());
+        metrics.record_counts(
+            self.sessions.len(),
+            self.temporary.active_count(),
+            self.battle_worker.active_count(),
+        );
         self.metrics = Some(metrics);
     }
 
@@ -339,6 +345,7 @@ impl Gateway {
                 self.remove_session(client);
             }
             self.poll_battles();
+            self.poll_temporary_launches();
             self.poll_garage_bootstraps();
             if let Ok(request) = self.admin_battle_requests.try_recv() {
                 self.handle_admin_battle_request(request);
@@ -393,7 +400,11 @@ impl Gateway {
                 self.base.disconnect_idle_clients(Duration::from_secs(120));
                 let now = Instant::now();
                 if let Some(metrics) = &self.metrics {
-                    metrics.record_counts(self.sessions.len(), self.battle_worker.active_count());
+                    metrics.record_counts(
+                        self.sessions.len(),
+                        self.temporary.active_count(),
+                        self.battle_worker.active_count(),
+                    );
                 }
                 tick += interval;
                 if tick <= now {
@@ -402,7 +413,7 @@ impl Gateway {
             }
         }
         if let Some(metrics) = &self.metrics {
-            metrics.record_counts(0, 0);
+            metrics.record_counts(0, 0, 0);
         }
         if let Err(error) = self.battle_worker.shutdown(&self.runtime) {
             error!(%error, "Battle worker failed");
@@ -428,8 +439,13 @@ impl Gateway {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
         });
+        let username = super::credentials::account_username(&event.request.username);
+        let parent = username
+            .as_ref()
+            .ok()
+            .and_then(|name| self.temporary.invitation_parent(name));
         let span = tracing::info_span!(
-            parent: None, "game.authenticate",
+            parent: parent, "game.authenticate",
             "ddd.bounded_context.name" = "player_sessions",
             outcome = tracing::field::Empty,
             "otel.status_code" = tracing::field::Empty,
@@ -446,13 +462,17 @@ impl Gateway {
             "network.peer.port" = addr.port(),
             "network.transport" = "udp",
         );
-        span.in_scope(|| self.start_authentication(event));
+        span.in_scope(|| self.start_authentication(event, username));
     }
 
-    fn start_authentication(&mut self, event: login::LoginEvent) {
+    fn start_authentication(
+        &mut self,
+        event: login::LoginEvent,
+        username: Result<String, LoginError>,
+    ) {
         let addr = event.addr;
         let span = tracing::Span::current();
-        let username = match super::credentials::account_username(&event.request.username) {
+        let username = match username {
             Ok(username) => username,
             Err(error) => {
                 span.record("outcome", "invalid_username");
@@ -460,6 +480,9 @@ impl Gateway {
                 return;
             }
         };
+        if self.try_invitation(&username, &event.request.password, addr) {
+            return;
+        }
         let Ok(blowfish) = Blowfish::new_from_slice(&event.request.blowfish_key) else {
             span.record("outcome", "malformed_request");
             self.login
@@ -544,6 +567,13 @@ impl Gateway {
 
     fn enter(&mut self, event: base::LoginEvent) {
         let Some(ticket) = self.tickets.get(&event.login_key) else {
+            if let Some(client) =
+                self.temporary
+                    .take_ticket(event.login_key, event.addr, &mut self.base)
+                && self.base.update_frequency(client, 10, 1, 0).is_err()
+            {
+                self.base.disconnect_client(client);
+            }
             return;
         };
         if ticket.expires <= Instant::now() || ticket.addr.ip() != event.addr.ip() {

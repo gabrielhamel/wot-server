@@ -3,30 +3,24 @@ use super::*;
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn powered_push_replicates_the_parked_hull_and_only_the_broken_wall_part() {
-    arena_host().attempts_to(push_parked_hull(Occupant::Player));
+    arena_host().attempts_to(push_parked_hull(false));
 }
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn powered_push_replicates_the_bot_hull_and_only_the_broken_wall_part() {
-    arena_host().attempts_to(push_parked_hull(Occupant::Bot));
+fn powered_push_replicates_the_disconnected_hull_and_only_the_broken_wall_part() {
+    arena_host().attempts_to(push_parked_hull(true));
 }
 
-enum Occupant {
-    Bot,
-    Player,
-}
-
-fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
+fn push_parked_hull(disconnected: bool) -> impl FnOnce(&mut LaunchArena) {
     move |launch| {
         let (arena_id, mut simulation) = launch(2);
-        let bot = matches!(scenario, Occupant::Bot);
         let pusher = ParticipantId(1);
         let pushed = ParticipantId(2);
         let battle = simulation.active.get_mut(&arena_id).unwrap();
-        if bot {
+        if disconnected {
             let target = battle.players.get_mut(&pushed).unwrap();
-            target.entry = None;
+            target.departed = true;
             target.entered = false;
         }
         battle.parameters.spotting_system =
@@ -82,7 +76,7 @@ fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
         let (outbox, mut receiver) = tokio::sync::mpsc::channel(512);
         let mut delivery = QueuedDelivery::new("127.0.0.1:0".parse().unwrap(), outbox);
         let mut pushed_replica = None;
-        let expected_recipients = if bot { 1 } else { 2 };
+        let expected_recipients = if disconnected { 1 } else { 2 };
         let analyst = telemetry_analyst("powered-push");
         {
             tracing::info_span!("game.command")
@@ -164,7 +158,7 @@ fn push_parked_hull(scenario: Occupant) -> impl FnOnce(&mut LaunchArena) {
             && has(
                 span,
                 "output.scenery.deliveries.count",
-                if bot { "1" } else { "2" }
+                if disconnected { "1" } else { "2" }
             )));
         assert!(spans.iter().any(|span| span.name == "battles.replication"
             && child_of(span, fracture)

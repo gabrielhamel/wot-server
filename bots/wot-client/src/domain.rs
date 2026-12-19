@@ -1,0 +1,193 @@
+use glam::Vec3;
+pub use wot_resources::catalog::VehicleAppearance;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Seat {
+    pub battle_id: u32,
+    pub bot_id: u32,
+}
+
+#[derive(Debug)]
+pub struct Event {
+    pub seat: Seat,
+    pub message: Message,
+}
+
+#[derive(Debug)]
+pub enum Message {
+    BattleStarted(BattleStarted),
+    StateChanged(StateChanged),
+    Poses(Poses),
+    SceneryChanged(SceneryChanged),
+    Fired,
+    BattleEnded,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Drive(Drive),
+    SelectShell(i32),
+    QueueShell(i32),
+    Reload,
+    ChangeSetting { setting: u8, value: i32 },
+    ServerMarker(bool),
+    Fire,
+    AutoAim { target: u32, magnetic: bool },
+    AimWorld(Vec3),
+    AimRelative(Vec3),
+    AimAngles { yaw: f32, pitch: f32 },
+    AimStrategic { point: Vec3, zoom: u8 },
+    AimVehicleRelative(Vec3),
+    AimVehicleAngles { yaw: f32, pitch: f32 },
+    RemoteCamera { point: Vec3, zoom: u8, mode: u8 },
+    Spectate { vehicle: u32, fixed_viewpoint: bool },
+    BindVehicle(Option<u32>),
+    MoveObserverCamera(Vec3),
+    ObserverFirstPerson { vehicle: u32, enabled: bool },
+    Leave,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drive {
+    pub throttle: Throttle,
+    pub steering: Steering,
+    pub speed: DriveSpeed,
+    pub brake: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Throttle {
+    #[default]
+    Neutral,
+    Forward,
+    Reverse,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Steering {
+    #[default]
+    Straight,
+    Left,
+    Right,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub enum DriveSpeed {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BattleStarted {
+    pub map_id: i32,
+    pub loadout: Option<Loadout>,
+    pub state: Option<State>,
+    pub poses: Option<Poses>,
+    pub destroyed_fragments: Vec<DestroyedFragment>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct StateChanged {
+    pub tick: u32,
+    pub state: Option<State>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct SceneryChanged {
+    pub tick: u32,
+    pub fragments: Vec<DestroyedFragment>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DestroyedFragment {
+    pub native: u32,
+    pub part: u32,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Loadout {
+    pub vehicle_type_id: Option<i64>,
+    pub fittings: Option<InstalledFittings>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct InstalledFittings {
+    pub chassis: Option<i32>,
+    pub turret: Option<i32>,
+    pub gun: Option<i32>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RoundPhase {
+    #[default]
+    Loading,
+    Countdown,
+    Active,
+    Finished,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub phase: RoundPhase,
+    pub roster: Vec<RosterEntry>,
+    pub own: Option<OwnVehicle>,
+    pub visible: Vec<VehicleContact>,
+    pub minimap: Vec<MinimapContact>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RosterEntry {
+    pub vehicle: u32,
+    pub vehicle_type_id: Option<i64>,
+    pub name: String,
+    pub team: u32,
+    pub ready: bool,
+    pub destroyed: bool,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnVehicle {
+    pub gun_locked: bool,
+    pub health: i32,
+    pub selected_shell: i32,
+    pub shells: Vec<Shells>,
+    pub reload_timers: Vec<Timer>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shells {
+    pub shell: i32,
+    pub remaining: u32,
+    pub loaded: u32,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Timer {
+    pub ends_at_ms: Option<u64>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VehicleContact {
+    pub vehicle: u32,
+    pub health: i32,
+    pub appearance: Option<VehicleAppearance>,
+    pub broken_tracks: Vec<bool>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MinimapContact {
+    pub vehicle: u32,
+    pub x_metres: i32,
+    pub z_metres: i32,
+    pub health: i32,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Poses {
+    pub tick: u32,
+    pub own: Option<Pose>,
+    pub visible: Vec<Pose>,
+    pub own_fixed_aim: Option<Angles>,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Angles {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pose {
+    pub vehicle: u32,
+    pub position: Option<Vector3>,
+    pub roll: f32,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub gun_yaw: f32,
+    pub gun_pitch: f32,
+}
+pub type Vector3 = Vec3;

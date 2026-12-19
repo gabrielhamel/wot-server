@@ -13,6 +13,8 @@ pub fn server_targets(level: LevelFilter) -> Targets {
             "wot_accounts",
             "wot_battles",
             "wot_platform",
+            "wot_mercury",
+            "wot_client",
             "wot_player_administration",
             "wot_player_sessions",
             "wot_resources",

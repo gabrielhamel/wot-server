@@ -18,23 +18,12 @@ pub(super) use physics::SceneryColliders;
 #[derive(Default)]
 pub(super) struct Obstacles {
     geometry: ObstacleGeometry,
-    native_instances: HashMap<u32, Option<usize>>,
     physics: std::sync::OnceLock<Result<Arc<physics::PhysicsGeometry>, String>>,
 }
 impl Obstacles {
     fn new(geometry: ObstacleGeometry) -> Self {
-        let mut native_instances = HashMap::new();
-        for (index, instance) in geometry.instances().iter().enumerate() {
-            if let Some(native) = instance.native {
-                native_instances
-                    .entry(native)
-                    .and_modify(|previous| *previous = None)
-                    .or_insert(Some(index));
-            }
-        }
         Self {
             geometry,
-            native_instances,
             physics: Default::default(),
         }
     }
@@ -134,22 +123,6 @@ impl Scenery {
                 .filter(|_| self.geometry.meshes()[instance.mesh].has_fragments)
                 .map(|number| (number >> 16) as u16)
         })
-    }
-
-    pub(super) fn fragment_point(&self, native: u32, part: u32) -> Option<Vec3> {
-        let index = (*self.geometry.native_instances.get(&native)?)?;
-        let instance = self.geometry.instances().get(index)?;
-        let mesh = self.geometry.meshes().get(instance.mesh)?;
-        let face = mesh
-            .triangles
-            .iter()
-            .find(|triangle| triangle.fragment.is_some_and(|(id, _, _)| id == part))?;
-        let [a, b, c] = face.vertices;
-        let point = instance
-            .world_to_model
-            .inverse()
-            .transform_point3((a + b + c) / 3.0);
-        point.is_finite().then_some(point)
     }
 
     pub fn remaining_health(&self, fragment: Fragment) -> u32 {

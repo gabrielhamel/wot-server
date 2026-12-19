@@ -70,12 +70,46 @@ fn assignment() -> Assignment {
     }
 }
 
-fn command_result(request: u64, outcome: &str) -> impl FnOnce(&mut Bot) + '_ {
-    move |bot| bot.command_result(request, outcome)
+#[test]
+fn shell_change_and_firing_wait_for_their_own_native_feedback() {
+    let mut driver = Actor::named("Driver").who_can(Bot::new(assignment()));
+    let waiting = |driver: &Bot| driver.pending_gun.is_some();
+    let selecting = |driver: &mut Bot| {
+        driver.pending_gun = Some(PendingGunCommand {
+            sent: Instant::now(),
+            waiting_for: GunFeedback::Shell(2),
+        });
+    };
+    let shooting = |driver: &mut Bot| {
+        driver.pending_gun = Some(PendingGunCommand {
+            sent: Instant::now(),
+            waiting_for: GunFeedback::Shot {
+                track_target: Some(11),
+            },
+        });
+    };
+    let observed = |shell| {
+        move |driver: &mut Bot| {
+            let mut state = assignment().state;
+            state.own.as_mut().unwrap().selected_shell = shell;
+            driver.observe_state(state);
+        }
+    };
+    driver.attempts_to(selecting);
+    driver.attempts_to(observed(1));
+    driver.attempts_to(Bot::observe_shot);
+    assert!(driver.asks(waiting));
+    driver.attempts_to(observed(2));
+    assert!(!driver.asks(waiting));
+    driver.attempts_to(shooting);
+    driver.attempts_to(observed(2));
+    assert!(driver.asks(waiting));
+    driver.attempts_to(Bot::observe_shot);
+    assert!(!driver.asks(waiting));
 }
 
 #[test]
-fn rejected_held_commands_retry_only_the_latest_matching_input_and_recovery_reissues_aim() {
+fn unchanged_held_commands_send_once_and_recovery_reissues_aim() {
     let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
     let frame = |bot: &mut Bot, tipped| {
@@ -107,18 +141,9 @@ fn rejected_held_commands_retry_only_the_latest_matching_input_and_recovery_reis
     commander.attempts_to(|bot| bot.assignment.state.minimap[0].position.y += 1.0);
     assert_eq!(commander.attempts_to(upright_frame), [(3, "aim_strategic")]);
 
-    commander.attempts_to(command_result(2, "vehicle_overturned"));
-    assert!(commander.attempts_to(upright_frame).is_empty());
-    commander.attempts_to(command_result(1, "busy"));
-    assert_eq!(commander.attempts_to(upright_frame), [(4, "drive")]);
-    commander.attempts_to(command_result(3, "vehicle_overturned"));
-    assert_eq!(commander.attempts_to(upright_frame), [(5, "aim_strategic")]);
-
-    commander.attempts_to(command_result(4, "accepted"));
-    commander.attempts_to(command_result(5, "accepted"));
     assert!(commander.attempts_to(upright_frame).is_empty());
     assert!(commander.attempts_to(overturned_frame).is_empty());
-    assert_eq!(commander.attempts_to(upright_frame), [(6, "aim_strategic")]);
+    assert_eq!(commander.attempts_to(upright_frame), [(4, "aim_strategic")]);
 }
 
 #[test]

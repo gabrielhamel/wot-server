@@ -1,15 +1,22 @@
 # QuickyBaby
 
-QuickyBaby is a standalone gRPC bot connector. It registers one display name
-and coordinates its seats by battle and team. Each tank steers, aims and
-fires from its own observations. It resolves the selected arena ID to its bounds, spawns and geometry, and the equipped module IDs to gun limits, mount offsets, track width and shell definitions, using the packaged client resource bundle through [Game Resources](../../src/resources/README.md).
+QuickyBaby registers one display name with the server and starts a
+[headless WoT client](../wot-client/) for each assigned tank. Each client
+connects via Mercury UDP, enters the arena with a temporary identity, and
+closes after the battle. No garage account or saved password is required.
+
+Each tank steers, aims and fires from its own received packets. It uses
+[Game Resources](../../src/resources/README.md) to look up the selected arena’s
+bounds, spawns and geometry in the packaged client bundle. It also looks up
+gun limits, mount offsets, track width and shell definitions for the equipped
+modules.
 
 The published image includes the full bundle. For a native installation, place the
 complete extracted `resources/` directory beside `bot-quickybaby`. It can then
 start from any working directory with just the endpoint.
 
 ```sh
-/path/to/bot-quickybaby --endpoint http://wot-server:20018
+/path/to/bot-quickybaby --endpoint http://127.0.0.1:20018
 ```
 
 For a source checkout, select the bundle explicitly.
@@ -20,18 +27,35 @@ cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 
 Select **QuickyBaby** under **Behavior** in Admin → Battles. Use `--endpoint`
 to connect to a different server, or `--name` to change the dropdown label.
-See the [bot control guide](../../docs/bot-control.md) for the stream contract.
+The default endpoint uses loopback. A remote connector requires mutual TLS.
+Provide PEM files for the CA that signed the server certificate, the client
+certificate chain and the matching private key. Use a server name covered by
+its certificate.
+
+```sh
+WOT_BOT_TLS_CA=/path/to/ca.pem \
+WOT_BOT_TLS_CERT=/path/to/client.pem \
+WOT_BOT_TLS_KEY=/path/to/client-key.pem \
+  /path/to/bot-quickybaby --endpoint https://wot-server:20018
+```
+
+The game server must also be reachable over UDP at its advertised LoginApp
+and BaseApp addresses. A remote LoginApp requires a public key for the login
+request. The server supplies this key over the authenticated management stream.
+See the [bot control guide](../../docs/bot-control.md) for configuration and
+the registration contract.
 
 ## Container
 
 Tagged releases publish the ARM64 connector to
 `ghcr.io/gabrielhamel/wot-bot-quickybaby` with `latest` and release-specific
 tags. The container carries the same tested resource bundle as the server.
-Run it on a Docker network that can resolve the server address.
+For a local installation, share the running server container’s network
+namespace. The example assumes that container is named `wot-server`.
 
 ```sh
-docker run --rm --network wot ghcr.io/gabrielhamel/wot-bot-quickybaby:latest \
-  --endpoint http://wot-server:20018
+docker run --rm --network container:wot-server ghcr.io/gabrielhamel/wot-bot-quickybaby:latest \
+  --endpoint http://127.0.0.1:20018
 ```
 
 See the [release container guide](../../docs/container.md#quickybaby-image)
@@ -41,9 +65,19 @@ for publication.
 
 The domain owns pursuit, steering and firing decisions. The application
 keeps one controller per seat, applies the chosen settings and schedules
-commands. The infrastructure adapters load local geometry, mounted armor and ammunition, open the gRPC
-stream and export telemetry. The shared [bot protocol](../../src/bot-protocol/README.md)
-defines the connector boundary.
+commands. The infrastructure adapters load local geometry, mounted armor
+and ammunition and export telemetry. The [gRPC management stream](../../src/bot-protocol/)
+handles registration, assignments and cancellations. Losing the stream stops
+new assignments. Active Mercury clients keep playing until their sessions end.
+
+Each native client has its own UDP socket, world state and bounded queues.
+It reports local observations to the controller and sends its decisions as
+Avatar and Vehicle methods. A shell change completes when the client observes
+the selected shell. The controller waits for native firing feedback before
+counting a track shot. After five seconds without feedback it can retry.
+The connector shares static map geometry and vehicle models across seats.
+Each seat records the native scenery changes it receives, including changes
+whose visual effects the graphical client may omit.
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces, logs and metrics to the same
 collector as the server. QuickyBaby defaults to `wot-bot-quickybaby` as its
@@ -61,7 +95,7 @@ for command traces and metrics.
 
 QuickyBaby reads its AI settings at startup and uses them for every seat that
 the process controls. Run separate instances with distinct `--name` values
-to make multiple presets available in the same server. For example:
+to make multiple presets available in the same server. Here is one example.
 
 ```sh
 cargo run --locked -p bot-quickybaby -- \
@@ -89,9 +123,7 @@ Run with `--help` to see the full list of flags and defaults.
 
 For setups previously tuned in the dashboard, pass the corresponding flags
 when starting the connector. The dashboard drops obsolete overrides when
-restoring saved battle setups. The gRPC `BattleStarted` message no longer
-carries a `bot_parameters` field. Update QuickyBaby to apply custom values
-through the startup flags.
+restoring saved battle setups.
 
 ## Behavior
 
@@ -116,8 +148,10 @@ Steering probes local scenery, visible vehicles, arena boundaries and terrain
 grade. A mobile bot drives straight through crushable scenery on its route.
 If it pushes against a fragment without making enough progress, it reverses
 and looks for a detour. Solid foundations and nearby vehicles still block the
-route. Each seat tracks the native scenery destruction it has observed. It can stall
-in enclosed terrain or on routes that require a long detour. The bot reads the fitted gun’s shot definitions from the local client resources
+route. Each seat tracks the native scenery destruction it has observed. It can
+stall in enclosed terrain or on routes that require a long detour.
+
+The bot reads the fitted gun’s shot definitions from the local client resources
 and matches them to the shell IDs in its ammunition inventory. Each match supplies
 the effective range, muzzle velocity and gravity used for aiming. It waits for
 its selected shell to load and for the gun and hull to settle before firing.
@@ -125,7 +159,8 @@ It also checks its shot path against visible teammates, using each ally’s
 locally estimated dimensions and hull and turret centres for clearance.
 
 For a known enemy behind destructible cover, the bot checks the full game
-trajectory against local map geometry. Unconfirmed fragments use full catalog durability. It prefers a round that can break the cover and still damage the
+trajectory against local map geometry. Unconfirmed fragments use full catalog
+durability. It prefers a round that can break the cover and still damage the
 enemy. It reads the shoot-through HP limit and estimates the penetration
 cost from the shell override or the catalog’s default material at nominal
 penetration. The HE threshold accounts for this cost across multiple fragments.
@@ -136,7 +171,7 @@ blocks that shot.
 For a visible target, QuickyBaby loads the public chassis, hull, turret and gun
 meshes. When both tracks are intact, it prefers a path that can damage both
 a track and vehicle HP. It can spend one round on a track-only opportunity,
-then prioritizes HP damage after the shot acknowledgement or a visible track break.
+then prioritizes HP damage after observing the shot or a visible track break.
 
 The bot prefers HE when the estimated chance of penetrating an exposed HP-bearing
 plate exceeds its threshold, 80% by default. It requires the complete mounted

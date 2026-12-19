@@ -62,6 +62,9 @@ impl Gateway {
         if self.battle_unavailable_reason(&client, session).is_some() {
             return reject(&mut self.base, ACCOUNT_LOCK, "player_unavailable");
         }
+        if self.config.max_clients < RANDOM_BATTLE_SEATS {
+            return reject(&mut self.base, EVENT_DISABLED, "insufficient_capacity");
+        }
         if !self.battle_worker.has_random_map() {
             return reject(&mut self.base, EVENT_DISABLED, "map_unavailable");
         }

@@ -637,15 +637,6 @@ impl Tank {
         self.pack_gun_angles(self.absolute_gun_pitch_bounds())
     }
 
-    pub fn public_gun_angles(&self) -> [f32; 2] {
-        let bounds @ [min, max] = self.absolute_gun_pitch_bounds();
-        let packed = self.pack_gun_angles(bounds);
-        [
-            std::f32::consts::TAU * f32::from(packed >> 6) / 1024.0 - std::f32::consts::PI,
-            min + f32::from(packed & 63) / 63.0 * (max - min),
-        ]
-    }
-
     fn pack_gun_angles(&self, [min, max]: [f32; 2]) -> u16 {
         let yaw = (((self.gun_yaw + std::f32::consts::PI) / std::f32::consts::TAU * 1024.0).round()
             as u16)
@@ -1965,14 +1956,9 @@ mod tests {
         let packed = gunner.asks(Tank::packed_gun_angles);
         assert_eq!(packed >> 6, 634);
         assert_eq!(packed & 63, 35);
-        let [yaw, pitch] = gunner.asks(Tank::public_gun_angles);
-        assert!(
-            (yaw - (std::f32::consts::TAU * 634.0 / 1024.0 - std::f32::consts::PI)).abs() < 1e-6
-        );
-        assert!((pitch - (-0.4 + (35.0 / 63.0) * 0.6)).abs() < 1e-6);
         gunner.ability_mut().gun_yaw += 0.0001;
         gunner.ability_mut().gun_pitch += 0.0001;
-        assert_eq!(gunner.asks(Tank::public_gun_angles), [yaw, pitch]);
+        assert_eq!(gunner.asks(Tank::packed_gun_angles), packed);
     }
 
     #[test]

@@ -33,7 +33,7 @@ fn blind_hit_ends_the_shooters_tracer_without_sending_feedback() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
+fn leaving_holds_the_tank_until_the_last_driver_leaves_its_team() {
     let (id, mut battle, wire) = engine_fire_battle();
     assert!(battle.players.get_mut(&VICTIM).unwrap().tank.drive(1));
     let mut simulation = BattleSimulation {
@@ -139,6 +139,72 @@ fn leaving_holds_the_tank_until_the_last_human_leaves_its_team() {
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn arena_closure_publishes_one_result_and_returns_the_roster_after_the_results_period() {
+    let (id, battle, wire) = projectile_battle(&[1, 2]);
+    let mut host = Actor::named("Arena host").who_can(BattleSimulation {
+        active: [(id, battle)].into(),
+        engagements: [(SHOOTER, id), (VICTIM, id)].into(),
+        wire: Some(wire),
+    });
+    let mut delivery = ImpactDelivery::default();
+    let analyst = telemetry_analyst("close-arena");
+    tracing::info_span!("game.close_arena").in_scope(|| {
+        for arena in [id, id, id + 1] {
+            host.attempts_to(|simulation| simulation.close_arena(&mut delivery, arena));
+        }
+    });
+    assert_eq!(delivery.round_results.len(), 2);
+    for seat in [SHOOTER, VICTIM] {
+        assert!(delivery.round_results.contains(&(seat, 0, 5, 0)));
+    }
+    let deadline = host.asks(|simulation| simulation.active[&id].round.deadline);
+    let (outbox, mut outputs) = tokio::sync::mpsc::channel(4);
+    let mut queue = QueuedDelivery::new("127.0.0.1:20010".parse().unwrap(), outbox);
+    host.attempts_to(|simulation| {
+        assert_eq!(simulation.tick_with_delivery(&mut queue, deadline), [id]);
+        simulation.return_round(&mut queue, id);
+        assert!(simulation.engagements.is_empty());
+    });
+    match outputs.try_recv().unwrap() {
+        BattleOutput::RoundReturn { participants, .. } => {
+            assert_eq!(participants.len(), 2);
+            assert!(
+                participants
+                    .iter()
+                    .all(|(_, d)| matches!(d, ParticipantDeparture::Entered))
+            );
+        }
+        _ => panic!("expected one round return"),
+    }
+    assert!(outputs.try_recv().is_err());
+
+    let spans = analyst.asks(finished_spans);
+    let request = spans.iter().find(|s| s.name == "game.close_arena").unwrap();
+    let period = spans.iter().find(|s| s.name == "battles.period").unwrap();
+    let closed = spans
+        .iter()
+        .find(|s| s.name == "battles.close_round")
+        .unwrap();
+    assert_eq!(closed.parent_span_id, period.span_context.span_id());
+    for outcome in ["finished", "already_finished", "arena_unavailable"] {
+        let span = spans
+            .iter()
+            .find(|s| {
+                s.name == "battles.close_arena"
+                    && s.attributes
+                        .iter()
+                        .any(|a| a.key.as_str() == "output.outcome" && a.value.as_str() == outcome)
+            })
+            .unwrap();
+        assert_eq!(span.parent_span_id, request.span_context.span_id());
+        if outcome == "finished" {
+            assert_eq!(period.parent_span_id, span.span_context.span_id());
+        }
+    }
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn ready_roster_row_survives_death_and_departure_for_late_arrivals() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2, 2, 1]);
     for participant in battle.players.values_mut() {
@@ -149,8 +215,6 @@ fn ready_roster_row_survives_death_and_departure_for_late_arrivals() {
     late.entry_pending = true;
     let bootstrap = late
         .entry
-        .as_ref()
-        .unwrap()
         .encode(
             &wire.dispatch,
             battle.map.geometry.clone(),
@@ -299,11 +363,7 @@ fn postmortem_switch_only_follows_eligible_teammates() {
 fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
     let mut runtime = battle_runtime();
     let wire = runtime.wire.clone().unwrap();
-    let (mut launch, ids) = battle_launch(
-        &[2, 1, 2, 1, 2],
-        Default::default(),
-        Some(crate::contract::BotBehavior::Stationary),
-    );
+    let (mut launch, ids) = battle_launch(&[2, 1, 2, 1, 2], Default::default());
     let seat = &mut launch.participants[0];
     seat.observer = true;
     seat.vehicle.health = 1;
@@ -311,6 +371,16 @@ fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
         panic!("expected prepared arena");
     };
+    assert_eq!(
+        prepared.combatants().collect::<HashMap<_, _>>(),
+        [
+            (VICTIM, 1),
+            (NEARBY_VICTIM, 2),
+            (ParticipantId(4), 1),
+            (ParticipantId(5), 2)
+        ]
+        .into()
+    );
     let PreparedBattle { id, mut battle } = *prepared;
     let observer = &battle.players[&SHOOTER];
     assert_eq!((observer.tank.health, observer.tank.max_health), (0, 1));
@@ -380,7 +450,20 @@ fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
             "spectator_target_unavailable"
         );
     }
-    simulation.remove_battle_participant(&mut delivery, id, ParticipantId::bot(52));
+    let last_ally = ParticipantId(5);
+    battle
+        .players
+        .get_mut(&last_ally)
+        .unwrap()
+        .apply_damage(100, now, &tracing::Span::none());
+    battle.publish_death(
+        &mut delivery,
+        &wire,
+        last_ally,
+        42,
+        100,
+        avatar::SHOT_ATTACK_REASON,
+    );
     assert_eq!(delivery.viewpoints.last(), Some(&(SHOOTER, 12)));
     assert_eq!(simulation.active[&id].players[&SHOOTER].spectating, None);
 }
@@ -684,7 +767,7 @@ fn completing_entry_after_destruction_corrects_the_owners_health_and_weapon_hud(
         .find(|item| item.quantity > 0)
         .unwrap();
     let descriptor = (i32::from(equipment.id) << 8) | 11;
-    let (mut launch, ids) = battle_launch(&[1, 2, 2], Default::default(), None);
+    let (mut launch, ids) = battle_launch(&[1, 2, 2], Default::default());
     launch.participants[0].vehicle.fittings.consumables = vec![descriptor];
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
         panic!("Expected a prepared arena")
@@ -695,8 +778,6 @@ fn completing_entry_after_destruction_corrects_the_owners_health_and_weapon_hud(
     player.entry_pending = true;
     let bootstrap = player
         .entry
-        .as_ref()
-        .unwrap()
         .encode(
             &wire.dispatch,
             battle.map.geometry.clone(),

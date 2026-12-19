@@ -18,12 +18,11 @@ observed client behavior and wire evidence.
 ## Battle flow and progression
 
 An [admin launch](admin.md#launch-a-training-battle) uses the Training arena
-with an assigned roster. Bots start ready, appear in the arena roster and
-participate in collision, damage and team elimination. An undriven bot can
-still be pushed by other vehicles. A [bot controller](bot-control.md) can drive
-the same tank through the Battles contract. The native roster marks bots with
-an empty `avatarSessionID`, matching `PlayerInfoVO.isBot` in the client
-reference.
+with an assigned roster. Player Sessions admits each [bot](bot-control.md)
+through a temporary login at launch. Every participant has a Mercury
+connection and a nonempty `avatarSessionID` in the native roster. A stationary
+client enters the arena and reports readiness. Its tank can take damage, be
+pushed by other vehicles and count toward team elimination.
 
 The [round model](../src/battles/src/domain/round.rs) decides results from the
 trigger and the teams with surviving combat vehicles. After a projectile impact and its splash, the team with the surviving
@@ -64,8 +63,10 @@ countdown and the battle duration defined by the selected map. Global chat is di
 [native queue protocol](#random-battle-queue-protocol) and the
 [arena launch contract](../src/battles/src/contract.rs).
 
-When the last human client finishes starting its vehicle visuals and sends
-`Avatar.setClientReady`, the server starts the countdown. Bots enter ready.
+The server starts the countdown when every remaining client has sent
+`Avatar.setClientReady` or the loading deadline expires. The game client sends
+this method after starting its vehicle visuals. Automated clients send it
+through the same Avatar method.
 Each visible Vehicle, including the driver's tank, carries the starting dog
 tag from the client catalog. The client reads its background and engraving
 while attaching vehicle visuals and camera matrices. A missing component can
@@ -222,8 +223,8 @@ last recipients is inferred from that rule and direct radio sharing.
 
 Friendly vehicles can also be seen visually when a radio is out of range or
 destroyed. Losing both visual and radio contact freezes the last reported
-allied marker. The same seat projection supplies native Vehicle creation,
-minimap position and health beyond draw range, and connector snapshots.
+allied marker. Each seat receives native Vehicle creation, minimap position
+and health updates according to these visibility rules.
 
 Sixth Sense alerts the target three seconds into a continuous spotted period
 by default. A trained alert-delay modifier changes the deadline. The server
@@ -302,22 +303,27 @@ feedback. The client reserves shot-result voice cues for the firing player.
 A dedicated observer starts on a living ally, preferring a ready tank in roster
 order. It can subsequently follow either team. If a followed vehicle dies or is
 removed, the server selects a surviving ally or returns the viewer to their own
-vehicle. A dedicated observer can press Space to use a human driver's camera
-when the client supplies its mode, aim point and zoom. A controlled bot SPG
-also supplies a strategic camera while aiming. In strategic or artillery
-view, the observer's camera can move in world space while the selected tank
+vehicle. A dedicated observer can press Space to use a driver's camera
+when the client supplies its mode, aim point and zoom. QuickyBaby sends
+a separate [`Vehicle.setRemoteCamera` sample](../bots/wot-client/src/infrastructure/controls.rs)
+alongside its strategic aim command. In strategic or artillery view,
+the observer's camera can move in world space while the selected tank
 continues to supply visibility and HUD state. Returning to follow view
 reattaches the Avatar to the hull. When a driver disconnects, first-person
 observers return to follow view and can continue watching the living tank.
 The arena keeps that tank’s health, module damage and repairs current on the
-spectator’s HUD for as long as it remains selected. Bots supply movement and gun direction for the follow camera. When a bot controller detaches, observers watching its strategic view return to follow view. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
+spectator’s HUD for as long as it remains selected. See the [replay evidence](battle-replays.md#postmortem-target-switches-on-munich-glacier-and-pilsen).
 
 Readiness persists for the rest of the battle once a combatant has connected
 and reported ready. Destruction sets the roster's killed state independently.
 The native scoreboard dims a destroyed tank and uses a red cross for its
 status. A departing player's vehicle brakes and stays in the simulation. When
-the last human combatant from a team leaves, its living tanks are destroyed
-and the client shows its localized lost-in-battle message.
+the last connected combatant on a team leaves, its living tanks are destroyed
+and the client shows its localized lost-in-battle message. In a battle with
+temporary seats, Player Sessions disconnects a team's automated clients when
+its last human driver leaves and another human remains in the arena. When the
+last human leaves the arena, Player Sessions requests closure. An undecided
+round ends in a technical draw. A decided round retains its result and timer.
 
 ### Vehicle countdowns at destruction
 
@@ -1352,8 +1358,10 @@ damage, an armor block, or no contact. [Client destruction settings](references/
 
 QuickyBaby reads stock shell and fragment definitions to estimate whether one
 shot can reach an enemy behind destructible cover. A round can also clear cover
-for a follow-up. Each seat observes native destruction within its own draw
-range and sightline. [Bot control](bot-control.md#map-alignment-and-visibility)
+for a follow-up. The server sends native `AreaDestructibles` updates to
+every entered seat, including events beyond draw range or behind cover.
+Later arrivals receive the accumulated state at entry. The graphical client
+decides what to display. [Bot control](bot-control.md)
 
 The 2026-11-23 production WGUS lookup reported EU SD build `2.4.1.5514`.
 The registered EU client matched that build in Game Center metadata and
@@ -1416,9 +1424,8 @@ The graphical client chooses how to render the shell effect.
 
 A live SPG’s native `Avatar.moveTo` supplies the detached camera position in
 strategic and trajectory view. Rebinding to its own vehicle restores the hull
-as the view center. First-person observers can follow a driver’s camera. The
-strategic shot point supplies a fallback for bot-controlled views. These
-camera inputs affect tracer delivery independently of spotting and gun aim.
+as the view center. First-person observers can follow a driver’s camera.
+These camera inputs affect tracer delivery independently of spotting and gun aim.
 
 The **Minimum hidden artillery tracer offset** defaults to 10 m. **Additional
 random artillery tracer offset** defaults to 20 m. Both accept finite

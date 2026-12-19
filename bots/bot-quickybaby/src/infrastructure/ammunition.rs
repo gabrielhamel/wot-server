@@ -19,7 +19,7 @@ pub(super) struct EquippedVehicle {
 }
 
 impl EquippedVehicle {
-    pub(super) fn from_loadout(loadout: &wot_bot_protocol::Loadout) -> Option<Self> {
+    pub(super) fn from_loadout(loadout: &wot_client::Loadout) -> Option<Self> {
         let vehicle = u32::try_from(loadout.vehicle_type_id?).ok()?;
         if vehicle & 15 != 1 {
             return None;
@@ -140,7 +140,7 @@ impl EquippedVehicle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wot_bot_protocol as api;
+    use wot_client as api;
     use wot_screenplay::Actor;
 
     #[test]
@@ -157,9 +157,7 @@ mod tests {
                 chassis: Some(compact(stock.chassis, 2)),
                 turret: Some(compact(stock.turret, 3)),
                 gun: Some(compact(stock.gun, 4)),
-                ..Default::default()
             }),
-            ..Default::default()
         };
         let equipped = EquippedVehicle::from_loadout(&wire).unwrap();
         let loadout = mechanic

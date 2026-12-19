@@ -36,10 +36,10 @@ with `WOT_DATABASE_URL` to keep it out of process arguments, or pass
 | `--private-key` | Required. Path to the RSA login key. Its public key is exported alongside it with a `.pubkey` extension. |
 | `--login-bind` | `0.0.0.0:20016` UDP. |
 | `--base-bind` | `0.0.0.0:20017` UDP for BaseApp and TCP for native XMPP. Port zero selects a port available on both transports. |
-| `--bot-bind` | `0.0.0.0:20018` TCP for the unauthenticated [bot connector API](bot-control.md). |
+| `--bot-bind` | `127.0.0.1:20018` TCP for [connector management](bot-control.md#remote-connectors). Remote binds require mutual TLS. |
 | `--advertised-base` | Automatically choose the route to each client. Pass an address such as `192.168.1.10:20017` for an explicit handoff destination. |
 | `--db-connections` | `16` maximum PostgreSQL connections, allowed range 1–256. |
-| `--max-clients` | `256` admitted clients and pending session handoffs, allowed range 1–256. |
+| `--max-clients` | `256` admitted clients and pending handoffs, including reserved temporary seats. Allowed range 1–256. Random Battles need at least 30 slots. |
 | `--max-pending` | `32` pending login requests, allowed range 1–256. |
 | `--disable-training-room` | Hide the Training Room card and disable room creation. With arena definitions available, both are enabled by default. |
 | `--periphery-id` | `250`. Match the `periphery_id` on the clients' server-list entry for Training Room invitations. |
@@ -159,7 +159,7 @@ live in presentation. The
 
 ## Protocol implementation
 
-The server owns its [Mercury adapter](../src/shared-infrastructure/src/mercury) for
+The server owns its [Mercury adapter](../src/shared-infrastructure/mercury/src/mercury) for
 UDP packet and bundle framing, LoginApp RSA, BaseApp Blowfish and dynamic
 entity dispatch. [Player Sessions](../src/player-sessions/README.md) binds
 Account RPCs for the garage. [Battles](../src/battles/README.md) binds arena
@@ -171,7 +171,7 @@ has its own bounded Rust request and output queues. Battles returns an opaque
 preparation ID that the gateway uses to find the pending launch. The gateway
 revalidates the roster before the arena handoff and owns UDP delivery.
 Both adapters validate their method tables and creation layout
-against the configured bundle. The [shared codecs](../src/shared-infrastructure/src/infrastructure/client_formats/README.md)
+against the configured bundle. The [shared codecs](../src/shared-infrastructure/mercury/src/client_formats/README.md)
 read packed resources and serialize Python values for Player Sessions and Accounts.
 
 A standalone checkout builds with `cargo build --locked`. See the

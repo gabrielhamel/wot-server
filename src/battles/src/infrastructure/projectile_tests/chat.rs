@@ -9,7 +9,7 @@ use wot_platform::mercury::app::entity::Bytes;
 fn loading_recipients_get_only_their_own_channels_history_on_entry() {
     let (battle_id, mut battle, _) = projectile_battle(&[1, 1, 1, 2, 1]);
     for player in battle.players.values() {
-        let ScriptValue::Dict(properties) = &player.entry.as_ref().unwrap().base_properties else {
+        let ScriptValue::Dict(properties) = &player.entry.base_properties else {
             panic!("expected Avatar BASE_AND_CLIENT properties");
         };
         let ScriptValue::String(wot_platform::mercury::script::StringValue::String(session_id)) =

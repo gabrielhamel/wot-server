@@ -43,6 +43,7 @@ pub(crate) fn initialize(resources: &ResourceBundle) -> Result<Option<Otlp>> {
 fn export_targets(bot_level: LevelFilter) -> Targets {
     Targets::new()
         .with_target("bot_quickybaby", bot_level)
+        .with_target("wot_client", bot_level)
         .with_target("wot_resources", LevelFilter::INFO)
         .with_target("wot_telemetry", LevelFilter::INFO)
 }
@@ -63,3 +64,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+pub(super) mod capture;

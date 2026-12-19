@@ -1,4 +1,4 @@
-//! Versioned wire contract shared by Battles and external bot clients.
+//! Connector management contract shared by Player Sessions and external controllers.
 #![forbid(unsafe_code)]
 
 tonic::include_proto!("wot.bot.v1");

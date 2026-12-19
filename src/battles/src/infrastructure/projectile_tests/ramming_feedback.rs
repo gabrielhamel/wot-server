@@ -25,12 +25,10 @@ fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() 
             (VICTIM, hit(12, 12, false)),
             (SHOOTER, hit(32, 3, false)),
         ] {
-            pending
-                .record(&mut delivery, seat, event, start, true)
-                .unwrap();
+            pending.record(&mut delivery, seat, event, start).unwrap();
         }
         pending
-            .record(&mut delivery, SHOOTER, hit(22, 77, false), at(300), true)
+            .record(&mut delivery, SHOOTER, hit(22, 77, false), at(300))
             .unwrap();
     });
     pending.clear(VICTIM);
@@ -64,7 +62,7 @@ fn ramming_hud_batches_by_recipient_opponent_and_direction_after_the_last_hit() 
     delivery.reject_hud = Some(VICTIM);
     for seat in [SHOOTER, VICTIM] {
         pending
-            .record(&mut delivery, seat, hit(32, 1, false), at(2000), true)
+            .record(&mut delivery, seat, hit(32, 1, false), at(2000))
             .unwrap();
     }
     pending.deliver_due(&mut delivery, at(3000));
@@ -122,7 +120,6 @@ fn full_damage_fields_split_before_the_next_hit_without_losing_hp_or_count() {
                         ..hit(22, amount, false)
                     },
                     now,
-                    true,
                 )
             })
             .unwrap();

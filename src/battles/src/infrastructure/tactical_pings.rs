@@ -87,7 +87,6 @@ impl Battle {
             if recipient.team != player.team
                 || !recipient.entered
                 || recipient.departed
-                || recipient.entry.is_none()
                 || (peer != sender
                     && ping
                         .private_target

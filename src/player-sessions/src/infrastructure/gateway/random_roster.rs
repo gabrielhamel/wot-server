@@ -2,23 +2,21 @@ use super::{battles::vehicle_loadout, *};
 use crate::domain::matchmaking::{Teams, TierWindow};
 use wot_accounts::contract::{CustomBattleLoadout, MatchmakingVehicle};
 use wot_battles::contract::{
-    BattleLaunch, BattleMode, BattleParameters, BattleParticipant, BotBehavior, RANDOM_TEAM_SIZE,
-    bots::{BotAssignment, BotId},
+    BattleLaunch, BattleMode, BattleParameters, BattleParticipant, RANDOM_TEAM_SIZE,
 };
 
 pub(super) const RANDOM_BATTLE_SEATS: usize = 2 * RANDOM_TEAM_SIZE;
 
 struct BotSeat {
-    id: BotId,
+    identity: temporary::Identity,
     name: String,
-    behavior: BotBehavior,
 }
 
 impl Gateway {
     pub(super) fn prepare_random_roster(
         &mut self,
         players: Vec<BattleParticipant>,
-    ) -> Result<(BattlePreparationId, Vec<BotAssignment>)> {
+    ) -> Result<(BattlePreparationId, usize)> {
         anyhow::ensure!(
             (1..=RANDOM_BATTLE_SEATS).contains(&players.len()),
             "Invalid Random Battle player count"
@@ -30,30 +28,31 @@ impl Gateway {
         let ids: Vec<_> = (0..RANDOM_BATTLE_SEATS)
             .map(|_| self.reserve_battle_entity_ids())
             .collect();
-        let connectors = self.battle_worker.bot_connectors();
-        let mut assignments = Vec::new();
+        let mut seats = Vec::new();
+        let mut bots = Vec::new();
         let mut name_counts = HashMap::new();
-        let bots = ids
-            .iter()
-            .skip(players.len())
-            .map(|entities| {
-                let id = BotId(entities.vehicle);
-                let (controller, behavior) = match connectors.reserve_random(id) {
-                    Some((name, assignment)) => {
-                        assignments.push(assignment);
-                        (name, BotBehavior::Connector)
-                    }
-                    None => ("Stationary".to_owned(), BotBehavior::Stationary),
-                };
-                let name = numbered_name(&mut name_counts, controller);
-                BotSeat { id, name, behavior }
-            })
-            .collect();
+        let mut assignments = 0;
+        for _ in players.len()..RANDOM_BATTLE_SEATS {
+            let (controller, remote) = match self.connectors.reserve_random() {
+                Some((name, reservation)) => {
+                    assignments += 1;
+                    (name, Some(reservation))
+                }
+                None => ("Stationary".to_owned(), None),
+            };
+            let seat = self.reserve_seat(remote)?;
+            bots.push(BotSeat {
+                identity: seat.identity,
+                name: numbered_name(&mut name_counts, controller),
+            });
+            seats.push(seat);
+        }
         let catalog = self.catalog.clone();
         let id = self.battle_worker.prepare_with_roster(
             move || form_random_battle(&catalog, arena, duration, players, bots),
             ids,
         )?;
+        self.temporary.begin(id, seats, true);
         Ok((id, assignments))
     }
 }
@@ -149,14 +148,13 @@ fn assemble_teams(
             tracing::Span::current().record("output.bots.unavailable_vehicle_count", unavailable);
         };
         participants.push(BattleParticipant {
-            id: ParticipantId::bot(bot.id.0),
-            account_id: 0,
+            id: bot.identity.id,
+            account_id: bot.identity.public_id,
             name: bot.name,
             team: team.add(tank),
             tactical_unit: None,
             is_host: false,
             observer: false,
-            bot_behavior: Some(bot.behavior),
             customization_display_type: 2,
             vehicle: vehicle_loadout(vehicle),
         });

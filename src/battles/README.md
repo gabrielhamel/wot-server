@@ -8,9 +8,9 @@ advances rounds, resolves vehicle controls and hits, and replicates battle state
 to connected players. Active battles and simulation state live in memory.
 
 For Random Battles the launch carries the regular arena mode and battle tier.
-Battles admits stock bot vehicles and equipped player vehicles through the
-same arena path as Training. Its connector registry reserves each requested
-bot seat on a randomly selected controller with available capacity.
+Battles admits stock and equipped vehicles through the same arena path as
+Training. Each participant has a live session, a team, a vehicle and a role
+as a combatant or observer.
 
 [Game Resources](../resources/) loads arena variants, terrain, water and static
 collision records. Battles selects launchable variants, builds Rapier colliders
@@ -21,13 +21,11 @@ the same static map reader in its own process.
 invitations, membership and team confirmation. Player Sessions delivers room
 updates and handles the handoff between the garage and the arena. When the room
 is ready, Player Sessions resolves equipped vehicles through Accounts and
-submits the map, duration and assigned roster to Battles. A dashboard launch submits
-the same Training battle mode and can include bots. Battles
-gives bots a vehicle and a roster row and marks them ready. Bots share the
-player simulation. Stationary seats start idle. An admin can assign seats to
-a connected client through the [gRPC bot contract](../../docs/bot-control.md).
-One connector stream can control seats across multiple arenas. Each seat sees a spotted vehicle's rendered components, public track condition and native-precision gun angles. The connector computes its own aim estimates.
-The last connected player's departure releases the arena and its bots.
+submits the map, duration and assigned roster to Battles. Dashboard launches use
+the same Training battle mode. For [automated seats](../../docs/bot-control.md),
+Player Sessions manages connector assignments and temporary logins. Battles
+receives an ordinary roster. Every seat enters over Mercury, reports readiness
+and receives the native updates addressed to its session.
 
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
 game's rules to the current Training implementation and identifies open work.
@@ -35,7 +33,7 @@ game's rules to the current Training implementation and identifies open work.
 | Source directory | Responsibilities |
 | --- | --- |
 | `domain/` | Round timing, phase transitions and typed outcomes, vehicle movement and world contact, aim, ammunition, hit resolution, consumable effects and cooldowns, fire progression, drowning countdowns, direct detection and radio sharing. |
-| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar, vehicle and bot commands and bot observations. |
+| `application/` | Participant identity, launch inputs, roster eligibility and typed Avatar and vehicle commands. |
 | `infrastructure/` | In-memory arena and participant lifecycle, bundled arena definitions, terrain and obstacle collision, and native battle payload encoders. The delivery port connects those encoders to the local Mercury adapter. |
 | [`chat/`](src/chat) | Chat audience, text, cooldown and history rules, the typed messenger request, and the native codec for chat requests and notifications. |
 
@@ -71,7 +69,7 @@ The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live
 arena state and the 100 ms tick. A bounded queue carries activation, entry,
-Avatar and vehicle commands, and disconnects. A bounded FIFO carries Mercury
+Avatar and vehicle commands, disconnects and arena closure requests. A bounded FIFO carries Mercury
 deliveries and garage returns to Player Sessions. Position snapshots carry each participant’s visible entities over unreliable UDP. Under output pressure the simulation task drops position
 snapshots and waits for space to enqueue ordered deliveries. The gateway
 disconnects a participant whose command cannot be queued and retries cleanup
@@ -91,11 +89,9 @@ the launch and passing the prepared arena to the simulation task. Both tasks
 share the server process. The gateway assigns native scenery controller IDs
 from the same sequence as other arena entities before activation. Each queued
 operation retains its originating span.
-The gRPC adapter uses per-seat bounded delivery and a dedicated input queue.
-Connector sessions and transport encoding run outside the simulation worker.
-The Battles bot contract supplies the connector ID type used to validate
-dashboard choices and reserve connector seats. HTTP and gRPC carry its
-string representation.
+Player Sessions can query the prepared arena’s combatants and teams with
+`PreparedBattle::combatants`. Observers are excluded.
+
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
 The [round model](src/domain/round.rs) decides the outcome from the clock,
@@ -107,7 +103,12 @@ encodes the Avatar, space and component messages for up to four players at a
 time. The simulation completes each entry as its encoding finishes and adds
 current vehicle, roster and round state. The Battle ID is allocated
 independently of the Training Room ID. When a participant leaves early, Battles
-updates the remaining players. At the end of a round, Battles publishes the
+updates the remaining players. If a team loses its last connected combatant,
+the simulation destroys its remaining vehicles. Player Sessions can also
+request arena closure via `BattleWorker::close_arena`. The round keeps its
+existing result or records a technical draw if still undecided.
+
+At the end of a round, Battles publishes the
 outcome through the [round wire adapter](src/infrastructure/wire/round.rs),
 which converts it into the native result and period messages. Battles
 continues pose and chassis replication while vehicles coast to a
@@ -154,24 +155,21 @@ replicates penetration marks. The auto-aim lock follows a spotted vehicle's
 hull and updates the aiming point before launch. See [projectile
 flight](../../docs/battle-mechanics.md#projectile-flight).
 
-The shooter receives damage feedback about visible victims. The bot projection
-identifies an attacker to the victim only when that seat can already identify
-the other vehicle. A visible muzzle flash identifies the firing vehicle. A
+The shooter receives damage feedback about visible victims. A
+visible muzzle flash identifies the firing vehicle. A
 visible tracer carries its segment’s start and unit direction. Artillery tracers
 enter the recipient’s 565 m draw sphere during flight. The shooter can be
 outside it. Opposing seats also receive the terminal minimap impact marker.
 Ramming delivers the native critical-hit cue immediately and groups repeated
 HP losses by opponent and direction for the damage log.
-[Bot combat observations](src/infrastructure/bots/observations.rs)
 
-Battles projects native scenery destruction to each living seat using draw range and
-sightlines to the rendered part. The initial snapshot and subsequent updates
-identify the native object and part. [Bot control](../../docs/bot-control.md#map-alignment-and-visibility)
+[Native scenery replication](src/infrastructure/scenery/mod.rs) sends each
+changed chunk’s `AreaDestructibles` state to all entered participants. Later
+arrivals receive the accumulated state at entry. These updates can describe
+events outside the recipient’s current view.
 
 | Term | Meaning |
 | --- | --- |
-| Bot | A combat tank and roster entry with idle controls or a connector assignment. It shares player tank physics, combat and spotting rules. |
-| Bot connector | One live gRPC registration with a display name and a session ID. It receives seat events and issues commands for the seats assigned to it. |
 | Battle | A live match on one arena with an assigned roster and round clock. |
 | Arena | The shared space where the battle runs, identified by its geometry and gameplay variant. |
 | Participant | A connected player assigned to a team with a combat or observer vehicle. |

@@ -215,9 +215,12 @@ the combined hull and module weight against the selected suspension's limit.
 Apply stays disabled above that limit until you pick a higher-capacity
 suspension or lighter modules. The server checks the combination at launch. An owned loadout keeps its ammunition when the new weapon
 can carry it and uses the new weapon's default when it cannot.
-Set all counts to zero to test a bot with an empty ammo rack. Bots use the
-same physics and combat rules as idle player tanks. Collisions can push them,
-and they carry no driver inputs.
+Set all counts to zero to test a bot with an empty ammo rack. Each bot connects with a
+temporary session when you start the battle. The launch waits for these
+connections before moving players out of their garages. No account setup
+is needed. Every driver uses the native client protocol, including idle
+Stationary drivers. The dashboard server allows up to 90 seconds for a launch
+with temporary seats. Allow that response time through any reverse proxy.
 
 Start with at least one connected player and a combat vehicle on each team.
 A single player can face a team of bots. The roster holds up to 30 entrants.

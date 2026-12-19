@@ -67,7 +67,6 @@ impl TrainingSeat {
             tactical_unit: None,
             is_host: self.is_host,
             observer: self.seat == ReadySeat::Observer,
-            bot_behavior: None,
             customization_display_type: snapshot.customization_display_type(),
             vehicle,
         })
@@ -447,6 +446,6 @@ impl Gateway {
             None,
         );
         room.broadcast(&mut self.base, ROSTER, room.roster_snapshot(), None);
-        Ok(self.activate_battle(battle, start, Vec::new(), handoff))
+        Ok(self.activate_battle(battle, start, None, handoff))
     }
 }

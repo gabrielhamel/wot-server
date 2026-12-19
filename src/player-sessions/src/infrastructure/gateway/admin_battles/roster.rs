@@ -5,7 +5,7 @@ use crate::application::admin_battles::{
 use crate::infrastructure::gateway::battles::{observer_battle_loadout, vehicle_loadout};
 use std::sync::Arc;
 use wot_accounts::contract::{PreparedAccount, garage::GarageQueries};
-use wot_battles::contract::{BattleParticipant, ParticipantId, bots::BotId};
+use wot_battles::contract::{BattleParticipant, ParticipantId};
 
 pub(super) struct SelectedPlayer {
     pub participant: ParticipantId,
@@ -16,7 +16,7 @@ pub(super) struct SelectedPlayer {
 pub(super) fn project(
     catalog: &GarageQueries,
     selections: Vec<SelectedPlayer>,
-    bots: Vec<(BotId, TrainingBattleBot)>,
+    bots: Vec<(super::temporary::Identity, TrainingBattleBot)>,
 ) -> Result<Vec<BattleParticipant>, TrainingBattleError> {
     let mut participants = Vec::with_capacity(selections.len() + bots.len());
     for selection in selections {
@@ -28,14 +28,13 @@ pub(super) fn project(
             .map_err(projection_failed)?
             .ok_or(TrainingBattleError::InvalidBot)?;
         participants.push(BattleParticipant {
-            id: ParticipantId::bot(id.0),
-            account_id: 0,
+            id: id.id,
+            account_id: id.public_id,
             name: format!("Bot {}", index + 1),
             team: bot.team,
             tactical_unit: None,
             is_host: false,
             observer: false,
-            bot_behavior: Some(bot.behavior),
             customization_display_type: 2,
             vehicle: vehicle_loadout(vehicle),
         });
@@ -77,7 +76,6 @@ impl SelectedPlayer {
             tactical_unit: self.player.tactical_unit,
             is_host: false,
             observer,
-            bot_behavior: None,
             customization_display_type: account.customization_display_type(),
             vehicle,
         })

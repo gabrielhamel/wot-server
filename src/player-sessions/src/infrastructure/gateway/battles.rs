@@ -4,7 +4,7 @@ use super::*;
 use wot_accounts::contract::BattleVehicle;
 use wot_battles::contract::{
     BattleEntityIds, BattleOutput, BattlePreparation, BattleQueueError, BattleStart,
-    ParticipantDeparture, PreparedBattle, VehicleLoadout, bots::BotAssignment,
+    ParticipantDeparture, PreparedBattle, VehicleLoadout,
 };
 
 const DELIVERY_BUDGET: usize = 256;
@@ -70,6 +70,7 @@ pub(super) struct GarageHandoff {
 pub(super) struct RosterHandoff {
     pub handed_off: usize,
     failed: Vec<ParticipantId>,
+    owners: Vec<ParticipantId>,
 }
 
 impl GarageHandoff {
@@ -103,39 +104,56 @@ impl Gateway {
         players: impl Iterator<Item = GarageHandoff>,
         room_id: Option<u32>,
     ) -> RosterHandoff {
-        let mut handed_off = 0;
+        let mut owners = Vec::new();
         let mut failed = Vec::new();
         for player in players {
             if self.handoff_to_arena(player, room_id) {
-                handed_off += 1;
+                owners.push(player.participant);
             } else {
                 failed.push(player.participant);
             }
         }
+        let handed_off = owners.len();
         let span = tracing::Span::current();
         span.record("output.players.handoff_count", handed_off);
         if !failed.is_empty() {
             span.record("otel.status_code", "ERROR");
         }
-        RosterHandoff { handed_off, failed }
+        RosterHandoff {
+            handed_off,
+            failed,
+            owners,
+        }
     }
 
     pub(super) fn activate_battle(
         &mut self,
         mut battle: PreparedBattle,
         start: BattleStart,
-        assignments: Vec<BotAssignment>,
+        request: Option<BattlePreparationId>,
         handoff: RosterHandoff,
     ) -> usize {
         battle.assign_scenery_entities(|| self.base.reserve_entity_id());
-        start.start_with_connectors(battle, assignments);
+        let clients = request
+            .map(|id| {
+                self.activate_temporary(
+                    id,
+                    &battle,
+                    handoff.owners.iter().chain(&handoff.failed).copied(),
+                )
+            })
+            .unwrap_or_default();
+        start.start(battle);
+        for (participant, client) in clients {
+            let result = self.battle_worker.enter(participant);
+            self.handle_battle_submission(client, result);
+        }
         let parent = tracing::Span::current();
-        self.battle_departures.extend(
-            handoff
-                .failed
-                .into_iter()
-                .map(|participant| (participant, parent.clone())),
-        );
+        for participant in handoff.failed {
+            self.release_owner(participant);
+            self.battle_departures
+                .push_back((participant, parent.clone()));
+        }
         handoff.handed_off
     }
 
@@ -182,12 +200,29 @@ impl Gateway {
         }
     }
 
-    fn complete_preparation(&mut self, pending: PendingBattle, result: Result<BattlePreparation>) {
+    pub(super) fn finish_preparation(
+        &mut self,
+        request: BattlePreparationId,
+        result: Result<BattlePreparation>,
+    ) {
+        let Some(pending) = take_preparation(&mut self.pending_battles, request) else {
+            return;
+        };
+        self.complete_preparation(request, pending, result);
+    }
+
+    fn complete_preparation(
+        &mut self,
+        request: BattlePreparationId,
+        pending: PendingBattle,
+        result: Result<BattlePreparation>,
+    ) {
         match pending {
-            PendingBattle::Admin(battle) => self.complete_admin_battle(battle, result),
-            PendingBattle::Random(battle) => self.complete_random_battle(battle, result),
+            PendingBattle::Admin(battle) => self.complete_admin_battle(request, battle, result),
+            PendingBattle::Random(battle) => self.complete_random_battle(request, battle, result),
             PendingBattle::Training(battle) => self.complete_training_preparation(battle, result),
         }
+        self.temporary.cancel(request, &mut self.base);
     }
 
     pub(super) fn poll_battles(&mut self) {
@@ -222,6 +257,7 @@ impl Gateway {
                 } => {
                     parent.in_scope(|| {
                         for (participant, departure) in participants {
+                            self.temporary.round_ended(participant);
                             self.return_from_battle(participant, departure);
                         }
                     });
@@ -241,12 +277,15 @@ impl Gateway {
                 Err(BattleQueueError::Full | BattleQueueError::Closed) => break,
             }
         }
+        if self.battle_departures.is_empty() {
+            self.close_unattended();
+        }
         for _ in 0..PREPARATION_BUDGET {
             let Some(prepared) = self.battle_worker.try_prepared() else {
                 break;
             };
-            if let Some(pending) = take_preparation(&mut self.pending_battles, prepared.request) {
-                self.complete_preparation(pending, prepared.result);
+            if let Some(result) = self.temporary.defer(prepared.request, prepared.result) {
+                self.finish_preparation(prepared.request, result);
             }
         }
         let failed_task = if self.battle_worker.is_stopped() {
@@ -257,8 +296,8 @@ impl Gateway {
             None
         };
         if let Some(reason) = failed_task {
-            for pending in std::mem::take(&mut self.pending_battles).into_values() {
-                self.complete_preparation(pending, Err(anyhow::anyhow!("{reason}")));
+            for (request, pending) in std::mem::take(&mut self.pending_battles) {
+                self.complete_preparation(request, pending, Err(anyhow::anyhow!("{reason}")));
             }
         }
         if self.battle_worker.is_stopped() && self.reserved_battle_seats() > 0 {
@@ -274,16 +313,11 @@ impl Gateway {
     }
 
     pub(super) fn handle_battle_control(&mut self, event: base::CellMethodEvent) {
-        let Some(session) = self.sessions.get(&event.client) else {
-            return;
-        };
-        let participant = ParticipantId(session.generation);
-        let in_arena = session.location == SessionLocation::Arena;
         event.span.in_scope(|| {
-            if !in_arena {
+            let Some(participant) = self.arena_participant(event.client) else {
                 event.span.record("output.outcome", "arena_unavailable");
                 return;
-            }
+            };
             let control = MercuryArena::vehicle_control(participant, &event);
             let result = self.battle_worker.vehicle_control(control);
             self.handle_battle_submission(event.client, result);
@@ -315,6 +349,22 @@ impl Gateway {
             return;
         };
         span.record("input.client.address", tracing::field::display(client));
+        if self.temporary.participant(client).is_some() {
+            if matches!(departure, ParticipantDeparture::Entered)
+                && let Err(error) = self
+                    .base
+                    .reset_player(client)
+                    .and_then(|()| self.base.flush_client(client))
+            {
+                span.record("otel.status_code", "ERROR");
+                error!(%error,"Could not deliver final arena reset");
+            }
+            self.temporary.remove(client);
+            self.base.disconnect_client(client);
+            span.record("output.outcome", "temporary_closed");
+            return;
+        }
+        self.release_owner(participant);
         match departure {
             ParticipantDeparture::Entered => match self.base.reset_player(client) {
                 Ok(()) => {

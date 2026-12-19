@@ -224,20 +224,31 @@ It checks a low wall crossing, a stop at a tall wall, and a ditch exit supported
 by the track ends. Each driver's exported trace connects its observed contact
 or climb to the replicated pose.
 
-The [bot connector cases](../src/battles/src/infrastructure/bots.rs) check
-gRPC registration, routing across battles and seats, stream cleanup, and
-bounded delivery. The admin battle E2E additionally runs the real connector
-listener alongside the gateway and inspects command and notification traces.
+The [Player Sessions connector cases](../src/player-sessions/src/application/connectors.rs)
+check registration, capacity, cancellations, scoped failures and reconnection.
+The [QuickyBaby session test](../bots/bot-quickybaby/src/infrastructure/session/tests.rs)
+uses a loopback gRPC server and a UDP listener. It rejects a malformed
+assignment before login, observes separate UDP sockets for two valid assignments
+on the same registration, fails one handshake and cancels the other. It checks
+the assignment error status and each session's trace parents.
+
+The [garage test peer](../tests/support/garage_peer.rs) resends unacknowledged
+reliable Mercury packets every 300 ms for up to 10 seconds while waiting for
+the server. A loopback test discards the first encrypted `EnableEntities`
+packet, verifies the retry has the same sequence and payload, and checks that
+the server's acknowledgment stops retransmission.
 
 The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
 Battle button commands from an encrypted garage. It checks refusal of an
 unowned tank, cancellation, queue statistics and the oldest player's 30-second
-deadline. A solo player receives 29 numbered stationary bots. A second match
-puts two humans on opposite teams and fills 28 seats with a registered gRPC
-controller. Both matches check the 15-a-side roster, disabled global chat,
-the request-to-handoff trace and the 30-second prebattle countdown with
-Training Rooms disabled. The test traces the countdown and delivery to every
-human back to the last player's native ready command. It decodes the starting
+deadline. A solo player receives 29 stationary clients. A second match
+puts two humans on opposite teams and assigns 28 seats to one registered
+connector. All 28 clients enter over Mercury. Each garage peer checks that
+a native snapshot acknowledges its `setClientReady` command. Both matches check the
+15-a-side roster, disabled global chat, the request-to-handoff trace and
+the 30-second prebattle countdown with
+Training Rooms disabled. The test traces all 30 deliveries back to the final
+native ready command and checks the parent of each temporary login. It decodes the starting
 dog tag on the driver's tank and each allied Vehicle, and checks that the
 Avatar rides the tank at its spawn during the countdown.
 
@@ -246,31 +257,32 @@ It launches the executable from an empty working directory with only
 `--endpoint`, assigns three seats across two teams on one map and checks that
 each sends drive commands after a single map load. The decision traces verify
 that the two allied seats see each other and the opposing seat has no connector
-teammate. A local OTLP collector verifies the registration log, command metrics
-and request-to-response traces, including a server-side rejection.
-The admin E2E compares a spotted vehicle’s rendered appearance with its native
-creation record and checks a second seat whose enemy is outside visibility.
+teammate. A [local OTLP collector](../tests/support/quickybaby_trace.rs)
+verifies the registration log and command metrics. It checks trace parents
+across gRPC registration and assignment and from each decision through the
+controller queue to the native `vehicle_moveWith` send.
+
 Resource-backed projectile tests verify that an unspotted shooter’s exact tracer
 origin and identity stay hidden while the victim still receives damage feedback.
 The Game Resources appearance tests vary private engine, fuel tank, radio and
 equipment and verify that the five public model identifiers stay identical.
 
 The E2E suite also loads the stock T1 Cunningham armor model in QuickyBaby and
-checks exposed hull and track shots. A per-seat scenery regression verifies which
-breaks the bot can see on entry, behind cover and after moving into range.
-
-A separate gRPC fixture gives two allied seats a nearby full-health enemy and
-a more distant low-health enemy. The wounded enemy starts beyond both guns’
-catalog ranges. Both seats resolve their gun geometry and shell ballistics
+checks exposed hull and track shots. A [firing fixture](../bots/bot-quickybaby/src/infrastructure/arena/firing.rs)
+feeds local client observations to two allied seats. It gives them a nearby
+full-health enemy and a more distant low-health enemy. The wounded enemy starts
+beyond both guns’ catalog ranges. Both seats resolve their gun geometry and shell ballistics
 from their equipped module IDs. After the enemy moves within reach, the fixture
 checks ordinary and strategic aim at that enemy and waits for loaded ammunition
 before firing. Resource-backed observer tests check native strategic camera
-delivery and the return to the follow camera on detach. The cover fixture checks that a permanent wall behind a
-breakable blocks fire, then exercises a clearing shot and a follow-up against
+delivery and the return to the follow camera on detach. The
+[cover fixture](../bots/bot-quickybaby/src/infrastructure/arena/cover.rs)
+checks that a permanent wall behind a breakable blocks fire, then exercises
+a clearing shot and a follow-up against
 the exposed enemy after the seat observes a native break. Server projectile
 tests also cover a round that destroys the fragment and hits the enemy during
 the same flight. Map tests exercise solid geometry behind destructibles and
-the Munich replay approach to crushable scenery. [Packaged connector fixtures](../tests/support/quickybaby_firing.rs)
+the Munich replay approach to crushable scenery.
 
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.
@@ -308,19 +320,20 @@ efficiency, and ammunition projected into the arena loadout. The player
 enters in a catalog tank they do not own, drives and fires it, then returns
 to their existing garage. A second launch changes the modules and HP of an
 owned tank and verifies that the native vehicle carries its saved 3D style.
-The same flow attaches a scripted controller through the live Battles contract.
-It drives, aims, selects ammunition and fires in front of a Mercury peer,
-checks rejected inputs and hidden contacts, reattaches, and receives the
-terminal event. It checks exported span parent IDs from bot command through
-worker control and delivery. A resource-backed Battles test verifies contact
-loss and that a stalled controller leaves the bot ready with neutral drive.
-The gRPC flow covers empty connector discovery, rejection after a connector
-becomes unavailable, late registration, assignment with own loadout and
-filtered contacts, command routing and a terminal event. It also launches a
-parallel battle with a gRPC client that stops reading while submitting up to
-600 commands per second. The test checks that the slow client is removed and
-compares native pose cadence and average worker tick timing before and during
-the load.
+
+An assigned peer uses a one-time invitation to join through LoginApp and
+BaseApp. It enters the arena directly, skips the garage and receives the same
+roster as the player. The test closes the management stream, verifies a second
+login with the invitation fails, then drives, aims and fires over the existing
+Mercury connection. Both peers observe the movement, shot and tracer. Another
+launch compares ally position frames and checks that the hidden enemy is absent.
+The test covers empty connector discovery, unavailable connectors, late
+registration and removal after disconnect. A refused assignment cancels the
+invitation, rejects its credentials and frees the same connector for a retry.
+
+A separate battle runs a slow Mercury peer that stops reading while submitting
+up to 600 commands per second. The test compares native pose cadence and
+average worker tick timing before and during the load.
 
 The garage still reports the original modules and ammunition afterward. It also checks
 the overridden countdown in a decoded native period update, the garage

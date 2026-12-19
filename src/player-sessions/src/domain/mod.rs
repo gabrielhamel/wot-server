@@ -40,12 +40,17 @@ impl Admissions {
         }
     }
 
+    pub fn allocate(&mut self) -> Option<u64> {
+        self.next = self.next.checked_add(1)?;
+        Some(self.next)
+    }
+
     pub fn begin(&mut self, addr: SocketAddr, now: Instant) -> Option<u64> {
         self.expire(now);
         if self.pending.contains_key(&addr) || self.pending.len() >= self.capacity {
             return None;
         }
-        self.next = self.next.checked_add(1)?;
+        self.allocate()?;
         self.pending.insert(
             addr,
             PendingAdmission {

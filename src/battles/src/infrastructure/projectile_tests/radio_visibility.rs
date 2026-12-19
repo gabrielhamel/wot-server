@@ -28,9 +28,8 @@ fn only_the_spotters_radio_peers_receive_entity_and_minimap_updates() {
                     && body.get(1..5) == Some(&enemy.to_le_bytes())),
             expected
         );
-        let state = battle.bot_state(&battle.players[&peer], None);
         assert_eq!(
-            state.visible.iter().any(|contact| contact.vehicle == enemy),
+            battle.players[&peer].visible_vehicles.contains(&enemy),
             expected
         );
     }
@@ -40,25 +39,10 @@ fn only_the_spotters_radio_peers_receive_entity_and_minimap_updates() {
     let viewer = &battle.players[&VICTIM];
     assert!(!viewer.visible_vehicles.contains(&enemy));
     assert_eq!(viewer.minimap_positions[&enemy].position, [335, 0]);
-    let second = battle.bot_state(viewer, None);
     assert!(
-        second
-            .visible
-            .iter()
-            .all(|contact| contact.vehicle != enemy)
-    );
-    assert!(
-        second
-            .minimap
-            .iter()
-            .any(|contact| contact.vehicle == enemy && contact.x_metres == 335)
-    );
-    let isolated = battle.bot_state(&battle.players[&SHOOTER], None);
-    assert!(
-        isolated
-            .minimap
-            .iter()
-            .all(|contact| contact.vehicle != enemy)
+        !battle.players[&SHOOTER]
+            .minimap_positions
+            .contains_key(&enemy)
     );
 }
 
@@ -105,7 +89,7 @@ fn custom_spotting_distance_reveals_vehicles_beyond_five_hundred_metres() {
         ("spotting_draw_metres".to_owned(), 700.0),
     ]);
     let parameters = BattleParameters::from_overrides(&overrides).unwrap();
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters, None);
+    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
     prepare_spotting_vehicle(battle.players.get_mut(&SHOOTER).unwrap(), 0.0, 650.0, 0.0);
     prepare_spotting_vehicle(battle.players.get_mut(&VICTIM).unwrap(), 615.0, 500.0, 0.0);
     let start = battle.started_at;

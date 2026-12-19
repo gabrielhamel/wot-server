@@ -23,22 +23,18 @@ validation evidence and notes about breaking client changes.
 
 ## Bot knowledge and player parity
 
-A bot must never know more about a battle than a player in the same seat.
-Enforce this at the Battles connector boundary, including the in-process API,
-so every connector receives only information available to that player. Match
-the native recipient, visibility, precision, timing and lifetime of live
-observations. Reattachment must follow the same rules as entering the arena.
-Keep observations isolated across battles and opposing teams. Allies may
-coordinate using information they could observe and communicate as players.
+Bots use the native player network path. Keep registration and temporary seat
+admission in Player Sessions. Inside Battles, apply the same commands,
+recipient rules, visibility, precision, timing and lifetime to every seat.
+Preserve all native packets for that seat, including events a graphical client
+may hide. Do not filter them again for bots. Do not add a separate feed for
+private simulation state, server RNG or authoritative estimates.
 
-Send the selected arena, vehicle, module and shell identifiers. Resolve all
-information available from public game-client resources inside the connector.
-This applies even when the native client also receives the catalog value.
-Bots may infer tactics from those resources and their own observations. Compute estimates in the controller. Keep hidden enemy
-state, unseen events, server RNG, authoritative hit probabilities and private
-scenery durability inside the simulation. For each new observation, identify
-its native player-facing source and add regression coverage for who can and
-cannot receive it. See [bot control](docs/bot-control.md).
+Keep observations isolated across battles and opposing teams. Allies may
+coordinate from their own received observations. Resolve maps, models,
+modules and shells from public game resources in the connector. Compute
+estimates in the controller. For new observations, identify the native packet
+and cover who receives it. See [bot control](docs/bot-control.md).
 
 ## Research workspace
 

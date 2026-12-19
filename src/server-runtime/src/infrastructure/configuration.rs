@@ -49,8 +49,8 @@ pub(crate) struct Configuration {
     #[arg(long, default_value = "0.0.0.0:20017")]
     pub base_bind: SocketAddrV4,
 
-    /// IPv4 address and port for the unauthenticated bot connector gRPC service
-    #[arg(long, default_value = "0.0.0.0:20018")]
+    /// IPv4 address and port for the bot management service (remote connections require mutual TLS)
+    #[arg(long, default_value = "127.0.0.1:20018")]
     pub bot_bind: SocketAddrV4,
 
     /// IPv4 address and port advertised to remote game clients
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(defaults.resource_dir, PathBuf::from("resources"));
         assert_eq!(defaults.private_key, PathBuf::from("state/login.pem"));
         assert_eq!(defaults.login_bind, "0.0.0.0:20016".parse().unwrap());
-        assert_eq!(defaults.bot_bind, "0.0.0.0:20018".parse().unwrap());
+        assert_eq!(defaults.bot_bind, "127.0.0.1:20018".parse().unwrap());
         assert_eq!(defaults.base_bind, "0.0.0.0:20017".parse().unwrap());
         assert_eq!(defaults.web_bind, "0.0.0.0:8080".parse().unwrap());
         assert!(defaults.store_origin.is_none());

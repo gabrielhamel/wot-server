@@ -5,14 +5,11 @@ use super::{
     random_queue::QueuedPlayer,
     *,
 };
-use wot_battles::contract::{
-    BattleParticipant, BattlePreparation, BattleQueueError, bots::BotAssignment,
-};
+use wot_battles::contract::{BattleParticipant, BattlePreparation, BattleQueueError};
 
 pub(super) struct PendingRandomBattle {
-    players: Vec<QueuedPlayer>,
+    pub(super) players: Vec<QueuedPlayer>,
     handoffs: Vec<GarageHandoff>,
-    assignments: Vec<BotAssignment>,
     span: tracing::Span,
 }
 
@@ -80,7 +77,6 @@ impl Gateway {
                 tactical_unit: None,
                 is_host: false,
                 observer: false,
-                bot_behavior: None,
                 customization_display_type: account.customization_display_type(),
                 vehicle: vehicle_loadout(vehicle),
             });
@@ -91,7 +87,11 @@ impl Gateway {
             span.record("output.outcome", "no_ready_players");
             return;
         }
-        if self.reserved_battle_seats() + handoffs.len() > self.config.max_clients {
+        if self.admitted_count() + random_roster::RANDOM_BATTLE_SEATS.saturating_sub(handoffs.len())
+            > self.config.max_clients
+            || self.reserved_battle_seats() + random_roster::RANDOM_BATTLE_SEATS
+                > self.config.max_clients
+        {
             self.retry_random_queue(&tickets);
             span.record("output.outcome", "capacity_busy");
             return;
@@ -116,13 +116,12 @@ impl Gateway {
                 return;
             }
         };
-        span.record("output.bots.connector_count", assignments.len());
+        span.record("output.bots.connector_count", assignments);
         self.pending_battles.insert(
             id,
             PendingBattle::Random(PendingRandomBattle {
                 players: tickets,
                 handoffs,
-                assignments,
                 span,
             }),
         );
@@ -130,6 +129,7 @@ impl Gateway {
 
     pub(super) fn complete_random_battle(
         &mut self,
+        request: BattlePreparationId,
         pending: PendingRandomBattle,
         result: Result<BattlePreparation>,
     ) {
@@ -193,7 +193,7 @@ impl Gateway {
                 span.record("output.outcome", "handoff_failed");
                 return;
             }
-            let handed_off = self.activate_battle(*battle, start, pending.assignments, handoff);
+            let handed_off = self.activate_battle(*battle, start, Some(request), handoff);
             self.finish_random_queue(players, true);
             span.record(
                 "output.outcome",

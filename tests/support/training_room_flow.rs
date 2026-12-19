@@ -3064,9 +3064,29 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             })
     }));
 
+    let launch = training_launch_span(&traces, host, "5109");
+    let avatars: Vec<_> = traces
+        .iter()
+        .filter(|s| {
+            s.name == "battles.enter" && s.span_context.trace_id() == launch.span_context.trace_id()
+        })
+        .filter_map(|s| attribute(s, "input.entity_id"))
+        .collect();
+    assert_eq!(avatars.len(), 2);
+    let controls: std::collections::HashSet<_> = traces
+        .iter()
+        .filter(|s| {
+            s.name == "battles.control"
+                && has(s, "rpc.method", "vehicle_shoot")
+                && avatars.iter().any(|id| has(s, "input.entity_id", id))
+        })
+        .map(|s| s.span_context.span_id())
+        .collect();
+    let training_shot =
+        |span: &SpanData| span.name == "battles.shot" && controls.contains(&span.parent_span_id);
     let hit = traces
         .iter()
-        .find(|s| s.name == "battles.shot" && has(s, "output.outcome", "penetrated"))
+        .find(|s| training_shot(s) && has(s, "output.outcome", "penetrated"))
         .expect("training hit");
     assert!(has(hit, "ddd.bounded_context.name", "battles"));
     assert!(has(hit, "input.battle.combat_rng", "true"));
@@ -3199,7 +3219,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
     for outcome in impact_outcomes.into_iter().flatten() {
         let impact = traces
             .iter()
-            .find(|s| s.name == "battles.shot" && has(s, "output.outcome", outcome))
+            .find(|s| training_shot(s) && has(s, "output.outcome", outcome))
             .expect("scene impact traced");
         assert!(has(impact, "input.shell.kind", "2"));
         assert!(has(impact, "input.shell.caliber_mm", "37"));
@@ -3480,7 +3500,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
     let expiry = traces
         .iter()
         .find(|s| {
-            s.name == "battles.shot"
+            training_shot(s)
                 && has(s, "output.outcome", "range_expired")
                 && has(s, "output.projectile.termination", "range_expired")
                 && has(s, "input.shell.max_distance_metres", &range)

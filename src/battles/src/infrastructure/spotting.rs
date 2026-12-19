@@ -124,7 +124,7 @@ impl Battle {
             .min_by_key(|player| {
                 (
                     player.departed,
-                    !player.entered && player.entry.is_some(),
+                    !player.entered,
                     !player.ready,
                     player.roster_row,
                 )
@@ -169,6 +169,7 @@ impl Battle {
             .unwrap_or(viewer)
     }
 
+    #[cfg(test)]
     pub(super) fn project_visibility(
         &self,
         viewer: &Participant,
@@ -195,7 +196,7 @@ impl Battle {
                     return id == own || id == origin;
                 }
                 if everyone_visible {
-                    return target.entered || target.entry.is_none() || target.departed;
+                    return target.entered || target.departed;
                 }
                 draw_origin.distance_squared(target.tank.position)
                     <= self.parameters.spotting_draw_metres.powi(2)
@@ -355,10 +356,7 @@ impl Battle {
             if let Some(parent) = player.spotting_parent.take() {
                 causes.push(parent);
             }
-            if player.observer
-                || player.tank.health <= 0
-                || (!player.entered && player.entry.is_some() && !player.departed)
-            {
+            if player.observer || player.tank.health <= 0 || (!player.entered && !player.departed) {
                 continue;
             }
             let pose = (player.vehicle.position, player.vehicle.direction);
@@ -495,7 +493,6 @@ impl Battle {
                             input.entity_id = subject, input.arena.tick = tick,
                             output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
                         alert.in_scope(|| {
-                            delivery.bot_combat(peer, crate::application::bots::BotCombatEvent::SixthSense);
                             let result = wire.publish_sixth_sense(delivery, peer, viewer.spectating.is_some());
                             if let Err(error) = &result {
                                 alert.record("otel.status_code", "ERROR");

@@ -936,7 +936,7 @@ cannot be determined from playback records. The
 [battle simulation](../src/battles/src/infrastructure/mod.rs) produces a
 snapshot for each 100 ms tick. Each recipient receives their own pose and every
 visible vehicle pose, including parked vehicles.
-[Mercury](../src/shared-infrastructure/src/mercury/app/base/mod.rs) packs
+[Mercury](../src/shared-infrastructure/mercury/src/mercury/app/base/mod.rs) packs
 the clock, Avatar pose and selected vehicle poses into one unreliable bundle.
 The gateway encodes each recipient's positions and applies channel sequencing,
 pending ACKs and encryption. The archived
@@ -1744,7 +1744,7 @@ fixtures identifies the upstream NRL selector and method payload sent on
 each keypress. The generic `NRL_MSG_TO_CELL` framing is documented by the
 Toolkit. Training currently skips that element. Capturing both presses in a
 Training battle would establish their encoding and confirm Training-mode
-behavior. [Client input handler](references/wot-src/sources/res/scripts/client/SightPointerComponent.py) · [NRL transport](references/wg-toolkit-rs/wg-toolkit/src/app/base/element.rs) · [Server ingress](../src/shared-infrastructure/src/mercury/app/base/mod.rs)
+behavior. [Client input handler](references/wot-src/sources/res/scripts/client/SightPointerComponent.py) · [NRL transport](references/wg-toolkit-rs/wg-toolkit/src/app/base/element.rs) · [Server ingress](../src/shared-infrastructure/mercury/src/mercury/app/base/mod.rs)
 
 ## Strv 103B siege transitions
 
@@ -1890,7 +1890,7 @@ capture including activation is still needed to bind that input to the
 correct component instance. The marker on a spotted enemy and the team's
 position-only blind-hit indicator use separate component definitions.
 [Client input](references/wot-src/sources/res/scripts/client/TargetDesignatorController.py) ·
-[Training ingress](../src/shared-infrastructure/src/mercury/app/base/mod.rs) ·
+[Training ingress](../src/shared-infrastructure/mercury/src/mercury/app/base/mod.rs) ·
 [Team marker](references/wot-src/sources/res/scripts/client/TargetDesignatorTeamController.py)
 
 ```sh

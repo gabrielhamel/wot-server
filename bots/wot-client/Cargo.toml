@@ -1,0 +1,20 @@
+[package]
+name = "wot-client"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow.workspace = true
+blowfish.workspace = true
+glam.workspace = true
+flate2.workspace = true
+rsa.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wot-resources = { workspace = true, features = ["script", "catalog"] }
+wot-mercury.workspace = true
+
+[dev-dependencies]
+wot-screenplay.workspace = true

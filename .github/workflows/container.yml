@@ -308,11 +308,11 @@ jobs:
             docker create --platform linux/amd64 --name "$smoke-qemu" "$QEMU_IMAGE" --version
             docker cp "$smoke-qemu:/usr/bin/qemu-aarch64" "$qemu_temp/qemu-aarch64"
             chmod 755 "$qemu_temp/qemu-aarch64"
-            docker create --platform linux/arm64 --name "$smoke-bot" --network "$smoke" \
+            docker create --platform linux/arm64 --name "$smoke-bot" --network "container:$smoke-server" \
               -e OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
               --entrypoint /tmp/wot-qemu-aarch64 "$BOT_IMAGE" \
               /opt/bot-quickybaby/bot-quickybaby /opt/bot-quickybaby/bot-quickybaby \
-              --endpoint=http://server:20018
+              --endpoint=http://127.0.0.1:20018
             docker cp "$qemu_temp/qemu-aarch64" "$smoke-bot:/tmp/wot-qemu-aarch64"
             docker start "$smoke-bot"
             for attempt in {1..60}; do

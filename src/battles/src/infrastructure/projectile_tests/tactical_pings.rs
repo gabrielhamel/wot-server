@@ -65,7 +65,7 @@ fn base_pings_address_objectives_on_the_selected_ruinberg_variant() {
             &[(77, 16, 8), (78, 17, 7), (37, 17, 0), (77, 18, 0)][..],
         ),
     ] {
-        let (mut launch, entities) = battle_launch(&[1, 1, 2], Default::default(), None);
+        let (mut launch, entities) = battle_launch(&[1, 1, 2], Default::default());
         launch.arena_type = mode << 16 | 20;
         let BattlePreparation::Ready(prepared) = runtime.prepare(launch, entities).unwrap() else {
             panic!("expected Ruinberg gameplay {mode}");
@@ -107,7 +107,7 @@ fn base_pings_address_objectives_on_the_selected_ruinberg_variant() {
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdraw() {
-    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default(), None);
+    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default());
     let mut chat = battle_chat();
     let point = Bytes(
         [20.0f32, 7.0, -30.0]
@@ -186,7 +186,7 @@ fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdra
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recover_after_rejection()
 {
-    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default(), None);
+    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default());
     let mut chat = battle_chat();
     let target = |id| MessengerArgs {
         int32Arg1: id,
