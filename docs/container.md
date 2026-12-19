@@ -90,8 +90,9 @@ docker run --rm --network container:wot-server \
   ghcr.io/gabrielhamel/wot-bot-quickybaby:latest
 ```
 
-For a separate network, configure mutual TLS on both processes, mount their
-respective PEM files and set `--bot-bind` on the server. Each assigned client
+On a trusted private network, set `--bot-bind 0.0.0.0:20018` on the server
+and `--endpoint http://wot-server:20018` on the connector. Keep the plaintext
+management port internal to the network. Each assigned client
 must also be able to reach the server's LoginApp and BaseApp over UDP.
 See [Bot control](bot-control.md) and the [QuickyBaby guide](../bots/bot-quickybaby/README.md).
 

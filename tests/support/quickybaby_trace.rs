@@ -155,7 +155,10 @@ impl PackagedBot {
         }
         let child = command
             .current_dir(working_directory)
-            .args(["--endpoint", &format!("http://{endpoint}")])
+            .args([
+                "--endpoint",
+                &format!("http://localhost:{}", endpoint.port()),
+            ])
             .spawn()
             .unwrap();
         Self {

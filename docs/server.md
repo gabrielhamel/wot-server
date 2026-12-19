@@ -36,7 +36,7 @@ with `WOT_DATABASE_URL` to keep it out of process arguments, or pass
 | `--private-key` | Required. Path to the RSA login key. Its public key is exported alongside it with a `.pubkey` extension. |
 | `--login-bind` | `0.0.0.0:20016` UDP. |
 | `--base-bind` | `0.0.0.0:20017` UDP for BaseApp and TCP for native XMPP. Port zero selects a port available on both transports. |
-| `--bot-bind` | `127.0.0.1:20018` TCP for [connector management](bot-control.md#remote-connectors). Remote binds require mutual TLS. |
+| `--bot-bind` | `127.0.0.1:20018` TCP for [connector management](bot-control.md#remote-connectors). Plaintext HTTP/2. Bind only on trusted networks. |
 | `--advertised-base` | Automatically choose the route to each client. Pass an address such as `192.168.1.10:20017` for an explicit handoff destination. |
 | `--db-connections` | `16` maximum PostgreSQL connections, allowed range 1–256. |
 | `--max-clients` | `256` admitted clients and pending handoffs, including reserved temporary seats. Allowed range 1–256. Random Battles need at least 30 slots. |

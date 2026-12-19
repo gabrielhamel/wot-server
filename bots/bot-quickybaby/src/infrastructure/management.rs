@@ -1,17 +1,10 @@
-use std::{
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rsa::{RsaPublicKey, pkcs1::DecodeRsaPublicKey};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::{
-    Request,
-    transport::{Certificate, ClientTlsConfig, Endpoint, Identity},
-};
+use tonic::{Request, transport::Endpoint};
 use tracing::{Instrument, Span};
 use wot_bot_protocol::{
     ClientMessage, Connect, Register, bot_connector_client::BotConnectorClient, client_message,
@@ -22,35 +15,13 @@ use wot_telemetry::traceparent;
 
 use crate::application::Metrics;
 
-fn pem_file(name: &str) -> Result<Vec<u8>> {
-    let path = std::env::var_os(name).with_context(|| format!("Set {name} for HTTPS"))?;
-    std::fs::read(path).with_context(|| format!("Read {name}"))
-}
-
 fn channel_endpoint(address: String) -> Result<Endpoint> {
-    let endpoint = Endpoint::from_shared(address)?.connect_timeout(Duration::from_secs(10));
-    let uri = endpoint.uri();
-    match uri.scheme_str() {
-        Some("https") => {
-            let client =
-                Identity::from_pem(pem_file("WOT_BOT_TLS_CERT")?, pem_file("WOT_BOT_TLS_KEY")?);
-            let tls = ClientTlsConfig::new()
-                .ca_certificate(Certificate::from_pem(pem_file("WOT_BOT_TLS_CA")?))
-                .identity(client);
-            Ok(endpoint.tls_config(tls)?)
-        }
-        Some("http") => {
-            let host = uri.host().context("Missing connector server host")?;
-            ensure!(
-                host.trim_matches(['[', ']'])
-                    .parse::<IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback()),
-                "Remote bot orchestration requires HTTPS with mutual TLS"
-            );
-            Ok(endpoint)
-        }
-        _ => anyhow::bail!("Expected an HTTP or HTTPS connector endpoint"),
-    }
+    let endpoint = Endpoint::from_shared(address)?;
+    ensure!(
+        endpoint.uri().scheme_str() == Some("http") && endpoint.uri().host().is_some(),
+        "Expected an http:// connector endpoint with a host"
+    );
+    Ok(endpoint.connect_timeout(Duration::from_secs(10)))
 }
 
 pub(super) fn login(connect: Connect) -> Result<Login> {
@@ -201,16 +172,17 @@ mod tests {
     use wot_screenplay::Actor;
 
     #[test]
-    fn only_literal_loopback_can_receive_assignments_over_plaintext() {
+    fn accepts_local_and_remote_http_connectors_without_certificates() {
         let operator = Actor::named("Operator").who_can(channel_endpoint);
-        for endpoint in ["http://127.0.0.1:20018", "http://[::1]:20018"] {
-            assert!(operator.reads(endpoint.into()).is_ok());
-        }
         for endpoint in [
+            "http://127.0.0.1:20018",
+            "http://[::1]:20018",
             "http://192.0.2.1:20018",
-            "http://controller:20018",
-            "http://127.0.0.1.example.org",
+            "http://bot-control.wot-server.svc.cluster.local:20018",
         ] {
+            assert!(operator.reads(endpoint.into()).is_ok(), "{endpoint}");
+        }
+        for endpoint in ["https://controller:20018", "ftp://controller", "/relative"] {
             assert!(operator.reads(endpoint.into()).is_err());
         }
     }

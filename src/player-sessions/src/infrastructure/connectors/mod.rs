@@ -2,7 +2,7 @@
 mod socket;
 
 use crate::application::connectors::{BotConnectors, Instruction, MAX_CONNECTORS, Registration};
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -13,10 +13,7 @@ use tokio_stream::{
     StreamExt,
     wrappers::{ReceiverStream, TcpListenerStream},
 };
-use tonic::{
-    Request, Response, Status, Streaming,
-    transport::{Certificate, Identity, Server, ServerTlsConfig},
-};
+use tonic::{Request, Response, Status, Streaming, transport::Server};
 use tracing::{Instrument, Span};
 use wot_bot_protocol::{
     Cancel, ClientMessage, Connect, MAX_SEATS_PER_CONNECTOR, Registered, ServerMessage,
@@ -26,7 +23,7 @@ use wot_bot_protocol::{
 };
 use wot_platform::observability::traceparent;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Service {
@@ -37,29 +34,6 @@ struct Service {
 
 impl BotConnectors {
     pub async fn serve(self, listener: TcpListener, shutdown: watch::Receiver<bool>) -> Result<()> {
-        let mut server = Server::builder();
-        match ["WOT_BOT_TLS_CA", "WOT_BOT_TLS_CERT", "WOT_BOT_TLS_KEY"].map(std::env::var_os) {
-            [Some(ca), Some(cert), Some(key)] => {
-                let _ = rustls::crypto::ring::default_provider().install_default();
-                let tls = ServerTlsConfig::new()
-                    .identity(Identity::from_pem(
-                        std::fs::read(cert).context("Read connector server certificate")?,
-                        std::fs::read(key).context("Read connector server key")?,
-                    ))
-                    .client_ca_root(Certificate::from_pem(
-                        std::fs::read(ca).context("Read connector client CA")?,
-                    ))
-                    .timeout(HANDSHAKE_TIMEOUT);
-                server = server.tls_config(tls)?;
-            }
-            [None, None, None] => ensure!(
-                listener.local_addr()?.ip().is_loopback(),
-                "Remote bot connectors require mutual TLS. Set WOT_BOT_TLS_CA, WOT_BOT_TLS_CERT and WOT_BOT_TLS_KEY or bind --bot-bind to loopback"
-            ),
-            _ => anyhow::bail!(
-                "Set all three of WOT_BOT_TLS_CA, WOT_BOT_TLS_CERT and WOT_BOT_TLS_KEY"
-            ),
-        }
         let service = Service {
             registry: self,
             connections: Arc::new(Semaphore::new(MAX_CONNECTORS)),
@@ -70,7 +44,7 @@ impl BotConnectors {
             let permit = sockets.clone().try_acquire_owned().ok()?;
             Some(socket.map(|socket| socket::LimitedSocket::new(socket, permit)))
         });
-        server
+        Server::builder()
             .max_concurrent_streams(1)
             .http2_keepalive_interval(Some(Duration::from_secs(15)))
             .add_service(
@@ -145,7 +119,7 @@ impl Service {
             .ok_or_else(|| Status::unavailable("Missing peer address"))?;
         let mut input = request.into_inner();
         let first = tokio::select! {
-            result = timeout(HANDSHAKE_TIMEOUT,input.message()) => result.map_err(|_|Status::deadline_exceeded("Registration timed out"))??,
+            result = timeout(REGISTRATION_TIMEOUT,input.message()) => result.map_err(|_|Status::deadline_exceeded("Registration timed out"))??,
             () = shutdown_signal(self.shutdown.clone()) => return Err(Status::unavailable("Server is stopping")),
         };
         let Some(client_message::Message::Register(register)) = first.and_then(|m| m.message)

@@ -226,6 +226,10 @@ or climb to the replicated pose.
 
 The [Player Sessions connector cases](../src/player-sessions/src/application/connectors.rs)
 check registration, capacity, cancellations, scoped failures and reconnection.
+The [HTTP registration test](../tests/support/admin_battle_flow.rs) starts
+the management listener on all IPv4 interfaces and checks that a registered
+connector appears in the choices. The packaged QuickyBaby test connects by
+hostname to exercise HTTP discovery without certificates.
 The [QuickyBaby session test](../bots/bot-quickybaby/src/infrastructure/session/tests.rs)
 uses a loopback gRPC server and a UDP listener. It rejects a malformed
 assignment before login, observes separate UDP sockets for two valid assignments

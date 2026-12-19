@@ -20,7 +20,6 @@ opentelemetry.workspace = true
 quick-xml.workspace = true
 roxmltree.workspace = true
 rsa.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true

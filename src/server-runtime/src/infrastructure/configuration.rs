@@ -49,7 +49,7 @@ pub(crate) struct Configuration {
     #[arg(long, default_value = "0.0.0.0:20017")]
     pub base_bind: SocketAddrV4,
 
-    /// IPv4 address and port for the bot management service (remote connections require mutual TLS)
+    /// IPv4 address and port for the plaintext bot management service on a trusted network
     #[arg(long, default_value = "127.0.0.1:20018")]
     pub bot_bind: SocketAddrV4,
 
