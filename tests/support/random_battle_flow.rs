@@ -119,6 +119,7 @@ async fn exercise_match(
                 let mut bots = BTreeSet::new();
                 let mut clients = tokio::task::JoinSet::new();
                 let (stop, cancel) = tokio::sync::watch::channel(false);
+                let (events, mut batches) = tokio::sync::mpsc::channel(128);
                 while bots.len() < 28 {
                     let Some(wot_bot_protocol::server_message::Message::Connect(invite)) =
                         stream.message().await.unwrap().unwrap().message
@@ -128,9 +129,11 @@ async fn exercise_match(
                     assert!(bots.insert(invite.assignment_id));
                     let client = native.clone();
                     let cancel = cancel.clone();
+                    let events = events.clone();
                     clients.spawn(async move {
+                        let (_sender, actions) = tokio::sync::mpsc::channel(1);
                         client
-                            .stationary(
+                            .run_native(
                                 wot_client::Login {
                                     address: invite.login_address.parse().unwrap(),
                                     username: invite.username,
@@ -141,11 +144,34 @@ async fn exercise_match(
                                     )),
                                 },
                                 cancel,
+                                events,
+                                actions,
                             )
                             .await
                     });
                 }
-                (bots, stream, clients, stop)
+                drop(events);
+                let mut countdown = BTreeSet::new();
+                while countdown.len() < 28 {
+                    let batch = batches
+                        .recv()
+                        .await
+                        .expect("clients closed before countdown");
+                    for message in batch.observations {
+                        let state = match message {
+                            wot_client::Message::BattleStarted(entry) => entry.state,
+                            wot_client::Message::StateChanged(update) => update.state,
+                            _ => None,
+                        };
+                        if let Some(state) = state
+                            && state.phase == wot_client::RoundPhase::Countdown
+                        {
+                            assert_eq!(state.clock.unwrap().duration_seconds, 30.);
+                            countdown.insert((batch.seat.battle_id, batch.seat.bot_id));
+                        }
+                    }
+                }
+                (bots, stream, clients, stop, batches, countdown)
             });
             (outbox, seats)
         });
@@ -153,9 +179,9 @@ async fn exercise_match(
         let opponent = opponent_login.map(|login_name| {
             garage_driver("Matched Opponent", &script, login, &login_name, public)
         });
-        let _arena = exercise_queue(&script, peer, opponent, starting_tag);
+        let arena = exercise_queue(&script, peer, opponent, starting_tag);
         if let Some((_outbox, seats)) = controller {
-            let (bots, _stream, clients, _stop) = runtime.block_on(async {
+            let (bots, _stream, mut clients, stop, _batches, countdown) = runtime.block_on(async {
                 tokio::time::timeout(Duration::from_secs(10), seats)
                     .await
                     .unwrap()
@@ -163,6 +189,17 @@ async fn exercise_match(
             });
             assert_eq!(bots.len(), 28);
             assert_eq!(clients.len(), 28);
+            assert!(
+                countdown
+                    .iter()
+                    .all(|&(battle, vehicle)| u64::from(battle) == arena && vehicle != 0)
+            );
+            stop.send(true).unwrap();
+            runtime.block_on(async {
+                while let Some(session) = clients.join_next().await {
+                    session.unwrap().unwrap();
+                }
+            });
         }
     })
     .await;
@@ -354,6 +391,10 @@ fn exercise_queue(
     if let Some(other) = &mut opponent {
         other.attempts_to(await_countdown(script));
     }
+    driver.attempts_to(|peer| {
+        let frames = peer.avatar_position_frames;
+        peer.until(script, |session| session.avatar_position_frames > frames);
+    });
     driver.asks(|peer| peer.entered_arena.unwrap().0)
 }
 

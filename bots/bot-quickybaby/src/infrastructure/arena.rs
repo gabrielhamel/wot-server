@@ -30,6 +30,7 @@ pub(super) type Commands = mpsc::Sender<(Span, Action)>;
 
 pub(super) struct Arena<'a> {
     resources: ResourceBundle,
+    roster: wire::Roster,
     layouts: HashMap<i32, ArenaLayout>,
     models: Option<Arc<CombatModels>>,
     visible_models: VisibleModels,
@@ -49,7 +50,7 @@ impl<'a> Arena<'a> {
         metrics: &'a Metrics,
     ) -> Result<Self> {
         let files = resources.clone();
-        let (layouts, models) = tokio::task::spawn_blocking(move || {
+        let (layouts, models, roster) = tokio::task::spawn_blocking(move || {
             let layouts = files
                 .arena_definitions()?
                 .into_iter()
@@ -59,11 +60,12 @@ impl<'a> Arena<'a> {
                 .map(Arc::new)
                 .inspect_err(|error| tracing::warn!(%error, "Stock combat models unavailable"))
                 .ok();
-            Ok::<_, anyhow::Error>((layouts, models))
+            Ok::<_, anyhow::Error>((layouts, models, wire::Roster::load(&files)))
         })
         .await??;
         Ok(Self {
             resources,
+            roster,
             layouts,
             models,
             metrics,
@@ -105,7 +107,7 @@ impl<'a> Arena<'a> {
                 if let Some(bot) = self.bots.get_mut(&key)
                     && let Some(state) = update.state
                 {
-                    bot.observe_state(state.into());
+                    bot.observe_state(self.roster.state(state));
                 }
             }
             Message::SceneryChanged(update) => {
@@ -149,7 +151,7 @@ impl<'a> Arena<'a> {
             return;
         };
         let geometry = layout.geometry.clone();
-        let Ok(mut assignment) = wire::assignment(started, layout) else {
+        let Ok(mut assignment) = self.roster.assignment(started, layout) else {
             tracing::error!(battle = key.0, bot = key.1, "Invalid native arena entry");
             return;
         };

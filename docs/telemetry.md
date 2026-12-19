@@ -214,7 +214,9 @@ temporary username, password, ticket, keys and assignment payload stay out of
 telemetry. An external assignment carries the W3C parent to `bot.connect`,
 which starts a `bot.participant` task. A stationary client runs directly
 under the assignment. In either case `client.session` spans the Mercury
-session and adds the arena and vehicle IDs on entry.
+session and adds the arena and vehicle IDs on entry. `input.native_stream`
+identifies delivery of complete bundles. Chat traces include the numeric
+action and request ID. Message text, packet bytes and credentials stay local.
 
 QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
 default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search
@@ -640,11 +642,11 @@ of spans.
 `battles.period` records the winner, finish reason and delivery count at the
 transition to the finished phase. The reliable outcome messages, coast-down
 pose replication and scheduled return to the garage retain that trace.
-If Player Sessions requests closure, `battles.close_arena` records whether
-the arena was still active and parents the period transition when it ends
-an undecided round. `battles.close_round` counts the roster and remaining
+`battles.close_round` counts the roster and remaining
 sessions in the return batch. It parents each `player_sessions.return_from_battle`
-reset. Temporary sessions end with `temporary_closed`. For a garage return,
+reset. A temporary return retains the span until reliable delivery completes
+(`temporary_closed`), the client disconnects (`temporary_disconnected`) or
+the deadline expires (`reset_timeout`, error). For a garage return,
 the next `player_sessions.enable` uses that reset as its parent and retains it
 through Account encoding, creation and `showGUI` delivery. An early exit keeps
 the same garage trace under its `leaveArena` command.

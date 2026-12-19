@@ -335,7 +335,6 @@ impl Gateway {
                 self.battle_departures
                     .push_back((participant, tracing::Span::current()));
             }
-            self.release_owner(participant);
             self.sessions.remove(&client);
         }
     }

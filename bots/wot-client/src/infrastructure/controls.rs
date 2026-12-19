@@ -1,5 +1,5 @@
 use super::connection::Connection;
-use crate::{Action, Drive, DriveSpeed, Seat, Steering, Throttle};
+use crate::{Action, Drive, DriveSpeed, MessengerArgs, Seat, Steering, Throttle};
 use anyhow::{Context, Result};
 use tracing::{Span, field::Empty};
 use wot_mercury::mercury::{
@@ -10,6 +10,33 @@ use wot_mercury::mercury::{
     },
     net::bundle::Bundle,
 };
+
+mod messenger;
+#[cfg(test)]
+mod tests;
+
+impl Action {
+    pub fn set_autorotation(enabled: bool) -> Self {
+        Self::ChangeSetting {
+            setting: 2,
+            value: i32::from(enabled),
+        }
+    }
+
+    pub fn set_siege_mode(enabled: bool) -> Self {
+        Self::ChangeSetting {
+            setting: 3,
+            value: i32::from(enabled),
+        }
+    }
+
+    pub fn activate_consumable(item_id: u16) -> Self {
+        Self::ChangeSetting {
+            setting: 16,
+            value: i32::from(item_id),
+        }
+    }
+}
 
 pub(crate) struct Input {
     pub action: Action,
@@ -22,7 +49,9 @@ impl Input {
     #[tracing::instrument(name = "client.command", parent = parent, skip_all, fields(
         ddd.bounded_context.name = "bot_controller", input.battle.id = self.seat.battle_id,
         input.entity_id = self.seat.bot_id, input.avatar.id = self.avatar, input.arena.tick = self.tick,
-        input.method = Empty, output.outcome = Empty, otel.status_code = Empty,
+        input.method = Empty, input.vehicle.setting = Empty,
+        input.messenger.action = Empty, input.request_id = Empty,
+        output.outcome = Empty, otel.status_code = Empty,
     ))]
     pub(crate) async fn send(
         &self,
@@ -31,6 +60,21 @@ impl Input {
         connection: &mut Connection,
     ) -> Result<()> {
         let span = Span::current();
+        if let Action::Messenger {
+            action,
+            request,
+            args,
+        } = &self.action
+        {
+            span.record("input.messenger.action", *action);
+            span.record("input.request_id", *request);
+            if !messenger::fits(args) {
+                span.record("input.method", messenger::METHOD);
+                span.record("output.outcome", "payload_too_large");
+                tracing::warn!("Rejected oversized battle message");
+                return Ok(());
+            }
+        }
         let result = async {
             let mut packet = connection.authenticated()?;
             self.encode(dispatch, &mut packet, &span)?;
@@ -50,25 +94,28 @@ impl Input {
     fn encode(&self, dispatch: &ScriptDispatch, bundle: &mut Bundle, span: &Span) -> Result<()> {
         let avatar = Proxy::new(dispatch, "Avatar", Some(0))?;
         let vehicle = Proxy::new(dispatch, "Vehicle", Some(self.seat.bot_id))?;
-        let camera = |point, zoom, mode| {
+        let tick_time = f64::from(self.tick) / 10.0;
+        let camera = |time, point, zoom, mode| {
             vehicle.call(
                 "setRemoteCamera",
                 (CameraData {
-                    time: f64::from(self.tick) / 10.0,
+                    time,
                     shotPoint: point,
                     zoom,
                     mode,
                 },),
             )
         };
+        let change_setting = |setting: u8, value: i32| {
+            span.record("input.vehicle.setting", setting);
+            avatar.call("vehicle_changeSetting", (setting, value))
+        };
         let command = match self.action {
             Action::Drive(drive) => avatar.call("vehicle_moveWith", (drive_flags(drive),)),
-            Action::SelectShell(shell) => avatar.call("vehicle_changeSetting", (0u8, shell)),
-            Action::QueueShell(shell) => avatar.call("vehicle_changeSetting", (1u8, shell)),
-            Action::Reload => avatar.call("vehicle_changeSetting", (17u8, 0i32)),
-            Action::ChangeSetting { setting, value } => {
-                avatar.call("vehicle_changeSetting", (setting, value))
-            }
+            Action::SelectShell(shell) => change_setting(0, shell),
+            Action::QueueShell(shell) => change_setting(1, shell),
+            Action::Reload => change_setting(17, 0),
+            Action::ChangeSetting { setting, value } => change_setting(setting, value),
             Action::ServerMarker(value) => avatar.call("setServerMarker", (u8::from(value),)),
             Action::Fire => avatar.call("vehicle_shoot", ()),
             Action::AutoAim { target, magnetic } => {
@@ -89,7 +136,13 @@ impl Input {
             Action::AimVehicleAngles { yaw, pitch } => {
                 vehicle.call("stopTrackingWithGun", (yaw, pitch))
             }
-            Action::RemoteCamera { point, zoom, mode } => camera(point, zoom, mode),
+            Action::RemoteCamera { point, zoom, mode } => camera(tick_time, point, zoom, mode),
+            Action::RemoteCameraAt {
+                time,
+                point,
+                zoom,
+                mode,
+            } => camera(time, point, zoom, mode),
             Action::Spectate {
                 vehicle,
                 fixed_viewpoint,
@@ -104,6 +157,12 @@ impl Input {
             Action::ObserverFirstPerson { vehicle, enabled } => {
                 avatar.call("switchObserverFPV", (u8::from(enabled), EntityId(vehicle)))
             }
+            Action::Messenger {
+                action,
+                request,
+                ref args,
+            } => Proxy::new(dispatch, "Avatar", None)?
+                .call(messenger::METHOD, (action, request, args.as_ref().clone())),
             Action::Leave => Proxy::new(dispatch, "Avatar", None)?.call("leaveArena", ()),
         }?;
         span.record("input.method", command.name());
@@ -111,7 +170,7 @@ impl Input {
         if let Action::AimStrategic { point, zoom } = self.action {
             bundle
                 .element_writer()
-                .write_simple(camera(point, zoom, 1)?)?;
+                .write_simple(camera(tick_time, point, zoom, 1)?)?;
         }
         Ok(())
     }
@@ -157,6 +216,7 @@ pub(crate) fn validate(dispatch: &ScriptDispatch) -> Result<()> {
     let mut bundle = Bundle::new();
     ready(dispatch, &mut bundle)?;
     for action in [
+        Action::messenger(20, 1, MessengerArgs::default()),
         Action::Drive(Drive::default()),
         Action::AutoAim {
             target: 3,

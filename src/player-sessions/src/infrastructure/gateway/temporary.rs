@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use tracing::Span;
 use wot_battles::contract::{BattlePreparation, PreparedBattle};
 
+const RESET_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const INVITATION_TIMEOUT: Duration = Duration::from_secs(12);
 const LOGIN_SPACING: Duration = Duration::from_millis(160);
 
@@ -99,6 +100,7 @@ struct ActiveSeat {
     participant: ParticipantId,
     _reservation: Option<Reservation>,
     _local: Option<watch::Sender<bool>>,
+    reset: Option<(Instant, Span)>,
 }
 
 #[derive(Default)]
@@ -106,16 +108,9 @@ pub(super) struct TemporarySessions {
     pending: HashMap<BattlePreparationId, Launch>,
     active: HashMap<ClientKey, ActiveSeat>,
     next_login: Option<Instant>,
-    owners: HashMap<ParticipantId, (u32, Option<u8>)>,
-    teams: HashMap<ParticipantId, (u32, u8)>,
-    closing: VecDeque<(u32, Span)>,
 }
 
 impl TemporarySessions {
-    pub fn round_ended(&mut self, participant: ParticipantId) {
-        self.owners.remove(&participant);
-    }
-
     pub fn active_count(&self) -> usize {
         self.active.len()
     }
@@ -227,7 +222,36 @@ impl TemporarySessions {
     }
 
     pub fn participant(&self, client: ClientKey) -> Option<ParticipantId> {
-        self.active.get(&client).map(|seat| seat.participant)
+        self.active
+            .get(&client)
+            .filter(|seat| seat.reset.is_none())
+            .map(|seat| seat.participant)
+    }
+
+    pub fn await_reset(&mut self, client: ClientKey, span: Span) {
+        if let Some(seat) = self.active.get_mut(&client) {
+            seat.reset = Some((Instant::now() + RESET_ACK_TIMEOUT, span));
+        }
+    }
+
+    pub fn finish_resets(&mut self, base: &mut base::App, now: Instant) {
+        self.active.retain(|&client, seat| {
+            let Some((deadline, span)) = &seat.reset else {
+                return true;
+            };
+            if base.has_pending_reliable(client) {
+                if now < *deadline {
+                    return true;
+                }
+                span.record("output.outcome", "reset_timeout");
+                span.record("otel.status_code", "ERROR");
+                tracing::warn!(parent: span, "Final arena reset was not acknowledged");
+            } else {
+                span.record("output.outcome", "temporary_closed");
+            }
+            base.disconnect_client(client);
+            false
+        });
     }
 
     pub fn remove(&mut self, client: ClientKey) -> Option<ParticipantId> {
@@ -235,7 +259,9 @@ impl TemporarySessions {
             seat.admission = Admission::Failed;
         }
         let seat = self.active.remove(&client)?;
-        self.teams.remove(&seat.participant);
+        if let Some((_, span)) = seat.reset {
+            span.record("output.outcome", "temporary_disconnected");
+        }
         Some(seat.participant)
     }
 }
@@ -490,18 +516,10 @@ impl Gateway {
     pub(super) fn activate_temporary(
         &mut self,
         request: BattlePreparationId,
-        battle: &PreparedBattle,
-        owners: impl Iterator<Item = ParticipantId>,
     ) -> Vec<(ParticipantId, ClientKey)> {
         let Some(launch) = self.temporary.pending.remove(&request) else {
             return vec![];
         };
-        let teams: HashMap<_, _> = battle.combatants().collect();
-        for id in owners {
-            self.temporary
-                .owners
-                .insert(id, (battle.id(), teams.get(&id).copied()));
-        }
         let mut clients = Vec::with_capacity(launch.seats.len());
         for mut seat in launch.seats {
             if let Some(client) = seat.client() {
@@ -509,17 +527,13 @@ impl Gateway {
                 if let Some(reservation) = &mut seat.remote {
                     reservation.activate();
                 }
-                if let Some(&team) = teams.get(&participant) {
-                    self.temporary
-                        .teams
-                        .insert(participant, (battle.id(), team));
-                }
                 self.temporary.active.insert(
                     client,
                     ActiveSeat {
                         participant,
                         _reservation: seat.remote,
                         _local: seat.local,
+                        reset: None,
                     },
                 );
                 self.battle_clients.insert(participant, client);
@@ -527,48 +541,6 @@ impl Gateway {
             }
         }
         clients
-    }
-
-    pub(super) fn release_owner(&mut self, participant: ParticipantId) {
-        let Some((battle, team)) = self.temporary.owners.remove(&participant) else {
-            return;
-        };
-        if !self.temporary.owners.values().any(|(id, _)| *id == battle) {
-            self.temporary.closing.push_back((battle, Span::current()));
-        } else if let Some(team) = team
-            && !self
-                .temporary
-                .owners
-                .values()
-                .any(|entry| *entry == (battle, Some(team)))
-        {
-            for (id, seat) in &self.temporary.teams {
-                if *seat == (battle, team)
-                    && let Some(&client) = self.battle_clients.get(id)
-                {
-                    if let Err(error) = self
-                        .base
-                        .reset_player(client)
-                        .and_then(|()| self.base.flush_client(client))
-                    {
-                        tracing::error!(%error, "Could not reset departing participant");
-                    }
-                    self.base.disconnect_client(client);
-                }
-            }
-        }
-    }
-
-    pub(super) fn close_unattended(&mut self) {
-        while let Some((id, parent)) = self.temporary.closing.front() {
-            if parent
-                .in_scope(|| self.battle_worker.close_arena(*id))
-                .is_err()
-            {
-                break;
-            }
-            self.temporary.closing.pop_front();
-        }
     }
 }
 

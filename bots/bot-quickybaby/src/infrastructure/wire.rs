@@ -2,31 +2,54 @@ use crate::domain::{DriveInput, DriveSpeed, Steering, Throttle};
 use anyhow::{Context, Result};
 use glam::Vec2;
 use wot_client as api;
-use wot_resources::maps::ArenaLayout;
+use wot_resources::{NATIONS, ResourceBundle, maps::ArenaLayout};
 
 use crate::{application::Assignment, domain};
 
-pub(crate) fn assignment(started: api::BattleStarted, layout: &ArenaLayout) -> Result<Assignment> {
-    started
-        .loadout
-        .context("Bot assignment is missing its loadout")?;
-    Ok(Assignment {
-        map_id: started.map_id,
-        layout: domain::Layout {
-            bounds: layout.bounds,
-            spawns: layout.spawns,
-        },
-        loadout: domain::Loadout::default(),
-        state: started
-            .state
-            .context("Bot assignment is missing its initial state")?
-            .into(),
-    })
+pub(super) struct Roster {
+    observer_type: Option<i64>,
 }
 
-impl From<api::State> for domain::State {
-    fn from(state: api::State) -> Self {
-        Self {
+impl Roster {
+    pub(super) fn load(resources: &ResourceBundle) -> Self {
+        let observer_type = resources
+            .vehicle_catalog_with_id("ussr", "Observer")
+            .and_then(|(_, id)| {
+                let nation = NATIONS.iter().position(|name| *name == "ussr")?;
+                Some(
+                    (i64::from(u16::try_from(id).ok()?) << 8)
+                        | (i64::try_from(nation).ok()? << 4)
+                        | 1,
+                )
+            });
+        Self { observer_type }
+    }
+
+    pub(super) fn assignment(
+        &self,
+        started: api::BattleStarted,
+        layout: &ArenaLayout,
+    ) -> Result<Assignment> {
+        started
+            .loadout
+            .context("Bot assignment is missing its loadout")?;
+        Ok(Assignment {
+            map_id: started.map_id,
+            layout: domain::Layout {
+                bounds: layout.bounds,
+                spawns: layout.spawns,
+            },
+            loadout: domain::Loadout::default(),
+            state: self.state(
+                started
+                    .state
+                    .context("Bot assignment is missing its initial state")?,
+            ),
+        })
+    }
+
+    pub(super) fn state(&self, state: api::State) -> domain::State {
+        domain::State {
             active: state.phase == api::RoundPhase::Active,
             roster: state
                 .roster
@@ -36,7 +59,8 @@ impl From<api::State> for domain::State {
                     team: row.team,
                     ready: row.ready,
                     destroyed: row.destroyed,
-                    observer: row.vehicle_type_id.is_none(),
+                    observer: self.observer_type.is_some()
+                        && self.observer_type == row.vehicle_type_id,
                 })
                 .collect(),
             own: state.own.map(|own| domain::OwnVehicle {
@@ -99,8 +123,17 @@ impl From<crate::application::Action> for api::Action {
         match action {
             Action::SelectShell(shell) => Self::SelectShell(shell),
             Action::Drive(drive) => Self::Drive(drive_command(drive)),
-            Action::Aim(point) => Self::AimWorld(point),
-            Action::AimStrategic(point) => Self::AimStrategic { point, zoom: 40 },
+            Action::Aim(point)
+            | Action::AimStrategic {
+                point,
+                relay_camera: false,
+            } => Self::AimWorld(point),
+            Action::AimStrategic {
+                point,
+                relay_camera: true,
+            } => Self::AimStrategic { point, zoom: 40 },
+            Action::BindCamera(vehicle) => Self::BindVehicle(vehicle),
+            Action::MoveCamera(position) => Self::MoveObserverCamera(position),
             Action::Fire => Self::Fire,
         }
     }
@@ -148,8 +181,36 @@ mod tests {
     use wot_screenplay::Actor;
 
     #[test]
+    fn only_a_known_observer_vehicle_enables_camera_relay() {
+        let observer = Actor::named("Observer").who_can(Roster {
+            observer_type: Some(257),
+        });
+        let state = api::State {
+            roster: [Some(257), Some(513), None]
+                .into_iter()
+                .map(|vehicle_type_id| api::RosterEntry {
+                    vehicle_type_id,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let observed = observer.asks(|roster| roster.state(state));
+        assert_eq!(
+            observed
+                .roster
+                .iter()
+                .map(|row| row.observer)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+    }
+
+    #[test]
     fn native_contacts_keep_the_mounted_model_only_while_visible() {
-        let observer = Actor::named("Observer").who_can(domain::State::from);
+        let observer = Actor::named("Observer").who_can(Roster {
+            observer_type: None,
+        });
         let model = api::VehicleAppearance {
             nation: 2,
             type_id: 258,
@@ -167,7 +228,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let known = observer.reads(state.clone());
+        let known = observer.asks(|roster| roster.state(state.clone()));
         assert_eq!(known.visible[0].appearance, Some(model));
         assert!(known.visible[0].immobilized);
 
@@ -178,7 +239,7 @@ mod tests {
             z_metres: 5,
             health: 42,
         });
-        let distant = observer.reads(state);
+        let distant = observer.asks(|roster| roster.state(state));
         assert!(distant.visible.is_empty());
         assert_eq!(distant.minimap[0].position, Vec2::new(-1.0, 5.0));
     }

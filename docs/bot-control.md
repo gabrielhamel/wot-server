@@ -79,12 +79,33 @@ The game connection follows the server's native login and session protocol.
    preserved even when the graphical client would suppress an effect or
    omit an event from its HUD. The controller reads its own received packets
    and resolves maps, models, modules and ammunition locally from the bundle.
-6. On round return, the gateway resets the temporary channels and releases
-   reservations. Only persistent sessions return to a garage. Player Sessions
-   requests arena closure after the last persistent participant leaves.
-   When a mixed team loses its last persistent driver while other participants
-   remain, its temporary drivers disconnect. Teams composed entirely of
-   temporary drivers can still play against a persistent driver.
+6. Leaving the arena affects only that participant. A team with a connected
+   combatant stays in play even if everyone playing uses a temporary session.
+   Battles decides the result from team survival and the round clock.
+7. On return, every entered client receives the native reset. Player Sessions
+   keeps a temporary channel and reservation until its reliable queue is
+   acknowledged, the client disconnects or two seconds elapse. Only persistent
+   sessions have a garage to load.
+
+## Battle packets
+
+Use [`Client::run_native`](../bots/wot-client/src/application.rs) to consume
+each accepted Mercury bundle, starting with arena entry. A
+[`NativeBundle`](../bots/wot-client/src/native.rs) retains the decrypted
+packets, ordered elements, decoded component changes and derived observations.
+Each method carries its actual target, exposed slot, name and complete script
+arguments. Repeated properties and effects stay in order. A seat learns only
+what its own channel receives. Keep each session's stream separate, including
+the early bundles that precede assignment of the vehicle entity ID.
+
+The controller can send all battle operations handled by the server, including
+battle chat, map pings, settings, driver and observer cameras. The client
+automatically enables entities and signals readiness. The connector chooses
+when to send gameplay actions. QuickyBaby uses the smaller observation stream
+from `Client::run`. Both modes share the receiver, replication and command
+encoder. A full local queue waits up to two seconds per item. A stalled or
+closed receiver fails that session explicitly. Network position traffic remains
+unreliable and may be superseded before Mercury accepts it.
 
 ## Cancellation and failures
 

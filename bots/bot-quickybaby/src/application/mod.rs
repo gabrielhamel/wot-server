@@ -25,7 +25,9 @@ pub(crate) enum Action {
     SelectShell(i32),
     Drive(DriveInput),
     Aim(Vec3),
-    AimStrategic(Vec3),
+    AimStrategic { point: Vec3, relay_camera: bool },
+    BindCamera(Option<u32>),
+    MoveCamera(Vec3),
     Fire,
 }
 
@@ -35,7 +37,9 @@ impl Action {
             Self::SelectShell(_) => "select_shell",
             Self::Drive(_) => "drive",
             Self::Aim(_) => "aim_world",
-            Self::AimStrategic(_) => "aim_strategic",
+            Self::AimStrategic { .. } => "aim_strategic",
+            Self::BindCamera(_) => "bind_camera",
+            Self::MoveCamera(_) => "move_camera",
             Self::Fire => "fire",
         }
     }
@@ -86,6 +90,7 @@ pub(crate) struct Bot {
     last_hull: Option<HullSample>,
     previous_drive: Option<DriveInput>,
     previous_aim: Option<Vec3>,
+    camera_detached: bool,
     request_id: u64,
 }
 
@@ -98,6 +103,7 @@ impl Bot {
             last_hull: None,
             previous_drive: None,
             previous_aim: None,
+            camera_detached: false,
             request_id: 0,
         }
     }
@@ -195,6 +201,15 @@ impl Bot {
                 .pending_gun
                 .as_ref()
                 .is_none_or(|command| started.duration_since(command.sent) >= GUN_FEEDBACK_TIMEOUT);
+            let artillery = self.assignment.loadout.artillery;
+            let aim = decision.aim.filter(|aim| self.previous_aim != Some(*aim));
+            let camera = if artillery && !self.camera_detached && aim.is_some() {
+                Some(Action::BindCamera(None))
+            } else if self.camera_detached && decision.aim.is_none() && !poses.aim_fixed {
+                Some(Action::BindCamera(Some(bot)))
+            } else {
+                None
+            };
             let actions = [
                 decision
                     .select_shell
@@ -202,16 +217,23 @@ impl Bot {
                     .map(Action::SelectShell),
                 (self.previous_drive != Some(decision.drive))
                     .then_some(Action::Drive(decision.drive)),
-                decision
-                    .aim
-                    .filter(|aim| self.previous_aim != Some(*aim))
-                    .map(|point| {
-                        if self.assignment.loadout.artillery {
-                            Action::AimStrategic(point)
-                        } else {
-                            Action::Aim(point)
+                camera,
+                aim.filter(|_| artillery).map(Action::MoveCamera),
+                aim.map(|point| {
+                    if artillery {
+                        Action::AimStrategic {
+                            point,
+                            relay_camera: self
+                                .assignment
+                                .state
+                                .roster
+                                .iter()
+                                .any(|entry| entry.observer),
                         }
-                    }),
+                    } else {
+                        Action::Aim(point)
+                    }
+                }),
                 (decision.fire && gun_ready && decision.select_shell.is_none())
                     .then_some(Action::Fire),
             ];
@@ -230,7 +252,14 @@ impl Bot {
                 self.request_id = request;
                 match action {
                     Action::Drive(drive) => self.previous_drive = Some(drive),
-                    Action::Aim(aim) | Action::AimStrategic(aim) => self.previous_aim = Some(aim),
+                    Action::Aim(aim) | Action::AimStrategic { point: aim, .. } => {
+                        self.previous_aim = Some(aim)
+                    }
+                    Action::BindCamera(vehicle) => {
+                        self.camera_detached = vehicle.is_none();
+                        self.previous_aim = None;
+                    }
+                    Action::MoveCamera(_) => {}
                     Action::SelectShell(shell) => {
                         self.pending_gun = Some(PendingGunCommand {
                             sent: started,

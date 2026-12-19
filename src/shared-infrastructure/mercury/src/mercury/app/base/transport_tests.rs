@@ -141,6 +141,7 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
             .unwrap();
         assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
         let sent = player.attempts_to(receive_packet);
+        assert!(gateway.asks(|app| app.has_pending_reliable(client)));
         let mut config = PacketConfig::new();
         sent.read_config(&mut config).unwrap();
         let sequence = config.sequence_num();
@@ -150,6 +151,7 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
                 .unwrap();
             let resent = player.attempts_to(receive_packet);
             assert_eq!(resent.slice(), sent.slice());
+            assert!(gateway.asks(|app| app.has_pending_reliable(client)));
         }
 
         let mut ack = Packet::new();
@@ -166,6 +168,7 @@ fn udp_transport_counts_acks_as_activity_and_exports_diagnostics() {
             .attempts_to(|peer| peer.send(&ack, server_addr))
             .unwrap();
         assert!(matches!(gateway.attempts_to(poll_now), Event::Timeout));
+        assert!(!gateway.asks(|app| app.has_pending_reliable(client)));
         gateway.attempts_to(|app| app.disconnect_idle_clients(idle_timeout));
         assert!(
             gateway.asks(|app| app.client(client)).is_ok(),

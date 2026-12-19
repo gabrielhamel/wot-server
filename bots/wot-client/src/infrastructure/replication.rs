@@ -1,4 +1,5 @@
 use crate::{
+    NativeBundle, NativeElement,
     domain::*,
     loadout::{Models, loadout},
 };
@@ -27,6 +28,7 @@ use wot_mercury::{
 
 mod components;
 mod entities;
+mod nodes;
 
 const MAX_ROSTER: usize = 256;
 const MAX_FRAGMENTS: usize = 65_536;
@@ -85,11 +87,15 @@ pub(crate) struct World<'a> {
     driver: OwnVehicle,
     fixed: Option<Angles>,
     phase: RoundPhase,
+    clock: Option<PeriodClock>,
+    result: Option<RoundResult>,
+    nrl: nodes::Replica,
     own_node: Option<u16>,
     roster_node: Option<u16>,
     previous: Option<State>,
     dirty: bool,
     ended: bool,
+    native: Option<Vec<NativeElement>>,
 }
 
 impl<'a> World<'a> {
@@ -120,19 +126,42 @@ impl<'a> World<'a> {
             driver: OwnVehicle::default(),
             fixed: None,
             phase: RoundPhase::Loading,
+            clock: None,
+            result: None,
+            nrl: nodes::Replica::default(),
             own_node: None,
             roster_node: None,
             previous: None,
             dirty: false,
             ended: false,
+            native: None,
         })
+    }
+
+    pub fn started(&self) -> bool {
+        self.previous.is_some()
     }
 
     pub fn finished(&self) -> bool {
         self.ended
     }
 
+    pub async fn receive(&mut self, wire: Bundle) -> Result<NativeBundle> {
+        self.native = Some(Vec::new());
+        let observations = self.update(&wire).await;
+        let elements = self.native.take().context("Missing native event buffer")?;
+        Ok(NativeBundle {
+            seat: self.seat,
+            tick: self.tick,
+            elements,
+            nrl: self.take_nrl_events(),
+            observations: observations?,
+            wire,
+        })
+    }
+
     pub async fn update(&mut self, bundle: &Bundle) -> Result<Vec<Message>> {
+        self.nrl.events.clear();
         let mut reader = bundle.element_reader();
         let mut ticked = false;
         let mut messages = vec![];
@@ -147,29 +176,30 @@ impl<'a> World<'a> {
                 bail!("Unexpected arena reply")
             };
             let id = element.id();
-            match id {
+            let decoded = match id {
                 client::id::UPDATE_FREQUENCY_NOTIFICATION => {
                     let update = element
                         .read_simple::<client::UpdateFrequencyNotification>()?
                         .element;
                     ensure!(update.frequency == 10, "Unsupported server tick rate");
                     self.tick = update.game_time;
+                    NativeElement::UpdateFrequency(update)
                 }
                 client::id::SET_GAME_TIME => {
-                    self.tick = element
-                        .read_simple::<client::SetGameTime>()?
-                        .element
-                        .game_time
+                    let time = element.read_simple::<client::SetGameTime>()?.element;
+                    self.tick = time.game_time;
+                    NativeElement::SetGameTime(time)
                 }
                 client::id::TICK_SYNC => {
-                    let tick = element.read_simple::<client::TickSync>()?.element.tick;
-                    let delta = tick.wrapping_sub(self.tick as u8);
+                    let sync = element.read_simple::<client::TickSync>()?.element;
+                    let delta = sync.tick.wrapping_sub(self.tick as u8);
                     self.tick = self.tick.saturating_add(u32::from(delta));
                     ticked = true;
+                    NativeElement::TickSync(sync)
                 }
                 client::id::CREATE_BASE_PLAYER => {
                     let base = element
-                        .read::<client::CreateBasePlayer<'_>, _>(self.dispatch)?
+                        .read::<client::CreateBasePlayer<'static>, _>(self.dispatch)?
                         .element;
                     ensure!(
                         self.dispatch
@@ -180,86 +210,112 @@ impl<'a> World<'a> {
                     self.avatar = base.entity_id;
                     self.seat.battle_id = number(base.entity_data.as_ref(), "arenaUniqueID")?;
                     self.map = number(base.entity_data.as_ref(), "arenaTypeID")?;
+                    NativeElement::CreateBasePlayer(base)
                 }
                 CreateCellPlayer::ID => {
-                    self.seat.bot_id = element
-                        .read_simple::<CreateCellPlayer>()?
-                        .element
-                        .vehicle_id;
+                    let cell = element.read_simple::<CreateCellPlayer>()?.element;
+                    self.create_cell_player(cell)?
                 }
                 CreateArenaEntity::ID => {
-                    self.create_entity(element.read_simple::<CreateArenaEntity>()?.element)
-                        .await?
+                    let entity = element.read_simple::<CreateArenaEntity>()?.element;
+                    let properties = self.create_entity(&entity).await?;
+                    NativeElement::CreateArenaEntity { entity, properties }
                 }
                 LeaveArenaEntity::ID => {
-                    let entity = element.read_simple::<LeaveArenaEntity>()?.element.entity_id;
-                    self.vehicles.remove(&entity);
-                    self.areas.remove(&entity);
+                    let entity = element.read_simple::<LeaveArenaEntity>()?.element;
+                    self.vehicles.remove(&entity.entity_id);
+                    self.areas.remove(&entity.entity_id);
                     self.dirty = true;
+                    NativeElement::LeaveArenaEntity(entity)
                 }
                 VehiclePosition::ID => {
                     let pose = element.read_simple::<VehiclePosition>()?.element;
                     if let Some(vehicle) = self.vehicles.get_mut(&pose.entity_id) {
                         vehicle.set_position(pose.position, pose.direction);
                     }
+                    NativeElement::VehiclePosition(pose)
                 }
                 client::id::SELECT_ENTITY => {
-                    self.selected = Some(
-                        element
-                            .read_simple::<client::SelectEntity>()?
-                            .element
-                            .entity_id,
-                    )
+                    let selected = element.read_simple::<client::SelectEntity>()?.element;
+                    self.selected = Some(selected.entity_id);
+                    NativeElement::SelectEntity(selected)
                 }
                 client::id::SELECT_PLAYER_ENTITY => {
                     element.read_simple::<client::SelectPlayerEntity>()?;
                     self.selected = None;
+                    NativeElement::SelectPlayerEntity
                 }
                 NrlCreateNode::ID => {
-                    self.create_component(&element.read_simple::<NrlCreateNode>()?.element.0)?
+                    let data = element.read_simple::<NrlCreateNode>()?.element;
+                    let change = self.nrl.create(self.dispatch, &data.0)?;
+                    self.apply_component(elements - 1, change)?;
+                    NativeElement::NrlCreateNode(data)
                 }
                 NrlData::ID => {
-                    self.update_component(&element.read_simple::<NrlData>()?.element.0)?
+                    let data = element.read_simple::<NrlData>()?.element;
+                    self.nrl.stage(&data.0)?;
+                    NativeElement::NrlData(data)
                 }
                 ArenaEntityProperties::ID => {
                     let data = element.read_simple::<ArenaEntityProperties>()?.element.0;
-                    if let Some(target) = self.selected {
-                        self.properties(target, &data).await?;
+                    let entity_id = self
+                        .selected
+                        .context("Missing target for arena properties")?;
+                    let kind = if self.areas.contains_key(&entity_id) {
+                        self.area_type
+                    } else {
+                        self.vehicle_type
+                    };
+                    let properties = self.properties(entity_id, kind, &data).await?;
+                    NativeElement::ArenaEntityProperties {
+                        entity_id,
+                        properties,
                     }
                 }
                 ResetEntities::ID => {
-                    element.read_simple::<ResetEntities>()?;
+                    let reset = element.read_simple::<ResetEntities>()?.element;
+                    self.nrl.reset();
                     self.ended = true;
+                    NativeElement::ResetEntities(reset)
                 }
-                GeometryMapping::ID => {
-                    element.read_simple::<GeometryMapping>()?;
-                }
+                GeometryMapping::ID => NativeElement::GeometryMapping(
+                    element.read_simple::<GeometryMapping>()?.element,
+                ),
                 ControlEntity::ID => {
-                    element.read_simple::<ControlEntity>()?;
+                    NativeElement::ControlEntity(element.read_simple::<ControlEntity>()?.element)
                 }
                 AvatarPosition::ID => {
-                    element.read_simple::<AvatarPosition>()?;
+                    NativeElement::AvatarPosition(element.read_simple::<AvatarPosition>()?.element)
                 }
                 SpaceProperty::ID => {
-                    element.read_simple::<SpaceProperty>()?;
+                    NativeElement::SpaceProperty(element.read_simple::<SpaceProperty>()?.element)
                 }
-                EnterArenaEntity::ID => {
-                    element.read_simple::<EnterArenaEntity>()?;
-                }
+                EnterArenaEntity::ID => NativeElement::EnterArenaEntity(
+                    element.read_simple::<EnterArenaEntity>()?.element,
+                ),
                 SetVehicle::ID => {
-                    element.read_simple::<SetVehicle>()?;
+                    NativeElement::SetVehicle(element.read_simple::<SetVehicle>()?.element)
                 }
                 ApplyNrlUnlink::ID => {
                     element.read_simple::<ApplyNrlUnlink>()?;
+                    let change = self.nrl.unlink()?;
+                    self.apply_component(elements - 1, change)?;
+                    NativeElement::ApplyNrlUnlink
                 }
                 ApplyNrlUpdate::ID => {
                     element.read_simple::<ApplyNrlUpdate>()?;
+                    let change = self.nrl.update(self.dispatch)?;
+                    self.apply_component(elements - 1, change)?;
+                    NativeElement::ApplyNrlUpdate
                 }
                 _ if client::id::ENTITY_PROPERTY.contains(id) => self.property(element).await?,
                 _ if client::id::ENTITY_METHOD.contains(id) => {
                     self.method(element, &mut messages)?
                 }
                 _ => bail!("Unrecognized arena element {id:#x}"),
+            };
+            if let Some(native) = &mut self.native {
+                native.push(decoded);
             }
         }
         if self.previous.is_none() {
@@ -323,6 +379,8 @@ impl<'a> World<'a> {
         }
         State {
             phase: self.phase,
+            clock: self.clock,
+            result: self.result,
             roster: self.roster.clone(),
             own: Some(own),
             visible: self
@@ -374,13 +432,13 @@ impl<'a> World<'a> {
         &mut self,
         element: ElementReader<'_, '_>,
         messages: &mut Vec<Message>,
-    ) -> Result<()> {
+    ) -> Result<NativeElement> {
         let methods = &self.selected_schema()?.client_methods;
         let call = element
             .read::<client::EntityMethod, _>(methods.as_slice())?
             .element
             .call;
-        if let MethodCall::Known { name, args, .. } = call {
+        if let MethodCall::Known { name, args, .. } = &call {
             match (self.selected, name.as_ref(), args.as_slice()) {
                 (Some(id), "showShooting", _) if id == self.seat.bot_id => {
                     messages.push(Message::Fired)
@@ -391,17 +449,27 @@ impl<'a> World<'a> {
                 }
                 (None, "updateArena", [Value::UInt8(3), data]) => {
                     let compressed = bytes(data)?;
-                    self.phase = period(&compressed)?;
+                    let (phase, clock) = period(&compressed)?;
+                    self.phase = phase;
+                    self.clock = Some(clock);
                     self.dirty = true;
                 }
-                (None, "onRoundFinished", _) => {
+                (None, "onRoundFinished", [winner, reason]) => {
                     self.phase = RoundPhase::Finished;
+                    self.clock = None;
+                    self.result = Some(RoundResult {
+                        winner: integer(winner)?,
+                        reason: integer(reason)?,
+                    });
                     self.dirty = true;
                 }
                 _ => {}
             }
         }
-        Ok(())
+        Ok(NativeElement::EntityMethod {
+            entity_id: self.selected.unwrap_or(self.avatar),
+            call,
+        })
     }
 
     fn health(&mut self, vehicle: u32, health: i32) {
@@ -418,17 +486,36 @@ impl<'a> World<'a> {
     }
 }
 
-fn period(compressed: &[u8]) -> Result<RoundPhase> {
+fn period(compressed: &[u8]) -> Result<(RoundPhase, PeriodClock)> {
     let decoder = flate2::read::ZlibDecoder::new(compressed);
     let pickle::Value::Tuple(data) = pickle::from_reader(decoder.take(4096))? else {
         bail!("Expected arena period")
     };
-    match data.first() {
-        Some(pickle::Value::I64(2)) => Ok(RoundPhase::Countdown),
-        Some(pickle::Value::I64(3)) => Ok(RoundPhase::Active),
-        Some(pickle::Value::I64(4)) => Ok(RoundPhase::Finished),
+    let [pickle::Value::I64(id), pickle::Value::F64(end), duration, _] = data.as_slice() else {
+        bail!("Invalid arena clock")
+    };
+    let phase = match id {
+        2 => RoundPhase::Countdown,
+        3 => RoundPhase::Active,
+        4 => RoundPhase::Finished,
         _ => bail!("Unexpected arena phase"),
-    }
+    };
+    let length = match duration {
+        pickle::Value::I64(seconds) => *seconds as f64,
+        pickle::Value::F64(seconds) => *seconds,
+        _ => bail!("Invalid period duration"),
+    };
+    ensure!(
+        end.is_finite() && length.is_finite() && length >= 0.,
+        "Invalid arena clock"
+    );
+    Ok((
+        phase,
+        PeriodClock {
+            ends_at_seconds: *end,
+            duration_seconds: length,
+        },
+    ))
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value> {

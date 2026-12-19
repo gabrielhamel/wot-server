@@ -136,14 +136,28 @@ fn unchanged_held_commands_send_once_and_recovery_reissues_aim() {
     let mut commander = Actor::named("Commander").who_can(Bot::new(assignment()));
     assert_eq!(
         commander.attempts_to(upright_frame),
-        [(1, "drive"), (2, "aim_strategic")]
+        [
+            (1, "drive"),
+            (2, "bind_camera"),
+            (3, "move_camera"),
+            (4, "aim_strategic")
+        ]
     );
     commander.attempts_to(|bot| bot.assignment.state.minimap[0].position.y += 1.0);
-    assert_eq!(commander.attempts_to(upright_frame), [(3, "aim_strategic")]);
+    assert_eq!(
+        commander.attempts_to(upright_frame),
+        [(5, "move_camera"), (6, "aim_strategic")]
+    );
 
     assert!(commander.attempts_to(upright_frame).is_empty());
     assert!(commander.attempts_to(overturned_frame).is_empty());
-    assert_eq!(commander.attempts_to(upright_frame), [(4, "aim_strategic")]);
+    assert_eq!(
+        commander.attempts_to(upright_frame),
+        [(7, "move_camera"), (8, "aim_strategic")]
+    );
+    commander.attempts_to(|bot| bot.assignment.state.minimap.clear());
+    assert_eq!(commander.attempts_to(upright_frame), [(9, "bind_camera")]);
+    assert!(commander.attempts_to(upright_frame).is_empty());
 }
 
 #[test]

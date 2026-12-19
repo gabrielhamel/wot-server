@@ -69,7 +69,7 @@ The runtime holds participant IDs and arena entity IDs. The adapter owns
 access to the live BaseApp, including entity creation and packet delivery.
 The simulation task in [worker.rs](src/infrastructure/worker.rs) owns live
 arena state and the 100 ms tick. A bounded queue carries activation, entry,
-Avatar and vehicle commands, disconnects and arena closure requests. A bounded FIFO carries Mercury
+Avatar and vehicle commands and disconnects. A bounded FIFO carries Mercury
 deliveries and garage returns to Player Sessions. Position snapshots carry each participant’s visible entities over unreliable UDP. Under output pressure the simulation task drops position
 snapshots and waits for space to enqueue ordered deliveries. The gateway
 disconnects a participant whose command cannot be queued and retries cleanup
@@ -89,8 +89,6 @@ the launch and passing the prepared arena to the simulation task. Both tasks
 share the server process. The gateway assigns native scenery controller IDs
 from the same sequence as other arena entities before activation. Each queued
 operation retains its originating span.
-Player Sessions can query the prepared arena’s combatants and teams with
-`PreparedBattle::combatants`. Observers are excluded.
 
 The simulation starts the arena clock and increments its active count on
 activation. The launch carries the arena's [battle parameters](src/domain/parameters.rs).
@@ -104,9 +102,9 @@ time. The simulation completes each entry as its encoding finishes and adds
 current vehicle, roster and round state. The Battle ID is allocated
 independently of the Training Room ID. When a participant leaves early, Battles
 updates the remaining players. If a team loses its last connected combatant,
-the simulation destroys its remaining vehicles. Player Sessions can also
-request arena closure via `BattleWorker::close_arena`. The round keeps its
-existing result or records a technical draw if still undecided.
+the simulation destroys its remaining vehicles. Every connected combatant
+counts, including one admitted for a single battle. Only the simulation
+decides the result and the deadline for the return.
 
 At the end of a round, Battles publishes the
 outcome through the [round wire adapter](src/infrastructure/wire/round.rs),

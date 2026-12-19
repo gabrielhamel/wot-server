@@ -16,4 +16,6 @@ A **bundle** is an ordered stream of elements carried by one or more
 datagrams. A **dispatch table** maps an entity's wire identifiers to
 definitions in the selected client bundle. A **channel** maintains one
 peer's transport state. Sessions, permissions, arena rules and tactical
-decisions belong to callers.
+decisions belong to callers. After flushing a final reliable bundle, a caller
+can use `base::App::has_pending_reliable` to wait for acknowledgements on
+that specific session before releasing the channel.

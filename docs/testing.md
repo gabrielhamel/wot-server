@@ -232,6 +232,14 @@ assignment before login, observes separate UDP sockets for two valid assignments
 on the same registration, fails one handshake and cancels the other. It checks
 the assignment error status and each session's trace parents.
 
+With `WOT_RESOURCE_DIR` set, run
+`cargo test --locked -p wot-client -p bot-quickybaby -- --include-ignored`.
+The [native stream tests](../bots/wot-client/src/infrastructure/replication/tests/native.rs)
+check the target, slot, argument values and decrypted packet bytes for the
+battle methods emitted by Battles. The [command tests](../bots/wot-client/src/infrastructure/controls/tests.rs)
+decode Base and Cell requests against the same bundle. The [component tests](../bots/wot-client/src/infrastructure/replication/nodes/tests.rs)
+check application order, spectator isolation, late updates and unlinking.
+
 The [garage test peer](../tests/support/garage_peer.rs) resends unacknowledged
 reliable Mercury packets every 300 ms for up to 10 seconds while waiting for
 the server. A loopback test discards the first encrypted `EnableEntities`
@@ -243,7 +251,8 @@ Battle button commands from an encrypted garage. It checks refusal of an
 unowned tank, cancellation, queue statistics and the oldest player's 30-second
 deadline. A solo player receives 29 stationary clients. A second match
 puts two humans on opposite teams and assigns 28 seats to one registered
-connector. All 28 clients enter over Mercury. Each garage peer checks that
+connector. All 28 clients enter over Mercury and report their own vehicle ID
+and 30-second countdown before the fixture stops the gateway. Each garage peer checks that
 a native snapshot acknowledges its `setClientReady` command. Both matches check the
 15-a-side roster, disabled global chat, the request-to-handoff trace and
 the 30-second prebattle countdown with
@@ -318,8 +327,13 @@ bot replication in Everyone visible and Arcade, the default Rapier solver,
 equipped and overridden HP, perk scaling at partial
 efficiency, and ammunition projected into the arena loadout. The player
 enters in a catalog tank they do not own, drives and fires it, then returns
-to their existing garage. A second launch changes the modules and HP of an
-owned tank and verifies that the native vehicle carries its saved 3D style.
+to their existing garage. Both teams continue playing after that last garage
+participant leaves. A native client selects the server marker and sends team
+chat. The test checks its acknowledgement and echo, opposing-team isolation,
+the result after the opponent leaves and the order of the final reset.
+A second launch changes the modules and HP of an owned tank and verifies that
+the native vehicle carries its saved 3D style. Its temporary teammate continues
+to drive when the garage driver leaves while another player is still connected.
 
 An assigned peer uses a one-time invitation to join through LoginApp and
 BaseApp. It enters the arena directly, skips the garage and receives the same

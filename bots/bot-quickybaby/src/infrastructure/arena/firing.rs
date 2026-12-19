@@ -203,6 +203,13 @@ fn distant_target_z() -> f32 {
 }
 
 fn assignment(bot_id: u32) -> api::BattleStarted {
+    static OBSERVER: LazyLock<i64> = LazyLock::new(|| {
+        let resources = full_bundle();
+        let (_, id) = resources
+            .vehicle_catalog_with_id("ussr", "Observer")
+            .unwrap();
+        (id << 8) | 1
+    });
     let target = &range_vehicle(10).stock;
     let RangeVehicle { stock, shell, .. } = range_vehicle(bot_id);
     let shell = *shell;
@@ -216,6 +223,13 @@ fn assignment(bot_id: u32) -> api::BattleStarted {
             ready: true,
             ..Default::default()
         })
+        .chain([api::RosterEntry {
+            vehicle: 14,
+            vehicle_type_id: Some(*OBSERVER),
+            team: 1,
+            ready: true,
+            ..Default::default()
+        }])
         .collect();
     api::BattleStarted {
         map_id: LAKEVILLE,

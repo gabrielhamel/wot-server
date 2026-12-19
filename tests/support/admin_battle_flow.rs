@@ -573,10 +573,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
 
         let (scripted_stream, assignments, registered) = connect_bot(&runtime, bot_address, "Scripted driver", None);
         let scripted = assigned_peer(&runtime, assignments);
+        let (opposition_stream, assignments, opposition) = connect_bot(&runtime, bot_address, "Opposing driver", None);
+        let native_client = wot_client::Client::load(&resources).unwrap();
+        let (after_exit, proceed) = tokio::sync::oneshot::channel();
+        let opposing_driver = runtime.spawn(native_opponent(native_client, assignments, proceed));
         let mut first_battle = battle.clone();
         first_battle["parameters"]["results_seconds"]=json!(0);
         first_battle["bots"][0]["behavior"] = json!("connector");
         first_battle["bots"][0]["connector_id"] = json!(registered.session_id);
+        first_battle["bots"][2]["behavior"] = json!("connector");
+        first_battle["bots"][2]["connector_id"] = json!(opposition.session_id);
         let parameter_count = first_battle["parameters"].as_object().unwrap().len();
         let (status, launched) = admin.attempts_to(launch_battle(first_battle));
         assert_eq!(status, 200, "{launched}");
@@ -725,8 +731,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "a centered launch must reproduce the moving gun marker's origin and velocity");
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 2);
-        driver.until(&script, |p| p.resets==1);
-        assert!(driver.methods.iter().any(|(name,args)| name=="updateArena" && args[0].as_i64()==Some(3)));
+        driver.cell_command(&script, "setServerMarker", vec![Value::UInt8(1)]);
+        driver.until(&script, |p| !gun_markers(p, &script).is_empty());
+        assert_eq!(driver.resets, 0);
+        assert!(!driver.methods.iter().any(|(name, _)| name == "onRoundFinished"));
+        let result_start = driver.methods.len();
+        let _ = after_exit.send(());
+        let opponent = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), opposing_driver)
+                .await.expect("native opponent did not finish").unwrap()
+        });
+        drop(opposition_stream);
+        assert_eq!(u64::from(opponent.battle_id), battle_id);
+        assert!(roster(&script, &driver).contains(&(opponent.bot_id, 2)));
+        assert_team_one_victory(&mut driver, &script, result_start);
+        assert!(super::messenger_flow::action(&driver, result_start, 23, 0).is_none());
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
         peer.clear_resource(617);
@@ -778,8 +797,17 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                          super::LoginResponse::Error(_, _)), "cancelled credential was accepted");
         let remote = assigned_peer(&runtime, grpc);
         battle["parameters"]["results_seconds"]=json!(0);
+        let mut rival = connect_driver("Opposing player", &interrupted_login);
+        battle["bots"].as_array_mut().unwrap().pop();
+        battle["players"].as_array_mut().unwrap().push(json!({
+            "account_id": interrupted_account, "team": 2, "inventory_id": 1,
+        }));
         let (status, owned_battle) = admin.attempts_to(launch_battle(battle));
         assert_eq!(status, 200, "{owned_battle}");
+        rival.until(&script, |p| p.resets == 1);
+        rival.enable_entities();
+        rival.until(&script, |p| p.vehicles_info.is_some());
+        rival.command(&script, "setClientReady", vec![]);
         peer.until(&script, |p| p.resets == 3);
         peer.enable_entities();
         peer.until(&script, |p| p.arena_roster.is_some());
@@ -847,7 +875,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(guest.global_chat_enabled, Some(true));
         assert_eq!(guest.auto_flip, Some(true));
         guest.command(&script,"setClientReady",vec![]);
-        metrics.assert_sessions(2, 4, 2, true);
+        metrics.assert_sessions(3, 3, 2, true);
 
         let observe_updates = |peer: &mut Peer, frames| {
             let baseline = peer.vehicle_position_frames[&styled_vehicle];
@@ -888,6 +916,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         equipment_flow::full_cache(&mut guest, &script);
         peer.command(&script, "leaveArena", vec![]);
         peer.until(&script, |p| p.resets == 4);
+        let ally_vehicle = ally.cell.as_ref().unwrap().vehicle_id;
+        let parked_at = ally.positions[&ally_vehicle];
+        ally.cell_command(&script, "vehicle_moveWith", vec![Value::UInt8(1)]);
+        ally.until(&script, |p| p.positions.get(&ally_vehicle).is_some_and(|pos| pos.distance(parked_at) > 0.2));
+        assert_eq!(ally.resets, 0);
+        let result_start = ally.methods.len();
+        rival.command(&script, "leaveArena", vec![]);
+        rival.until(&script, |p| p.resets == 2);
+        rival.disconnect();
+        assert_team_one_victory(&mut ally, &script, result_start);
         drop((grpc_commands,management));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while admin.asks(bot_connectors).1 != json!([]) {
@@ -1097,7 +1135,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ),
         );
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar), parameter_count)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar, opponent), parameter_count)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1128,6 +1166,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         (7263, "battles.tactical_ping", "delivered", 3),
         (7264, "battles.tactical_ping", "delivered", 3),
         (7265, "battles.messenger", "global_chat_disabled", 1),
+        (7266, "battles.messenger", "broadcast", 2),
     ] {
         super::battle_chat_flow::assert_trace(&spans, request, operation, outcome, deliveries);
     }
@@ -1348,7 +1387,59 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         Some("200")
     );
     verify_connector_traces(&connector_spans, &spans);
-    let (battle, driver_avatar, player_avatar) = controlled_seat;
+    let (battle, driver_avatar, player_avatar, opponent) = controlled_seat;
+    let native_session = spans
+        .iter()
+        .find(|span| {
+            span.name == "client.session"
+                && get(span, "input.native_stream").as_deref() == Some("true")
+                && get(span, "input.battle.id") == Some(battle.to_string())
+                && get(span, "input.entity_id") == Some(opponent.bot_id.to_string())
+        })
+        .expect("native client session");
+    assert_eq!(
+        get(native_session, "output.outcome").as_deref(),
+        Some("finished")
+    );
+    for (method, outcome, request) in [
+        ("vehicle_changeSetting", "sent", None),
+        ("setServerMarker", "sent", None),
+        (
+            "messenger_onActionByClient_chat2",
+            "payload_too_large",
+            Some("7267"),
+        ),
+        ("messenger_onActionByClient_chat2", "sent", Some("7266")),
+        ("leaveArena", "sent", None),
+    ] {
+        let command = spans
+            .iter()
+            .find(|span| {
+                span.name == "client.command"
+                    && span.parent_span_id == native_session.parent_span_id
+                    && span.span_context.trace_id() == native_session.span_context.trace_id()
+                    && get(span, "input.method").as_deref() == Some(method)
+                    && get(span, "input.request_id").as_deref() == request
+                    && get(span, "input.entity_id") == Some(opponent.bot_id.to_string())
+            })
+            .unwrap_or_else(|| panic!("missing native command {method}"));
+        assert_eq!(get(command, "output.outcome").as_deref(), Some(outcome));
+        if request.is_some() {
+            assert_eq!(
+                get(command, "input.messenger.action").as_deref(),
+                Some("22")
+            );
+            assert!(
+                command
+                    .attributes
+                    .iter()
+                    .all(|a| !a.value.to_string().contains("Defending the base"))
+            );
+        }
+        if method == "vehicle_changeSetting" {
+            assert_eq!(get(command, "input.vehicle.setting").as_deref(), Some("2"));
+        }
+    }
     let player_shot_control = spans
         .iter()
         .find(|span| {
@@ -1991,6 +2082,173 @@ fn decline_invitation(
         assert_eq!(cancel.assignment_id, invite.assignment_id);
         (stream, invite)
     })
+}
+
+#[tracing::instrument(target = "wot_client", name = "test.native_opponent", skip_all,
+    fields(ddd.bounded_context.name = "bot_controller"))]
+async fn native_opponent(
+    client: wot_client::Client,
+    mut stream: tonic::Streaming<bot_api::ServerMessage>,
+    mut after_exit: tokio::sync::oneshot::Receiver<()>,
+) -> wot_client::Seat {
+    use wot_client::{Action, ChatChannel, Message, MethodCall, NativeElement, NrlChange};
+    use wot_platform::mercury::script::StringValue;
+    let Some(GrpcEvent::Connect(invite)) = stream.message().await.unwrap().unwrap().message else {
+        panic!("expected login invitation")
+    };
+    assert!(invite.public_key_der.is_empty());
+    let login = wot_client::Login {
+        address: invite.login_address.parse().unwrap(),
+        username: invite.username,
+        password: invite.password,
+        public_key: None,
+    };
+    let (_stop, cancel) = tokio::sync::watch::channel(false);
+    let (events, mut incoming) = tokio::sync::mpsc::channel(32);
+    let (commands, actions) = tokio::sync::mpsc::channel(5);
+    let session = client.run_native(login, cancel, events, actions);
+    let pilot = async {
+        const TEXT: &str = "Defending the base";
+        let send = |action| {
+            commands
+                .try_send((tracing::Span::current(), action))
+                .unwrap()
+        };
+        let mut started = None;
+        let mut avatar_cell = None;
+        let mut info_received = false;
+        let mut sent = false;
+        let mut marker = false;
+        let mut accepted = false;
+        let mut echoed = false;
+        let mut leaving = false;
+        loop {
+            let bundle = tokio::select! {
+                result = &mut after_exit, if started.is_some() && !sent => {
+                    result.unwrap();
+                    assert!(info_received);
+                    assert_eq!(avatar_cell, started.map(|seat: wot_client::Seat| seat.bot_id));
+                    send(Action::set_autorotation(true));
+                    send(Action::ServerMarker(true));
+                    send(Action::chat(ChatChannel::Team, 7267, "x".repeat(2049)));
+                    send(Action::chat(ChatChannel::Team, 7266, TEXT));
+                    sent = true;
+                    continue;
+                }
+                next = incoming.recv() => next?,
+            };
+            assert!(bundle.packets().any(|bytes| !bytes.is_empty()));
+            for message in &bundle.observations {
+                if let Message::BattleStarted(battle) = message {
+                    let state = battle.state.as_ref().unwrap();
+                    assert!(
+                        state
+                            .roster
+                            .iter()
+                            .any(|row| row.vehicle == bundle.seat.bot_id && row.team == 2)
+                    );
+                    assert!(started.replace(bundle.seat).is_none());
+                }
+            }
+            for event in &bundle.nrl {
+                if let NrlChange::Property {
+                    entity,
+                    component,
+                    name,
+                    value: Value::Dict(data),
+                    ..
+                } = &event.change
+                    && component.as_ref() == "GunMarkerComponent"
+                    && name.as_ref() == "gunMarker"
+                {
+                    assert!(sent);
+                    assert_eq!(*entity, bundle.seat.bot_id);
+                    assert!(
+                        matches!(data["shotVector"], Value::Vector3(v) if v.is_finite() && v.length() > 0.0)
+                    );
+                    assert!(matches!(
+                        bundle.elements[event.element_index],
+                        NativeElement::ApplyNrlUpdate
+                    ));
+                    marker = true;
+                }
+            }
+            for element in &bundle.elements {
+                match element {
+                    NativeElement::CreateCellPlayer {
+                        player,
+                        properties: Value::Dict(fields),
+                        ..
+                    } => {
+                        assert_eq!(fields["team"], Value::UInt8(2));
+                        assert_eq!(
+                            fields["playerVehicleID"].as_i64(),
+                            Some(i64::from(player.vehicle_id))
+                        );
+                        avatar_cell = Some(player.vehicle_id);
+                    }
+                    NativeElement::CreateArenaEntity { properties, .. }
+                        if properties.len() == 1 && properties[0].name.as_ref() == "avatarID" =>
+                    {
+                        info_received = true;
+                    }
+                    NativeElement::EntityMethod {
+                        call: MethodCall::Known { name, args, .. },
+                        ..
+                    } if name.as_ref() == "messenger_onActionByServer_chat2" => {
+                        match args.as_slice() {
+                            [Value::Int16(0), Value::UInt16(7266), _] => accepted = true,
+                            [Value::Int16(23), Value::UInt16(0), Value::Dict(data)] => {
+                                assert_eq!(
+                                    data["int64Arg1"],
+                                    Value::Int64(i64::from(bundle.seat.bot_id))
+                                );
+                                assert_eq!(
+                                    data["strArg1"],
+                                    Value::String(StringValue::String(TEXT.into()))
+                                );
+                                echoed = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    NativeElement::ResetEntities(reset) => {
+                        assert!(leaving && !reset.keep_player_on_base);
+                        return started;
+                    }
+                    _ => {}
+                }
+            }
+            if marker && accepted && echoed && !leaving {
+                send(Action::Leave);
+                leaving = true;
+            }
+        }
+    };
+    let (result, seat) = tokio::join!(session, pilot);
+    result.unwrap();
+    seat.expect("native client closed without a reset")
+}
+
+fn assert_team_one_victory(peer: &mut Peer, script: &ScriptDispatch, since: usize) {
+    use wot_platform::mercury::script::StringValue;
+    peer.until(script, |p| p.resets == 1);
+    let mut messages = peer.methods[since..].iter();
+    let (_, outcome) = messages
+        .find(|(name, _)| name == "onRoundFinished")
+        .expect("surviving driver must receive the result before the arena reset");
+    assert_eq!(outcome, &[Value::Int8(1), Value::UInt8(1)]);
+    assert!(messages.any(|(name, args)| {
+        let [Value::UInt8(3), Value::String(StringValue::Raw(data))] = &args[..] else {
+            return false;
+        };
+        name == "updateArena"
+            && matches!(
+                wot_platform::client_formats::pickle::from_reader(flate2::read::ZlibDecoder::new(data.as_slice())),
+                Ok(super::Pickle::Tuple(fields)) if fields.first() == Some(&super::Pickle::I64(4))
+                    && fields.last() == Some(&wot_platform::pickle!((1, 1)))
+            )
+    }), "result must be followed by the finished arena period");
 }
 
 fn assigned_peer(

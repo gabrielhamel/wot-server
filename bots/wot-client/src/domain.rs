@@ -1,4 +1,5 @@
 use glam::Vec3;
+pub use wot_mercury::mercury::app::{entity::Bytes as MessengerBytes, messenger::MessengerArgs};
 pub use wot_resources::catalog::VehicleAppearance;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -23,27 +24,72 @@ pub enum Message {
     BattleEnded,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChatChannel {
+    Team,
+    Global,
+    TacticalUnit,
+}
+
+#[derive(Clone, Debug)]
 pub enum Action {
     Drive(Drive),
     SelectShell(i32),
     QueueShell(i32),
     Reload,
-    ChangeSetting { setting: u8, value: i32 },
+    ChangeSetting {
+        setting: u8,
+        value: i32,
+    },
     ServerMarker(bool),
     Fire,
-    AutoAim { target: u32, magnetic: bool },
+    AutoAim {
+        target: u32,
+        magnetic: bool,
+    },
     AimWorld(Vec3),
     AimRelative(Vec3),
-    AimAngles { yaw: f32, pitch: f32 },
-    AimStrategic { point: Vec3, zoom: u8 },
+    AimAngles {
+        yaw: f32,
+        pitch: f32,
+    },
+    AimStrategic {
+        point: Vec3,
+        zoom: u8,
+    },
     AimVehicleRelative(Vec3),
-    AimVehicleAngles { yaw: f32, pitch: f32 },
-    RemoteCamera { point: Vec3, zoom: u8, mode: u8 },
-    Spectate { vehicle: u32, fixed_viewpoint: bool },
+    AimVehicleAngles {
+        yaw: f32,
+        pitch: f32,
+    },
+    RemoteCamera {
+        point: Vec3,
+        zoom: u8,
+        mode: u8,
+    },
+    /// Camera sample with an explicit server clock in seconds, independent of gun tracking.
+    RemoteCameraAt {
+        time: f64,
+        point: Vec3,
+        zoom: u8,
+        mode: u8,
+    },
+    Spectate {
+        vehicle: u32,
+        fixed_viewpoint: bool,
+    },
     BindVehicle(Option<u32>),
+    /// Avatar.moveTo for a detached observer or a live artillery driver.
     MoveObserverCamera(Vec3),
-    ObserverFirstPerson { vehicle: u32, enabled: bool },
+    ObserverFirstPerson {
+        vehicle: u32,
+        enabled: bool,
+    },
+    Messenger {
+        action: i16,
+        request: u16,
+        args: Box<MessengerArgs>,
+    },
     Leave,
 }
 
@@ -119,9 +165,24 @@ pub enum RoundPhase {
     Active,
     Finished,
 }
+/// Arena time is expressed in server seconds, independently of local latency.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeriodClock {
+    pub ends_at_seconds: f64,
+    pub duration_seconds: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundResult {
+    pub winner: i8,
+    pub reason: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub phase: RoundPhase,
+    pub clock: Option<PeriodClock>,
+    pub result: Option<RoundResult>,
     pub roster: Vec<RosterEntry>,
     pub own: Option<OwnVehicle>,
     pub visible: Vec<VehicleContact>,

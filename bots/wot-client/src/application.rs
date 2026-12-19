@@ -1,5 +1,5 @@
 use crate::{
-    Action, Event, Message,
+    Action, Event, NativeBundle,
     infrastructure::{connection::Connection, controls, replication::World},
 };
 use anyhow::{Context, Result, ensure};
@@ -9,8 +9,48 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 use tracing::{Span, field::Empty};
-use wot_mercury::mercury::{app::dispatch::ScriptDispatch, script};
+use wot_mercury::mercury::{app::dispatch::ScriptDispatch, net::bundle::Bundle, script};
 use wot_resources::ResourceBundle;
+
+enum Output {
+    Stationary,
+    Observations(mpsc::Sender<Event>),
+    Native(mpsc::Sender<NativeBundle>),
+}
+
+impl Output {
+    async fn receive(&self, world: &mut World<'_>, bundle: Bundle) -> Result<()> {
+        match self {
+            Self::Native(sender) => deliver(sender, world.receive(bundle).await?).await,
+            Self::Observations(sender) => {
+                for message in world.update(&bundle).await? {
+                    deliver(
+                        sender,
+                        Event {
+                            seat: world.seat,
+                            message,
+                        },
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+            Self::Stationary => world.update(&bundle).await.map(drop),
+        }
+    }
+}
+
+async fn deliver<T>(sender: &mpsc::Sender<T>, event: T) -> Result<()> {
+    match sender.send_timeout(event, Duration::from_secs(2)).await {
+        Ok(()) => Ok(()),
+        Err(mpsc::error::SendTimeoutError::Closed(_)) => {
+            anyhow::bail!("Client event receiver closed")
+        }
+        Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+            anyhow::bail!("Client event queue stalled")
+        }
+    }
+}
 
 pub struct Login {
     pub address: SocketAddr,
@@ -45,7 +85,8 @@ impl Client {
 
     pub async fn stationary(&self, login: Login, cancel: watch::Receiver<bool>) -> Result<()> {
         let (_sender, commands) = mpsc::channel(1);
-        self.session(login, cancel, None, commands).await
+        self.session(login, cancel, Output::Stationary, commands)
+            .await
     }
 
     pub async fn run(
@@ -55,11 +96,26 @@ impl Client {
         events: mpsc::Sender<Event>,
         commands: mpsc::Receiver<(Span, Action)>,
     ) -> Result<()> {
-        self.session(login, cancel, Some(events), commands).await
+        self.session(login, cancel, Output::Observations(events), commands)
+            .await
+    }
+
+    /// Receive every accepted battle bundle in channel order, including entry,
+    /// effects, post-round traffic and the final reset. Readiness is automatic.
+    pub async fn run_native(
+        &self,
+        login: Login,
+        cancel: watch::Receiver<bool>,
+        events: mpsc::Sender<NativeBundle>,
+        commands: mpsc::Receiver<(Span, Action)>,
+    ) -> Result<()> {
+        self.session(login, cancel, Output::Native(events), commands)
+            .await
     }
 
     #[tracing::instrument(name = "client.session", skip_all, fields(
-        ddd.bounded_context.name = "bot_controller", input.stationary = events.is_none(),
+        ddd.bounded_context.name = "bot_controller", input.stationary = matches!(events, Output::Stationary),
+        input.native_stream = matches!(events, Output::Native(_)),
         input.encrypted_login = login.public_key.is_some(), input.battle.id = Empty,
         input.entity_id = Empty, output.outcome = Empty, otel.status_code = Empty,
     ))]
@@ -67,7 +123,7 @@ impl Client {
         &self,
         login: Login,
         mut cancel: watch::Receiver<bool>,
-        events: Option<mpsc::Sender<Event>>,
+        events: Output,
         commands: mpsc::Receiver<(Span, Action)>,
     ) -> Result<()> {
         let outcome = self.participate(login, &mut cancel, events, commands).await;
@@ -90,7 +146,7 @@ impl Client {
         &self,
         login: Login,
         cancel: &mut watch::Receiver<bool>,
-        events: Option<mpsc::Sender<Event>>,
+        events: Output,
         commands: mpsc::Receiver<(Span, Action)>,
     ) -> Result<&'static str> {
         let mut connection = tokio::select! {
@@ -112,7 +168,7 @@ impl Client {
     async fn play(
         &self,
         connection: &mut Connection,
-        events: Option<mpsc::Sender<Event>>,
+        events: Output,
         mut commands: mpsc::Receiver<(Span, Action)>,
     ) -> Result<&'static str> {
         let mut world = World::new(&self.dispatch, self.models.as_deref())?;
@@ -126,25 +182,15 @@ impl Client {
                     let bundles = connection.accept(packet?).await?;
                     if !bundles.is_empty() { received = Instant::now(); }
                     for bundle in bundles {
-                        let messages = world.update(&bundle).await?;
-                        for message in messages {
-                            if !ready && matches!(message, Message::BattleStarted(_)) {
-                                let span = Span::current();
-                                span.record("input.battle.id", world.seat.battle_id);
-                                span.record("input.entity_id", world.seat.bot_id);
-                                let mut packet = connection.authenticated()?;
-                                controls::ready(&self.dispatch, &mut packet)?;
-                                connection.send(packet, true).await?;
-                                ready = true;
-                            }
-                            if let Some(events) = &events {
-                                let transient = matches!(message, Message::Poses(_));
-                                match events.try_send(Event {seat: world.seat, message}) {
-                                    Ok(()) => (),
-                                    Err(mpsc::error::TrySendError::Full(_)) if transient => (),
-                                    Err(_) => anyhow::bail!("Native client event receiver unavailable"),
-                                }
-                            }
+                        events.receive(&mut world, bundle).await?;
+                        if !ready && world.started() {
+                            let span = Span::current();
+                            span.record("input.battle.id", world.seat.battle_id);
+                            span.record("input.entity_id", world.seat.bot_id);
+                            let mut packet = connection.authenticated()?;
+                            controls::ready(&self.dispatch, &mut packet)?;
+                            connection.send(packet, true).await?;
+                            ready = true;
                         }
                         if world.finished() {
                             return Ok("finished");
@@ -162,5 +208,41 @@ impl Client {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Message, Poses};
+
+    #[tokio::test]
+    async fn a_busy_controller_gets_both_poses_in_order_or_an_explicit_failure() {
+        let (sender, mut events) = mpsc::channel(1);
+        let pose = |tick| {
+            Message::Poses(Poses {
+                tick,
+                ..Default::default()
+            })
+        };
+        deliver(&sender, pose(20)).await.unwrap();
+        let pending = deliver(&sender, pose(21));
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("The full queue must wait for capacity"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert!(matches!(
+            events.recv().await,
+            Some(Message::Poses(Poses { tick: 20, .. }))
+        ));
+        pending.await.unwrap();
+        assert!(matches!(
+            events.recv().await,
+            Some(Message::Poses(Poses { tick: 21, .. }))
+        ));
+        events.close();
+        assert!(deliver(&sender, pose(22)).await.is_err());
     }
 }
