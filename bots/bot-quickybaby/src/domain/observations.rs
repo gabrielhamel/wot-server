@@ -71,6 +71,17 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
+    pub(crate) fn gun_camera_point(&self, loadout: &Loadout) -> Option<Vec3> {
+        const LOOK_AHEAD_METRES: f32 = 100.0;
+        let origin = self.muzzle(loadout.gun_pivot?, loadout.shot_position?, self.gun_yaw)?;
+        let direction = self.hull_rotation()
+            * Quat::from_rotation_y(self.gun_yaw)
+            * Quat::from_rotation_x(self.gun_pitch)
+            * Vec3::Z;
+        let point = origin + direction * LOOK_AHEAD_METRES;
+        point.is_finite().then_some(point)
+    }
+
     pub(crate) fn hull_rotation(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, self.roll)
     }

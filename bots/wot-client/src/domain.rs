@@ -31,9 +31,32 @@ pub enum ChatChannel {
     TacticalUnit,
 }
 
+/// Engine elements that BaseApp currently consumes without a gameplay handler.
+/// They are emitted only when explicitly supplied by a controller.
+#[derive(Clone, Debug)]
+pub enum EngineElement {
+    PingDatacenter([u8; 10]),
+    AvatarUpdateImplicit([u8; 17]),
+    AvatarUpdateExplicit([u8; 22]),
+    AckPhysicsCorrection,
+    RequestEntityUpdate(Vec<u8>),
+    NrlMsgToCell(Vec<u8>),
+    AvatarUpdateWardImplicit([u8; 20]),
+    AvatarUpdateWardExplicit([u8; 29]),
+    AckWardPhysicsCorrection([u8; 4]),
+    RestoreClientAck([u8; 4]),
+    SendToCell,
+}
+
 #[derive(Clone, Debug)]
 pub enum Action {
+    Engine {
+        element: EngineElement,
+        reliable: bool,
+    },
     Drive(Drive),
+    /// Preserve simultaneous key presses from a native input sample.
+    DriveFlags(DriveFlags),
     SelectShell(i32),
     QueueShell(i32),
     Reload,
@@ -91,6 +114,20 @@ pub enum Action {
         args: Box<MessengerArgs>,
     },
     Leave,
+}
+
+/// The seven movement bits accepted by the battle server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DriveFlags(u8);
+
+impl DriveFlags {
+    pub fn new(bits: u8) -> Option<Self> {
+        (bits & 0x80 == 0).then_some(Self(bits))
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -203,6 +240,7 @@ pub struct OwnVehicle {
     pub health: i32,
     pub selected_shell: i32,
     pub shells: Vec<Shells>,
+    /// Gun cooldown followed by magazine refill when timer data is available.
     pub reload_timers: Vec<Timer>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

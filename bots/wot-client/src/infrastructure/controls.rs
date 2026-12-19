@@ -11,6 +11,7 @@ use wot_mercury::mercury::{
     net::bundle::Bundle,
 };
 
+mod engine;
 mod messenger;
 #[cfg(test)]
 mod tests;
@@ -75,10 +76,21 @@ impl Input {
                 return Ok(());
             }
         }
+        let reliable = if let Action::Engine { element, reliable } = &self.action {
+            span.record("input.method", element.name());
+            if !element.fits() {
+                span.record("output.outcome", "payload_too_large");
+                tracing::warn!("Rejected oversized engine element");
+                return Ok(());
+            }
+            *reliable
+        } else {
+            true
+        };
         let result = async {
             let mut packet = connection.authenticated()?;
             self.encode(dispatch, &mut packet, &span)?;
-            connection.send(packet, true).await
+            connection.send(packet, reliable).await
         }
         .await;
         if let Err(error) = &result {
@@ -111,7 +123,9 @@ impl Input {
             avatar.call("vehicle_changeSetting", (setting, value))
         };
         let command = match self.action {
+            Action::Engine { ref element, .. } => return Ok(element.write(bundle)?),
             Action::Drive(drive) => avatar.call("vehicle_moveWith", (drive_flags(drive),)),
+            Action::DriveFlags(flags) => avatar.call("vehicle_moveWith", (flags.bits(),)),
             Action::SelectShell(shell) => change_setting(0, shell),
             Action::QueueShell(shell) => change_setting(1, shell),
             Action::Reload => change_setting(17, 0),

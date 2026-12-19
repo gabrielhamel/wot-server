@@ -74,6 +74,7 @@ impl World<'_> {
                 if self.own_node.is_some_and(|node| !self.nrl.contains(node)) {
                     self.own_node = None;
                     self.driver = OwnVehicle::default();
+                    self.single_shot = false;
                     self.fixed = None;
                     self.dirty = true;
                 }
@@ -181,12 +182,20 @@ impl World<'_> {
                     }
                 }
             }
-            ("vehicleGunReloadTime", reload) => {
+            ("vehicleGunReloadTime" | "vehicleClipReloadTime", reload) => {
                 let left = float(reload, "timeLeft")?;
                 let end = float(reload, "endTime")?;
-                self.driver.reload_timers = vec![Timer {
-                    ends_at_ms: (left > 0.).then_some((end * 1000.).round() as u64),
-                }];
+                let clip = name == "vehicleClipReloadTime";
+                if !clip {
+                    self.single_shot = float(reload, "clipTime")? == 0.;
+                }
+                self.driver.reload_timers.resize(2, Timer::default());
+                let timer = self
+                    .driver
+                    .reload_timers
+                    .get_mut(usize::from(clip))
+                    .context("Missing reload timer")?;
+                timer.ends_at_ms = (left > 0.).then_some((end * 1000.).round() as u64);
             }
             ("vehicleHealthInfo", health) => self.driver.health = number(health, "health")?,
             ("fixAngles", Value::None) => self.fixed = None,
@@ -200,5 +209,93 @@ impl World<'_> {
         }
         self.dirty = true;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wot_mercury::mercury::script::{Entity, Interface, Script};
+
+    fn test_dispatch() -> ScriptDispatch {
+        let entities = ["Vehicle", "AreaDestructibles"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Entity {
+                id: index + 1,
+                parent: None,
+                from_extension: None,
+                interface: Interface {
+                    name: name.into(),
+                    implements: vec![],
+                    properties: vec![],
+                    temp_properties: vec![],
+                    client_methods: vec![],
+                    base_methods: vec![],
+                    cell_methods: vec![],
+                },
+            })
+            .collect();
+        ScriptDispatch::new(Script {
+            entities,
+            ..Default::default()
+        })
+    }
+
+    fn driver(dispatch: &ScriptDispatch) -> World<'_> {
+        let mut world = World::new(dispatch, None).unwrap();
+        world.driver.health = 100;
+        world.driver.selected_shell = 10;
+        world.driver.shells.push(Shells {
+            shell: 10,
+            remaining: 20,
+            loaded: 0,
+        });
+        world
+    }
+
+    fn timer(interval: f32, left: f32) -> Value {
+        Value::Dict(BTreeMap::from([
+            ("clipTime".into(), Value::Float32(interval)),
+            ("timeLeft".into(), Value::Float32(left)),
+            ("endTime".into(), Value::Float32(10.0 + left)),
+        ]))
+    }
+
+    #[test]
+    fn magazine_refill_survives_gun_cooldown_and_keeps_real_round_counts() {
+        let dispatch = test_dispatch();
+        let mut world = driver(&dispatch);
+        world.hud("vehicleClipReloadTime", &timer(2., 8.)).unwrap();
+        world.hud("vehicleGunReloadTime", &timer(2., 2.)).unwrap();
+        let own = world.state().own.unwrap();
+        assert_eq!(own.reload_timers[0].ends_at_ms, Some(12_000));
+        assert_eq!(own.reload_timers[1].ends_at_ms, Some(18_000));
+        world.hud("vehicleGunReloadTime", &timer(2., 0.)).unwrap();
+        let own = world.state().own.unwrap();
+        assert_eq!(own.reload_timers[0].ends_at_ms, None);
+        assert_eq!(own.reload_timers[1].ends_at_ms, Some(18_000));
+        assert_eq!(own.shells[0].loaded, 0);
+        world.driver.shells[0].loaded = 2;
+        assert_eq!(world.state().own.unwrap().shells[0].loaded, 2);
+        world.driver.shells[0].loaded = 0;
+        world.hud("vehicleClipReloadTime", &timer(2., 0.)).unwrap();
+        assert_eq!(world.state().own.unwrap().shells[0].loaded, 0);
+    }
+
+    #[test]
+    fn single_shot_requires_an_idle_gun_and_available_ammunition() {
+        let dispatch = test_dispatch();
+        let mut world = driver(&dispatch);
+        let loaded = |world: &World<'_>| world.state().own.unwrap().shells[0].loaded;
+        assert_eq!(loaded(&world), 0);
+        world.hud("vehicleGunReloadTime", &timer(0., 4.)).unwrap();
+        world.hud("vehicleClipReloadTime", &timer(0., 0.)).unwrap();
+        assert_eq!(loaded(&world), 0);
+        world.hud("vehicleGunReloadTime", &timer(0., 0.)).unwrap();
+        assert_eq!(loaded(&world), 1);
+        assert_eq!(world.driver.shells[0].loaded, 0);
+        world.driver.shells[0].remaining = 0;
+        assert_eq!(loaded(&world), 0);
     }
 }

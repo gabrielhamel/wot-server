@@ -86,6 +86,7 @@ impl RangeSeat {
 
     async fn take_turn(&mut self, arena: &mut Arena<'_>) {
         self.pose(arena).await;
+        let mut arcade_aim = None;
         while let Ok((_, action)) = self.actions.try_recv() {
             match action {
                 Action::AimStrategic { point, zoom } => {
@@ -95,7 +96,14 @@ impl RangeSeat {
                 }
                 Action::AimWorld(point) => {
                     assert_eq!(self.seat.bot_id, 10);
+                    arcade_aim = Some(point);
                     self.aim_at(point);
+                }
+                Action::RemoteCamera { point, zoom, mode } => {
+                    assert_eq!((zoom, mode), (12, 0));
+                    if let Some(aim) = arcade_aim.take() {
+                        assert_eq!(point, aim);
+                    }
                 }
                 Action::Fire => {
                     assert!(
@@ -108,6 +116,7 @@ impl RangeSeat {
                 _ => {}
             }
         }
+        assert!(arcade_aim.is_none(), "observer did not receive normal aim");
     }
 
     fn aim_at(&mut self, point: Vec3) {

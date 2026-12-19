@@ -134,6 +134,11 @@ impl From<crate::application::Action> for api::Action {
             } => Self::AimStrategic { point, zoom: 40 },
             Action::BindCamera(vehicle) => Self::BindVehicle(vehicle),
             Action::MoveCamera(position) => Self::MoveObserverCamera(position),
+            Action::ArcadeCamera(point) => Self::RemoteCamera {
+                point,
+                zoom: 12,
+                mode: 0,
+            },
             Action::Fire => Self::Fire,
         }
     }

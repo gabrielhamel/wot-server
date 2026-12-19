@@ -307,7 +307,9 @@ vehicle. A dedicated observer can press Space to use a driver's camera
 when the client supplies its mode, aim point and zoom. QuickyBaby detaches
 the artillery camera and moves it to the chosen aim point. With an observer
 in the roster it also sends a [`Vehicle.setRemoteCamera` sample](../bots/wot-client/src/infrastructure/controls.rs)
-alongside its strategic aim command. In strategic or artillery view,
+alongside strategic aim and when its normal aim point changes. On returning
+to normal view it can derive a point along the gun from its own pose.
+In strategic or artillery view,
 the observer's camera can move in world space while the selected tank
 continues to supply visibility and HUD state. Returning to follow view
 reattaches the Avatar to the hull. When a driver disconnects, first-person

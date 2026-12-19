@@ -85,6 +85,7 @@ pub(crate) struct World<'a> {
     roster: Vec<RosterEntry>,
     minimap: BTreeMap<u32, MinimapContact>,
     driver: OwnVehicle,
+    single_shot: bool,
     fixed: Option<Angles>,
     phase: RoundPhase,
     clock: Option<PeriodClock>,
@@ -124,6 +125,7 @@ impl<'a> World<'a> {
             roster: vec![],
             minimap: BTreeMap::new(),
             driver: OwnVehicle::default(),
+            single_shot: false,
             fixed: None,
             phase: RoundPhase::Loading,
             clock: None,
@@ -364,11 +366,13 @@ impl<'a> World<'a> {
 
     fn state(&self) -> State {
         let mut own = self.driver.clone();
-        if own.shells.iter().all(|shell| shell.loaded == 0)
+        if self.single_shot
+            && own.health > 0
             && own
                 .reload_timers
-                .first()
-                .is_none_or(|t| t.ends_at_ms.is_none())
+                .iter()
+                .all(|timer| timer.ends_at_ms.is_none())
+            && own.shells.iter().all(|shell| shell.loaded == 0)
             && let Some(shell) = own
                 .shells
                 .iter_mut()

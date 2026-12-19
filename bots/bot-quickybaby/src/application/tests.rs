@@ -161,6 +161,48 @@ fn unchanged_held_commands_send_once_and_recovery_reissues_aim() {
 }
 
 #[test]
+fn observers_get_the_current_gun_view_after_leaving_strategic_aim() {
+    let settings = Options::parse_from(["bot-quickybaby"]).settings.into();
+    let metrics = Metrics::new(&opentelemetry::global::meter("test"));
+    let mut setup = assignment();
+    setup.state.roster.push(RosterEntry {
+        vehicle: 12,
+        team: 1,
+        ready: true,
+        observer: true,
+        destroyed: false,
+    });
+    let mut driver = Actor::named("Artillery").who_can(Bot::new(setup));
+    let frame = |bot: &mut Bot| {
+        let poses = Poses {
+            own: Some(Pose {
+                vehicle: 10,
+                position: Some(Vec3::ZERO),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut sent = Vec::new();
+        bot.update((1, 10), &FlatMap, poses, &settings, &metrics, |command| {
+            sent.push(command.action);
+            true
+        });
+        sent
+    };
+    assert!(matches!(
+        driver.attempts_to(frame).last(),
+        Some(Action::AimStrategic {
+            relay_camera: true,
+            ..
+        })
+    ));
+    driver.attempts_to(|bot| bot.assignment.state.minimap.clear());
+    assert!(matches!(driver.attempts_to(frame).as_slice(),
+        [Action::BindCamera(Some(10)), Action::ArcadeCamera(point)] if *point == Vec3::Z * 100.0));
+    assert!(driver.attempts_to(frame).is_empty());
+}
+
+#[test]
 fn own_motion_needs_two_observations_and_uses_elapsed_ticks_and_wrapped_hull_angles() {
     let mut commander = Actor::named("Commander").who_can(Bot::new(assignment()));
     let mut frame = |tick, x, yaw| {

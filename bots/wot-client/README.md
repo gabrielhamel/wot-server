@@ -19,7 +19,7 @@ cipher, channel, entity selection and replica.
 
 A **seat** is identified by its arena and native vehicle entity ID.
 An **observation** is a local interpretation of received packets.
-An **action** requests one or more native entity methods. Stationary
+An **action** requests native entity methods or an engine element. Stationary
 participants complete the same login, readiness and network maintenance
 without issuing driving commands.
 
@@ -41,7 +41,8 @@ node remains available as unknown data. No state carries across sessions.
 
 `observations` provides the smaller projection consumed by `Client::run`.
 It includes the period clock in server seconds and the numeric round winner
-and reason. A controller that needs individual effects, full ammo rows,
+and reason. The driver's HUD keeps gun cooldown and magazine refill in
+separate timer slots, in that order. A controller that needs individual effects, full ammo rows,
 consumables or camera bindings should read the corresponding native changes.
 Both paths use the same commands and readiness checks. Drain the bounded
 receiver continuously. If a send stalls for two seconds the session fails.
@@ -51,6 +52,14 @@ to correlate responses in the native stream. `Action::RemoteCameraAt` takes
 a camera timestamp in server seconds. `Action::ChangeSetting` and the
 typed setting helpers share the Avatar method. A controller chooses its
 actions and cadence independently of the graphical client's UI.
+
+`Action::DriveFlags` preserves all 128 combinations of the seven movement
+bits accepted by Battles. Use `Action::Drive` for ordinary driving.
+`Action::Engine` exposes the [11 additional engine elements](src/infrastructure/controls/engine.rs)
+that BaseApp reads and skips. The caller supplies the body and chooses
+reliable or unreliable delivery. Fixed sizes are enforced by the types and
+the two variable bodies are limited to 65,535 bytes each. Neither session
+mode invents these samples or infers when the graphical client sends them.
 
 Run `cargo test -p wot-client` for the local encrypted UDP handshake and
 descriptor tests. With `WOT_RESOURCE_DIR` pointing at the extracted bundle,

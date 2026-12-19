@@ -28,6 +28,7 @@ pub(crate) enum Action {
     AimStrategic { point: Vec3, relay_camera: bool },
     BindCamera(Option<u32>),
     MoveCamera(Vec3),
+    ArcadeCamera(Vec3),
     Fire,
 }
 
@@ -40,6 +41,7 @@ impl Action {
             Self::AimStrategic { .. } => "aim_strategic",
             Self::BindCamera(_) => "bind_camera",
             Self::MoveCamera(_) => "move_camera",
+            Self::ArcadeCamera(_) => "arcade_camera",
             Self::Fire => "fire",
         }
     }
@@ -91,6 +93,7 @@ pub(crate) struct Bot {
     previous_drive: Option<DriveInput>,
     previous_aim: Option<Vec3>,
     camera_detached: bool,
+    previous_arcade: Option<Vec3>,
     request_id: u64,
 }
 
@@ -104,6 +107,7 @@ impl Bot {
             previous_drive: None,
             previous_aim: None,
             camera_detached: false,
+            previous_arcade: None,
             request_id: 0,
         }
     }
@@ -202,12 +206,35 @@ impl Bot {
                 .as_ref()
                 .is_none_or(|command| started.duration_since(command.sent) >= GUN_FEEDBACK_TIMEOUT);
             let artillery = self.assignment.loadout.artillery;
+            let relay_camera = self
+                .assignment
+                .state
+                .roster
+                .iter()
+                .any(|entry| entry.observer);
             let aim = decision.aim.filter(|aim| self.previous_aim != Some(*aim));
             let camera = if artillery && !self.camera_detached && aim.is_some() {
                 Some(Action::BindCamera(None))
             } else if self.camera_detached && decision.aim.is_none() && !poses.aim_fixed {
                 Some(Action::BindCamera(Some(bot)))
             } else {
+                None
+            };
+            let strategic =
+                artillery && (decision.aim.is_some() || (self.camera_detached && poses.aim_fixed));
+            let arcade = if relay_camera && !strategic {
+                decision
+                    .aim
+                    .or_else(|| {
+                        poses
+                            .own
+                            .as_ref()?
+                            .gun_camera_point(&self.assignment.loadout)
+                    })
+                    .filter(|point| self.previous_arcade != Some(*point))
+                    .map(Action::ArcadeCamera)
+            } else {
+                self.previous_arcade = None;
                 None
             };
             let actions = [
@@ -223,17 +250,13 @@ impl Bot {
                     if artillery {
                         Action::AimStrategic {
                             point,
-                            relay_camera: self
-                                .assignment
-                                .state
-                                .roster
-                                .iter()
-                                .any(|entry| entry.observer),
+                            relay_camera,
                         }
                     } else {
                         Action::Aim(point)
                     }
                 }),
+                arcade,
                 (decision.fire && gun_ready && decision.select_shell.is_none())
                     .then_some(Action::Fire),
             ];
@@ -260,6 +283,7 @@ impl Bot {
                         self.previous_aim = None;
                     }
                     Action::MoveCamera(_) => {}
+                    Action::ArcadeCamera(point) => self.previous_arcade = Some(point),
                     Action::SelectShell(shell) => {
                         self.pending_gun = Some(PendingGunCommand {
                             sent: started,

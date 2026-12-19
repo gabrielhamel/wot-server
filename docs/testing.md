@@ -237,7 +237,11 @@ With `WOT_RESOURCE_DIR` set, run
 The [native stream tests](../bots/wot-client/src/infrastructure/replication/tests/native.rs)
 check the target, slot, argument values and decrypted packet bytes for the
 battle methods emitted by Battles. The [command tests](../bots/wot-client/src/infrastructure/controls/tests.rs)
-decode Base and Cell requests against the same bundle. The [component tests](../bots/wot-client/src/infrastructure/replication/nodes/tests.rs)
+decode Base and Cell requests against the same bundle and cover the movement
+bit mask. The [engine tests](../bots/wot-client/src/infrastructure/controls/engine.rs)
+check the IDs and lengths of the 11 opaque BaseApp elements. The [HUD tests](../bots/wot-client/src/infrastructure/replication/components.rs)
+distinguish gun cooldown from magazine refill.
+The [component tests](../bots/wot-client/src/infrastructure/replication/nodes/tests.rs)
 check application order, spectator isolation, late updates and unlinking.
 
 The [garage test peer](../tests/support/garage_peer.rs) resends unacknowledged

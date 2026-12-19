@@ -1402,6 +1402,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         Some("finished")
     );
     for (method, outcome, request) in [
+        ("ackPhysicsCorrection", "sent", None),
         ("vehicle_changeSetting", "sent", None),
         ("setServerMarker", "sent", None),
         (
@@ -2091,7 +2092,9 @@ async fn native_opponent(
     mut stream: tonic::Streaming<bot_api::ServerMessage>,
     mut after_exit: tokio::sync::oneshot::Receiver<()>,
 ) -> wot_client::Seat {
-    use wot_client::{Action, ChatChannel, Message, MethodCall, NativeElement, NrlChange};
+    use wot_client::{
+        Action, ChatChannel, EngineElement, Message, MethodCall, NativeElement, NrlChange,
+    };
     use wot_platform::mercury::script::StringValue;
     let Some(GrpcEvent::Connect(invite)) = stream.message().await.unwrap().unwrap().message else {
         panic!("expected login invitation")
@@ -2128,6 +2131,10 @@ async fn native_opponent(
                     result.unwrap();
                     assert!(info_received);
                     assert_eq!(avatar_cell, started.map(|seat: wot_client::Seat| seat.bot_id));
+                    send(Action::Engine {
+                        element: EngineElement::AckPhysicsCorrection,
+                        reliable: true,
+                    });
                     send(Action::set_autorotation(true));
                     send(Action::ServerMarker(true));
                     send(Action::chat(ChatChannel::Team, 7267, "x".repeat(2049)));

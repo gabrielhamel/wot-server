@@ -99,7 +99,11 @@ what its own channel receives. Keep each session's stream separate, including
 the early bundles that precede assignment of the vehicle entity ID.
 
 The controller can send all battle operations handled by the server, including
-battle chat, map pings, settings, driver and observer cameras. The client
+battle chat, map pings, settings, simultaneous movement inputs and camera
+controls. Controllers can also supply the 11 additional [engine elements](../bots/wot-client/src/infrastructure/controls/engine.rs)
+that [BaseApp](../src/shared-infrastructure/mercury/src/mercury/app/base/mod.rs)
+currently reads and skips. Their contents and send times are caller supplied.
+The client
 automatically enables entities and signals readiness. The connector chooses
 when to send gameplay actions. QuickyBaby uses the smaller observation stream
 from `Client::run`. Both modes share the receiver, replication and command

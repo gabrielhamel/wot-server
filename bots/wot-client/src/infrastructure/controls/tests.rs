@@ -154,6 +154,15 @@ fn all_avatar_and_vehicle_cell_methods_preserve_targets_and_payloads() {
         "vehicle_moveWith",
         &[42],
     );
+    for bits in 0..=u8::MAX {
+        match crate::DriveFlags::new(bits) {
+            Some(flags) => {
+                assert!(bits < 128);
+                check(Action::DriveFlags(flags), 0, "vehicle_moveWith", &[bits]);
+            }
+            None => assert!(bits >= 128),
+        }
+    }
     check(Action::Fire, 0, "vehicle_shoot", &[]);
     check(Action::ServerMarker(true), 0, "setServerMarker", &[1]);
     check(
