@@ -332,8 +332,15 @@ and publishes it if missing. The repository's `DISCORD_WEBHOOK_URL` Actions
 secret reports E2E or publishing failures and successful new publications.
 An existing image produces no Discord notification.
 
-The admin battle E2E case drives an authenticated dashboard launch through
-PostgreSQL, the gateway and an encrypted Mercury peer. It checks stationary
+The admin battle E2E case starts before any player logs into the game.
+It rejects empty and one-sided rosters, then launches a connector against a
+Stationary bot. It checks zero garage transfers, both temporary sessions,
+the countdown, active play, victory after the connector leaves and release
+of both seats. The launch trace links the HTTP response to the gateway,
+bot invitations and arena activation.
+
+The same case then drives a mixed dashboard launch through PostgreSQL,
+the gateway and an encrypted Mercury peer. It checks stationary
 bot replication in Everyone visible and Arcade, the default Rapier solver,
 equipped and overridden HP, perk scaling at partial
 efficiency, and ammunition projected into the arena loadout. The player

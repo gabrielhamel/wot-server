@@ -385,7 +385,7 @@ impl Gateway {
             .reserve_start()
             .map_err(|_| Unavailable)?;
         let handoff = self.handoff_roster(players.iter().copied(), None);
-        if handoff.handed_off == 0 {
+        if !players.is_empty() && handoff.handed_off == 0 {
             return Err(PreparationFailed);
         }
         let id = battle.id();
@@ -401,8 +401,7 @@ impl Gateway {
 fn valid_roster(setup: &TrainingBattleSetup) -> bool {
     let mut accounts = HashSet::new();
     let valid_team = |team| matches!(team, 1 | 2);
-    !setup.players.is_empty()
-        && setup.players.len() + setup.bots.len() <= TRAINING_BATTLE_LIMITS.max_entrants
+    setup.players.len() + setup.bots.len() <= TRAINING_BATTLE_LIMITS.max_entrants
         && setup
             .players
             .iter()

@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use opentelemetry::trace::SpanId;
+use opentelemetry_sdk::trace::SpanData;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -83,6 +84,167 @@ fn loadout_for(path: &str) -> impl FnOnce(&BattleDashboard<'_>) -> (u16, Json) {
 
 fn launch_battle(settings: Json) -> impl FnOnce(&mut BattleDashboard<'_>) -> (u16, Json) {
     move |dashboard| dashboard.request("POST", "/battles", settings)
+}
+
+fn exercise_bot_only_battle(
+    admin: &mut Actor<BattleDashboard<'_>>,
+    script: &ScriptDispatch,
+    bot_address: std::net::SocketAddr,
+    metrics: &telemetry_capture::GatewayMetrics,
+    arena: i32,
+    vehicle: i64,
+) -> u64 {
+    let setup = |bots: Json| {
+        launch_battle(json!({
+            "arena_type": arena, "duration_seconds": 300, "players": [], "bots": bots,
+            "parameters": {"countdown_seconds": 1, "results_seconds": 0}
+        }))
+    };
+    let stationary = json!({"team": 2, "loadout": {"vehicle": vehicle}});
+    for roster in [json!([]), json!([stationary])] {
+        assert_eq!(admin.attempts_to(setup(roster)).0, 400);
+    }
+
+    let runtime = admin.ability().runtime;
+    let (_sender, stream, connector) = connect_bot(runtime, bot_address, "Solo driver", None);
+    let assigned = assigned_peer(runtime, stream);
+    let (status, receipt) = admin.attempts_to(setup(json!([
+        {"team": 1, "behavior": "connector", "connector_id": connector.session_id,
+         "loadout": {"vehicle": vehicle}},
+        stationary
+    ])));
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["players_handed_off"], 0);
+    let id = receipt["battle_id"].as_u64().unwrap();
+    let (mut driver, _, _stream) = runtime.block_on(assigned).unwrap();
+    driver.until(script, |p| p.vehicles_info.is_some() && p.cell.is_some());
+    assert_eq!(driver.entered_arena, Some((id, arena)));
+    assert!(!driver.created && !driver.shown);
+    let vehicles = roster(script, &driver);
+    assert_eq!(vehicles.len(), 2);
+    assert!(vehicles.contains(&(driver.cell.as_ref().unwrap().vehicle_id, 1)));
+    assert!(vehicles.iter().any(|(_, team)| *team == 2));
+    driver.command(script, "setClientReady", vec![]);
+    driver.until(script, |p| {
+        super::battle_chat_flow::active(p, 0) && p.arena_tick.is_some()
+    });
+    metrics.assert_sessions(0, 2, 1, true);
+    driver.command(script, "leaveArena", vec![]);
+    driver.until(script, |p| p.resets == 1);
+    metrics.assert_sessions(0, 0, 0, true);
+    id
+}
+
+fn get(span: &SpanData, field: &str) -> Option<String> {
+    span.attributes
+        .iter()
+        .find(|attr| attr.key.as_str() == field)
+        .map(|attr| attr.value.to_string())
+}
+
+fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
+    let parent = |child: &SpanData| {
+        spans
+            .iter()
+            .find(|span| {
+                span.span_context.span_id() == child.parent_span_id
+                    && span.span_context.trace_id() == child.span_context.trace_id()
+            })
+            .unwrap()
+    };
+    let launch = |bots: &str, outcome: &str, status: &str| {
+        let gateway = spans
+            .iter()
+            .find(|span| {
+                span.name == "player_sessions.start_admin_battle"
+                    && get(span, "input.players.count").as_deref() == Some("0")
+                    && get(span, "input.bots.count").as_deref() == Some(bots)
+                    && get(span, "output.outcome").as_deref() == Some(outcome)
+            })
+            .expect("bot-only launch");
+        let handler = parent(gateway);
+        assert_eq!(handler.name, "admin.start_battle");
+        assert_eq!(get(handler, "input.players.count").as_deref(), Some("0"));
+        assert_eq!(get(handler, "input.bots.count").as_deref(), Some(bots));
+        assert_eq!(get(handler, "output.outcome").as_deref(), Some(outcome));
+        let http = parent(handler);
+        assert_eq!(http.name, "admin.http.request");
+        assert_eq!(
+            http.parent_span_id,
+            SpanId::from_hex("2a70f170c9056666").unwrap()
+        );
+        assert_eq!(
+            get(http, "http.response.status_code").as_deref(),
+            Some(status)
+        );
+        (gateway, handler)
+    };
+    for bots in ["0", "1"] {
+        let (rejected, _) = launch(bots, "invalid_setup", "400");
+        assert!(!spans.iter().any(
+            |span| span.parent_span_id == rejected.span_context.span_id()
+                && matches!(
+                    span.name.as_ref(),
+                    "player_sessions.bot.assign" | "battles.prepare" | "battles.activate"
+                )
+        ));
+    }
+    let (gateway, handler) = launch("2", "launched", "200");
+    for span in [gateway, handler] {
+        assert_eq!(get(span, "output.battle.id"), Some(battle_id.to_string()));
+        assert_eq!(
+            get(span, "input.bots.connector_count").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            get(span, "output.players.handoff_count").as_deref(),
+            Some("0")
+        );
+    }
+    let children = || {
+        spans
+            .iter()
+            .filter(|s| s.parent_span_id == gateway.span_context.span_id())
+    };
+    assert!(!children().any(|s| s.name == "player_sessions.handoff_to_arena"));
+    for remote in ["true", "false"] {
+        let assignment = children()
+            .find(|s| {
+                s.name == "player_sessions.bot.assign"
+                    && get(s, "input.remote").as_deref() == Some(remote)
+            })
+            .unwrap();
+        assert!(spans.iter().any(|s| s.name == "game.authenticate"
+            && s.parent_span_id == assignment.span_context.span_id()
+            && get(s, "outcome").as_deref() == Some("temporary_admission")));
+    }
+    for name in ["battles.prepare", "battles.activate"] {
+        let stage = children().find(|s| s.name == name).unwrap();
+        assert_eq!(get(stage, "input.players.count").as_deref(), Some("2"));
+    }
+    let period = |phase: &str| {
+        spans
+            .iter()
+            .find(|s| {
+                s.name == "battles.period"
+                    && get(s, "input.battle.id") == Some(battle_id.to_string())
+                    && get(s, "output.phase").as_deref() == Some(phase)
+            })
+            .unwrap_or_else(|| panic!("missing {phase} phase for bot-only battle {battle_id}"))
+    };
+    assert_eq!(
+        get(period("countdown"), "input.players.count").as_deref(),
+        Some("2")
+    );
+    let result = period("finished");
+    assert_eq!(
+        get(result, "output.battle.winner_team").as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        get(result, "output.battle.finish_reason").as_deref(),
+        Some("1")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -263,7 +425,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count, bot_only_id) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let connect_driver = |name, username: &str| {
             let mut driver = player(name);
@@ -271,8 +433,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             driver.attempts_to(sync_garage(&script));
             driver.into_ability()
         };
-        let mut peer = connect_driver("Host", &login_name);
-
         let cookie = format!("wot_admin_session={secret}");
         let mut admin = Actor::named("Battle administrator").who_can(BattleDashboard {
             api: &api, runtime: &runtime, cookie: &cookie,
@@ -281,6 +441,15 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             api: &api, runtime: &runtime, cookie: "",
         });
         assert_eq!(visitor.asks(battle_options).0, 401);
+        let (status, options) = admin.asks(battle_options);
+        assert_eq!(status, 200, "{options}");
+        assert_eq!(options["players"], json!([]));
+        let arena = (1 << 16) | 5;
+        let bot = options["custom_vehicles"].as_array().unwrap().iter()
+            .find(|entry| entry["key"] == tank).unwrap()["id"].as_i64().unwrap();
+        let bot_only_id = exercise_bot_only_battle(&mut admin, &script, bot_address, &metrics, arena, bot);
+
+        let mut peer = connect_driver("Host", &login_name);
         let (status, options) = admin.asks(battle_options);
         assert_eq!(status, 200, "{options}");
         assert_eq!(options["players"][0]["id"], account);
@@ -369,11 +538,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let unavailable = |id| vehicles.iter().find(|vehicle| vehicle["id"] == id).unwrap()["unavailable_reason"].clone();
         assert_eq!(unavailable(1), Json::Null);
         assert_eq!(unavailable(2), "Crew incomplete");
-        let arena = (1 << 16) | 5;
         let maps = options["maps"].as_array().unwrap();
         assert!(maps.iter().any(|map| map["id"] == arena && map["name"].as_str().unwrap().contains("Encounter")));
-        let bot = options["custom_vehicles"].as_array().unwrap().iter()
-            .find(|entry| entry["key"] == tank).unwrap()["id"].as_i64().unwrap();
         let (status, loadout) = admin.asks(loadout_for(&format!("/battles/vehicles/{bot}")));
         assert_eq!(status, 200, "{loadout}");
         let hardening = loadout["equipment"].as_array().unwrap().iter()
@@ -1135,7 +1301,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ),
         );
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar, opponent), parameter_count)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar, opponent), parameter_count, bot_only_id)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1170,12 +1336,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     ] {
         super::battle_chat_flow::assert_trace(&spans, request, operation, outcome, deliveries);
     }
-    let get = |span: &opentelemetry_sdk::trace::SpanData, field: &str| {
-        span.attributes
-            .iter()
-            .find(|attr| attr.key.as_str() == field)
-            .map(|attr| attr.value.to_string())
-    };
+    assert_bot_only_launch_traces(&spans, bot_only_id);
     let failed_room =
         super::training_room_flow::training_launch_span(&spans, guest_account, "5905");
     assert_eq!(

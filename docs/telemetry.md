@@ -173,7 +173,11 @@ asset source. They preserve a valid sampled W3C trace parent when supplied.
 Admin and Store API requests keep their own request spans.
 
 Dashboard battle launches keep the browser parent through authentication,
-`admin.start_battle`, the gateway request and the arena worker. An invalid combination of seat fields ends at `admin.start_battle` with `invalid_player_loadout`. Both launch paths count successful roster transfers. If every transfer fails, the dashboard records `preparation_failed`. A confirmed Training Room starts the arena, records `launched_partial` and queues the departures. Accounts records
+`admin.start_battle`, the gateway request and the arena worker. An invalid combination of seat fields ends at `admin.start_battle` with `invalid_player_loadout`. Both launch paths count successful garage transfers.
+A bot-only dashboard launch records `launched` with zero requested players
+and zero transfers. The arena worker counts all participants. If players
+were selected and every transfer fails, the dashboard records
+`preparation_failed`. A confirmed Training Room starts the arena, records `launched_partial` and queues the departures. Accounts records
 the catalog vehicle for each custom player or bot seat, its loadout
 counts, lowest configured perk efficiency and requested HP. Dashboard roster
 projection runs on the bounded preparation worker under the gateway launch span. The projection

@@ -24,7 +24,6 @@ export function rosterBlockers(
   bots: AdminBattleSetup["bots"],
 ): string[] {
   const issues: string[] = [];
-  if (!players.length) issues.push("Add a connected player.");
   if (players.length + bots.length > options.limits.max_entrants)
     issues.push(`Remove entrants to meet the limit of ${options.limits.max_entrants}.`);
   const combatTeams = new Set(bots.filter((bot) => bot.loadout.vehicle).map((bot) => bot.team));
