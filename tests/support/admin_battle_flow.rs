@@ -2362,6 +2362,34 @@ fn roster(script: &ScriptDispatch, peer: &Peer) -> Vec<(u32, u8)> {
         .collect()
 }
 
+#[test]
+fn wildcard_management_listener_registers_a_plain_http_connector() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let registry = wot_player_sessions::contract::BotConnectors::default();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("0.0.0.0:0"))
+        .unwrap();
+    let address =
+        std::net::SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let server = runtime.spawn(registry.clone().serve(listener, shutdown));
+    let (sender, stream, registered) = connect_bot(runtime.handle(), address, "HTTP driver", None);
+    assert_eq!(registered.session_id.len(), 32);
+    assert!(
+        registry
+            .choices()
+            .iter()
+            .any(|choice| choice.name == "HTTP driver")
+    );
+    drop((sender, stream));
+    stop.send(true).unwrap();
+    runtime.block_on(server).unwrap().unwrap();
+}
+
 pub(super) fn connect_bot(
     runtime: &tokio::runtime::Handle,
     address: std::net::SocketAddr,

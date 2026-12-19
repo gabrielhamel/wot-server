@@ -27,21 +27,17 @@ cargo run --locked -p bot-quickybaby -- --resource-dir /path/to/resources
 
 Select **QuickyBaby** under **Behavior** in Admin → Battles. Use `--endpoint`
 to connect to a different server, or `--name` to change the dropdown label.
-The default endpoint uses loopback. A remote connector requires mutual TLS.
-Provide PEM files for the CA that signed the server certificate, the client
-certificate chain and the matching private key. Use a server name covered by
-its certificate.
+The default endpoint uses loopback. For a remote server, use its internal
+HTTP endpoint on a trusted network. Registration is unauthenticated and
+seat invitations travel in cleartext.
 
 ```sh
-WOT_BOT_TLS_CA=/path/to/ca.pem \
-WOT_BOT_TLS_CERT=/path/to/client.pem \
-WOT_BOT_TLS_KEY=/path/to/client-key.pem \
-  /path/to/bot-quickybaby --endpoint https://wot-server:20018
+/path/to/bot-quickybaby --endpoint http://bot-control:20018
 ```
 
 The game server must also be reachable over UDP at its advertised LoginApp
 and BaseApp addresses. A remote LoginApp requires a public key for the login
-request. The server supplies this key over the authenticated management stream.
+request. The server supplies this key over the management stream.
 See the [bot control guide](../../docs/bot-control.md) for configuration and
 the registration contract.
 

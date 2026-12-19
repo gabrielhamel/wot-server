@@ -29,25 +29,22 @@ container setup.
 
 ## Remote connectors
 
-An invitation carries credentials. Use the loopback defaults only on a trusted
-machine. Binding `--bot-bind` to an external interface requires mutual TLS.
-Give the server and each connector a distinct certificate and key. Configure
-these environment variables in **each** process with paths to PEM files.
+The management stream uses plaintext gRPC over HTTP/2. Anyone who can
+reach the listener can register a connector. Seat invitations carry one-use
+credentials in cleartext. Keep the listener on a trusted network and avoid
+publishing its port to the internet.
 
-| Variable | Server | Connector |
-| --- | --- | --- |
-| `WOT_BOT_TLS_CA` | CA trusted to sign connector certificates | CA trusted to sign the server certificate |
-| `WOT_BOT_TLS_CERT` | Server certificate chain | Connector certificate chain |
-| `WOT_BOT_TLS_KEY` | Server private key | Connector private key |
+For separate pods, set `--bot-bind 0.0.0.0:20018` on the server and
+`--endpoint http://bot-control:20018` on the connector, where `bot-control`
+is the internal Service name. The default listener remains loopback only.
 
-Restrict the client CA to trusted operators. Use `--endpoint https://server.example:20018`
-with a hostname covered by the server certificate. Allow the connector to
-reach LoginApp and BaseApp on UDP (ports 20016 and 20017 by default).
+Allow the connector to reach LoginApp and BaseApp on UDP (ports 20016 and
+20017 by default).
 The invitation advertises the bound IPv4 LoginApp address or the interface
 used to reach the connector for a wildcard bind. BaseApp uses the same
 address selection as for players, including `--advertised-base`. Ensure these
 addresses are routable from the connector. A client on another network may
-need a private route to LoginApp. TLS protects the management connection.
+need a private route to LoginApp.
 The game connection follows the server's native login and session protocol.
 
 ## Session lifecycle
