@@ -8,8 +8,7 @@ use std::sync::{
 };
 use wot_accounts::contract::{AccountView, GrantOperationId};
 use wot_accounts::test_support::{
-    AccountRepository, Accounts, GarageCatalog, GrantCurrency, GrantError, PlayerGrant,
-    ProgressionError,
+    AccountRepository, Accounts, GrantCurrency, GrantError, PlayerGrant, ProgressionError,
 };
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_player_sessions::{
@@ -52,24 +51,23 @@ fn grant_once(
 async fn admin_grants_reach_live_garage_and_survive_reconnect() {
     let exporter = telemetry_capture::exporter();
     let server = player_fixture::TestServer::from_environment();
-    let resources = server.resources();
+    let resources = server.session_resources();
     let repository = server.repository(4).await;
     let accounts = Accounts::new(repository.clone());
     let username = format!(
         "grants_{}@example.test",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
     );
-    let starter = "usa:A01_T1_Cunningham".to_owned();
     let id = player_fixture::insert_player(
         &repository,
         &username,
         "Grant test",
         "grants",
-        std::slice::from_ref(&starter),
+        &resources.starter,
     )
     .await
     .unwrap();
-    let catalog = Arc::new(GarageCatalog::load(resources.clone(), &[starter]).unwrap());
+    let catalog = resources.catalog.clone();
     let snapshot = accounts.snapshot(id).await.unwrap();
     let stale_grant = catalog
         .plan_grant(
@@ -295,7 +293,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         .expect("Miho is available for Germany")
         .id;
 
-    let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
+    let script = resources.script.clone();
     let gateway = Gateway::bind(
         wot_battles::mercury::bind,
         GatewayConfig {
@@ -308,7 +306,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
             max_clients: 2,
             max_pending: 4,
         },
-        &resources,
+        &resources.bundle,
         player_fixture::gateway_accounts(&repository, &catalog),
         wot_social::postgres::service(
             repository.connection_pool(),

@@ -14,7 +14,7 @@ use wot_accounts::contract::{
     GrantCurrency, GrantOperationId, PlayerGrant,
     garage::{GarageCommands, GrantCommit},
 };
-use wot_accounts::test_support::{GarageCatalog, PostgresAccounts};
+use wot_accounts::test_support::PostgresAccounts;
 use wot_platform::mercury::{app::dispatch::ScriptDispatch, script::StringValue};
 use wot_player_sessions::{Gateway, GatewayConfig};
 
@@ -45,7 +45,7 @@ struct SessionFixture {
     gateway: Gateway,
     garage: GarageCommands,
     repository: PostgresAccounts,
-    script: ScriptDispatch,
+    script: Arc<ScriptDispatch>,
     username: String,
     account_id: i64,
 }
@@ -54,25 +54,22 @@ async fn session_fixture(
     server: &player_fixture::TestServer,
     max_clients: usize,
 ) -> SessionFixture {
-    let resources = server.resources();
+    let resources = server.session_resources();
     let repository = server.repository(6).await;
     let username = format!(
         "garage_{}",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
     );
-    let starter = ["usa:A01_T1_Cunningham".to_owned()];
     let account_id = player_fixture::insert_player(
         &repository,
         &username,
         "Replacement test",
         "takeover",
-        &starter,
+        &resources.starter,
     )
     .await
     .unwrap();
-    let catalog = Arc::new(GarageCatalog::load(resources.clone(), &starter).unwrap());
-    let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
-    let accounts = player_fixture::gateway_accounts(&repository, &catalog);
+    let accounts = player_fixture::gateway_accounts(&repository, &resources.catalog);
     let garage = accounts.garage.clone();
     let gateway = Gateway::bind(
         wot_battles::mercury::bind,
@@ -86,7 +83,7 @@ async fn session_fixture(
             max_clients,
             max_pending: 4,
         },
-        &resources,
+        &resources.bundle,
         accounts,
         wot_social::postgres::service(
             repository.connection_pool(),
@@ -99,7 +96,7 @@ async fn session_fixture(
         gateway,
         garage,
         repository,
-        script,
+        script: resources.script.clone(),
         username,
         account_id,
     }

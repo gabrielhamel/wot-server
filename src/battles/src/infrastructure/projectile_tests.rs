@@ -31,6 +31,7 @@ use crate::{
     },
 };
 use referee::*;
+use std::sync::LazyLock;
 use wot_platform::mercury::{
     app::client::element::arena::{ApplyNrlUnlink, ArenaEntityProperties, NrlCreateNode, NrlData},
     net::{
@@ -46,6 +47,7 @@ use wot_shared_kernel::{
 const SHOOTER: ParticipantId = ParticipantId(1);
 const VICTIM: ParticipantId = ParticipantId(2);
 const NEARBY_VICTIM: ParticipantId = ParticipantId(3);
+const PROJECTILE_ARENA: i32 = (1 << 16) | 5;
 
 fn projectile_battle(teams: &[u8]) -> (u32, Battle, Arc<ArenaWire>) {
     prepare_projectile_battle(teams, BattleParameters::default())
@@ -60,6 +62,49 @@ fn battle_runtime() -> BattleRuntime {
     BattleRuntime::load(dispatch, &resources).unwrap()
 }
 
+struct ProjectileResources {
+    bundle: ResourceBundle,
+    dispatch: Arc<ScriptDispatch>,
+    map: ArenaMap,
+    terrain: Arc<terrain::Terrain>,
+    obstacles: Arc<obstacles::Obstacles>,
+    shot_rules: Arc<wot_resources::catalog::DestructibleShotRules>,
+}
+
+fn projectile_runtime() -> BattleRuntime {
+    static RESOURCES: LazyLock<ProjectileResources> = LazyLock::new(|| {
+        let mut runtime = battle_runtime();
+        let map = runtime.maps.remove(&PROJECTILE_ARENA).flatten().unwrap();
+        let bundle = runtime.resources;
+        ProjectileResources {
+            terrain: Arc::new(terrain::Terrain::load(&bundle, &map.geometry).unwrap()),
+            obstacles: Arc::new(
+                obstacles::Obstacles::load(&bundle, &map.geometry, PROJECTILE_ARENA).unwrap(),
+            ),
+            bundle,
+            dispatch: runtime.wire.unwrap().dispatch.clone(),
+            map,
+            shot_rules: runtime.scenery_shot_rules,
+        }
+    });
+
+    // Each arena wire owns a mutable roster generation counter.
+    let wire = ArenaWire::bind(RESOURCES.dispatch.clone(), &RESOURCES.bundle).unwrap();
+    BattleRuntime {
+        maps: [(PROJECTILE_ARENA, Some(RESOURCES.map.clone()))].into(),
+        resources: RESOURCES.bundle.clone(),
+        wire: Some(Arc::new(wire)),
+        terrain: [(
+            RESOURCES.map.geometry.clone(),
+            Arc::downgrade(&RESOURCES.terrain),
+        )]
+        .into(),
+        obstacles: [(PROJECTILE_ARENA, Arc::downgrade(&RESOURCES.obstacles))].into(),
+        scenery_shot_rules: RESOURCES.shot_rules.clone(),
+        next_id: 0,
+    }
+}
+
 fn battle_launch(
     teams: &[u8],
     parameters: BattleParameters,
@@ -67,7 +112,7 @@ fn battle_launch(
     (
         BattleLaunch {
             parameters,
-            arena_type: (1 << 16) | 5,
+            arena_type: PROJECTILE_ARENA,
             duration: Duration::from_secs(60),
             mode: BattleMode::Training,
             participants: teams
@@ -180,7 +225,7 @@ pub(super) fn prepare_projectile_battle(
     teams: &[u8],
     parameters: BattleParameters,
 ) -> (u32, Battle, Arc<ArenaWire>) {
-    let mut runtime = battle_runtime();
+    let mut runtime = projectile_runtime();
     let wire = runtime.wire.clone().unwrap();
     let (launch, ids) = battle_launch(teams, parameters);
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
