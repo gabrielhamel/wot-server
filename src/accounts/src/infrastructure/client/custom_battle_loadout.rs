@@ -22,7 +22,7 @@ const ROLES: [&str; 6] = [
     "Loader",
 ];
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomBattleLoadout {
     pub vehicle: i32,
@@ -41,6 +41,40 @@ pub struct CustomBattleLoadout {
 }
 
 impl CustomBattleLoadout {
+    pub fn values_in_range(&self) -> bool {
+        self.hit_points.is_none_or(|hp| hp > 0)
+            && [
+                self.ramming_dealt_multiplier,
+                self.ramming_received_multiplier,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|value| (0.0..=f64::from(f32::MAX)).contains(&value))
+            && self
+                .equipment
+                .as_ref()
+                .is_none_or(|items| items.len() <= MAX_EQUIPMENT_SLOTS)
+            && self
+                .consumables
+                .as_ref()
+                .is_none_or(|items| items.len() <= MAX_CONSUMABLE_SLOTS)
+            && self
+                .crew_perk_efficiency
+                .iter()
+                .flatten()
+                .all(|&percent| percent <= 100)
+            && self
+                .crew_perks
+                .iter()
+                .flatten()
+                .all(|perks| perks.len() <= MAX_MAJOR_PERKS)
+            && self
+                .ammunition
+                .iter()
+                .flatten()
+                .all(|&(_, rounds)| u16::try_from(rounds).is_ok())
+    }
+
     pub fn stock(vehicle: i32) -> Self {
         Self {
             vehicle,
@@ -580,16 +614,7 @@ impl GarageCatalog {
             return Ok(None);
         };
         let template = self.vehicle(&owned.catalog_key)?;
-        if template.modules.rules.vehicle != loadout.vehicle
-            || loadout.hit_points.is_some_and(|hp| hp < 1)
-            || [
-                loadout.ramming_dealt_multiplier,
-                loadout.ramming_received_multiplier,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|value| !(0.0..=f64::from(f32::MAX)).contains(&value))
-        {
+        if template.modules.rules.vehicle != loadout.vehicle || !loadout.values_in_range() {
             return Ok(None);
         }
         let base_modules = template.modules.rules.loadout(snapshot, inventory_id);
@@ -604,11 +629,7 @@ impl GarageCatalog {
             return Ok(None);
         };
         let loaded = if let Some(shells) = &loadout.ammunition {
-            if shells
-                .iter()
-                .any(|&(_, rounds)| u16::try_from(rounds).is_err())
-                || rules.validate_layout(shells.iter().copied()).is_err()
-            {
+            if rules.validate_layout(shells.iter().copied()).is_err() {
                 return Ok(None);
             }
             Some(shells.clone())
@@ -727,8 +748,7 @@ impl GarageCatalog {
                 return Ok(false);
             };
             if let Some(perks) = perks {
-                if perks.len() > MAX_MAJOR_PERKS
-                    || perks.iter().copied().collect::<BTreeSet<_>>().len() != perks.len()
+                if perks.iter().copied().collect::<BTreeSet<_>>().len() != perks.len()
                     || !perks.iter().all(|&perk| eligible_perk(perk, member.role))
                 {
                     return Ok(false);
@@ -742,9 +762,6 @@ impl GarageCatalog {
                 member.training.perks.clone_from(perks);
             }
             if let Some(percent) = efficiency {
-                if percent > 100 {
-                    return Ok(false);
-                }
                 member.training.efficiency_xp = u32::from(percent) * (MAX_EFFICIENCY_XP / 100);
             }
         }

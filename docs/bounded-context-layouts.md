@@ -31,7 +31,9 @@ contexts and the reasons for keeping their layouts appear below.
 - **Player Administration — battle setup.** The dashboard uses the same
   loadout decision to edit a seat, restore a named setup and launch it.
   `battle_setup/` groups that rule with the browser requests, HTTP handlers
-  and views for this workflow. Authentication and the shared request client
+  and views for this workflow. Its [library](../src/player-administration/src/battle_setup/application/mod.rs)
+  records each launch after handoff and stores named drafts in the same context.
+  Authentication and the shared request client
   serve the whole dashboard. Browser tests exercise restoring incompatible
   shells and verify the replacement rounds shown, saved and submitted.
   [Loadout rule](../src/player-administration/src/battle_setup/application/battle-weapon-loadout.ts) ·

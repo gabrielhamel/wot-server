@@ -1,5 +1,6 @@
 import GroupOutlined from "@mui/icons-material/GroupOutlined";
-import { Admin, Resource, defaultDarkTheme } from "react-admin";
+import { useState } from "react";
+import { Admin, Resource, defaultDarkTheme, memoryStore } from "react-admin";
 import { authProvider, dataProvider } from "../../infrastructure/admin-api";
 import { PlayerCreate, PlayerList } from "./players";
 import { PlayerGarage } from "./garage/garage-page";
@@ -19,9 +20,11 @@ function DashboardRoute() {
 }
 
 export default function AdminApp() {
+  const [store] = useState(() => memoryStore());
   return (
     <Admin
       title="World of Tanks Server"
+      store={store}
       dataProvider={dataProvider}
       authProvider={authProvider}
       loginPage={AdminLogin}

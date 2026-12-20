@@ -15,13 +15,11 @@ type LoadoutCatalogs = {
 };
 
 export function findBotConnector(
-  { behavior, connector_id, connector_name }: BattleBotDraft,
+  { behavior, connector_name }: BattleBotDraft,
   choices: BotConnectorChoice[],
 ) {
   if (behavior === "connector") {
-    return choices.find(({ id, name }) =>
-      connector_name ? name === connector_name : id === connector_id,
-    );
+    return choices.find(({ name }) => name === connector_name);
   }
 }
 
@@ -85,7 +83,7 @@ async function snapshotPlayer(
 export async function prepareBattleRoster(
   options: BattleOptions,
   players: PlayerDraft[],
-  bots: (BattleBotDraft & { connector?: BotConnectorChoice })[],
+  bots: BattleBotDraft[],
   catalogs: LoadoutCatalogs,
 ) {
   const vehicles = new Map<number, CustomBattleLoadoutOptions>();
@@ -110,12 +108,11 @@ export async function prepareBattleRoster(
     playerSeats.push(await snapshotPlayer(player, options, catalogs.owned, prepareCustom));
   }
   const botSeats = [];
-  for (const { team, behavior, connector, connector_name, connector_id, loadout } of bots) {
+  for (const { team, behavior, connector_name, loadout } of bots) {
     botSeats.push({
       team,
       behavior,
-      connector_name: connector?.name ?? connector_name,
-      connector_id: connector || connector_name ? undefined : connector_id,
+      connector_name,
       loadout: await prepareCustom(loadout),
     });
   }

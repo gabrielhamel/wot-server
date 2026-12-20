@@ -13,7 +13,6 @@ afterEach(() => {
   cleanup();
   httpServer.resetHandlers();
   sessionStorage.clear();
-  localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 afterAll(() => httpServer.close());

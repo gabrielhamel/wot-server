@@ -188,11 +188,22 @@ with custom loadouts, owned tank overrides or a tactical unit assignment separat
 separate authenticated lookup traces the selected account and inventory ID
 when prefilling an owned loadout. Accounts records the number of supplied
 module edits and the result of the temporary projection.
-Named saves, explicit loads and launches in the admin Battles panel trace their
-owned-vehicle and custom-vehicle lookups, current options, launch request and browser storage
-writes under the corresponding browser workflow. Storage spans distinguish
-named saves from successful-start history. They record arena ID and seat
-counts. Setup names, player names and serialized configurations stay local.
+Opening Battles traces both library lists, current options and automatic
+restoration under `web.admin.open_battle_setup`. Explicit loads, saves and
+launches group their catalog reads and HTTP calls under the corresponding
+browser workflows. Each client HTTP span parents `admin.http.request`.
+The authenticated library operations `admin.save_battle_setup`,
+`admin.list_battle_setups` and `admin.load_battle_setup` parent the
+`postgresql.query` spans. A duplicate save is a conflict. An inaccessible or
+absent setup is a miss.
+
+After Player Sessions confirms a launch, `admin.start_battle` parents
+`admin.record_battle_start`. The latter follows the history insert through
+a bounded task and one retry using the same launch key. Both SQL attempts
+share the same operation parent. A failed write marks the history operation
+as an error and sets `output.history_saved=false` on the successful launch.
+Rejected launches never reach the history operation. The library records
+IDs, counts and outcomes. It omits names, launch keys and serialized setups.
 
 The browser, HTTP handler and gateway record the count of requested battle
 parameter overrides. Arena preparation records the effective loading,

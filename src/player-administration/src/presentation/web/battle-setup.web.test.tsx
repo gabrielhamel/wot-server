@@ -17,11 +17,6 @@ import {
   select,
 } from "../../../../server-runtime/src/infrastructure/web/test/browser";
 import { captureTraces } from "../../../../server-runtime/src/infrastructure/web/test/traces";
-import {
-  battleEntries,
-  lastBattleKey,
-  storeEntry,
-} from "../../battle_setup/infrastructure/last-battle";
 import { quickyBabyConnector } from "./test/dashboard";
 import {
   visitBattles,
@@ -73,7 +68,7 @@ it("starts and restores a battle with only bots when no players are connected", 
     startBattle,
   );
   expect(await host.asks(message(/Bot 2's connector is disconnected/))).toBeVisible();
-  expect(battleEntries("history")).toHaveLength(0);
+  expect(await host.asks(control("button", "Battle history (0)"))).toBeVisible();
   telemetry.expectRequest(
     posts[0]?.trace ?? null,
     "web.admin.start_battle",
@@ -108,6 +103,7 @@ it("starts and restores a battle with only bots when no players are connected", 
     "input.bots.count": 2,
     "input.bots.connector_count": 1,
     "output.players.handoff_count": 0,
+    "output.history_saved": true,
     "output.battle.id": 7,
   });
   host.unmount();
@@ -121,7 +117,6 @@ it("starts and restores a battle with only bots when no players are connected", 
 });
 
 it("starts Training with players and a customized bot", { timeout: 15_000 }, async () => {
-  localStorage.setItem(lastBattleKey, "{invalid");
   const telemetry = captureTraces();
   const roster = withTrainingRoster();
   const { posts } = roster;
@@ -174,6 +169,8 @@ it("starts Training with players and a customized bot", { timeout: 15_000 }, asy
   await host.attemptsTo(startBattle);
   expect(await host.asks(message("Battle started."))).toBeVisible();
 
+  await host.attemptsTo(press("Battle history (1)"));
+  expect(await host.asks(control("row", /Prokhorovka 2 1/))).toBeVisible();
   expectTrainingRequest(roster);
   expectTrainingTraces(telemetry, roster);
 });
@@ -439,23 +436,6 @@ function expectTrainingRequest({ posts, loadoutOptions }: TrainingRoster) {
       },
     ],
   });
-  const accepted = posts[1]?.body as Record<string, unknown> & {
-    bots: { loadout: unknown }[];
-  };
-  expect(battleEntries("history")[0]?.setup).toMatchObject({
-    players: accepted.players,
-    arena_type: accepted.arena_type,
-    duration_seconds: accepted.duration_seconds,
-    parameters: accepted.parameters,
-    bots: [
-      {
-        loadout: accepted.bots[0]?.loadout,
-        team: 2,
-        behavior: "connector",
-        connector_name: "QuickyBaby",
-      },
-    ],
-  });
 }
 
 function expectTrainingTraces(telemetry: ReturnType<typeof captureTraces>, roster: TrainingRoster) {
@@ -504,10 +484,6 @@ function expectTrainingTraces(telemetry: ReturnType<typeof captureTraces>, roste
     .spans()
     .find((span) => span.spanContext().spanId === parent?.parentSpanContext?.spanId);
   expect(workflow?.name).toBe("web.admin.launch_battle_setup");
-  expect(
-    telemetry.spans().find((span) => span.name === "web.admin.record_battle_start")
-      ?.parentSpanContext?.spanId,
-  ).toBe(workflow?.spanContext().spanId);
   expect(http?.attributes["ddd.bounded_context.name"]).toBe("player_administration");
   expect(parent?.attributes).toMatchObject({
     "ddd.bounded_context.name": "player_administration",
@@ -516,6 +492,7 @@ function expectTrainingTraces(telemetry: ReturnType<typeof captureTraces>, roste
     "input.battle.parameters.count": 5,
     "input.players.count": 2,
     "input.players.custom_loadout_count": 1,
+    "output.history_saved": true,
     "input.players.tactical_unit_member_count": 2,
     "input.players.owned_override_count": 1,
     "input.bots.count": 1,
@@ -559,25 +536,21 @@ it(
 
 it("highlights both rejected spotting ranges and launches after either one is corrected", async () => {
   const telemetry = captureTraces();
-  const { proximity, traces, error } = withSpottingRanges();
-  await storeEntry("history", {
-    name: "Saved battle",
-    mapName: "Prokhorovka",
-    setup: {
-      arena_type: 5,
-      duration_seconds: 600,
-      parameters: { [proximity]: 200 },
-      bots: [{ team: 2, behavior: "stationary", loadout: { vehicle: 81 } }],
-      players: [
-        {
-          account_id: 123,
-          name: "Commander",
-          team: 1,
-          inventory_id: null,
-          loadout: { vehicle: 81 },
-        },
-      ],
-    },
+  const { library, proximity, traces, error } = withSpottingRanges();
+  library.addSetup({
+    arena_type: 5,
+    duration_seconds: 600,
+    parameters: { [proximity]: 200 },
+    bots: [{ team: 2, behavior: "stationary", loadout: { vehicle: 81 } }],
+    players: [
+      {
+        account_id: 123,
+        name: "Commander",
+        team: 1,
+        inventory_id: null,
+        loadout: { vehicle: 81 },
+      },
+    ],
   });
   const host = await visitBattles();
   const launch = await host.asks(control("button", "Start battle"));
@@ -594,6 +567,7 @@ it("highlights both rejected spotting ranges and launches after either one is co
   expect(other).toBeValid();
   await host.attemptsTo(click(launch));
   expect(await host.asks(message("Battle started."))).toBeVisible();
+  expect(await host.asks(control("button", "Battle history (2)"))).toBeVisible();
   for (const [index, status] of [400, 200].entries()) {
     const { parent } = telemetry.expectRequest(
       traces[index] ?? null,
@@ -612,49 +586,45 @@ it("saves and launches restored owned, custom and bot ammunition without opening
   const telemetry = captureTraces();
   const expectedRounds = [[403, 45]];
   const previous = withPreviousLaunch();
-  const { customTraces } = previous;
-  await storeEntry("history", {
-    name: "Previous launch",
-    mapName: "Prokhorovka",
-    setup: {
-      arena_type: 5,
-      duration_seconds: 600,
-      parameters: {},
-      bots: [
-        {
-          team: 2,
-          behavior: "connector",
-          connector_name: quickyBabyConnector.name,
-          loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[404, 2]] },
+  const { library, customTraces } = previous;
+  library.addSetup({
+    arena_type: 5,
+    duration_seconds: 600,
+    parameters: {},
+    bots: [
+      {
+        team: 2,
+        behavior: "connector",
+        connector_name: quickyBabyConnector.name,
+        loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[404, 2]] },
+      },
+      { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
+    ],
+    players: [
+      {
+        account_id: 123,
+        name: "Commander",
+        team: 1,
+        inventory_id: 209,
+        owned_overrides: {
+          vehicle: 81,
+          modules: { Turret: 702, Gun: 802 },
+          ammunition: [[401, 12]],
         },
-        { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
-      ],
-      players: [
-        {
-          account_id: 123,
-          name: "Commander",
-          team: 1,
-          inventory_id: 209,
-          owned_overrides: {
-            vehicle: 81,
-            modules: { Turret: 702, Gun: 802 },
-            ammunition: [[401, 12]],
-          },
-        },
-        {
-          account_id: 124,
-          name: "Wingmate",
-          team: 2,
-          inventory_id: null,
-          loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[403, 50]] },
-        },
-      ],
-    },
+      },
+      {
+        account_id: 124,
+        name: "Wingmate",
+        team: 2,
+        inventory_id: null,
+        loadout: { vehicle: 81, modules: { Gun: 802 }, ammunition: [[403, 50]] },
+      },
+    ],
   });
   const host = await visitBattles();
   await host.attemptsTo(saveBattle("Updated loadout"));
   expect(await host.asks(message("Saved Updated loadout."))).toBeVisible();
-  const saved = battleEntries("saved")[0]?.setup;
+  const saved = library.saves[0]?.body.setup;
   const expectedCustom = { vehicle: 81, modules: { Gun: 802 }, ammunition: expectedRounds };
   expect(saved?.players?.[0].owned_overrides?.ammunition).toEqual(expectedRounds);
   expect(saved?.players?.[1].loadout).toEqual(expectedCustom);
@@ -672,10 +642,12 @@ it("saves and launches restored owned, custom and bot ammunition without opening
   await host.attemptsTo(startBattle);
   expect(await host.asks(message("Loadout catalog unavailable."))).toBeVisible();
   expect(previous.launch).toBeUndefined();
-  expect(battleEntries("history")).toHaveLength(1);
+  expect(await host.asks(control("button", "Battle history (1)"))).toBeVisible();
   previous.setCatalogAvailable(true);
   await host.attemptsTo(startBattle);
-  expect(await host.asks(message("Battle started."))).toBeVisible();
+  expect(
+    await host.asks(message("Battle started. 1 of 2 players were sent to the arena.")),
+  ).toBeVisible();
   expect(previous.launch).toHaveProperty("players.0.owned_overrides.ammunition", expectedRounds);
   expect(previous.launch).toHaveProperty("players.1.loadout", expectedCustom);
   expect(previous.launch).toHaveProperty("bots", [
@@ -687,7 +659,7 @@ it("saves and launches restored owned, custom and bot ammunition without opening
     },
     { team: 2, behavior: "stationary", loadout: { vehicle: 81 } },
   ]);
-  expect(battleEntries("history")[0]?.setup).toEqual(saved);
+  expect(await host.asks(control("button", "Battle history (2)"))).toBeVisible();
   expect(customTraces).toHaveLength(3);
   const workflows = [
     ["web.admin.capture_battle_setup", 200],
@@ -714,14 +686,21 @@ it("saves and launches restored owned, custom and bot ammunition without opening
     "/api/admin/battles",
     200,
   );
-  expect(parent?.parentSpanContext?.spanId).toBe(
+  expect(parent?.attributes).toMatchObject({
+    "output.history_saved": true,
+    "output.players.handoff_count": 1,
+  });
+  const save = telemetry.expectRequest(
+    library.saves[0].trace,
+    "web.admin.save_battle_setup",
+    "/api/admin/battles/saved",
+    201,
+  );
+  expect(save.parent?.parentSpanContext?.spanId).toBe(
     telemetry
       .spans()
-      .find(
-        (span) =>
-          span.name === "web.admin.record_battle_start" &&
-          span.spanContext().traceId === parent?.spanContext().traceId,
-      )?.parentSpanContext?.spanId,
+      .find((span) => span.name === "web.admin.capture_battle_setup")
+      ?.spanContext().spanId,
   );
   await host.attemptsTo(press("Customize tank for Commander"));
   const editor = await host.asks(loadoutFor("Commander"));

@@ -48,6 +48,7 @@ pub struct DashboardConfig {
     pub secure_cookies: bool,
     pub trusted_proxies: Vec<IpAddr>,
     pub battles: Option<TrainingBattleLaunches>,
+    pub battle_library: crate::contract::BattleLibrary,
 }
 
 pub fn router(
@@ -60,6 +61,7 @@ pub fn router(
         secure_cookies,
         trusted_proxies,
         battles,
+        battle_library,
     }: DashboardConfig,
 ) -> Router {
     let state = AdminState {
@@ -74,7 +76,7 @@ pub fn router(
         username_check_slots: Arc::new(Semaphore::new(4)),
         sign_in_slots: Arc::new(Semaphore::new(2)),
     };
-    let protected = Router::new()
+    let protected = battles::library::routes()
         .route(
             "/battles",
             get(battles::options)
@@ -90,6 +92,7 @@ pub fn router(
         .with_state(battles::BattleSetupState::new(
             battles,
             state.catalog.clone(),
+            battle_library,
         ))
         .route("/players", get(players::list).post(players::create))
         .route("/players/{id}/role", post(access::change_role))

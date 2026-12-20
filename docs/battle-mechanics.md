@@ -490,16 +490,16 @@ traverse limits and intervening cover still apply to centered shots.
 
 ### Per-battle simulation parameters
 
-Admin → Battles keeps named setups and the latest 30 successful launches in
-separate collections in this browser’s local storage. Both store the map,
+Player Administration stores each administrator’s named setups and successful
+dashboard launches in PostgreSQL. Both collections store the map,
 duration, simulation parameter values, teams, player seats, bot behaviors, connector names and tank
 configurations. Ready garage tanks include their current loadout and any
 admin edits. Saving a draft with an unavailable garage tank retains its
 inventory selection and existing edits. Names are unique ignoring case and
-surrounding spaces. History is newest first and evicts the oldest launch.
+surrounding spaces. The dashboard lists all starts in reverse order, 30 per page.
 
-Reopening Battles restores the latest launch, including setups from the older
-single-slot format. Explicitly loading a saved or historical setup asks for
+Reopening Battles restores the latest recorded launch.
+Explicitly loading a saved or historical setup asks for
 confirmation and fetches current player availability before replacing the
 form. Offline players keep their seats. Refresh players after they reconnect
 or return to the garage. The panel lists launch blockers and the gateway

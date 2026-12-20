@@ -71,7 +71,7 @@ persistence models private to the crate. Keep Cargo dependencies acyclic. If a
 context needs behavior that would introduce a cycle, define a port in the
 context that needs it and wire its implementation in server composition.
 
-Account and Social PostgreSQL factories expose opaque services and embedded
+Accounts, Social and Player Administration PostgreSQL factories expose opaque services and embedded
 migrations to server composition. Player Sessions accepts a Battles adapter
 binding supplied by the composition root after the shared BaseApp is ready.
 Rust doctests check that private context types and modules stay inaccessible.
@@ -91,6 +91,7 @@ and what its callers must supply.
 | [Join a Training Room](../src/training-rooms/src/application/mod.rs) | The registry admits a member to one room. Joining that room again preserves the member’s seat and readiness. Closing the room releases its members. | Player Sessions translates the result to the native join response and publishes the room state. |
 | [Launch a hosted training round](../src/training-rooms/src/domain/round.rs) | Training Rooms authorizes host-only roster, settings, invitation and kick commands, confirms the team and seat of each entrant, invalidates the confirmation when settings or the assigned roster change, and commits the room's transition into battle. | Player Sessions resolves live participants and loadouts, correlates the Battles preparation ID, checks session identity and garage revision, and collects transferred and failed admissions for both launch paths. The dashboard supplies each player as an observer, an owned vehicle with optional edits, or a custom vehicle. Battles validates the total duration across all round phases. |
 | [Buy a Store offer](../src/accounts/src/offer_fulfillment/domain.rs) | Store sets bond vehicle terms and gold prices for selected crew skins and validates the quote. The Accounts garage checks ownership, collector research, garage capacity, item limits and affordability. It uses one eligibility decision for both display and purchase and reports a revision conflict whether detected during planning or commit. | Server composition supplies Store's terms to the Accounts catalog factory. Native garage purchases use resource prices. Player Sessions authenticates native entry, coordinates garage writes and delivers the committed result. |
+| [Save a battle setup](../src/player-administration/src/battle_setup/domain.rs) | Player Administration owns per-administrator names, configuration snapshots and history of successful dashboard launches. | Player Sessions publishes duration and parameter checks for drafts and returns the roster names and handoff outcome on launch. |
 | [Finish a round](../src/battles/src/domain/round.rs) | Battles' round model decides the result from elapsed time or the surviving teams and the cause of the check. A departure can yield a technical result while simultaneous lethal ramming can yield a draw. | The simulation applies events in order. The wire adapter translates the recorded result for the native client. |
 | [Sell a garage vehicle](../src/accounts/src/domain/vehicle_sales.rs) | The Accounts garage model settles proceeds and demount fees and decides which fittings the player keeps and whether crew move to barracks or leave the roster. | The Accounts resource adapter resolves sale facts about the vehicle and its items. Player Sessions submits the revision-checked command and delivers the result. |
 | [Use a crew book](../src/accounts/src/domain/crew_books.rs) | Garage checks eligibility for every recipient, awards training XP and consumes depot stock together. | The Accounts catalog adapter supplies book and vehicle facts. The revision-checked garage transaction persists the result. |
@@ -121,7 +122,7 @@ the owner's published contract, and account for missing identities in the
 consuming context. Calls that need another context's database access run
 outside the caller's database transaction so both can use a single connection.
 
-Accounts and Social track migrations in their own schemas. Applied context
+Accounts, Social and Player Administration track migrations in their own schemas. Applied context
 migrations retain their checksums. See the [server guide](server.md#running)
 for database setup.
 
@@ -137,7 +138,7 @@ The [context map](../CONTEXT_MAP.md) uses the names found in the code today.
 | Battles | Owns the live arena, participants, round progression and combat simulation. |
 | Training Rooms | Owns hosted rooms, invitations, membership, confirmation of entrants and their room state through the round. |
 | Store | Owns the storefront, bond vehicle and selected crew skin pricing, and quote validation for both channels. |
-| Player Administration | Names the operator workflow for provisioning players, inspecting garages, and granting resources or vehicles. |
+| Player Administration | Names the operator workflow for provisioning players, inspecting garages, granting resources or vehicles, and managing saved battle setups and launch history. |
 | Shared Kernel | Names the small domain model maintained for use across contexts. It currently defines the local account ID. |
 | Platform | Names the shared technical services used by the runtime contexts. It currently provides codecs and trace adapters. |
 | Resource Extraction | Clear name for an offline compatibility tool that publishes a resource bundle for the runtime. Its language comes from the tool's users. |

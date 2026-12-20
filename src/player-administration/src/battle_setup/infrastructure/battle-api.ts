@@ -3,10 +3,85 @@ import { webOperation } from "../../../../shared-infrastructure/src/infrastructu
 import { adminRequest, owner } from "../../infrastructure/admin-request";
 import type {
   AdminBattleSetup,
+  BattleCollection,
   BattleOptions,
+  BattlePage,
   BotConnectorChoice,
   CustomBattleLoadoutOptions,
+  SavedBattleSetup,
 } from "../application/battle-contracts";
+
+export function listBattleSetups(
+  collection: BattleCollection,
+  page: number,
+  signal: AbortSignal,
+  workflow?: Context,
+) {
+  const route = `/battles/${collection}`;
+  return webOperation(
+    owner,
+    "web.admin.list_battle_setups",
+    { "input.collection": collection, "input.page": page },
+    async (parent, span) => {
+      const result = await adminRequest<BattlePage>(parent, route, {
+        path: `${route}?page=${page}`,
+        signal,
+      });
+      span.setAttribute("output.setups.count", result.data.length);
+      span.setAttribute("output.setups.total", result.total);
+      return result;
+    },
+    workflow,
+  );
+}
+
+export function getBattleSetup(
+  collection: BattleCollection,
+  id: string,
+  signal: AbortSignal,
+  workflow: Context,
+) {
+  const route = `/battles/${collection}`;
+  return webOperation(
+    owner,
+    "web.admin.get_battle_setup",
+    { "input.collection": collection, "input.setup.id": id },
+    async (parent, span) => {
+      const setup = await adminRequest<SavedBattleSetup>(parent, `${route}/{id}`, {
+        path: `${route}/${encodeURIComponent(id)}`,
+        signal,
+      });
+      span.setAttribute("output.players.count", setup.players.length);
+      span.setAttribute("output.bots.count", setup.bots.length);
+      return setup;
+    },
+    workflow,
+  );
+}
+
+export function saveBattleSetup(
+  name: string,
+  mapName: string,
+  setup: SavedBattleSetup,
+  workflow: Context,
+) {
+  return webOperation(
+    owner,
+    "web.admin.save_battle_setup",
+    {
+      "input.arena_type_id": setup.arena_type,
+      "input.players.count": setup.players.length,
+      "input.bots.count": setup.bots.length,
+    },
+    async (parent, span) => {
+      const result = await adminRequest<{ id: string }>(parent, "/battles/saved", {
+        body: { name, map_name: mapName, setup },
+      });
+      span.setAttribute("output.setup.id", result.id);
+    },
+    workflow,
+  );
+}
 
 export function getBattleOptions(signal: AbortSignal, workflow?: Context) {
   return webOperation(
@@ -91,13 +166,14 @@ export function startBattle(body: AdminBattleSetup, workflow?: Context) {
       "input.battle.parameters.count": Object.keys(body.parameters ?? {}).length,
     },
     async (parent, span) => {
-      const result = await adminRequest<{ battle_id: number; players_handed_off: number }>(
-        parent,
-        "/battles",
-        { body },
-      );
+      const result = await adminRequest<{
+        battle_id: number;
+        players_handed_off: number;
+        history_saved: boolean;
+      }>(parent, "/battles", { body });
       span.setAttribute("output.battle.id", result.battle_id);
       span.setAttribute("output.players.handoff_count", result.players_handed_off);
+      span.setAttribute("output.history_saved", result.history_saved);
       return result;
     },
     workflow,

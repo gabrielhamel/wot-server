@@ -116,6 +116,14 @@ impl Runner<'_> {
                 &["initializes_context_storage"],
             )
             .await?;
+            if self.binaries.has_battle_library() {
+                self.run(
+                    Suite::Database,
+                    "wot_player_administration",
+                    &["battle_history_preserves_launches_across_restarts"],
+                )
+                .await?;
+            }
             for filter in DATABASE_FILTERS {
                 self.run(Suite::Database, "garage", &[filter]).await?;
             }

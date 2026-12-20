@@ -86,6 +86,25 @@ fn launch_battle(settings: Json) -> impl FnOnce(&mut BattleDashboard<'_>) -> (u1
     move |dashboard| dashboard.request("POST", "/battles", settings)
 }
 
+fn latest_battle(dashboard: &BattleDashboard<'_>) -> (Json, Json) {
+    let (status, page) = dashboard.request("GET", "/battles/history", Json::Null);
+    assert_eq!(status, 200, "{page}");
+    let latest = &page["data"][0];
+    assert_eq!(latest.get("name"), Some(&Json::Null));
+    assert!(latest["created_at"].is_u64());
+    assert!(latest.get("setup").is_none());
+    let id = latest["id"].as_str().unwrap();
+    let (status, setup) = dashboard.request("GET", &format!("/battles/history/{id}"), Json::Null);
+    assert_eq!(status, 200, "{setup}");
+    assert_eq!(
+        latest["player_count"],
+        setup["players"].as_array().unwrap().len()
+    );
+    assert_eq!(latest["bot_count"], setup["bots"].as_array().unwrap().len());
+    assert!(!setup.to_string().contains("connector_id"));
+    (page, setup)
+}
+
 fn exercise_bot_only_battle(
     admin: &mut Actor<BattleDashboard<'_>>,
     script: &ScriptDispatch,
@@ -115,6 +134,7 @@ fn exercise_bot_only_battle(
     ])));
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(receipt["players_handed_off"], 0);
+    assert_eq!(receipt["history_saved"], true);
     let id = receipt["battle_id"].as_u64().unwrap();
     let (mut driver, _, _stream) = runtime.block_on(assigned).unwrap();
     driver.until(script, |p| p.vehicles_info.is_some() && p.cell.is_some());
@@ -132,6 +152,15 @@ fn exercise_bot_only_battle(
     driver.command(script, "leaveArena", vec![]);
     driver.until(script, |p| p.resets == 1);
     metrics.assert_sessions(0, 0, 0, true);
+    let (history, setup) = admin.asks(latest_battle);
+    assert_eq!(history["total"], 1);
+    assert_eq!(setup["arena_type"], arena);
+    assert_eq!(setup["duration_seconds"], 300);
+    assert_eq!(setup["players"], json!([]));
+    assert_eq!(setup["bots"][0]["connector_name"], "Solo driver");
+    assert_eq!(setup["bots"][1]["behavior"], "stationary");
+    assert_eq!(setup["bots"][1]["loadout"]["vehicle"], vehicle);
+    assert_eq!(setup["parameters"]["countdown_seconds"].as_f64(), Some(1.0));
     id
 }
 
@@ -140,6 +169,90 @@ fn get(span: &SpanData, field: &str) -> Option<String> {
         .iter()
         .find(|attr| attr.key.as_str() == field)
         .map(|attr| attr.value.to_string())
+}
+
+fn assert_battle_history_traces(spans: &[SpanData], account: i64) {
+    let mut recorded = 0;
+    let mut failures = 0;
+    for launch in spans
+        .iter()
+        .filter(|span| span.name == "admin.start_battle")
+    {
+        let mut writes = spans.iter().filter(|span| {
+            span.name == "admin.record_battle_start"
+                && span.parent_span_id == launch.span_context.span_id()
+        });
+        if !matches!(
+            get(launch, "output.outcome").as_deref(),
+            Some("launched" | "launched_partial")
+        ) {
+            assert!(writes.next().is_none());
+            continue;
+        }
+        let write = writes
+            .next()
+            .expect("launched battle has a history operation");
+        assert!(writes.next().is_none());
+        let http = spans
+            .iter()
+            .find(|span| {
+                span.name == "admin.http.request"
+                    && span.span_context.span_id() == launch.parent_span_id
+            })
+            .unwrap();
+        assert_eq!(
+            http.parent_span_id,
+            SpanId::from_hex("2a70f170c9056666").unwrap()
+        );
+        assert_eq!(
+            get(http, "http.response.status_code").as_deref(),
+            Some("200")
+        );
+        assert_eq!(get(write, "user.id"), Some(account.to_string()));
+        assert_eq!(
+            get(write, "input.battle.id"),
+            get(launch, "output.battle.id")
+        );
+        let failed = matches!(write.status, opentelemetry::trace::Status::Error { .. });
+        assert_eq!(
+            get(launch, "output.history_saved"),
+            Some((!failed).to_string())
+        );
+        if failed {
+            failures += 1;
+            assert_eq!(get(write, "output.outcome").as_deref(), Some("failed"));
+            assert!(!write.events.is_empty());
+        } else {
+            recorded += 1;
+            assert_eq!(get(write, "output.outcome").as_deref(), Some("recorded"));
+        }
+        let queries = spans
+            .iter()
+            .filter(|span| {
+                span.name == "postgresql.query"
+                    && span.parent_span_id == write.span_context.span_id()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(queries.len(), if failed { 2 } else { 1 });
+        for span in [launch, write].into_iter().chain(queries.iter().copied()) {
+            assert_eq!(span.span_context.trace_id(), http.span_context.trace_id());
+            assert_eq!(
+                get(span, "ddd.bounded_context.name").as_deref(),
+                Some("player_administration")
+            );
+        }
+        for query in queries {
+            assert_eq!(get(query, "db.operation.name").as_deref(), Some("INSERT"));
+            let sql = get(query, "db.query.text").unwrap();
+            assert!(sql.contains("player_administration.") && sql.contains("$1"));
+            assert_eq!(
+                matches!(query.status, opentelemetry::trace::Status::Error { .. }),
+                failed
+            );
+        }
+    }
+    assert!(recorded > 0);
+    assert_eq!(failures, 1);
 }
 
 fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
@@ -402,6 +515,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     let (bot_stop, bot_shutdown) = tokio::sync::watch::channel(false);
     let bot_server = tokio::spawn(registry.serve(bot_listener, bot_shutdown));
     let (login, _) = gateway.addresses().unwrap();
+    let history_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&server.database_url)
+        .await
+        .unwrap();
     let api = TowerToHyperService::new(router(
         access,
         accounts::game_accounts(Accounts::new(repository.clone())),
@@ -412,6 +530,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             secure_cookies: false,
             trusted_proxies: vec![],
             battles: Some(gateway.training_battle_launches()),
+            battle_library: wot_player_administration::postgres::battle_library(
+                history_pool.clone(),
+            ),
         },
     ));
     let running = Arc::new(AtomicBool::new(false));
@@ -749,10 +870,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         first_battle["bots"][0]["connector_id"] = json!(registered.session_id);
         first_battle["bots"][2]["behavior"] = json!("connector");
         first_battle["bots"][2]["connector_id"] = json!(opposition.session_id);
-        let parameter_count = first_battle["parameters"].as_object().unwrap().len();
+        let requested_parameters = first_battle["parameters"].clone();
+        let parameter_count = requested_parameters.as_object().unwrap().len();
         let (status, launched) = admin.attempts_to(launch_battle(first_battle));
         assert_eq!(status, 200, "{launched}");
         assert_eq!(launched["players_handed_off"], 1);
+        assert_eq!(launched["history_saved"], true);
         let battle_id = launched["battle_id"].as_u64().unwrap();
         assert_eq!(admin.attempts_to(launch_battle(battle.clone())).0, 409);
         let (status, busy) = admin.asks(battle_options);
@@ -920,6 +1043,23 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert_eq!(status, 200);
         assert!(back_in_garage["players"][0]["unavailable_reason"].is_null());
         assert_eq!(back_in_garage["players"][0]["vehicles"], options["players"][0]["vehicles"]);
+        let (history, restored) = admin.asks(latest_battle);
+        assert_eq!(history["total"], 2);
+        let map = options["maps"].as_array().unwrap().iter().find(|map| map["id"] == arena).unwrap();
+        assert_eq!(history["data"][0]["map_name"], map["name"]);
+        assert_ne!(history["data"][0]["id"], history["data"][1]["id"]);
+        assert_eq!(restored["players"][0]["name"], "Battle Commander");
+        assert_eq!(restored["players"][0]["account_id"], account);
+        assert_eq!(restored["players"][0]["loadout"]["ammunition"], json!([[custom_shell, 5]]));
+        assert_eq!(restored["bots"][0]["connector_name"], "Scripted driver");
+        assert_eq!(restored["bots"][2]["connector_name"], "Opposing driver");
+        let definitions = options["parameters"].as_array().unwrap();
+        assert_eq!(restored["parameters"].as_object().unwrap().len(), definitions.len());
+        for definition in definitions {
+            let key = definition["key"].as_str().unwrap();
+            let expected = requested_parameters.get(key).unwrap_or(&definition["default"]);
+            assert_eq!(restored["parameters"][key].as_f64(), expected.as_f64(), "{key}");
+        }
         let owned_path = format!("/battles/players/{account}/vehicles/3");
         assert_eq!(visitor.asks(loadout_for(&owned_path)).0, 401);
         let (status, owned) = admin.asks(loadout_for(&owned_path));
@@ -1247,6 +1387,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let (status, partial) = admin.attempts_to(launch_battle(pair_settings()));
         assert_eq!(status, 200, "{partial}");
         assert_eq!(partial["players_handed_off"], 1);
+        assert_eq!(partial["history_saved"], true);
         traced_peer.until(&script, |p| p.resets == 3);
         traced_peer.enable_entities();
         traced_peer.until(&script, |p| p.arena_roster.is_some());
@@ -1254,7 +1395,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.command(&script, "leaveArena", vec![]);
         traced_peer.until(&script, |p| p.resets == 4);
         let mut recovered = connect_driver("Recovered player", &interrupted_login);
+        let (_, restored) = admin.asks(latest_battle);
+        assert_eq!(restored["players"].as_array().unwrap().len(), 2);
+        assert_eq!(restored["players"][0]["name"], "Interrupted Driver");
+        assert_eq!(restored["players"][1]["name"], "Traced Command Driver");
 
+        runtime.block_on(history_pool.close());
         let (status, observer_battle) = admin.attempts_to(launch_battle(json!({
             "arena_type": arena, "duration_seconds": 300,
             "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": null}],
@@ -1266,9 +1412,12 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "parameters": {"countdown_seconds": 0}
         })));
         assert_eq!(status, 200, "{observer_battle}");
+        assert_eq!(observer_battle["history_saved"], false);
+        assert_eq!(observer_battle["players_handed_off"], 1);
         recovered.until(&script, |p| p.resets == 1);
         recovered.enable_entities();
         recovered.until(&script, |p| p.arena_roster.is_some());
+        assert_eq!(recovered.entered_arena, Some((observer_battle["battle_id"].as_u64().unwrap(), arena)));
         let allies: Vec<_> = roster(&script,&recovered).into_iter()
             .filter(|(id,team)| *team==1 && *id!=recovered.cell.as_ref().unwrap().vehicle_id)
             .map(|(id,_)|id).collect();
@@ -1337,6 +1486,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         super::battle_chat_flow::assert_trace(&spans, request, operation, outcome, deliveries);
     }
     assert_bot_only_launch_traces(&spans, bot_only_id);
+    assert_battle_history_traces(&spans, account);
     let failed_room =
         super::training_room_flow::training_launch_span(&spans, guest_account, "5905");
     assert_eq!(

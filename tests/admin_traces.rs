@@ -28,6 +28,9 @@ use wot_player_sessions::{
 use wot_screenplay::Actor;
 use wot_server_runtime::test_support::connect_database;
 
+#[path = "support/admin_battle_library.rs"]
+mod battle_library;
+
 fn attribute(span: &SpanData, key: &str) -> Option<String> {
     span.attributes
         .iter()
@@ -142,6 +145,9 @@ async fn exports_admin_http_request_inputs() {
         DashboardConfig {
             secure_cookies: true,
             battles: None,
+            battle_library: wot_player_administration::postgres::battle_library(
+                repository.connection_pool(),
+            ),
             trusted_proxies: vec!["192.0.2.10".parse().unwrap()],
         },
     ));
@@ -696,6 +702,9 @@ async fn exports_admin_http_access_lifecycle() {
             DashboardConfig {
                 secure_cookies: true,
                 battles: None,
+                battle_library: wot_player_administration::postgres::battle_library(
+                    repository.connection_pool(),
+                ),
                 trusted_proxies: vec![],
             },
         ))
@@ -1257,6 +1266,18 @@ async fn exports_admin_http_access_lifecycle() {
     let other_garage = format!("/players/{}/garage", owner["id"].as_str().unwrap());
     let other_grants = format!("/players/{}/grants", owner["id"].as_str().unwrap());
     assert_eq!(player.asks_async(get("/players")).await.status(), 401);
+    assert_eq!(player.asks_async(get("/battles/saved")).await.status(), 401);
+    assert_eq!(
+        player.asks_async(get("/battles/history")).await.status(),
+        401
+    );
+    assert_eq!(
+        player
+            .attempts_to_async(post("/battles/saved", "{}"))
+            .await
+            .status(),
+        401
+    );
     assert_eq!(player.asks_async(get(&other_garage)).await.status(), 401);
     assert_eq!(
         player
@@ -1308,7 +1329,8 @@ async fn exports_admin_http_access_lifecycle() {
             .status(),
         204
     );
-    let second_role = format!("/players/{}/role", second["id"].as_str().unwrap());
+    let second_admin_id = second["id"].as_str().unwrap();
+    let second_role = format!("/players/{second_admin_id}/role");
     let mut without_header = request("POST", &second_role, &owner_cookie, r#"{"role":"admin"}"#);
     without_header.headers_mut().remove("x-wot-admin");
     assert_eq!(service.call(without_header).await.unwrap().status(), 403);
@@ -1325,6 +1347,10 @@ async fn exports_admin_http_access_lifecycle() {
             .await,
     );
     let mut second_admin = dashboard_user("Second administrator", &service, &second_cookie);
+    let restored_service = build_router(&restarted);
+    let mut restored_admin = dashboard_user("Returning owner", &restored_service, &owner_cookie);
+    let setup_id =
+        battle_library::exercise(&mut admin, &mut restored_admin, &mut second_admin).await;
 
     let (first, second) = tokio::join!(
         admin.attempts_to_async(post(&second_role, r#"{"role":"player"}"#)),
@@ -1429,6 +1455,12 @@ async fn exports_admin_http_access_lifecycle() {
             .unwrap_or_else(|| panic!("Missing {name} under {}", parent.name))
     };
     verify_grant_retry_traces(&spans, child);
+    battle_library::verify_traces(
+        &spans,
+        owner["id"].as_str().unwrap(),
+        second_admin_id,
+        &setup_id,
+    );
     let sign_out = spans
         .iter()
         .find(|span| span.name == "admin.sign_out")
@@ -1814,6 +1846,10 @@ async fn exports_admin_http_access_lifecycle() {
         "Different123!",
         "NewCadet",
         "newcadet",
+        "Private draft",
+        "private DRAFT",
+        "Absent host",
+        "Saved driver",
         player_cookie.split_once('=').unwrap().1,
         owner_cookie.split_once('=').unwrap().1,
         second_cookie.split_once('=').unwrap().1,

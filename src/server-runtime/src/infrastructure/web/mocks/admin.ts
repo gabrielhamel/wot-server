@@ -15,7 +15,6 @@ import type {
 } from "../../../../../player-administration/src/web";
 
 const endpoint = "/api/admin";
-const sessionKey = "wot-server.demo-session";
 const vehicles: CatalogVehicle[] = [
   { id: 101, key: "usa:A01_T1_Cunningham", name: "T1 Cunningham", tier: 1 },
   { id: 813, key: "germany:G01_Pz_IV", name: "Panzer IV", tier: 5 },
@@ -169,7 +168,7 @@ function applyGrant(garage: Garage, grant: Grant, revision: number) {
   });
 }
 
-export function adminHandlers(storage: Storage = window.localStorage) {
+export function adminHandlers() {
   const admin: PlayerRecord = {
     id: "1",
     username: "admin@example.test",
@@ -187,8 +186,7 @@ export function adminHandlers(storage: Storage = window.localStorage) {
     [admin.username, "demo-admin"],
     [players[1].username, "demo-player"],
   ]);
-  const savedPlayer = storage.getItem(sessionKey);
-  let signedIn = savedPlayer === null ? admin : players.find(({ id }) => id === savedPlayer);
+  let signedIn: PlayerRecord | undefined = admin;
   const nameTaken = (name: string) =>
     players.some((player) => player.display_name.toLowerCase() === name.toLowerCase());
 
@@ -204,7 +202,6 @@ export function adminHandlers(storage: Storage = window.localStorage) {
       const { email, password } = (await request.json()) as { email: string; password: string };
       if (passwords.get(email) !== password) return problem(401, "Invalid email or password.");
       signedIn = players.find((player) => player.username === email);
-      storage.setItem(sessionKey, signedIn?.id ?? "");
       return new HttpResponse(null, { status: 204 });
     }),
     http.post(`${endpoint}/setup`, () => problem(409, "An administrator already exists.")),
@@ -242,7 +239,6 @@ export function adminHandlers(storage: Storage = window.localStorage) {
     }),
     http.post(`${endpoint}/logout`, () => {
       signedIn = undefined;
-      storage.setItem(sessionKey, "");
       return new HttpResponse(null, { status: 204 });
     }),
     ...storeHandlers(() => (signedIn ? garages.get(signedIn.id) : undefined)),

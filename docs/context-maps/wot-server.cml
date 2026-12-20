@@ -33,7 +33,7 @@ ContextMap Server {
     implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including postmortem target selection, observer camera samples and auto-aim. The Battles Mercury adapter decodes native messenger actions into typed chat and ping commands. Mercury delivers Avatar vehicle attachments and relative poses."
   }
   Platform [U] -> [D] PlayerAdministration {
-    implementationTechnology = "Bounded HTTP serving for the admin API, with shared TypeScript HTTP tracing and theme for the dashboard"
+    implementationTechnology = "Bounded HTTP serving for the admin API, shared PostgreSQL tracing for battle setups and history, and TypeScript HTTP tracing and theme for the dashboard"
   }
   Platform [U] -> [D] Social {
     implementationTechnology = "Common PostgreSQL span adapter"
@@ -75,10 +75,10 @@ ContextMap Server {
     implementationTechnology = "Battles Rust library contract for localized map options, battle parameter defaults and field-specific validation, and active arena count queries, separate bounded in-process queues for arena preparation and live simulation, native Training Room and dashboard loadout projection on the bounded preparation worker, opaque preparation IDs used by Player Sessions to correlate results with Random Battle matches, room and dashboard requests, launch validation covering the combined round phases, checked activation with an assigned roster, optional team-scoped tactical units and gateway-assigned arena entity IDs, equipped loadouts with seasonal garage outfits, shell ballistics and armor geometry, one participant identity and native entry path for every seat, round outcomes determined by the simulation for all participants, viewer customization preferences, typed Avatar and vehicle commands sent on a bounded in-process queue to the arena tick worker, parallel per-player arena bootstrap encoding, and queued participant updates and batched round returns delivered through BaseApp"
   }
   Accounts [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
+    implementationTechnology = "Accounts Rust library PlayerAccess API for identity listing, registration, provisioning, roles and web sessions, plus garage inspection and grant catalog projections for vehicles, cosmetics, crew items, recruit groups with country options, and equipment, loadout value checks for saved drafts, and vehicle-specific equipment, consumables, crew seats and perks, stock and equipped modules, hit points and ammunition options for owned, custom player and bot loadouts"
   }
   PlayerSessions [U,OHS,PL] -> [D,ACL] PlayerAdministration {
-    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes and passes the supplied grant operation ID to Accounts. A replay returns the original revision and current garage to the dashboard. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, and lists live bot connectors. Either or both teams can consist entirely of stationary or connector bots. Each selected player has a team, optional tactical unit and observer, owned or custom vehicle seat. Player Sessions reports battle parameter errors with the affected keys and returns the roster handoff result to the launch workflow."
+    implementationTechnology = "PlayerGrants coordinates dashboard grants with garage writes and passes the supplied grant operation ID to Accounts. A replay returns the original revision and current garage to the dashboard. TrainingBattleLaunches publishes ready garage players, maps, battle parameter definitions, the entrant cap and Training Rooms duration limits, and lists live bot connectors. Either or both teams can consist entirely of stationary or connector bots. Each selected player has a team, optional tactical unit and observer, owned or custom vehicle seat. Player Sessions validates draft settings, supplies parameter defaults and reports battle parameter errors with the affected keys. Launch receipts include the handoff count and the map, player and connector names for the saved roster."
   }
   Platform [U] -> [D] Store {
     implementationTechnology = "Shared HTTP tracing, W3C parent extraction and browser presentation primitives."
@@ -133,7 +133,7 @@ BoundedContext Social {
 }
 
 BoundedContext PlayerAdministration {
-  domainVisionStatement = "Serve player registration, web sign-in, a personal garage view and dashboard Store access, and authorize administrators to provision players, manage roles, inspect garages, launch Training battles with bots and grant currency, vehicles, cosmetics, crew books, Improved Equipment, Bounty Equipment or Experimental Equipment."
+  domainVisionStatement = "Serve player registration, web sign-in, a personal garage view and dashboard Store access, and authorize administrators to provision players, manage roles, inspect garages, save private battle setups, launch Training battles with bots, record successful starts in PostgreSQL and grant currency, vehicles, cosmetics, crew books, Improved Equipment, Bounty Equipment or Experimental Equipment."
 }
 
 BoundedContext Store {

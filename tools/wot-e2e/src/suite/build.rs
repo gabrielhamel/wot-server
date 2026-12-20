@@ -16,6 +16,10 @@ pub(super) struct Executable {
 pub(super) struct Binaries(HashMap<String, Executable>);
 
 impl Binaries {
+    pub fn has_battle_library(&self) -> bool {
+        self.0.contains_key("wot_player_administration")
+    }
+
     pub fn catalog_target(&self) -> &'static str {
         if self.0.contains_key("catalog") {
             "catalog"
@@ -122,6 +126,12 @@ fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
         }
         if database {
             libraries.extend(["-p", "wot-server-runtime"]);
+            if workspace
+                .join("src/player-administration/src/infrastructure/migrations")
+                .is_dir()
+            {
+                libraries.extend(["-p", "wot-player-administration"]);
+            }
         }
         targets.push(libraries);
     }
@@ -156,6 +166,29 @@ fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
 mod tests {
     use super::*;
     use wot_screenplay::Actor;
+
+    #[test]
+    fn selects_battle_library_tests_for_checkouts_with_admin_storage() {
+        let checkout = tempfile::tempdir().unwrap();
+        let runner = Actor::named("Native runner").who_can(checkout.path());
+        let builds_library = |suite| {
+            runner.asks(|root| {
+                targets(root, suite)
+                    .iter()
+                    .any(|args| args.contains(&"wot-player-administration"))
+            })
+        };
+        assert!(!builds_library(Suite::All));
+        std::fs::create_dir_all(
+            checkout
+                .path()
+                .join("src/player-administration/src/infrastructure/migrations"),
+        )
+        .unwrap();
+        assert!(builds_library(Suite::Database));
+        assert!(builds_library(Suite::All));
+        assert!(!builds_library(Suite::Resources));
+    }
 
     #[test]
     fn focused_suites_build_only_the_harnesses_that_use_their_fixtures() {
