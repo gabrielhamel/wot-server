@@ -1,6 +1,5 @@
 use super::*;
 use std::io::Write;
-use wot_mercury::mercury::script;
 use wot_screenplay::Actor;
 
 #[test]
@@ -34,12 +33,6 @@ fn round_phase_decodes_only_bounded_native_period_messages() {
     }
     assert!(driver.reads(&payload(5)).is_err());
     assert!(driver.reads(&[0x78, 0x9c]).is_err());
-}
-
-pub(super) fn dispatch() -> ScriptDispatch {
-    let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-    let resources = wot_resources::ResourceBundle::open(std::path::Path::new(&path)).unwrap();
-    ScriptDispatch::new(script::load(&resources).unwrap())
 }
 
 fn property(dispatch: &ScriptDispatch, name: &str, field: &str) -> u8 {
@@ -87,7 +80,7 @@ fn method(dispatch: &ScriptDispatch, entity: &str, name: &str, args: Vec<Value>)
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 async fn each_replica_tracks_its_own_received_entities_through_the_final_reset() {
-    let dispatch = dispatch();
+    let dispatch = crate::application::bundle_dispatch();
     let mut world = World::new(&dispatch, None).unwrap();
     world.previous = Some(State::default());
     world.seat.bot_id = 7;
@@ -191,7 +184,7 @@ async fn each_replica_tracks_its_own_received_entities_through_the_final_reset()
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 async fn scenery_updates_decode_native_ids_and_repeated_history_only_once() {
-    let dispatch = dispatch();
+    let dispatch = crate::application::bundle_dispatch();
     let mut driver = Actor::named("Driver").who_can(World::new(&dispatch, None).unwrap());
     let records = vec![
         2,

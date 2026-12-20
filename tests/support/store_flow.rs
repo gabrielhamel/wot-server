@@ -705,8 +705,7 @@ fn battle_catalog_trace_id(phase: u8) -> TraceId {
     TraceId::from(0xc0a321d7b8e000000000000000000000 | u128::from(phase))
 }
 
-pub fn assert_battle_catalog_traces(account: i64) {
-    let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
+pub fn assert_battle_catalog_traces(spans: &[opentelemetry_sdk::trace::SpanData], account: i64) {
     let attribute = |span: &opentelemetry_sdk::trace::SpanData, name| {
         span.attributes
             .iter()

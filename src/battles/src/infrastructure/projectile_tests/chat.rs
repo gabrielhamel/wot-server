@@ -5,20 +5,8 @@ use std::io::Read;
 use wot_platform::mercury::app::entity::Bytes;
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn loading_recipients_get_only_their_own_channels_history_on_entry() {
-    let (battle_id, mut battle, _) = projectile_battle(&[1, 1, 1, 2, 1]);
-    for player in battle.players.values() {
-        let ScriptValue::Dict(properties) = &player.entry.base_properties else {
-            panic!("expected Avatar BASE_AND_CLIENT properties");
-        };
-        let ScriptValue::String(wot_platform::mercury::script::StringValue::String(session_id)) =
-            &properties["sessionID"]
-        else {
-            panic!("expected Avatar session ID");
-        };
-        assert_eq!(session_id, &player.avatar_id.to_string());
-    }
+    let (battle_id, mut battle) = test_arena::active(&[1, 1, 1, 2, 1]);
     let squad = std::num::NonZeroU8::new(1);
     let enemy = ParticipantId(4);
     for id in [SHOOTER, VICTIM, enemy] {
@@ -138,9 +126,8 @@ fn loading_recipients_get_only_their_own_channels_history_on_entry() {
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn chat_delivery_and_rejections_preserve_the_original_request_and_trace() {
-    let (id, mut battle, _) = projectile_battle(&[1, 2]);
+    let (id, mut battle) = test_arena::active(&[1, 2]);
     let mut delivery = ImpactDelivery::default();
     let analyst = telemetry_analyst("battle-chat");
     {

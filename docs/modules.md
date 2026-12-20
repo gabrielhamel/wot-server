@@ -83,8 +83,10 @@ The resource-backed test confirms research index 0 is the 35-XP gun `515604`
 kickoff client `2.4.1.5498` and decompiled source alone are not proof for another
 installed build; catalog data always comes from the configured installation.
 
-`tests/modules.rs` covers XP spending, prerequisites, depot conservation,
-combined turret/gun purchases, incompatible and unaffordable changes.
+[Module domain tests](../src/accounts/src/domain/modules/tests.rs) cover XP
+spending, prerequisites, depot conservation, combined turret and gun purchases,
+incompatible and unaffordable changes. [Catalog integration](../tests/support/module_fitting.rs)
+checks shell conservation, outfit cleanup and revision changes when fitting a gun.
 `tests/support/modules_flow.rs`, invoked by the PostgreSQL garage test, covers
 malformed requests followed by valid research, shop desync, buying/equipping,
 depot swaps, gun-specific ammunition resupply, full sync and reconnect. The database test also checks competing

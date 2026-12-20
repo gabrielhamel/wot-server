@@ -1,4 +1,5 @@
 use super::{Peer, Pickle, Value, dict};
+use opentelemetry_sdk::trace::SpanData;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_platform::pickle;
 
@@ -68,12 +69,11 @@ pub(super) fn accelerated_training(
     full
 }
 
-pub(super) fn assert_crew_traces(equipment_account: i64, retraining_account: i64) {
-    use opentelemetry_sdk::trace::SpanData;
-
-    let spans = super::telemetry_capture::exporter()
-        .get_finished_spans()
-        .unwrap();
+pub(super) fn assert_crew_traces(
+    spans: &[SpanData],
+    equipment_account: i64,
+    retraining_account: i64,
+) {
     let has = |span: &SpanData, key: &str, value: &str| {
         span.attributes
             .iter()

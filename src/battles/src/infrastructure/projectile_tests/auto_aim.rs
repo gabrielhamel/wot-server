@@ -57,19 +57,6 @@ fn move_tank(peer: ParticipantId, position: Vec3) -> impl FnOnce(&mut Arena) {
     }
 }
 
-fn kill_target(target: ParticipantId, victim: u32, attacker: u32) -> impl FnOnce(&mut Arena) {
-    move |arena| {
-        let player = arena.battle.players.get_mut(&target).unwrap();
-        player.tank.health = 0;
-        player.death = Some(vehicle_damage::VehicleDeath {
-            victim,
-            attacker,
-            reason: avatar::SHOT_ATTACK_REASON,
-            hull_health: 0,
-        });
-    }
-}
-
 fn settle_gun(arena: &mut Arena) -> f32 {
     let tank = &mut arena.battle.players.get_mut(&SHOOTER).unwrap().tank;
     tank.advance_gun(10.0);
@@ -217,22 +204,34 @@ fn auto_aim_rejects_invalid_targets_and_traces_lock_loss_through_delivery() {
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn auto_aim_loss_distinguishes_the_players_kill_from_another_kill() {
-    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    let (id, battle) = test_arena::active(&[1, 2, 2]);
+    let now = battle.started_at;
     let mut delivery = ImpactDelivery::default();
-    let mut official = referee(id, &wire, &mut battle, &mut delivery);
-    let now = official.asks(battle_start);
+    let mut gunner = Actor::named("Gunner").who_can(battle);
     for (target, entity_id, attacker) in [(VICTIM, 22, 12), (NEARBY_VICTIM, 32, 27)] {
-        assert_eq!(official.attempts_to(aim(lock(entity_id))), "locked");
-        official.attempts_to(kill_target(target, entity_id, attacker));
-        if entity_id == 32 {
-            official.ability_mut().battle.round.phase = RoundPhase::Finished;
+        assert_eq!(
+            gunner.attempts_to(|battle| battle.set_auto_aim(
+                &mut delivery,
+                id,
+                SHOOTER,
+                entity_id,
+                now
+            )),
+            "locked"
+        );
+        let player = gunner.ability_mut().players.get_mut(&target).unwrap();
+        player.tank.health = 0;
+        player.death = Some(vehicle_damage::VehicleDeath {
+            victim: entity_id,
+            attacker,
+            reason: avatar::SHOT_ATTACK_REASON,
+            hull_health: 0,
+        });
+        if target == NEARBY_VICTIM {
+            gunner.ability_mut().round.phase = RoundPhase::Finished;
         }
-        official.attempts_to(refresh_lock(now));
+        gunner.attempts_to(|battle| battle.refresh_auto_aim(&mut delivery, id, now));
     }
-    assert_eq!(
-        official.asks(feedback).auto_aim_losses,
-        [(SHOOTER, 2), (SHOOTER, 4)]
-    );
+    assert_eq!(delivery.auto_aim_losses, [(SHOOTER, 2), (SHOOTER, 4)]);
 }

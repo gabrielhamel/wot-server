@@ -7,14 +7,19 @@ const MAX_OWNED_VEHICLES: usize = 1024;
 
 impl AccountSnapshot {
     #[tracing::instrument(name = "accounts.vehicles.buy_vehicle_slot", skip_all, fields(ddd.bounded_context.name = "accounts", user.id = self.id, input.slots = self.balances.slots), err)]
-    pub(crate) fn buy_vehicle_slot(&mut self, cost: VehicleCost) -> Result<(), ProgressionError> {
+    pub(crate) fn buy_vehicle_slot(&mut self) -> Result<(), ProgressionError> {
         let slots = self
             .balances
             .slots
             .checked_add(1)
             .filter(|&slots| slots <= MAX_OWNED_VEHICLES as i64)
             .ok_or(ProgressionError::VehicleSlotLimit)?;
-        cost.charge(self)?;
+        let credits = if self.balances.slots < FREE_VEHICLE_SLOTS {
+            0
+        } else {
+            VEHICLE_SLOT_CREDITS
+        };
+        VehicleCost { credits, gold: 0 }.charge(self)?;
         self.balances.slots = slots;
         Ok(())
     }
@@ -228,3 +233,6 @@ impl VehiclePurchaseRules {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,7 +2,7 @@ use super::{
     Peer, Pickle, Value,
     ammunition_flow::update,
     depot_flow::{row, send_array},
-    dict, telemetry_capture,
+    dict,
 };
 use wot_accounts::test_support::decode_outfits;
 use wot_accounts::test_support::{
@@ -785,8 +785,11 @@ pub fn exercise_stat_tracker(
     cache
 }
 
-pub fn assert_traces(account: i64, fixtures: CosmeticFixtures) {
-    let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
+pub fn assert_traces(
+    spans: &[opentelemetry_sdk::trace::SpanData],
+    account: i64,
+    fixtures: CosmeticFixtures,
+) {
     let field = |span: &opentelemetry_sdk::trace::SpanData, key: &str, expected: &str| {
         span.attributes
             .iter()
@@ -824,7 +827,7 @@ pub fn assert_traces(account: i64, fixtures: CosmeticFixtures) {
         ]);
         assert_cosmetic_grant_trace(
             account,
-            &spans,
+            spans,
             "accounts.cosmetics.grant_attachment",
             "input.attachment_id",
             "2033",
@@ -839,7 +842,7 @@ pub fn assert_traces(account: i64, fixtures: CosmeticFixtures) {
         ]);
         assert_cosmetic_grant_trace(
             account,
-            &spans,
+            spans,
             "accounts.cosmetics.grant_stat_tracker",
             "input.stat_tracker_id",
             "1",

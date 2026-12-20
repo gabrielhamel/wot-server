@@ -212,6 +212,16 @@ impl Client {
 }
 
 #[cfg(test)]
+pub(crate) fn bundle_dispatch() -> Arc<ScriptDispatch> {
+    static DISPATCH: std::sync::LazyLock<Arc<ScriptDispatch>> = std::sync::LazyLock::new(|| {
+        let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(std::path::Path::new(&path)).unwrap();
+        Client::load(&resources).unwrap().dispatch
+    });
+    Arc::clone(&DISPATCH)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Message, Poses};

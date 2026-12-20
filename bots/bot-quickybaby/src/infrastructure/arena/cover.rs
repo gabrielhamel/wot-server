@@ -1,74 +1,138 @@
 use super::*;
-use std::{fs, path::Path};
+use crate::domain::{ShellFamily, ShellRange};
+use wot_resources::maps::{
+    ArenaMode,
+    collision::{Bounds, Instance, Mesh, ObstacleGeometry, Triangle},
+};
 
 const GATE: u32 = 77;
 const TARGET_BEHIND_WALL: u32 = 11;
 const TARGET_BEHIND_GATE: u32 = 13;
-const BATTLE_GEOMETRY: &str = "spaces/07_lakeville";
+const SHELL: i32 = 10;
+const RANGE: i32 = 1;
 
-fn cover_bundle() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
-    let bundle = directory.path();
-    wot_resources::ResourceBundle::write_manifest(bundle, Default::default()).unwrap();
-    let map = bundle.join("res").join(BATTLE_GEOMETRY);
-    let models = bundle.join("res/collision-models");
-    fs::create_dir_all(map.join("terrain")).unwrap();
-    fs::create_dir_all(&models).unwrap();
-    let source = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-    fs::copy(
-        Path::new(&source)
-            .join("res")
-            .join(BATTLE_GEOMETRY)
-            .join("terrain/00000000.hmp"),
-        map.join("terrain/00000000.hmp"),
-    )
-    .unwrap();
-    wot_resources::pxml::to_writer(
-        fs::File::create(map.join("space.settings")).unwrap(),
-        &wot_resources::pxml::Element::new(),
-    )
-    .unwrap();
-
+fn cover_map() -> MapGeometry {
+    let mut meshes = Vec::new();
+    let mut instances = Vec::new();
     // Both lanes cross the same gate. Only the first lane has a solid wall behind it.
-    let mut placements = b"WCP2".to_vec();
-    let mode_mask = 1_u32 << (LAKEVILLE >> 16);
-    for (model, native, part, health, width, z) in [
-        (1_u32, GATE, 1, 15, 70.0, 14.0),
-        (2, u32::MAX, 0, 0, 25.0, 24.0),
-    ] {
-        for field in [model, mode_mask, native] {
-            placements.extend(field.to_le_bytes());
-        }
-        for value in
-            glam::Affine3A::from_translation(glam::Vec3::new(0.0, 1000.0, z)).to_cols_array()
-        {
-            placements.extend(value.to_le_bytes());
-        }
-        let mut mesh = b"WCM5".to_vec();
-        let a = [0.0, -2.0, 0.0];
-        let b = [0.0, 2.0, 0.0];
-        let c = [width, 2.0, 0.0];
-        let d = [width, -2.0, 0.0];
-        for triangle in [[a, b, c], [c, d, a]] {
-            for field in [19_u32, 0, part, health, 0] {
-                mesh.extend(field.to_le_bytes());
-            }
-            for value in triangle.into_iter().flatten() {
-                mesh.extend(f32::to_le_bytes(value));
-            }
-        }
-        fs::write(models.join(format!("{model:08x}.mesh")), mesh).unwrap();
+    for (native, width, z) in [(Some(GATE), 70.0, 14.0), (None, 25.0, 24.0)] {
+        let bounds = Bounds {
+            min: Vec3::new(0.0, 0.0, z),
+            max: Vec3::new(width, 4.0, z),
+        };
+        let a = bounds.min;
+        let b = Vec3::new(0.0, 4.0, z);
+        let c = bounds.max;
+        let d = Vec3::new(width, 0.0, z);
+        instances.push(Instance {
+            id: instances.len() as u32,
+            native,
+            health_scale: 1.0,
+            shells_pass: false,
+            world_to_model: glam::Affine3A::IDENTITY,
+            bounds,
+            mesh: meshes.len(),
+        });
+        meshes.push(Mesh {
+            has_fragments: native.is_some(),
+            bounds,
+            triangles: [[a, b, c], [c, d, a]]
+                .map(|vertices| Triangle {
+                    vertices,
+                    material: 19,
+                    impact_material: 19,
+                    pass_flags: 0,
+                    fragment: native.map(|_| (1, 15, 0)),
+                })
+                .into(),
+        });
     }
-    fs::write(map.join("collision.bin"), placements).unwrap();
-    directory
+    MapGeometry::flat_with_obstacles(ObstacleGeometry::with_meshes(meshes, instances))
+}
+
+fn range_driver(arena: &mut Arena<'_>) -> (RangeSeat, api::BattleStarted) {
+    let equipment = api::Loadout {
+        vehicle_type_id: Some(1),
+        fittings: Some(api::InstalledFittings {
+            chassis: Some(2),
+            turret: Some(3),
+            gun: Some(4),
+        }),
+    };
+    let loadout = Loadout {
+        gun_pivot: Some(Vec3::Y),
+        shot_position: Some(Vec3::ZERO),
+        track_half_width: 1.0,
+        shell_ranges: vec![ShellRange {
+            shell: SHELL,
+            family: ShellFamily::Ap,
+            metres: 100.0,
+            speed_mps: 200.0,
+            obstacle_damage_hp: 20,
+            penetration_mm: [100.0; 2],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    arena.loadouts.insert(
+        EquippedVehicle::from_loadout(&equipment).unwrap(),
+        Some(loadout),
+    );
+    arena.layouts.insert(
+        RANGE,
+        ArenaLayout {
+            geometry: "range".into(),
+            name: "Firing range".into(),
+            localized_name: None,
+            mode: ArenaMode::Standard,
+            standard_battle: None,
+            camouflage_kind: None,
+            bounds: [Vec2::ZERO, Vec2::splat(100.0)],
+            spawns: [Vec2::new(10.0, 4.0), Vec2::new(10.0, 34.0)],
+            base_ids: Vec::new(),
+        },
+    );
+    arena.maps.insert(RANGE, Some(Box::new(cover_map())));
+    let state = api::State {
+        phase: api::RoundPhase::Active,
+        roster: [(10, 1), (TARGET_BEHIND_WALL, 2), (TARGET_BEHIND_GATE, 2)]
+            .map(|(vehicle, team)| api::RosterEntry {
+                vehicle,
+                team,
+                ready: true,
+                ..Default::default()
+            })
+            .into(),
+        own: Some(api::OwnVehicle {
+            health: 600,
+            selected_shell: SHELL,
+            shells: vec![api::Shells {
+                shell: SHELL,
+                remaining: 3,
+                loaded: 1,
+            }],
+            ..Default::default()
+        }),
+        visible: vec![api::VehicleContact {
+            vehicle: TARGET_BEHIND_WALL,
+            health: 40,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let driver = RangeSeat::with_state(10, state, lane(TARGET_BEHIND_WALL, 10.0));
+    let started = api::BattleStarted {
+        map_id: RANGE,
+        state: Some(driver.state.clone()),
+        poses: Some(driver.poses.clone()),
+        loadout: Some(equipment),
+        ..Default::default()
+    };
+    (driver, started)
 }
 
 fn lane(target: u32, x: f32) -> api::Poses {
-    let start = Vec3 {
-        x,
-        y: 1000.0,
-        z: 4.0,
-    };
+    let start = Vec3 { x, y: 1.0, z: 4.0 };
     let enemy = Vec3 { z: 34.0, ..start };
     api::Poses {
         own: Some(api::Pose {
@@ -90,12 +154,11 @@ async fn wait_for_shot(driver: &mut RangeSeat, arena: &mut Arena<'_>) {
         driver.pose(arena).await;
         while let Ok((_, action)) = driver.actions.try_recv() {
             match action {
-                Action::AimWorld(point) => follow_aim(driver.poses.own.as_mut().unwrap(), point),
+                Action::AimWorld(_) | Action::Drive(_) => {}
                 Action::Fire => {
                     driver.emit(arena, Message::Fired).await;
                     return;
                 }
-                Action::Drive(_) => {}
                 _ => panic!("unexpected instruction {action:?}"),
             }
         }
@@ -104,37 +167,15 @@ async fn wait_for_shot(driver: &mut RangeSeat, arena: &mut Arena<'_>) {
 }
 
 #[tokio::test]
-#[ignore = "Requires WOT_RESOURCE_DIR with a Lakeville elevation tile"]
 async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
     let (_provider, exporter, _guard) = trace_capture();
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
-    let mut arena = Arena::load(full_bundle(), settings(), &metrics)
-        .await
-        .unwrap();
-    let custom = cover_bundle();
-    let source = ResourceBundle::open(custom.path()).unwrap();
-    let geometry = MapGeometry::load(&source, BATTLE_GEOMETRY, LAKEVILLE).unwrap();
-    arena.maps.insert(LAKEVILLE, Some(Box::new(geometry)));
+    let directory = tempfile::tempdir().unwrap();
+    ResourceBundle::write_manifest(directory.path(), Default::default()).unwrap();
+    let resources = ResourceBundle::open(directory.path()).unwrap();
+    let mut arena = Arena::load(resources, settings(), &metrics).await.unwrap();
+    let (mut driver, started) = range_driver(&mut arena);
     let mut range = Actor::named("Range operator").who_can(arena);
-    let mut driver = RangeSeat::new(10);
-    driver.poses = lane(TARGET_BEHIND_WALL, 10.0);
-    driver
-        .state
-        .roster
-        .retain(|row| !matches!(row.vehicle, 12 | 14));
-    driver
-        .state
-        .visible
-        .retain(|row| row.vehicle == TARGET_BEHIND_WALL);
-    let ap = &mut driver.state.own.as_mut().unwrap().shells[0];
-    ap.loaded = 1;
-    let shell_id = ap.shell;
-    driver.state.visible[0].appearance = None;
-    let started = api::BattleStarted {
-        state: Some(driver.state.clone()),
-        poses: Some(driver.poses.clone()),
-        ..assignment(10)
-    };
 
     range
         .attempts_to_async(async |arena| {
@@ -192,7 +233,7 @@ async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
             spans.iter().any(|span| span.name == "bot.decide"
                 && attribute(span, "output.target.entity_id")
                     == Some(TARGET_BEHIND_GATE.to_string())
-                && attribute(span, "output.shell.compact_descr") == Some(shell_id.to_string())
+                && attribute(span, "output.shell.compact_descr") == Some(SHELL.to_string())
                 && attribute(span, "output.bot.shot_intent").as_deref() == Some(intent)
                 && attribute(span, "output.bot.cover_fragments").as_deref() == Some(covers)),
             "missing {intent}"

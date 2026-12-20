@@ -31,14 +31,22 @@ struct RangeSeat {
 
 impl RangeSeat {
     fn new(bot_id: u32) -> Self {
+        Self::with_state(
+            bot_id,
+            assignment(bot_id).state.unwrap(),
+            aligned_poses(bot_id),
+        )
+    }
+
+    fn with_state(bot_id: u32, state: api::State, poses: api::Poses) -> Self {
         let (sender, actions) = mpsc::channel(16);
         Self {
             seat: Seat {
                 battle_id: 1,
                 bot_id,
             },
-            state: assignment(bot_id).state.unwrap(),
-            poses: aligned_poses(bot_id),
+            state,
+            poses,
             reload_at: None,
             aimed: false,
             fired: false,

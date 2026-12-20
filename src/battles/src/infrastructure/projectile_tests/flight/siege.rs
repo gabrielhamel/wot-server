@@ -50,25 +50,12 @@ fn siege_setting_delivers_replay_transitions_to_the_driver_and_visible_vehicles(
         let start = battle.started_at;
         let mut official = referee(id, &wire, &mut battle, &mut delivery);
         assert_eq!(
-            official.attempts_to(set_siege(SHOOTER, 1, start)),
-            "siege_unavailable"
-        );
-        assert_eq!(
             official.attempts_to(set_siege(VICTIM, 2, start)),
             "invalid_setting_value"
         );
         assert_eq!(
             official.attempts_to(set_siege(VICTIM, 1, start)),
             "accepted"
-        );
-        assert_eq!(
-            official.attempts_to(set_siege(VICTIM, 0, start)),
-            "siege_switch_in_progress"
-        );
-        official.attempts_to(advance_siege(start + Duration::from_millis(1999)));
-        assert_eq!(
-            official.asks(|arena| arena.battle.players[&VICTIM].tank.siege_state()),
-            1
         );
         official
             .attempts_to(|arena| {

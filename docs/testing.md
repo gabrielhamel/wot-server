@@ -1,11 +1,11 @@
 # Testing
 
-The CI workflow runs Rust formatting, Clippy, workspace tests, the shared web UI
-build, and E2E Tests on pull requests. Both Rust jobs
-cache Cargo downloads and compiled dependencies between runs. The default Rust
-and browser tests run without a game installation. The native E2E job prepares
-a resource bundle from the current EU client.
-Container builds and publishing run only when a Git tag is created; see the
+Pull requests run Rust formatting, Clippy, workspace tests, and the shared
+web UI build and tests. Both Rust jobs cache Cargo downloads and compiled
+dependencies between runs. The default Rust and browser tests run without a
+game installation. The required `E2E Tests` job prepares a bundle from the
+current EU client and runs the integration groups and end-to-end journeys.
+Container builds and publishing run when a Git tag is created. See the
 [container guide](container.md).
 
 ```sh
@@ -43,6 +43,29 @@ Context maps use `cargo context-maps` with Java 17+ and
 Graphviz on PATH. The renderer validates CML, checks the pinned Context Mapper
 archive's SHA-256, normalizes randomized graph attributes and publishes SVGs
 only after all models render. The workflow regenerates them on `main`.
+
+## Where a test belongs
+
+Choose the smallest test that can observe the failure. A rule needs one set of
+boundary cases. Repeat a case across layers when the outer layer can fail
+independently, such as a rejected command that must leave the session usable.
+
+| What could break? | Where to test it | Example |
+| --- | --- | --- |
+| A decision given known inputs | Domain unit test with explicit data and time | [Slot price and limit](../src/accounts/src/domain/vehicles/tests.rs) |
+| State changes across decisions | Application test in the owning crate | [Revision after unloading or repeating a loadout](../src/accounts/src/application/ammunition_tests.rs) |
+| Coordination, physics or packet handling using local inputs | Default Rust tests with deterministic fixtures or a loopback peer | [Solo queue deadline and fallback seats](../src/player-sessions/src/infrastructure/gateway/random_roster.rs), [battle fixture](../src/battles/src/infrastructure/test_arena.rs), [transport recovery](../tests/transport_resilience.rs) |
+| Authored prices, models, map geometry or command definitions | Resource integration | [Catalog and equipment](../tests/catalog.rs), [native command encoding](../bots/wot-client/src/infrastructure/controls/tests.rs) |
+| Atomic writes, migration, race or rollback | PostgreSQL integration | [Concurrent grants](../src/accounts/src/infrastructure/postgres/grant_receipts.rs) |
+| Service response after an injected failure or a race | HTTP or session integration | [Stale garage recovery](../tests/support/session_flow.rs) |
+| Browser interaction, request payload and trace parent | Page test with Testing Library and MSW | [Browser workspace](../src/server-runtime/src/infrastructure/web/) |
+| Multiple live peers, reconnect, service handoff or a child process | End-to-end journey | [Garage login](../tests/garage.rs), [multiplayer queue](../tests/support/random_battle_flow.rs) |
+
+Keep the default suite independent of the client bundle and PostgreSQL. When
+adding a fixture-dependent test, select it in the [native runner](../tools/wot-e2e/src/suite.rs)
+and check that the corresponding suite runs it. The runner skips the Battles performance
+measurements named `measure_*`. The executable mapping and package extraction
+checks require a full client installation and remain opt-in.
 
 ## Writing a Screenplay test
 
@@ -129,6 +152,8 @@ cargo test --locked -p wot-training-rooms --lib application::tests
 cargo test --locked -p wot-battles --lib chat::
 cargo test --locked -p wot-accounts --lib offer_fulfillment::application::tests
 cargo test --locked -p wot-accounts --lib previous_crew
+cargo test --locked -p wot-accounts --lib -- domain::vehicles domain::modules domain::ammunition application::ammunition_tests
+cargo test --locked -p wot-social --lib domain::
 cargo test --locked -p wot-accounts --lib domain::crew_conversion::tests
 cargo test --locked -p wot-player-sessions --lib domain::tests
 cargo test --locked -p wot-player-sessions --lib social::presence::tests
@@ -198,9 +223,9 @@ cargo test --locked --features integration-test-support --test admin_traces \
   exports_admin_http_access_lifecycle -- --ignored --exact
 ```
 
-The full native suite below exercises the garage with plaintext and encrypted
-logins in `postgres_to_plaintext_garage_with_isolated_clients` and
-`postgres_to_encrypted_garage_with_isolated_clients`.
+The plaintext login checks invalid credentials, automatic routing, inventory
+isolation, the disabled Training Rooms response and their traces. The encrypted
+journey covers the full garage, social and Training flows once.
 The repeat module installation checks the native success reply at the same
 revision and the absence of a commit span. The XMPP acceptance checks that
 both roster pushes are delivered while a subsequent directory lookup fails.
@@ -211,30 +236,41 @@ command trace.
 
 ## E2E Tests
 
-The [PR E2E job](../.github/workflows/ci.yml), the
-[Latest client E2E workflow](../.github/workflows/latest-client-e2e.yml), and
-[release publishing](../.github/workflows/container.yml) use the same native
-Cargo suite. Each run uses a fresh PostgreSQL container bound to a dynamic
-loopback port on the runner. The suite includes projectile checks, Rapier
-acceptance scenarios, context storage initialization, admin trace contracts,
-and garage workflows. The `wot-e2e` tool owns both resource preparation
-and the test suite. The release workflow builds the tool from the workflow
-revision and passes the tagged server checkout with `--workspace`.
+The [PR check](../.github/workflows/ci.yml), [latest client workflow](../.github/workflows/latest-client-e2e.yml)
+and [release publishing](../.github/workflows/container.yml) run all four groups
+by default. Use `--suite` locally to run just one group.
 
-The [build step](../tools/wot-e2e/src/suite/build.rs) builds the standalone
-QuickyBaby executable, the six library test harnesses together and the three
-server integration harnesses together. Only the server integration build enables
-`integration-test-support`. The [suite](../tools/wot-e2e/src/suite.rs) uses
-Cargo’s reported executable paths and package directories to run the selected
-ignored tests. It rejects a selection that matches no tests. The two admin
-trace filters run in separate processes.
+| Suite | Coverage | Inputs |
+| --- | --- | --- |
+| `resources` | Catalog, battle simulation, map replays, native encoding and bot behavior | Extracted bundle |
+| `database` | Schema setup, grant receipts, contact commits and SQL error traces | Temporary PostgreSQL |
+| `services` | Authenticated admin HTTP, session replacement, stale revisions and delivery failure | Bundle and temporary PostgreSQL |
+| `e2e` | Encrypted and plaintext login, Store, grants, shared web listener, dashboard battle and multiplayer queue | Bundle, temporary PostgreSQL and the built QuickyBaby executable |
 
-The encrypted garage journey runs alongside the remaining garage tests in
-a separate process and database in the same PostgreSQL container. This isolates
-the trace collectors and identical player names. Direct Cargo runs against
-one database serialize the two login journeys. Session and grant tests reuse
-the same read-only starter catalog and scripts within a process. Projectile
-tests share immutable map inputs while each battle starts with fresh state.
+```sh
+cargo e2e test --suite resources --resources /path/to/resources
+cargo e2e test --suite database
+cargo e2e test --suite services --resources /path/to/resources
+cargo e2e test --suite e2e --resources /path/to/resources
+```
+
+The [runner](../tools/wot-e2e/src/suite.rs) requests only the fixtures used by
+each group. The resource group works without Docker. The database group works
+without a game installation. Database-backed groups share a fresh container
+bound to a dynamic loopback port when run together. The two admin HTTP tests
+run in separate processes to isolate process-wide tracing.
+
+The [build step](../tools/wot-e2e/src/suite/build.rs) batches the selected
+library and server test targets. Only the server test build enables
+`integration-test-support`. Cargo supplies the executable paths and package
+directories. A selection that matches no tests fails the run. Publishing
+uses the driver from the workflow revision with the tagged checkout passed
+as `--workspace`.
+
+The encrypted garage journey runs alongside the other journeys with an
+isolated database and trace collector. The catalog checks share an immutable
+catalog. Each scenario starts from a fresh account. Projectile tests share
+immutable map inputs while each battle starts with fresh state.
 
 One [Rapier acceptance scenario](../src/battles/src/infrastructure/rapier_scenarios/acceptance/obstacle_climb.rs)
 drives three vehicles through the normal command and position delivery paths.
@@ -278,11 +314,13 @@ the server's acknowledgment stops retransmission.
 The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
 Battle button commands from an encrypted garage. It checks refusal of an
 unowned tank, cancellation, queue statistics and the oldest player's 30-second
-deadline. A solo player receives 29 stationary clients. A second match
-puts two humans on opposite teams and assigns 28 seats to one registered
+deadline. A [default test](../src/player-sessions/src/infrastructure/gateway/random_roster.rs)
+advances time across the deadline for a solo player and checks 29 stationary
+assignments. The native match puts two humans on opposite teams and assigns
+28 seats to one registered
 connector. All 28 clients enter over Mercury and report their own vehicle ID
 and 30-second countdown before the fixture stops the gateway. Each garage peer checks that
-a native snapshot acknowledges its `setClientReady` command. Both matches check the
+a native snapshot acknowledges its `setClientReady` command. The match checks the
 15-a-side roster, disabled global chat, the request-to-handoff trace and
 the 30-second prebattle countdown with
 Training Rooms disabled. The test traces all 30 deliveries back to the final
@@ -305,7 +343,7 @@ origin and identity stay hidden while the victim still receives damage feedback.
 The Game Resources appearance tests vary private engine, fuel tank, radio and
 equipment and verify that the five public model identifiers stay identical.
 
-The E2E suite also loads the stock T1 Cunningham armor model in QuickyBaby and
+The resource suite loads the stock T1 Cunningham armor model in QuickyBaby and
 checks exposed hull and track shots. A [firing fixture](../bots/bot-quickybaby/src/infrastructure/arena/firing.rs)
 feeds local client observations to two allied seats. It gives them a nearby
 full-health enemy and a more distant low-health enemy. The wounded enemy starts
@@ -315,7 +353,8 @@ checks ordinary and strategic aim at that enemy and waits for loaded ammunition
 before firing. Resource-backed observer tests check native strategic camera
 delivery and the return to the follow camera on detach. The
 [cover fixture](../bots/bot-quickybaby/src/infrastructure/arena/cover.rs)
-checks that a permanent wall behind a breakable blocks fire, then exercises
+uses flat terrain and synthetic rounds in the default suite. It checks that a
+permanent wall behind a breakable blocks fire, then exercises
 a clearing shot and a follow-up against
 the exposed enemy after the seat observes a native break. Server projectile
 tests also cover a round that destroys the fragment and hits the enemy during
@@ -325,7 +364,7 @@ the Munich replay approach to crushable scenery.
 The E2E tool builds the connector and supplies its path in `WOT_QUICKYBABY_BIN`.
 Set that variable to an absolute executable path when running these garage tests directly.
 
-At the start of each E2E run, `wg-launcher` updates the installed EU production
+At the start of each native CI run, `wg-launcher` updates the installed EU production
 SD English client. The runner uses the full version from `version.xml`,
 including the build number, and the resource layout revision to find its
 bundle under `extracted-client/`. A cache miss runs the checked-out extractor.
@@ -425,8 +464,8 @@ In a two-player Training battle, the surviving client decodes the departing
 player’s roster updates and checks that destruction preserves their ready bit.
 
 The default suite does not require PostgreSQL or game resources. To run
-E2E locally, extract an installed client and let the tool start and clean up
-PostgreSQL:
+all native groups locally, extract an installed client and let the tool start
+and clean up PostgreSQL.
 
 ```sh
 cargo run --locked -p wot-extract -- /path/to/game --output /path/to/resources
@@ -447,9 +486,10 @@ also exercise concurrent first-admin setup, case-sensitive credentials,
 changes, concurrent demotion, revocation, expiration and sign-out. The access
 lifecycle test uses a temporary PostgreSQL database.
 
-For an existing database, set `WOT_TEST_DATABASE_URL` to the same connection
-URL used by the server. The test uses uniquely named temporary accounts and removes them after its network
-worker ends. Use a development database. It uses the client's basic-login JSON envelope and verifies Account/showGUI, owned tank
+When invoking a test harness directly with Cargo, set `WOT_TEST_DATABASE_URL`
+to a disposable development database. The login journeys create temporary
+accounts and remove them after their network workers stop. The encrypted
+garage journey uses the client's basic-login JSON envelope and verifies Account/showGUI, owned tank
 cache isolation, all three resource streams, committed settings/revisions, explicit
 unsupported-command failure, duplicate-login refusal and disconnect/reconnect with
 capacity reclamation. A fresh connection pool also reads committed preferences.
@@ -469,8 +509,8 @@ reaches both recipients, that an invited player can join a closed room, and that
 decline and room deletion invalidate invitations. The host can exclude a
 guest from an assigned team, updating the player count and closing the
 guest's chat. Guests cannot exclude other players and hosts cannot exclude
-themselves. The test also checks trace parent links for successful and rejected requests. Older bundles
-exercise the unavailable response.
+themselves. The test also checks trace parent links for successful and rejected requests. The plaintext
+journey exercises the unavailable response with Training Rooms disabled.
 With the current extracted terrain tiles, two encrypted peers then exercise the native Start Battle command sequence,
 including failed guest and unready-team attempts, team unlock, handoff on the
 same channels, a common space with distinct team vehicles, readiness and

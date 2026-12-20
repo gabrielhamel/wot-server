@@ -1,4 +1,5 @@
 use super::{Peer, Pickle, Value, dict};
+use opentelemetry_sdk::trace::SpanData;
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 
 pub const M14_41: i32 = 673;
@@ -156,12 +157,7 @@ pub fn buy_slot(
     cache
 }
 
-pub fn assert_progression_writes(buyer: i64, seller: i64) {
-    use opentelemetry_sdk::trace::SpanData;
-
-    let spans = super::telemetry_capture::exporter()
-        .get_finished_spans()
-        .unwrap();
+pub fn assert_progression_writes(spans: &[SpanData], buyer: i64, seller: i64) {
     let has = |span: &SpanData, key: &str, value: &str| {
         span.attributes
             .iter()

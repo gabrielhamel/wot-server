@@ -1,4 +1,4 @@
-name: Run E2E tests
+name: Run native integration and E2E tests
 description: Run the native Cargo suite against current client resources and fresh PostgreSQL.
 
 inputs:
@@ -12,7 +12,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Run native E2E with PostgreSQL
+    - name: Run resource, PostgreSQL, service and end-to-end tests
       shell: bash
       env:
         WOT_RESOURCE_DIR: ${{ inputs.resources }}

@@ -1,8 +1,8 @@
-#[path = "support/garage_account.rs"]
-mod garage_account;
-
-use garage_account::{driver_of, wallet};
-use wot_accounts::test_support::*;
+use crate::domain::fixtures::{driver_of, wallet};
+use crate::domain::{
+    AccountSnapshot, Balances, CrewRecruitment, OwnedVehicle, ProgressionError, VehicleCost,
+    VehiclePurchaseOptions, VehiclePurchaseRules,
+};
 use wot_screenplay::Actor;
 
 fn buyer() -> Actor<AccountSnapshot> {
@@ -88,7 +88,7 @@ fn purchase_adds_stable_ownership_and_charges_requested_options() {
 }
 
 #[test]
-fn buying_without_crew_or_shells_is_persistable_and_does_not_grant_ammunition() {
+fn buying_without_crew_or_shells_grants_an_empty_loadout() {
     let mut player = buyer();
     player
         .attempts_to(buy(&standard_vehicle(), empty_vehicle(), true))
@@ -211,4 +211,45 @@ fn unavailable_shell_bundle_does_not_prevent_buying_an_empty_vehicle() {
         .attempts_to(buy(&vehicle, empty_vehicle(), true))
         .unwrap();
     assert_eq!(player.asks(wallet).credits, 7_000);
+}
+
+#[test]
+fn the_twelfth_slot_is_free_and_the_next_one_costs_credits() {
+    let mut player = buyer();
+    player.attempts_to(|account| {
+        account.balances.slots = 11;
+        account.balances.credits = 0;
+    });
+    player
+        .attempts_to(AccountSnapshot::buy_vehicle_slot)
+        .unwrap();
+    assert_eq!(player.asks(wallet).slots, 12);
+    assert_eq!(player.asks(wallet).credits, 0);
+    let before = player.asks(wallet);
+    assert_eq!(
+        player.attempts_to(AccountSnapshot::buy_vehicle_slot),
+        Err(ProgressionError::NotEnoughMoney)
+    );
+    assert_eq!(player.asks(wallet), before);
+
+    player.attempts_to(|account| account.balances.credits = 250_000);
+    player
+        .attempts_to(AccountSnapshot::buy_vehicle_slot)
+        .unwrap();
+    assert_eq!(player.asks(wallet).slots, 13);
+    assert_eq!(player.asks(wallet).credits, 0);
+}
+
+#[test]
+fn full_or_overflowing_garages_cannot_buy_another_slot() {
+    for slots in [1024, i64::MAX] {
+        let mut player = buyer();
+        player.attempts_to(|account| account.balances.slots = slots);
+        let before = player.asks(wallet);
+        assert_eq!(
+            player.attempts_to(AccountSnapshot::buy_vehicle_slot),
+            Err(ProgressionError::VehicleSlotLimit)
+        );
+        assert_eq!(player.asks(wallet), before);
+    }
 }

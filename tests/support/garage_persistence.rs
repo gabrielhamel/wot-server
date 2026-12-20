@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use wot_accounts::contract::SettingsOutcome;
 use wot_accounts::test_support::{
     AccountRepository, AccountSnapshot, Accounts, GarageCatalog, PostgresAccounts,
-    ProgressionCommand, ProgressionError,
 };
 
 pub async fn verify_concurrent_settings(
@@ -130,7 +129,6 @@ impl StoredGarages<'_> {
                 .iter()
                 .all(|&(_, n)| n == 0)
         );
-        verify_capacity_limits(catalog, &modules);
         let module_change = catalog
             .plan_progression(
                 modules,
@@ -281,41 +279,6 @@ impl StoredGarages<'_> {
         assert_eq!(after_rejection.revision, committed.revision);
         assert_eq!(after_rejection.balances, committed.balances);
         assert_eq!(after_rejection.depot_shells, committed.depot_shells);
-    }
-}
-
-fn verify_capacity_limits(catalog: &GarageCatalog, modules: &AccountSnapshot) {
-    let mut full_barracks = modules.clone();
-    full_barracks.balances.berths = 0;
-    assert!(matches!(
-        catalog.plan_progression(
-            full_barracks,
-            wot_accounts::test_support::ProgressionCommand::Crew(
-                wot_accounts::test_support::CrewCommand::Hire {
-                    vehicle: 3089,
-                    role: 1,
-                    course: wot_accounts::test_support::CrewRecruitment::Gold,
-                },
-            ),
-        ),
-        Err(wot_accounts::test_support::ProgressionError::NoFreeBerth)
-    ));
-    let mut free_slot = modules.clone();
-    free_slot.balances.slots = 11;
-    free_slot.balances.credits = 0;
-    let free_slot = catalog
-        .plan_progression(free_slot, ProgressionCommand::BuyVehicleSlot)
-        .unwrap()
-        .snapshot;
-    assert_eq!(free_slot.balances.slots, 12);
-    assert_eq!(free_slot.balances.credits, 0);
-    for slots in [1024, i64::MAX] {
-        let mut full_garage = modules.clone();
-        full_garage.balances.slots = slots;
-        assert!(matches!(
-            catalog.plan_progression(full_garage, ProgressionCommand::BuyVehicleSlot),
-            Err(ProgressionError::VehicleSlotLimit)
-        ));
     }
 }
 

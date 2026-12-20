@@ -296,3 +296,16 @@ pub struct Pose {
     pub gun_pitch: f32,
 }
 pub type Vector3 = Vec3;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_preserves_all_seven_bits_and_rejects_the_reserved_bit() {
+        for bits in 0..=127 {
+            assert_eq!(DriveFlags::new(bits).map(DriveFlags::bits), Some(bits));
+            assert_eq!(DriveFlags::new(bits | 0x80), None);
+        }
+    }
+}

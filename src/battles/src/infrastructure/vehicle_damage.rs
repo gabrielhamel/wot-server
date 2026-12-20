@@ -757,3 +757,48 @@ impl Battle {
         self.check_round_after_deaths(delivery, battle, now, lethal_ticks.iter());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::armor::ImpactSegment;
+    use wot_screenplay::Actor;
+    use wot_shared_kernel::Device;
+
+    #[test]
+    fn nonpenetrating_explosions_limit_new_crew_injuries_per_hit() {
+        let now = Instant::now();
+        let crew_hit = |role| {
+            Some(DeviceStrike {
+                explosion: true,
+                device: Device::Crew(role),
+                can_ignite_engine: false,
+                health: None,
+                damage: 1,
+                impact: ImpactSegment {
+                    part: 1,
+                    start: [0; 3],
+                    end: [0; 3],
+                },
+            })
+        };
+        let strikes = [crew_hit(1), crew_hit(2), crew_hit(3)];
+        let cause = tracing::Span::current();
+        let mut crew =
+            Actor::named("Crew under splash damage").who_can(test_arena::participant(2, 2));
+        let first = crew.attempts_to(|victim| {
+            victim.apply_projectile_criticals(&strikes, true, 12, now, &cause)
+        });
+        assert_eq!(first.injured_crew, [1, 2]);
+        let second = crew.attempts_to(|victim| {
+            victim.apply_projectile_criticals(&strikes, true, 12, now, &cause)
+        });
+        assert_eq!(second.injured_crew, [3]);
+        let mut crew =
+            Actor::named("Crew under direct fire").who_can(test_arena::participant(1, 1));
+        let penetrating = crew.attempts_to(|shooter| {
+            shooter.apply_projectile_criticals(&strikes, false, 22, now, &cause)
+        });
+        assert_eq!(penetrating.injured_crew, [1, 2, 3]);
+    }
+}

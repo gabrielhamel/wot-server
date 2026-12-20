@@ -171,3 +171,34 @@ pub fn validate_resource_path(path: &str) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wot_screenplay::Actor;
+
+    #[test]
+    fn manifest_round_trips_the_source_version_and_accepts_an_absent_version() {
+        let mut publisher =
+            Actor::named("Resource publisher").who_can(tempfile::tempdir().unwrap());
+        publisher.attempts_to(|root| {
+            ResourceBundle::write_manifest_with_version(
+                root.path(),
+                Default::default(),
+                Some("source-version".into()),
+            )
+            .unwrap();
+        });
+        let open = |root: &tempfile::TempDir| ResourceBundle::open(root.path()).unwrap();
+        assert_eq!(publisher.asks(open).game_version(), Some("source-version"));
+
+        publisher.attempts_to(|root| {
+            std::fs::write(
+                root.path().join(MANIFEST),
+                r#"{"format_version":1,"component_client_classes":[]}"#,
+            )
+            .unwrap();
+        });
+        assert_eq!(publisher.asks(open).game_version(), None);
+    }
+}

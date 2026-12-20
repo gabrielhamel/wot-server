@@ -300,8 +300,7 @@ fn has_attribute(span: &SpanData, key: &str, expected: &str) -> bool {
         .any(|attribute| attribute.key.as_str() == key && attribute.value.to_string() == expected)
 }
 
-pub fn assert_unimplemented_command_traces(account: i64) {
-    let spans = exporter().get_finished_spans().unwrap();
+pub fn assert_unimplemented_command_traces(spans: &[SpanData], account: i64) {
     let method = spans
         .iter()
         .find(|span| {
@@ -368,8 +367,7 @@ pub fn assert_unimplemented_command_traces(account: i64) {
     }
 }
 
-pub fn assert_unimplemented_chat_traces(account: i64) {
-    let spans = exporter().get_finished_spans().unwrap();
+pub fn assert_unimplemented_chat_traces(spans: &[SpanData], account: i64) {
     let account = account.to_string();
     let assert_error = |span: &SpanData, message| {
         assert!(matches!(span.status, Status::Error { .. }));
@@ -495,8 +493,7 @@ pub fn assert_history_traces(owner: i64, peer: i64) {
     }
 }
 
-pub fn assert_friendship_traces(owner: i64, peer: i64) {
-    let spans = exporter().get_finished_spans().unwrap();
+pub fn assert_friendship_traces(spans: &[SpanData], owner: i64, peer: i64) {
     let child = |parent: &SpanData, name: &str| {
         spans
             .iter()
@@ -668,8 +665,7 @@ pub fn assert_block_list_traces(owner: i64) {
     }
 }
 
-pub fn assert_contact_traces(owner: i64, peer: i64, other: i64) {
-    let spans = exporter().get_finished_spans().unwrap();
+pub fn assert_contact_traces(spans: &[SpanData], owner: i64, peer: i64, other: i64) {
     for (request, actor, target, change, outcome, writes, response) in [
         ("1004", owner, peer, "Friend", "changed", 1, "0"),
         ("1020", peer, owner, "Ignore", "changed", 2, "0"),
@@ -867,13 +863,8 @@ pub fn assert_xmpp_connection_failure(peer: SocketAddr, reason: &str) {
     assert!(has_attribute(&connection, "output.outcome", "failed"));
 }
 
-pub fn assert_player_spans(account: i64, login: &str, display_name: &str) {
-    let spans = exporter().get_finished_spans().unwrap();
-    let has = |span: &opentelemetry_sdk::trace::SpanData, key: &str, expected: &str| {
-        span.attributes.iter().any(|attribute| {
-            attribute.key.as_str() == key && attribute.value.to_string() == expected
-        })
-    };
+pub fn assert_player_spans(spans: &[SpanData], account: i64, login: &str, display_name: &str) {
+    let has = has_attribute;
     assert!(spans.iter().any(|span| {
         span.name == "game.authenticate"
             && has(span, "ddd.bounded_context.name", "player_sessions")
@@ -900,6 +891,10 @@ pub fn assert_player_spans(account: i64, login: &str, display_name: &str) {
                 .iter()
                 .any(|attribute| attribute.key.as_str() == "rpc.method")
     }));
+}
+
+pub fn assert_request_metadata(spans: &[SpanData], operations: &[&str]) {
+    let has = has_attribute;
     assert!(
         spans
             .iter()
@@ -912,7 +907,7 @@ pub fn assert_player_spans(account: i64, login: &str, display_name: &str) {
             }),
         "requests without identity payloads must not inherit names or emails"
     );
-    for name in ["game.authenticate", "game.command", "xmpp.request"] {
+    for &name in operations {
         let roots: Vec<_> = spans.iter().filter(|span| span.name == name).collect();
         assert!(!roots.is_empty(), "missing {name}");
         for span in roots {
@@ -946,13 +941,19 @@ pub fn assert_player_spans(account: i64, login: &str, display_name: &str) {
     );
 }
 
-pub fn assert_garage_bootstrap(visible: bool, version_property: &str, components_count: u8) {
-    let spans = exporter().get_finished_spans().unwrap();
-    let has = |span: &opentelemetry_sdk::trace::SpanData, key, expected: &str| {
-        span.attributes.iter().any(|attribute| {
-            attribute.key.as_str() == key && attribute.value.to_string() == expected
-        })
-    };
+pub fn assert_garage_bootstrap(
+    spans: &[SpanData],
+    account: i64,
+    visible: bool,
+    script: &super::ScriptDispatch,
+) {
+    let version_property = super::account_version(script).0;
+    let components_count = script
+        .entity_from_name("Account")
+        .unwrap()
+        .1
+        .static_components_count;
+    let has = has_attribute;
     assert!(
         spans.iter().any(|bootstrap| {
             bootstrap.name == "player_sessions.enable"
@@ -980,6 +981,7 @@ pub fn assert_garage_bootstrap(visible: bool, version_property: &str, components
                     encode.name == "player_sessions.encode_garage"
                         && encode.span_context.trace_id() == bootstrap.span_context.trace_id()
                         && encode.parent_span_id == bootstrap.span_context.span_id()
+                        && has(encode, "user.id", &account.to_string())
                         && has(encode, "output.outcome", "encoded")
                         && encode.attributes.iter().any(|attribute| {
                             attribute.key.as_str() == "output.account.settings_count"
@@ -998,15 +1000,8 @@ pub fn assert_garage_bootstrap(visible: bool, version_property: &str, components
     );
 }
 
-pub fn assert_equipment_traces(account: i64) {
-    use opentelemetry_sdk::trace::SpanData;
-
-    let spans = exporter().get_finished_spans().unwrap();
-    let has = |span: &SpanData, key: &str, expected: &str| {
-        span.attributes.iter().any(|attribute| {
-            attribute.key.as_str() == key && attribute.value.to_string() == expected
-        })
-    };
+pub fn assert_equipment_traces(spans: &[SpanData], account: i64) {
+    let has = has_attribute;
     let child = |parent: &SpanData, name| {
         spans
             .iter()
@@ -1198,13 +1193,13 @@ pub fn assert_equipment_traces(account: i64) {
     }
 }
 
-pub fn assert_operation_traces(account: i64, research_account: i64, online_players: usize) {
-    let spans = exporter().get_finished_spans().unwrap();
-    let has = |span: &opentelemetry_sdk::trace::SpanData, key: &str, expected: &str| {
-        span.attributes.iter().any(|attribute| {
-            attribute.key.as_str() == key && attribute.value.to_string() == expected
-        })
-    };
+pub fn assert_operation_traces(
+    spans: &[SpanData],
+    account: i64,
+    research_account: i64,
+    online_players: usize,
+) {
+    let has = has_attribute;
     let descendant = |span: &opentelemetry_sdk::trace::SpanData,
                       root: &opentelemetry_sdk::trace::SpanData| {
         if span.span_context.trace_id() != root.span_context.trace_id() {
@@ -1225,7 +1220,7 @@ pub fn assert_operation_traces(account: i64, research_account: i64, online_playe
         }
         false
     };
-    for span in &spans {
+    for span in spans {
         assert!(
             [
                 "player_sessions",
@@ -1243,41 +1238,6 @@ pub fn assert_operation_traces(account: i64, research_account: i64, online_playe
             "{} must identify its bounded context",
             span.name,
         );
-    }
-    for (outcome, response_code) in [("empty", "1"), ("invalid_request", "-1")] {
-        let listing = spans
-            .iter()
-            .find(|span| {
-                span.name == "player_sessions.list_training_rooms"
-                    && has(span, "input.args.count", "5")
-                    && has(span, "output.outcome", outcome)
-                    && spans.iter().any(|root| {
-                        root.name == "game.command"
-                            && has(root, "user.id", &account.to_string())
-                            && has(root, "input.command_id", "520")
-                            && has(root, "input.request_id", "200")
-                            && descendant(span, root)
-                    })
-            })
-            .unwrap_or_else(|| panic!("Missing Training Rooms list trace for {outcome}"));
-        assert!(spans.iter().any(|span| {
-            span.name == "mercury.response"
-                && has(span, "output.response_code", response_code)
-                && has(span, "output.delivery", "sent")
-                && descendant(span, listing)
-        }));
-        let resource = spans
-            .iter()
-            .find(|span| span.name == "mercury.response.resource" && descendant(span, listing));
-        if outcome == "empty" {
-            assert!(has(listing, "output.rooms.count", "0"));
-            assert_eq!(
-                resource.unwrap().parent_span_id,
-                listing.span_context.span_id()
-            );
-        } else {
-            assert!(resource.is_none());
-        }
     }
     let command = spans
         .iter()

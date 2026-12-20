@@ -355,3 +355,6 @@ async fn verify_password(password: String, hash: String) -> anyhow::Result<bool>
 }
 
 pub(super) mod inspection;
+
+#[cfg(test)]
+mod ammunition_tests;

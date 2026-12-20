@@ -242,3 +242,6 @@ impl PrivateConversation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

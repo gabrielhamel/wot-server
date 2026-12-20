@@ -204,7 +204,8 @@ with `cargo game-client path` (see [game client setup](game-client.md)).
 Decompiled source is supporting
 reference, not proof of compatibility with a different build.
 
-`tests/vehicles.rs` covers optional crew/ammunition, wallet currencies, duplicate
+[Vehicle domain tests](../src/accounts/src/domain/vehicles/tests.rs) cover
+optional crew and ammunition, wallet currencies, duplicate
 ownership, missing research, capacity, insufficient funds and arithmetic limits.
 `tests/support/vehicles_flow.rs` exercises malformed requests, shop mismatch,
 research prerequisites, the actual Pz. II purchase, immediate inventory additions,
@@ -213,7 +214,8 @@ test reconnects the account, verifies the identical full cache, reads ownership
 through a fresh database pool and projects it using a newly loaded catalog.
 The slot purchase flow verifies the published price, insufficient credits, malformed
 requests, stale shop revision, the live capacity and credit update, and persistence
-through reconnect. It also checks the free threshold and capacity limit in planning.
+through reconnect. The domain tests check the free threshold, paid slot and
+capacity limit directly.
 The M14/41 checkout follows the slot purchase, rejects malformed or oversized
 consumable layouts and verifies the credit debit, crew, ammunition and mounted
 repair kit.

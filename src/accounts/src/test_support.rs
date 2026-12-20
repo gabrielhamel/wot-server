@@ -11,8 +11,8 @@ use super::{
 };
 
 pub use super::application::{
-    AccountNotFound, AccountRepository, Accounts, AmmunitionChange, DepotSaleRequest,
-    PlayerProvision, ProgressionChange, ProgressionCommand,
+    AccountNotFound, AccountRepository, Accounts, DepotSaleRequest, PlayerProvision,
+    ProgressionChange, ProgressionCommand,
 };
 pub use super::domain::*;
 pub use super::infrastructure::{

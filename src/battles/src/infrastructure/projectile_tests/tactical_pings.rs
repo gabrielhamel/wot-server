@@ -105,9 +105,8 @@ fn base_pings_address_objectives_on_the_selected_ruinberg_variant() {
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdraw() {
-    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default());
+    let (id, mut battle) = test_arena::active(&[1, 1, 1, 2]);
     let mut chat = battle_chat();
     let point = Bytes(
         [20.0f32, 7.0, -30.0]
@@ -183,10 +182,9 @@ fn ground_pings_issue_marker_ids_and_only_the_senders_team_can_commit_or_withdra
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recover_after_rejection()
 {
-    let (id, mut battle, _) = prepare_projectile_battle(&[1, 1, 1, 2], Default::default());
+    let (id, mut battle) = test_arena::active(&[1, 1, 1, 2]);
     let mut chat = battle_chat();
     let target = |id| MessengerArgs {
         int32Arg1: id,
@@ -248,12 +246,11 @@ fn private_shortcuts_and_targeted_attacks_validate_senders_visibility_and_recove
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with an extracted EU client bundle"]
 fn countdown_waypoints_have_team_scoped_ids_and_expire_on_early_finish() {
     use super::super::prebattle_markers::TeamMarker;
     use wot_resources::maps::PrebattleMarker;
 
-    let (id, mut battle, _) = projectile_battle(&[1, 2]);
+    let (id, mut battle) = test_arena::active(&[1, 2]);
     let sample = PrebattleMarker {
         name: "#ingame_gui:prebattlemarker/prebattlemarker_18".into(),
         position: Vec3::new(-350.00644, 1.982673, -43.315254),
@@ -328,9 +325,8 @@ fn countdown_waypoints_have_team_scoped_ids_and_expire_on_early_finish() {
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with an extracted EU client bundle"]
 fn quick_command_payloads_match_reload_and_affirmative_factories_and_protect_server_markers() {
-    let (id, mut battle, _) = projectile_battle(&[1, 1, 1, 2]);
+    let (id, mut battle) = test_arena::active(&[1, 1, 1, 2]);
     let mut chat = battle_chat();
     for (action, count, seconds, expected_count, expected_seconds, audience) in [
         (43, 99, 41.0, 0, 41.0, vec![1, 2, 3]),

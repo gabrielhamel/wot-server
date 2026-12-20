@@ -355,26 +355,4 @@ pub enum ProgressionError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wot_screenplay::Actor;
-
-    #[test]
-    fn module_based_elite_status_counts_stock_and_researched_items() {
-        let player = Actor::named("Player").who_can(ModuleRules {
-            research: [10, 11]
-                .map(|item| ResearchStep {
-                    item,
-                    xp: 1,
-                    prerequisites: Vec::new(),
-                })
-                .into(),
-            ..Default::default()
-        });
-        let defaults = BTreeSet::from([10]);
-        let unlocked = BTreeSet::from([11]);
-        assert!(!player.asks(|rules| rules.is_elite(false, &defaults, &BTreeSet::new())));
-        assert!(player.asks(|rules| rules.is_elite(false, &defaults, &unlocked)));
-        assert!(!player.asks(|rules| rules.is_elite(true, &defaults, &unlocked)));
-    }
-}
+mod tests;

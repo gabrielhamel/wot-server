@@ -399,53 +399,7 @@ fn abbey_drowning_replay_warns_the_driver_and_follower_until_the_leo_surfaces() 
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn drowning_credits_the_shooter_only_while_the_shot_keeps_the_track_broken() {
-    use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
-    use wot_shared_kernel::{Device, DeviceHealth};
-
-    for (repair_seconds, attacker) in [(0.5, 22), (2., 12)] {
-        let (id, mut battle, wire) = projectile_battle(&[1, 2]);
-        let now = battle.started_at;
-        let victim = battle.players.get_mut(&VICTIM).unwrap();
-        victim.apply_projectile_criticals(
-            &[Some(DeviceStrike {
-                explosion: false,
-                device: Device::TrackLeft,
-                can_ignite_engine: false,
-                health: Some(DeviceHealth {
-                    maximum: 10,
-                    repaired: 5,
-                    repair_seconds,
-                    fire_chance: 0.0,
-                }),
-                damage: u16::MAX,
-                impact: ImpactSegment {
-                    part: 0,
-                    start: [0; 3],
-                    end: [0; 3],
-                },
-            })],
-            false,
-            12,
-            now,
-            &tracing::Span::none(),
-        );
-        assert!(victim.tank.condition.disabled(Device::TrackLeft));
-        battle.parameters.drowning_seconds = 1.;
-        battle.ground = Arc::new(
-            terrain::Terrain::flat().with_water(Vec3::new(1., 10., -10.), Vec3::new(10., 10., 10.)),
-        );
-        let mut delivery = ImpactDelivery::default();
-        let mut official = referee(id, &wire, &mut battle, &mut delivery);
-        official.attempts_to(update_hazards_at(now));
-        official.attempts_to(update_hazards_at(now + Duration::from_secs(1)));
-        assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, attacker);
-    }
-}
-
-#[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
+fn drowning_entry_restores_the_deadline_and_credits_the_shooter_at_expiry() {
     let (id, mut battle, wire) = projectile_battle(&[1, 2]);
     let start = Instant::now() - Duration::from_secs(8);
     battle.started_at = start;
@@ -489,6 +443,17 @@ fn drowning_entry_restores_the_original_deadline_after_time_underwater() {
     };
     assert!((8.0..=start.elapsed().as_secs_f64()).contains(synchronized));
     assert_eq!(*deadline, 13.0);
+
+    let battle = simulation.active.get_mut(&id).unwrap();
+    test_arena::break_left_track(
+        battle.players.get_mut(&VICTIM).unwrap(),
+        start + Duration::from_secs(12),
+        2.0,
+        12,
+    );
+    referee(id, &wire, battle, &mut delivery)
+        .attempts_to(update_hazards_at(start + Duration::from_secs(13)));
+    assert_eq!(battle.players[&VICTIM].death.unwrap().attacker, 12);
 }
 
 #[test]

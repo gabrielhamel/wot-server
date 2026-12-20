@@ -295,10 +295,12 @@ error and keeps the chat connected. A DTD client is rejected
 before another authenticated client succeeds. A forged message `from` still
 persists the authenticated author. A fresh SQLx pool verifies durability,
 100-message retention, invalid body rejection and ignored-recipient rejection.
-Both plaintext and RSA-encrypted game login variants run the same checks.
 
-`tests/social.rs` and `tests/support/social_flow.rs` retain BW subscription,
-independent-window, presence and malformed-message regression coverage. XML unit
+[Social domain tests](../src/social/src/domain/tests.rs) cover independent
+windows, subscription, capacity, disconnects and the request budget.
+[Social integration tests](../tests/support/social_flow.rs) check committed
+contact outcomes with PostgreSQL and exercise native presence and malformed
+messages during the encrypted garage journey. XML unit
 tests cover partial/coalesced frames, depth and DTD rejection. Commands are in
 [Testing](testing.md). To validate in game, reconnect both clients, verify the peer
 name as the title, send with one client disconnected, and log that client back in
