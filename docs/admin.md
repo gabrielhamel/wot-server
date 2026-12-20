@@ -151,10 +151,17 @@ Fog of war appears in the spotting menu as an unavailable option. See the
 behavior. **Reset battle setup** returns the form to the server defaults.
 Training launched from the native room uses the same defaults.
 
-The browser keeps named setups under **Saved battles** and the last 30 starts
-under **Battle history**. Both lists restore older bot rosters. Bots saved
-without a behavior default to **Stationary**. A legacy connector bot without
-a saved connector identity needs a new behavior selection before launch.
+Enter a name and choose **Save setup** to keep a draft under **Saved battles**.
+You can save an unfinished roster, including players who are offline. Each
+administrator has a private library in PostgreSQL, available on any device.
+Names must be unique within your library, ignoring case and surrounding spaces.
+
+**Battle history** lists successful starts, including bot-only battles and
+partial player transfers. Both lists show 30 entries per page, newest first.
+Opening Battles restores your latest recorded launch. Choose **Load** and
+confirm to replace the current form. Reset only clears unsaved edits.
+If a battle starts and the server cannot confirm the history write, the
+dashboard shows a warning. Starting again would create another battle.
 
 All battles use Rapier. Under **Hull physics**, adjust suspension, lateral grip, the maximum obstacle height relative to track or wheel height, and the fallback track height for missing geometry. A maximum obstacle height of zero disables assisted climbing. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
@@ -196,8 +203,7 @@ standalone [QuickyBaby client](bot-control.md#register-and-launch) to make that
 behavior available. Saved battle setups remember connector names. The panel
 restores the selection automatically when a connector with that name becomes
 available, including after a reconnect. Until then, choose an available
-behavior or wait for the saved connector to return. Older setups saved only a
-session ID and can recover the connector name while that session is still active.
+behavior or wait for the saved connector to return.
 Each bot starts with stock modules, default ammunition and 100% perk
 efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
@@ -210,8 +216,7 @@ HP. Leave it blank to use equipped HP, including any gain from Improved
 Hardening. The battle's **Max HP** switch overrides both values with 32,767
 for every combat tank. **Regeneration** separately restores each living tank
 to its own maximum after the configured delay without hull HP loss. The delay
-defaults to 10 seconds. Review both switches when loading an older saved setup
-that had **Unlimited life** enabled. Changing the turret updates compatible guns and equipped HP,
+defaults to 10 seconds. Changing the turret updates compatible guns and equipped HP,
 including applicable equipment and consumable bonuses. The selected turret
 and gun determine available shell types and the rack capacity. The first
 compatible shell type fills a custom tank's rack by default. The panel shows
@@ -250,8 +255,7 @@ From the repository root, run `npm ci` and `npm run dev`. Open `/dashboard/`
 or `/shop/` on the URL Vite prints. Vite development uses MSW by default.
 Both pages open with demo data without Rust, PostgreSQL, or a connected game
 client. The Store replaces old garage session fragments with its demo session.
-The first visit starts with the demo administrator. The browser remembers the
-demo sign-in choice across refreshes, including sign-out. Sign in again with
+Every reload starts with the demo administrator. After signing out, sign in with
 `admin@example.test` and `demo-admin`. Player registration, account creation,
 role changes, garage grants and Store purchases update the demo data in memory.
 Reload the page to reset those changes.
@@ -268,7 +272,7 @@ belong in the API and application state.
 ## API
 
 The self-service garage requires a session cookie. Player management,
-grants and battle launches require a current administrator session. Send
+grants, battle library access and battle launches require a current administrator session. Send
 `X-Wot-Admin: 1` on every POST and `Content-Type: application/json` when
 sending a JSON body. The browser sends the cookie on same-origin API calls.
 
@@ -289,7 +293,10 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `GET /api/admin/battles` | Returns `maps`, connected `players` and their owned `vehicles`, with `unavailable_reason` for disabled choices, plus `observer_available`, `custom_vehicles`, tunable `parameters` and `limits`. The dashboard uses `limits.max_entrants` and the minimum, maximum, step and default duration in seconds. |
 | `GET /api/admin/battles/vehicles/{vehicle}` | Returns equipment and consumable slot counts, compatible items, perks by crew seat, `stock_hit_points`, `ammunition_capacity` and compatible `ammunition` entries with default round counts, and the stock modules, module choices and turret/gun combinations for the catalog vehicle. |
 | `GET /api/admin/battles/players/{account}/vehicles/{inventory}` | Returns the same loadout options, the connected player's equipped loadout in `current`, and `equipped_hit_points`. |
-| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id` and `players_handed_off` after queuing activation. Send `"players": []` for a bot-only battle. A successful launch then returns `players_handed_off: 0`. Returns `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
+| `GET /api/admin/battles/saved?page=1`, `GET /api/admin/battles/history?page=1` | Returns `data` and `total` for the signed-in administrator. Pages start at 1 and contain up to 30 summaries. Each summary has a decimal string `id`, `name` (null for history), `map_name`, `player_count`, `bot_count` and `created_at` in Unix milliseconds. |
+| `GET /api/admin/battles/saved/{id}`, `GET /api/admin/battles/history/{id}` | Returns the setup. Missing entries and entries owned by another administrator return `404`. |
+| `POST /api/admin/battles/saved` | Accepts `name` (1–128 UTF-8 bytes after trimming), `map_name` and `setup` in a request of up to 64 KiB. Returns `201` with the decimal string `id`, or `409` for a duplicate name. |
+| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id`, `players_handed_off` and `history_saved` after queuing activation. A false `history_saved` indicates an unconfirmed history write. Send `"players": []` for a bot-only battle. A successful launch then returns `players_handed_off: 0`. Returns `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
 | `GET /api/admin/vehicles` | `200 OK` with searchable vehicle entries containing `id`, `key`, `name` and `tier`. |
 | `GET /api/admin/crew-books`, `GET /api/admin/improved-equipment`, `GET /api/admin/bounty-equipment`, `GET /api/admin/experimental-equipment` | `200 OK` with grantable depot items containing `id` and `name`. |
 | `GET /api/admin/attachments` | `200 OK` with grantable 3D attachments containing `id`, `name`, and `max_owned` (null if the catalog sets no limit). |
@@ -297,6 +304,13 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `GET /api/admin/special-recruits` | `200 OK` with each recruit group's `id`, `name`, and `countries` (each with an `id` and `name`). The `special_recruit` grant takes the selected country's `id`. An already-owned group returns `409 Conflict`. |
 | `GET /api/admin/stat-trackers` | `200 OK` with grantable trackers containing `id`, `name`, and `max_owned`. |
 | `POST /api/admin/players/{id}/grants` | `200 OK` with `garage`, `delivery` and the decimal string `committed_revision`. Accepts the optional `Idempotency-Key` header for safe retries. |
+
+A saved setup contains `arena_type`, `duration_seconds`, `parameters`, `players`
+and `bots`. Player selections include the display `name` and can mark a seat
+as `unselected`. Connector bots store `connector_name`. The dashboard resolves
+the current connector ID before launch. The server fills in omitted parameter
+defaults and captures roster names at launch. Only the server adds history
+entries.
 
 Administrator setup and managed player creation accept the following JSON fields.
 

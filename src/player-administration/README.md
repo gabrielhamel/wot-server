@@ -41,7 +41,7 @@ The HTTP handlers translate the operator’s selections into Player Sessions com
 The dashboard router mounts these handlers behind the shared administrator
 authentication middleware. [Loadout rule](src/battle_setup/application/battle-weapon-loadout.ts) ·
 [Roster preparation](src/battle_setup/application/battle-roster.ts) ·
-[Saved setups](src/battle_setup/infrastructure/last-battle.ts) ·
+[Restore a setup](src/battle_setup/application/restore-battle.ts) ·
 [Browser API](src/battle_setup/infrastructure/battle-api.ts) ·
 [HTTP handlers](src/battle_setup/presentation/mod.rs) ·
 [Battle setup page](src/battle_setup/presentation/web/battle-setup.tsx)
@@ -53,6 +53,8 @@ authentication middleware. [Loadout rule](src/battle_setup/application/battle-we
 | Self-service registration | Player account creation enabled once an administrator exists. The email is the sign-in name and the username is the in-game display name. |
 | Player record | Account ID, game login, display name and role returned by the admin API. |
 | Battle setup | An administrator-selected map, duration and roster of players and bots. Each selected player enters as an observer, in an owned vehicle with optional edits, or in a custom vehicle. The editor retains the previous choices when switching vehicle pickers. |
+| Saved battle | A named configuration owned by the administrator who saved it. A draft can contain offline players or an unfinished roster. |
+| Battle history | The administrator’s successful dashboard launches in reverse order. Each entry holds the requested roster and full settings, including defaults. |
 | Grant | Administrator-authorized addition of currency, inventory stock, a special recruit or a permanently owned tank. |
 | Grant operation ID | Identifies one intended grant across retries. The dashboard sends it with the player and grant details. Accounts records it when the grant commits. |
 
@@ -67,7 +69,17 @@ Player Administration uses the Accounts contract for player access, garage
 inspection and grant catalogs. The Player Sessions contract coordinates grant
 delivery. Administration supplies the embedded Store with its
 dashboard HTTP transport, including the request paths and write header. Player
-Administration has no database schema of its own.
+Administration owns the `player_administration` PostgreSQL schema. The runtime
+wires its `postgres::battle_library` factory to the shared pool and runs the
+[embedded migrations](src/infrastructure/migrations). Each read and write uses
+the administrator ID from the authenticated dashboard session.
+
+The [battle setup rules](src/battle_setup/domain.rs) check names, seats and
+settings. The [library](src/battle_setup/application/mod.rs) saves drafts and
+records successful starts. The [HTTP handlers](src/battle_setup/presentation/library.rs)
+serve summaries and individual snapshots through the
+[PostgreSQL adapter](src/battle_setup/infrastructure/mod.rs). Each launch
+gets a distinct retry key because arena IDs can repeat after restart.
 
 ## Registration email validation
 

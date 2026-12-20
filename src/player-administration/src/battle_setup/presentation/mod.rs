@@ -1,6 +1,12 @@
+pub(crate) mod library;
+
+use super::{
+    application::BattleLibrary,
+    domain::{BattleSetup, Bot, Player},
+};
 use crate::presentation::{ApiError, VehicleRecord};
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
 };
@@ -8,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Semaphore;
 use wot_accounts::contract::{
-    BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
+    BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions, PlayerAccount,
     garage::GarageQueries,
 };
 use wot_player_sessions::contract::{
@@ -21,14 +27,20 @@ use wot_player_sessions::contract::{
 pub(crate) struct BattleSetupState {
     battles: Option<TrainingBattleLaunches>,
     catalog: GarageQueries,
+    library: BattleLibrary,
     battle_loadout_slots: Arc<Semaphore>,
 }
 
 impl BattleSetupState {
-    pub(crate) fn new(battles: Option<TrainingBattleLaunches>, catalog: GarageQueries) -> Self {
+    pub(crate) fn new(
+        battles: Option<TrainingBattleLaunches>,
+        catalog: GarageQueries,
+        library: BattleLibrary,
+    ) -> Self {
         Self {
             battles,
             catalog,
+            library,
             battle_loadout_slots: Arc::new(Semaphore::new(2)),
         }
     }
@@ -42,7 +54,7 @@ pub(crate) struct Options {
     bot_connectors: Vec<BotConnectorChoice>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdminBattleSetup {
     arena_type: i32,
@@ -53,7 +65,7 @@ pub(crate) struct AdminBattleSetup {
     parameters: BTreeMap<String, f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlayerSetup {
     account_id: i64,
@@ -64,7 +76,7 @@ struct PlayerSetup {
     owned_overrides: Option<CustomBattleLoadout>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BotSetup {
     #[serde(default)]
@@ -121,6 +133,56 @@ impl TryFrom<AdminBattleSetup> for TrainingBattleSetup {
             parameters: setup.parameters,
         })
     }
+}
+
+impl AdminBattleSetup {
+    fn snapshot(
+        mut self,
+        player_names: Vec<String>,
+        connector_names: Vec<Option<String>>,
+    ) -> BattleSetup {
+        TrainingBattleSetup::fill_parameter_defaults(&mut self.parameters);
+        let players = self
+            .players
+            .into_iter()
+            .zip(player_names)
+            .map(|(seat, name)| Player {
+                account_id: seat.account_id,
+                name,
+                team: seat.team,
+                tactical_unit: seat.tactical_unit,
+                unselected: false,
+                inventory_id: seat.inventory_id,
+                loadout: seat.loadout,
+                owned_overrides: seat.owned_overrides,
+            })
+            .collect();
+        let bots = self
+            .bots
+            .into_iter()
+            .zip(connector_names)
+            .map(|(bot, connector_name)| Bot {
+                team: bot.team,
+                behavior: bot.behavior,
+                connector_name,
+                loadout: bot.loadout,
+            })
+            .collect();
+        BattleSetup {
+            arena_type: self.arena_type,
+            duration_seconds: self.duration_seconds,
+            players,
+            bots,
+            parameters: self.parameters,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct Started {
+    battle_id: u32,
+    players_handed_off: usize,
+    history_saved: bool,
 }
 
 fn service(state: &BattleSetupState) -> Result<&TrainingBattleLaunches, ApiError> {
@@ -257,6 +319,7 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
 }
 
 #[tracing::instrument(name = "admin.start_battle", skip_all, fields(
+    user.id = admin.id, output.history_saved = tracing::field::Empty,
     ddd.bounded_context.name = "player_administration", input.arena_type_id = tracing::field::Empty,
     input.round_length.seconds = tracing::field::Empty, input.players.count = tracing::field::Empty,
     input.bots.count = tracing::field::Empty, input.bots.connector_count = tracing::field::Empty,
@@ -266,10 +329,11 @@ fn loadout_error(error: impl std::fmt::Display) -> ApiError {
     output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
 ), err)]
 pub(crate) async fn start(
+    Extension(admin): Extension<PlayerAccount>,
     State(state): State<BattleSetupState>,
     budget: Option<axum::Extension<wot_platform::http::ResponseBudget>>,
     body: Result<Json<AdminBattleSetup>, JsonRejection>,
-) -> Result<Json<BattleLaunchReceipt>, ApiError> {
+) -> Result<Json<Started>, ApiError> {
     let span = tracing::Span::current();
     let Json(setup) = body.map_err(|error| {
         span.record("output.outcome", "invalid_payload");
@@ -313,13 +377,16 @@ pub(crate) async fn start(
     );
     span.record("input.battle.parameters.count", setup.parameters.len());
     let requested = setup.players.len();
-    let setup = TrainingBattleSetup::try_from(setup).map_err(battle_error)?;
+    let command = TrainingBattleSetup::try_from(setup.clone()).map_err(battle_error)?;
     if !setup.bots.is_empty()
         && let Some(budget) = budget
     {
         budget.extend();
     }
-    let receipt = service(&state)?.start(setup).await.map_err(battle_error)?;
+    let receipt = service(&state)?
+        .start(command)
+        .await
+        .map_err(battle_error)?;
     span.record("output.battle.id", receipt.battle_id);
     span.record("output.players.handoff_count", receipt.players_handed_off);
     span.record(
@@ -330,5 +397,22 @@ pub(crate) async fn start(
             "launched_partial"
         },
     );
-    Ok(Json(receipt))
+    let BattleLaunchReceipt {
+        battle_id,
+        players_handed_off,
+        map_name,
+        player_names,
+        connector_names,
+    } = receipt;
+    let snapshot = setup.snapshot(player_names, connector_names);
+    let history_saved = state
+        .library
+        .record_start(admin.id, battle_id, map_name, snapshot)
+        .await;
+    span.record("output.history_saved", history_saved);
+    Ok(Json(Started {
+        battle_id,
+        players_handed_off,
+        history_saved,
+    }))
 }

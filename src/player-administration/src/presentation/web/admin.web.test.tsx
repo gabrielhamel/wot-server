@@ -43,8 +43,7 @@ const confirmRoleChange = (name: string) =>
   click(({ page }) => within(page.getByRole("dialog")).getByRole("button", { name }));
 
 describe("Server Administration", () => {
-  it("gives the demo administrator player tabs and keeps sign-out across a reload", async () => {
-    localStorage.clear();
+  it("gives the demo administrator player tabs and starts a fresh demo session on reload", async () => {
     httpServer.use(...adminHandlers());
     const first = visitDashboard();
     const tabs = await first.asks(control("tablist", "Player dashboard"));
@@ -65,8 +64,8 @@ describe("Server Administration", () => {
     httpServer.resetHandlers();
     httpServer.use(...adminHandlers());
     const reloaded = visitDashboard();
-    expect(await reloaded.asks(control("button", "Sign in"))).toBeVisible();
-    expect(screen.queryByRole("tablist", { name: "Player dashboard" })).not.toBeInTheDocument();
+    expect(await reloaded.asks(control("tab", "Admin"))).toBeVisible();
+    expect(screen.getByRole("tab", { name: "My garage" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("buys from the dashboard Store and refreshes the player's garage balances", async () => {

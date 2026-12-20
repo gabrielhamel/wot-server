@@ -76,10 +76,10 @@ export type CustomBattleLoadout = {
   consumables?: number[] | null;
   crew_perks?: (number[] | null)[];
   crew_perk_efficiency?: (number | null)[];
-  hit_points?: number;
-  ramming_dealt_multiplier?: number;
-  ramming_received_multiplier?: number;
-  ammunition?: [shell: number, rounds: number][];
+  hit_points?: number | null;
+  ramming_dealt_multiplier?: number | null;
+  ramming_received_multiplier?: number | null;
+  ammunition?: [shell: number, rounds: number][] | null;
   modules?: BattleModules;
 };
 
@@ -109,7 +109,29 @@ export type SavedPlayer = AdminBattleSetup["players"][number] & {
   name: string;
   unselected?: boolean;
 };
-export type BattleBotDraft = AdminBattleSetup["bots"][number] & { connector_name?: string };
+export type BattleBotDraft = Omit<AdminBattleSetup["bots"][number], "connector_id"> & {
+  connector_name?: string | null;
+};
+
+export type SavedBattleSetup = {
+  arena_type: number;
+  duration_seconds: number;
+  players: SavedPlayer[];
+  bots: BattleBotDraft[];
+  parameters: Record<string, number>;
+};
+
+export const battlePageSize = 30;
+export type BattleCollection = "saved" | "history";
+export type BattleSummary = {
+  id: string;
+  name: string | null;
+  map_name: string;
+  player_count: number;
+  bot_count: number;
+  created_at: number;
+};
+export type BattlePage = { data: BattleSummary[]; total: number };
 
 type Unselected = { kind: "unselected" };
 export type GarageSeat = Unselected | { kind: "observer" } | { kind: "owned"; inventoryId: number };

@@ -22,8 +22,12 @@ pub(super) struct PendingAdminBattle {
     span: tracing::Span,
 }
 
+#[derive(Default)]
 struct PendingRoster {
     players: Vec<GarageHandoff>,
+    map_name: String,
+    player_names: Vec<String>,
+    connector_names: Vec<Option<String>>,
 }
 
 impl Gateway {
@@ -220,11 +224,11 @@ impl Gateway {
         use TrainingBattleError::*;
         let parameters =
             BattleParameters::from_overrides(&setup.parameters).map_err(InvalidParameters)?;
-        if !self
+        let map_name = self
             .admin_training_maps()
-            .any(|(id, _)| id == setup.arena_type)
-            || !TrainingRoomSettings::accepts_duration(setup.duration_seconds)
-            || !valid_roster(&setup)
+            .find_map(|(id, name)| (id == setup.arena_type).then(|| name.to_owned()))
+            .ok_or(InvalidSetup)?;
+        if !TrainingRoomSettings::accepts_duration(setup.duration_seconds) || !valid_roster(&setup)
         {
             return Err(InvalidSetup);
         }
@@ -236,6 +240,7 @@ impl Gateway {
             return Err(Unavailable);
         }
         let mut players = Vec::with_capacity(setup.players.len());
+        let mut player_names = Vec::with_capacity(setup.players.len());
         let mut selections = Vec::with_capacity(setup.players.len());
         for player in setup.players {
             let (client, session) = self.selected_admin_session(player.account_id)?;
@@ -250,6 +255,7 @@ impl Gateway {
                 revision: account.revision(),
             };
             players.push(handoff);
+            player_names.push(account.display_name().to_owned());
             selections.push(SelectedPlayer {
                 participant: handoff.participant,
                 account: Arc::clone(&session.account),
@@ -261,6 +267,7 @@ impl Gateway {
             .collect::<Vec<_>>();
         let mut seats = Vec::new();
         let mut bots = Vec::with_capacity(setup.bots.len());
+        let mut connector_names = Vec::with_capacity(setup.bots.len());
         for (index, bot) in setup.bots.into_iter().enumerate() {
             let entities = self.reserve_battle_entity_ids();
             let remote = match (bot.behavior, bot.connector_id.as_deref()) {
@@ -275,6 +282,7 @@ impl Gateway {
                 (crate::contract::BotBehavior::Stationary, None) => None,
                 _ => return Err(InvalidBot),
             };
+            connector_names.push(remote.as_ref().map(|reservation| reservation.name.clone()));
             let seat = self.reserve_seat(remote).map_err(projection_failed)?;
             bots.push((seat.identity, bot));
             seats.push(seat);
@@ -300,7 +308,15 @@ impl Gateway {
             )
             .map_err(|_| Unavailable)?;
         self.temporary.begin(id, seats, false);
-        Ok((id, PendingRoster { players }))
+        Ok((
+            id,
+            PendingRoster {
+                players,
+                map_name,
+                player_names,
+                connector_names,
+            },
+        ))
     }
 
     fn selected_admin_session(
@@ -328,12 +344,13 @@ impl Gateway {
                 pending.span.record("output.outcome", "cancelled");
                 return;
             }
-            let result = self.activate_admin_battle(request, &pending.roster, result);
+            let requested = pending.roster.players.len();
+            let result = self.activate_admin_battle(request, pending.roster, result);
             match &result {
                 Ok(receipt) => {
                     pending.span.record(
                         "output.outcome",
-                        if receipt.players_handed_off < pending.roster.players.len() {
+                        if receipt.players_handed_off < requested {
                             "launched_partial"
                         } else {
                             "launched"
@@ -349,7 +366,7 @@ impl Gateway {
     fn activate_admin_battle(
         &mut self,
         request: BattlePreparationId,
-        roster: &PendingRoster,
+        roster: PendingRoster,
         result: Result<BattlePreparation>,
     ) -> Result<BattleLaunchReceipt, TrainingBattleError> {
         use TrainingBattleError::*;
@@ -392,6 +409,9 @@ impl Gateway {
         span.record("output.battle.id", id);
         let handed_off = self.activate_battle(*battle, start, Some(request), handoff);
         Ok(BattleLaunchReceipt {
+            map_name: roster.map_name,
+            player_names: roster.player_names,
+            connector_names: roster.connector_names,
             battle_id: id,
             players_handed_off: handed_off,
         })
@@ -460,7 +480,7 @@ mod tests {
             pending.insert(
                 id,
                 PendingBattle::Admin(PendingAdminBattle {
-                    roster: PendingRoster { players: vec![] },
+                    roster: PendingRoster::default(),
                     reply,
                     span: tracing::Span::none(),
                 }),

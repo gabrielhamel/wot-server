@@ -20,6 +20,11 @@ integer preferences, tank/module research, vehicle purchases and sales, garage c
 | `infrastructure/player_access.rs` | Role-aware account and session access, serialized role changes and session revocation. |
 | `infrastructure/client/` | Anti-corruption layer mapping the [Game Resources catalog](../resources/) into garage rules and account/shop cache formats. These wire models are not account domain models. |
 
+Player Administration checks the numeric ranges and slot limits of a saved
+draft through `CustomBattleLoadout::values_in_range`. At launch Accounts
+checks the same limits and validates the selections against the vehicle,
+gun and crew before projecting the tank.
+
 The battle loadout adapter uses Game Resources' stock armor meshes and shell
 definitions when it projects the equipped vehicle's performance. Accounts
 applies the player's equipment, crew and loadout modifiers. Its accuracy profile

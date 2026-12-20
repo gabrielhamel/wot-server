@@ -89,8 +89,10 @@ async fn serve(config: Configuration, meter: Option<opentelemetry::metrics::Mete
             login_key::load_login_key(&key_path)
         }))
         .await??;
-    let social =
-        wot_social::postgres::service(pool.clone(), wot_accounts::postgres::directory(pool));
+    let social = wot_social::postgres::service(
+        pool.clone(),
+        wot_accounts::postgres::directory(pool.clone()),
+    );
     let mut gateway = Gateway::bind(
         wot_battles::mercury::bind,
         GatewayConfig {
@@ -175,6 +177,7 @@ async fn serve(config: Configuration, meter: Option<opentelemetry::metrics::Mete
                     secure_cookies: config.secure_cookies,
                     trusted_proxies,
                     battles: Some(gateway.training_battle_launches()),
+                    battle_library: wot_player_administration::postgres::battle_library(pool),
                 },
             ));
         }

@@ -196,6 +196,14 @@ cargo test --locked --features integration-test-support --test garage \
   social_flow::committed_contact_edit_survives_a_failed_roster_lookup -- --ignored --exact
 ```
 
+To check history persistence with PostgreSQL, run
+`cargo test --locked -p wot-player-administration --lib battle_history_preserves_launches_across_restarts -- --ignored`.
+The [repository test](../src/player-administration/src/battle_setup/infrastructure/tests.rs)
+reopens the database, retries an acknowledged write, reuses an arena ID and
+loads 31 launches across two pages. It checks owner isolation on both reads.
+The [HTTP workflow](../tests/support/admin_battle_library.rs) races two saves,
+checks authentication and ownership, and follows the trace to PostgreSQL.
+
 To check grant receipt storage using only PostgreSQL, run
 `cargo test --locked -p wot-accounts --lib grant_receipts_serialize_retries_and_roll_back_stale_operations -- --ignored`.
 The case races two submissions, checks a conflicting operation ID and verifies
@@ -243,7 +251,7 @@ by default. Use `--suite` locally to run just one group.
 | Suite | Coverage | Inputs |
 | --- | --- | --- |
 | `resources` | Catalog, battle simulation, map replays, native encoding and bot behavior | Extracted bundle |
-| `database` | Schema setup, grant receipts, contact commits and SQL error traces | Temporary PostgreSQL |
+| `database` | Schema setup, battle history, grant receipts, contact commits and SQL error traces | Temporary PostgreSQL |
 | `services` | Authenticated admin HTTP, session replacement, stale revisions and delivery failure | Bundle and temporary PostgreSQL |
 | `e2e` | Encrypted and plaintext login, Store, grants, shared web listener, dashboard battle and multiplayer queue | Bundle, temporary PostgreSQL and the built QuickyBaby executable |
 
@@ -408,7 +416,11 @@ It rejects empty and one-sided rosters, then launches a connector against a
 Stationary bot. It checks zero garage transfers, both temporary sessions,
 the countdown, active play, victory after the connector leaves and release
 of both seats. The launch trace links the HTTP response to the gateway,
-bot invitations and arena activation.
+bot invitations, arena activation and the history write. The test reads the
+recorded setup, checks connector names and parameter defaults, and verifies
+that rejected launches have no history write. Closing the history pool later
+in the test exercises the retry and the successful launch response with
+`history_saved` set to false.
 
 The same case then drives a mixed dashboard launch through PostgreSQL,
 the gateway and an encrypted Mercury peer. It checks stationary

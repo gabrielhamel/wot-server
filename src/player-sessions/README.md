@@ -80,7 +80,10 @@ gateway logs and ignores further results for that ID or any unknown ID. If a
 worker stops, each outstanding launch follows its own failure path, including
 the room cancellation, queue update or dashboard reply.
 Dashboard launch options publish the entrant cap and duration settings. The
-duration bounds and increment come from Training Rooms. Player Sessions owns connector
+duration bounds and increment come from Training Rooms. Player Sessions also
+checks draft settings and supplies current defaults through `TrainingBattleSetup`.
+The launch receipt returns the map label, player names and connector names in
+request order so Player Administration can record the setup after activation. Player Sessions owns connector
 identity, capacity and [temporary admission](../../docs/bot-control.md).
 It leaves the round and team rules to Battles. A temporary client stays
 connected until its final reliable reset is acknowledged or a two-second

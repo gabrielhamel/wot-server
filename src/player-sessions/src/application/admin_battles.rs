@@ -6,7 +6,7 @@ use tokio::sync::{mpsc, oneshot};
 use wot_accounts::contract::{
     BattleVehicleChoice, BattleVehicleUnavailable, CustomBattleLoadout, CustomBattleLoadoutOptions,
 };
-use wot_battles::contract::{BattleParameterDefinition, InvalidBattleParameters};
+use wot_battles::contract::{BattleParameterDefinition, BattleParameters, InvalidBattleParameters};
 use wot_training_rooms::contract::TrainingRoomSettings;
 
 #[derive(Clone)]
@@ -30,8 +30,10 @@ pub(crate) enum BattleRequest {
     ),
 }
 
-#[derive(Serialize)]
 pub struct BattleLaunchReceipt {
+    pub map_name: String,
+    pub player_names: Vec<String>,
+    pub connector_names: Vec<Option<String>>,
     pub battle_id: u32,
     pub players_handed_off: usize,
 }
@@ -83,6 +85,31 @@ pub struct TrainingBattleSetup {
     pub players: Vec<TrainingBattlePlayer>,
     pub bots: Vec<TrainingBattleBot>,
     pub parameters: BTreeMap<String, f64>,
+}
+
+impl TrainingBattleSetup {
+    pub fn validate_draft(
+        duration_seconds: i32,
+        entrants: usize,
+        parameters: &BTreeMap<String, f64>,
+    ) -> Result<(), TrainingBattleError> {
+        if entrants > TRAINING_BATTLE_LIMITS.max_entrants
+            || !TrainingRoomSettings::accepts_duration(duration_seconds)
+        {
+            return Err(TrainingBattleError::InvalidSetup);
+        }
+        BattleParameters::from_overrides(parameters)
+            .map(|_| ())
+            .map_err(TrainingBattleError::InvalidParameters)
+    }
+
+    pub fn fill_parameter_defaults(parameters: &mut BTreeMap<String, f64>) {
+        for definition in BattleParameters::definitions() {
+            if !parameters.contains_key(definition.key) {
+                parameters.insert(definition.key.to_owned(), definition.default);
+            }
+        }
+    }
 }
 
 #[derive(Debug)]

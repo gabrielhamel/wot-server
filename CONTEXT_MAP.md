@@ -104,7 +104,7 @@ keeps temporary channels open through the final reliable reset.
 
 [Social](src/social/README.md) owns directed contacts and private conversation
 membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its
-PostgreSQL schema and stores numeric account references. Accounts and Social
+PostgreSQL schema and stores numeric account references. Accounts, Social and Player Administration
 run independent SQLx migrations on one shared pool. Player Sessions
 consumes Social application operations and adapts native XMPP, both legacy
 messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns the committed contact edit for the native acknowledgement. XMPP receives the resulting state for both players and the names resolved before the change. Social checks bilateral ignores for XMPP conversations and legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
@@ -114,6 +114,9 @@ the Social decision to each protocol. See [social protocol](docs/social.md).
 listing, bootstrap, provisioning, roles, garage inspection and dashboard sessions to HTTP and the React Admin dashboard. It submits
 currency, vehicle and cosmetic grants through Player Sessions for serialized
 garage updates and supplies the embedded Store's dashboard HTTP transport.
+It owns private named setups and launch history in the `player_administration`
+schema. Player Sessions supplies the launch receipt and resolved roster names.
+Battles keeps the active simulation in memory.
 
 [Binary Mapping](tools/wot-binary-map/src/binary_mapping/README.md) runs in its
 own workspace package. It reads the external executable and produces offline

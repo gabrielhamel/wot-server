@@ -3,6 +3,7 @@ import {
   Accordion,
   AccordionDetails,
   AccordionSummary,
+  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -20,35 +21,55 @@ import {
   Typography,
 } from "@mui/material";
 import ExpandMore from "@mui/icons-material/ExpandMore";
-import { type BattleEntry, type Collection } from "../../infrastructure/last-battle";
+import {
+  battlePageSize,
+  type BattleCollection,
+  type BattleSummary,
+} from "../../application/battle-contracts";
+import type { BattleCollectionView } from "./use-battle-collection";
 
-export function BattleLibrary({
-  onSave,
-  onLoad,
-  canSave,
-  saved,
-  history,
+export type BattleSelection = { collection: BattleCollection; entry: BattleSummary };
+
+export function entryName(entry: BattleSummary) {
+  return entry.name ?? new Date(entry.created_at).toLocaleString();
+}
+
+function BattleList({
+  view: { collection, result, page, load, loading, error },
+  onSelect,
 }: {
-  onSave: (name: string) => Promise<boolean>;
-  onLoad: (entry: BattleEntry) => void;
-  canSave: boolean;
-  saved: BattleEntry[];
-  history: BattleEntry[];
+  view: BattleCollectionView;
+  onSelect: (selection: BattleSelection) => void;
 }) {
-  const [name, setName] = useState("");
-  const [pending, setPending] = useState<BattleEntry>();
-  const duplicate = saved.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
-  function list(collection: Collection, rows: BattleEntry[]) {
-    const history = collection === "history";
-    return (
-      <Accordion disableGutters>
+  const history = collection === "history";
+  const title = history ? "Battle history" : "Saved battles";
+  const pages = result ? Math.ceil(result.total / battlePageSize) : 0;
+  return (
+    <Stack spacing={1}>
+      {error && (
+        <Alert
+          severity="error"
+          action={
+            <Button
+              onClick={() => void load(error.page)}
+              aria-label={`Retry ${title.toLowerCase()}`}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {title} could not be loaded. {error.message}
+        </Alert>
+      )}
+      <Accordion disableGutters disabled={!result}>
         <AccordionSummary expandIcon={<ExpandMore />}>
           <Typography component="h3">
-            {history ? "Battle history" : "Saved battles"} ({rows.length})
+            {title}
+            {result && ` (${result.total})`}
           </Typography>
         </AccordionSummary>
-        <AccordionDetails>
-          {rows.length ? (
+        <AccordionDetails aria-busy={loading}>
+          {result?.data.length ? (
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -61,14 +82,17 @@ export function BattleLibrary({
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {rows.map((entry, index) => (
-                    <TableRow key={index}>
-                      <TableCell>{entry.name}</TableCell>
-                      <TableCell>{entry.mapName}</TableCell>
-                      <TableCell>{entry.setup.players?.length ?? 0}</TableCell>
-                      <TableCell>{entry.setup.bots.length}</TableCell>
+                  {result.data.map((entry) => (
+                    <TableRow key={entry.id}>
+                      <TableCell>{entryName(entry)}</TableCell>
+                      <TableCell>{entry.map_name}</TableCell>
+                      <TableCell>{entry.player_count}</TableCell>
+                      <TableCell>{entry.bot_count}</TableCell>
                       <TableCell>
-                        <Button aria-label={`Load ${entry.name}`} onClick={() => setPending(entry)}>
+                        <Button
+                          aria-label={`Load ${entryName(entry)}`}
+                          onClick={() => onSelect({ collection, entry })}
+                        >
                           Load
                         </Button>
                       </TableCell>
@@ -79,13 +103,54 @@ export function BattleLibrary({
             </TableContainer>
           ) : (
             <Typography color="text.secondary">
-              {history ? "Your last 30 started battles appear here." : "No saved battles yet."}
+              {history ? "Battles you start appear here." : "No saved battles yet."}
             </Typography>
+          )}
+          {pages > 1 && (
+            <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end">
+              <Button
+                aria-label={`Previous ${title.toLowerCase()} page`}
+                disabled={loading || page === 1}
+                onClick={() => void load(page - 1)}
+              >
+                Previous
+              </Button>
+              <Typography variant="body2">
+                Page {page} of {pages}
+              </Typography>
+              <Button
+                aria-label={`Next ${title.toLowerCase()} page`}
+                disabled={loading || page === pages}
+                onClick={() => void load(page + 1)}
+              >
+                Next
+              </Button>
+            </Stack>
           )}
         </AccordionDetails>
       </Accordion>
-    );
-  }
+    </Stack>
+  );
+}
+
+export function BattleLibrary({
+  onSave,
+  onLoad,
+  canSave,
+  saved,
+  history,
+}: {
+  onSave: (name: string) => Promise<boolean>;
+  onLoad: (selection: BattleSelection) => void;
+  canSave: boolean;
+  saved: BattleCollectionView;
+  history: BattleCollectionView;
+}) {
+  const [name, setName] = useState("");
+  const [pending, setPending] = useState<BattleSelection>();
+  const duplicate = saved.result?.data.some(
+    (row) => row.name?.toLowerCase() === name.trim().toLowerCase(),
+  );
   return (
     <Stack spacing={1}>
       <Stack direction={{ xs: "column", sm: "row" }} alignItems="start" spacing={1}>
@@ -107,14 +172,16 @@ export function BattleLibrary({
           Save setup
         </Button>
       </Stack>
-      {list("saved", saved)}
-      {list("history", history)}
+      <BattleList view={saved} onSelect={setPending} />
+      <BattleList view={history} onSelect={setPending} />
       <Dialog
         open={Boolean(pending)}
         onClose={() => setPending(undefined)}
         aria-labelledby="load-battle-title"
       >
-        <DialogTitle id="load-battle-title">Load {pending?.name}?</DialogTitle>
+        <DialogTitle id="load-battle-title">
+          Load {pending && entryName(pending.entry)}?
+        </DialogTitle>
         <DialogContent>
           <DialogContentText>
             Loading this battle replaces the current setup. Any unsaved changes will be lost.

@@ -69,15 +69,16 @@ Passwords use salted Argon2id hashes. The Compose DB port is bound to loopback.
 The PostgreSQL volume survives `docker compose down`. The `--volumes` flag
 deletes it. Ctrl-C gracefully stops the gateway.
 
-The server uses one PostgreSQL database and one connection pool. Accounts and
-Social run their own embedded SQLx migrations and track them in
-`accounts._sqlx_migrations` and `social._sqlx_migrations`. For a new
-installation, start with an empty PostgreSQL database. The database role must
-be able to create schemas during the first startup.
+The server uses one PostgreSQL database and one connection pool.
+[Accounts](../src/accounts/README.md), [Social](../src/social/README.md) and
+[Player Administration](../src/player-administration/README.md) each own an
+embedded SQLx migration set. The `accounts`, `social` and `player_administration`
+schemas each contain a separate `_sqlx_migrations` table. Start new installations
+with an empty database. The server role needs permission to create schemas
+on first startup and when an upgrade introduces a new schema.
 
-The schema and migration owners are [Accounts](../src/accounts/README.md) and
-[Social](../src/social/README.md). Player Administration and Player Sessions
-consume their application contracts. Social stores numeric player IDs and
+Player Administration stores named setups and launch history by administrator
+account ID. Social stores numeric player IDs and
 resolves them through the Accounts directory API. Social omits missing accounts
 from roster and conversation responses.
 

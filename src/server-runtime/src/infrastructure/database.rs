@@ -26,11 +26,12 @@ async fn migrate(pool: &PgPool) -> Result<()> {
     // A failed or cancelled migration may leave session settings or a SQLx lock.
     conn.close_on_drop();
     // SQLx's PostgreSQL lock is reentrant on this connection. Hold it across
-    // both schema initializations.
+    // all schema initializations.
     conn.lock().await?;
     for statement in [
         "CREATE SCHEMA IF NOT EXISTS accounts",
         "CREATE SCHEMA IF NOT EXISTS social",
+        "CREATE SCHEMA IF NOT EXISTS player_administration",
     ] {
         database(
             "server",
@@ -41,6 +42,12 @@ async fn migrate(pool: &PgPool) -> Result<()> {
     }
     migrate_context(&mut conn, "accounts", wot_accounts::postgres::migrations()).await?;
     migrate_context(&mut conn, "social", wot_social::postgres::migrations()).await?;
+    migrate_context(
+        &mut conn,
+        "player_administration",
+        wot_player_administration::postgres::migrations(),
+    )
+    .await?;
     conn.unlock().await?;
     Ok(())
 }
@@ -182,7 +189,7 @@ mod tests {
         );
 
         let cross_context_keys: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid JOIN pg_class dst ON dst.oid=c.confrelid WHERE c.contype='f' AND src.relnamespace IN ('accounts'::regnamespace, 'social'::regnamespace) AND src.relnamespace<>dst.relnamespace",
+            "SELECT count(*) FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid JOIN pg_class dst ON dst.oid=c.confrelid WHERE c.contype='f' AND src.relnamespace IN ('accounts'::regnamespace, 'social'::regnamespace, 'player_administration'::regnamespace) AND src.relnamespace<>dst.relnamespace",
         ).fetch_one(&restarted).await.unwrap();
         assert_eq!(cross_context_keys, 0);
         let legacy_objects_absent: bool =
@@ -194,6 +201,10 @@ mod tests {
         for (schema, migrator) in [
             ("accounts", wot_accounts::postgres::migrations()),
             ("social", wot_social::postgres::migrations()),
+            (
+                "player_administration",
+                wot_player_administration::postgres::migrations(),
+            ),
         ] {
             let query = format!(
                 "SELECT version, checksum, success FROM {schema}._sqlx_migrations ORDER BY version"

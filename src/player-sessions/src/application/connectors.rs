@@ -5,7 +5,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotBehavior {
     #[default]
@@ -97,6 +97,7 @@ pub(crate) enum Instruction {
 }
 
 pub(crate) struct Reservation {
+    pub name: String,
     id: String,
     pub endpoint: SocketAddr,
     sender: mpsc::Sender<Instruction>,
@@ -232,6 +233,7 @@ impl Connector {
         if let std::collections::btree_map::Entry::Vacant(slot) = assignments.entry(id.clone()) {
             slot.insert(false);
             Some(Reservation {
+                name: self.name.clone(),
                 id,
                 endpoint: self.endpoint,
                 sender: self.sender.clone(),

@@ -1,6 +1,8 @@
 import { http, HttpResponse } from "msw";
 import { expect, onTestFinished } from "vite-plus/test";
 import { httpServer } from "../../../../../server-runtime/src/infrastructure/web/test/setup";
+import type { AdminBattleSetup } from "../../../battle_setup/application/battle-contracts";
+import { withBattleLibrary } from "./battle-library";
 import { origin, quickyBabyConnector, players } from "./dashboard";
 
 const standardBattle = {
@@ -15,7 +17,8 @@ const standardBattle = {
 };
 
 export function withTrainingRoster() {
-  const posts: { trace: string | null; body: unknown }[] = [];
+  const library = withBattleLibrary();
+  const posts: { trace: string | null; body: AdminBattleSetup }[] = [];
   let connectorTrace: string | null = null;
   let optionsTrace: string | null = null;
   const loadoutTraces: (string | null)[] = [];
@@ -193,7 +196,8 @@ export function withTrainingRoster() {
     }),
     http.post(`${origin}/battles`, async ({ request }) => {
       expect(request.headers.get("x-wot-admin")).toBe("1");
-      posts.push({ trace: request.headers.get("traceparent"), body: await request.json() });
+      const body = (await request.json()) as AdminBattleSetup;
+      posts.push({ trace: request.headers.get("traceparent"), body });
       if (posts.length === 1) {
         wingmateBusy = true;
         return HttpResponse.json(
@@ -201,7 +205,7 @@ export function withTrainingRoster() {
           { status: 409 },
         );
       }
-      return HttpResponse.json({ battle_id: 7, players_handed_off: 2 });
+      return library.launch(body);
     }),
   );
 
@@ -225,6 +229,7 @@ export function withTrainingRoster() {
 }
 
 export function withSpottingRanges() {
+  const library = withBattleLibrary();
   const proximity = "spotting_proximity_metres";
   const near = "spotting_near_metres";
   const message = "Proximity spotting range must be less than near spotting range.";
@@ -256,21 +261,22 @@ export function withSpottingRanges() {
     http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([])),
     http.post(`${origin}/battles`, async ({ request }) => {
       traces.push(request.headers.get("traceparent"));
-      const body = (await request.json()) as { parameters: Record<string, number> };
-      if (body.parameters[proximity] === 200) {
+      const body = (await request.json()) as AdminBattleSetup;
+      if (body.parameters?.[proximity] === 200) {
         return HttpResponse.json(
           { message, errors: { [proximity]: message, [near]: message } },
           { status: 400 },
         );
       }
-      return HttpResponse.json({ battle_id: 7, players_handed_off: 1 });
+      return library.launch(body);
     }),
   );
 
-  return { traces, proximity, error: message };
+  return { library, traces, proximity, error: message };
 }
 
 export function withPreviousLaunch() {
+  const library = withBattleLibrary();
   const ammunition = [{ id: 403, name: "UBR-350A", default_count: 45 }];
   const catalog = {
     stock_modules: { Turret: 702, Gun: 801 },
@@ -280,7 +286,7 @@ export function withPreviousLaunch() {
   };
   const customTraces: (string | null)[] = [];
   let catalogAvailable = true;
-  let launch: unknown;
+  let launch: AdminBattleSetup | undefined;
   let launchTrace: string | null = null;
   httpServer.use(
     players(),
@@ -308,13 +314,14 @@ export function withPreviousLaunch() {
         : HttpResponse.json({ message: "Loadout catalog unavailable." }, { status: 503 });
     }),
     http.post(`${origin}/battles`, async ({ request }) => {
-      launch = await request.json();
+      launch = (await request.json()) as AdminBattleSetup;
       launchTrace = request.headers.get("traceparent");
-      return HttpResponse.json({ battle_id: 7, players_handed_off: 2 });
+      return library.launch(launch, 1);
     }),
   );
 
   return {
+    library,
     customTraces,
     get launch() {
       return launch;
@@ -342,34 +349,29 @@ function emptyRoster(connectors: (typeof quickyBabyConnector)[] = []) {
 }
 
 export function withBotOnlyBattle() {
-  const posts: { trace: string | null; body: unknown }[] = [];
+  const library = withBattleLibrary();
+  const posts: { trace: string | null; body: AdminBattleSetup }[] = [];
   httpServer.use(
     players(),
     emptyRoster([quickyBabyConnector]),
     http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([quickyBabyConnector])),
     http.post(`${origin}/battles`, async ({ request }) => {
-      posts.push({ trace: request.headers.get("traceparent"), body: await request.json() });
+      const body = (await request.json()) as AdminBattleSetup;
+      posts.push({ trace: request.headers.get("traceparent"), body });
       if (posts.length === 1) {
         return HttpResponse.json(
           { message: "Bot 2's connector is disconnected or at capacity." },
           { status: 409 },
         );
       }
-      return HttpResponse.json({ battle_id: 7, players_handed_off: 0 });
+      return library.launch(body);
     }),
   );
   return posts;
 }
 
-export function withLegacyRoster() {
-  httpServer.use(
-    players(),
-    emptyRoster(),
-    http.get(`${origin}/battles/bot-connectors`, () => HttpResponse.json([])),
-  );
-}
-
 export function withLateConnector() {
+  withBattleLibrary();
   const traces: (string | null)[] = [];
   httpServer.use(
     players(),
@@ -383,6 +385,7 @@ export function withLateConnector() {
 }
 
 export function withSavedBattles() {
+  const library = withBattleLibrary();
   let commanderOnline = true;
   const reconnected = { id: "abcdef0123456789abcdef0123456789", name: "QuickyBaby" };
   let connectorOptions = [quickyBabyConnector];
@@ -390,7 +393,7 @@ export function withSavedBattles() {
   let finishReconnect: (() => void) | undefined;
   onTestFinished(() => finishReconnect?.());
   let reject = true;
-  const posts: unknown[] = [];
+  const posts: AdminBattleSetup[] = [];
   const launchTraces: (string | null)[] = [];
   const gameplay = (key: string, label: string, defaultValue: number, control = "switch") => ({
     key,
@@ -508,14 +511,16 @@ export function withSavedBattles() {
     ),
     http.post(`${origin}/battles`, async ({ request }) => {
       launchTraces.push(request.headers.get("traceparent"));
-      posts.push(await request.json());
+      const body = (await request.json()) as AdminBattleSetup;
+      posts.push(body);
       return reject
         ? HttpResponse.json({ message: "Launch refused" }, { status: 409 })
-        : HttpResponse.json({ battle_id: 8, players_handed_off: 1 });
+        : library.launch(body);
     }),
   );
 
   return {
+    library,
     posts,
     launchTraces,
     reconnected,
