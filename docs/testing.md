@@ -418,7 +418,10 @@ bot invitations, arena activation and the history write. The test reads the
 recorded setup, checks connector names and parameter defaults, and verifies
 that rejected launches have no history write. Closing the history pool later
 in the test exercises the retry and the successful launch response with
-`history_saved` set to false.
+`history_saved` set to false. Stationary clients can hold the launch trace open
+while they disconnect. After gateway shutdown the test waits for the observer
+battle's launch span and its HTTP parent, then checks that only this battle
+had a failed history write and that both insert attempts reported errors.
 
 The same case then drives a mixed dashboard launch through PostgreSQL,
 the gateway and an encrypted Mercury peer. It checks stationary

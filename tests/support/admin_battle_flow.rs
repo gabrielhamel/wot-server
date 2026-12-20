@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use opentelemetry::trace::SpanId;
-use opentelemetry_sdk::trace::SpanData;
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SpanData};
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -171,9 +171,48 @@ fn get(span: &SpanData, field: &str) -> Option<String> {
         .map(|attr| attr.value.to_string())
 }
 
-fn assert_battle_history_traces(spans: &[SpanData], account: i64) {
+async fn finished_launch_traces(
+    exporter: &InMemorySpanExporter,
+    account: i64,
+    battle: u64,
+) -> Vec<SpanData> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let account = account.to_string();
+    let battle = battle.to_string();
+    loop {
+        let spans = exporter.get_finished_spans().unwrap();
+        let launch = spans.iter().find(|span| {
+            span.name == "admin.start_battle"
+                && get(span, "user.id").as_ref() == Some(&account)
+                && get(span, "output.battle.id").as_ref() == Some(&battle)
+        });
+        if let Some(launch) = launch
+            && spans.iter().any(|http| {
+                http.name == "admin.http.request"
+                    && http.span_context.span_id() == launch.parent_span_id
+                    && http.span_context.trace_id() == launch.span_context.trace_id()
+            })
+        {
+            return spans;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Missing {} for account {account}, battle {battle}",
+            if launch.is_some() {
+                "admin.http.request"
+            } else {
+                "admin.start_battle"
+            }
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn assert_battle_history_traces(spans: &[SpanData], account: i64, observer_battle: u64) {
     let mut recorded = 0;
-    let mut failures = 0;
+    let mut failures = Vec::new();
     for launch in spans
         .iter()
         .filter(|span| span.name == "admin.start_battle")
@@ -219,7 +258,7 @@ fn assert_battle_history_traces(spans: &[SpanData], account: i64) {
             Some((!failed).to_string())
         );
         if failed {
-            failures += 1;
+            failures.push(get(write, "input.battle.id").unwrap());
             assert_eq!(get(write, "output.outcome").as_deref(), Some("failed"));
             assert!(!write.events.is_empty());
         } else {
@@ -252,7 +291,7 @@ fn assert_battle_history_traces(spans: &[SpanData], account: i64) {
         }
     }
     assert!(recorded > 0);
-    assert_eq!(failures, 1);
+    assert_eq!(failures, [observer_battle.to_string()]);
 }
 
 fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
@@ -554,7 +593,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     }
     let stop = Stop(running);
     let runtime = tokio::runtime::Handle::current();
-    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count, bot_only_id) = tokio::task::spawn_blocking(move || {
+    let (transition_battle, host_avatar, teammate_avatar, connector_spans, expected_launch_speed, controlled_seat, parameter_count, bot_only_id, observer_id) = tokio::task::spawn_blocking(move || {
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
         let connect_driver = |name, username: &str| {
             let mut driver = player(name);
@@ -1425,7 +1464,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.until(&script, |p| p.resets == 1);
         recovered.enable_entities();
         recovered.until(&script, |p| p.arena_roster.is_some());
-        assert_eq!(recovered.entered_arena, Some((observer_battle["battle_id"].as_u64().unwrap(), arena)));
+        let observer_id = observer_battle["battle_id"].as_u64().unwrap();
+        assert_eq!(recovered.entered_arena, Some((observer_id, arena)));
         let allies: Vec<_> = roster(&script,&recovered).into_iter()
             .filter(|(id,team)| *team==1 && *id!=recovered.cell.as_ref().unwrap().vehicle_id)
             .map(|(id,_)|id).collect();
@@ -1458,7 +1498,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             ),
         );
 
-        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar, opponent), parameter_count, bot_only_id)
+        (launched["battle_id"].as_u64().unwrap(), host_avatar, teammate_avatar, connector_spans, expected_launch_speed, (battle_id, driver_avatar, player_avatar, opponent), parameter_count, bot_only_id, observer_id)
     }).await.unwrap();
     bot_stop.send(true).unwrap();
     bot_server.await.unwrap().unwrap();
@@ -1481,7 +1521,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         styled_ammo
     );
 
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = finished_launch_traces(exporter, account, observer_id).await;
     for (request, operation, outcome, deliveries) in [
         (7261, "battles.messenger", "broadcast", 3),
         (7262, "battles.messenger", "broadcast", 3),
@@ -1493,7 +1533,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         super::battle_chat_flow::assert_trace(&spans, request, operation, outcome, deliveries);
     }
     assert_bot_only_launch_traces(&spans, bot_only_id);
-    assert_battle_history_traces(&spans, account);
+    assert_battle_history_traces(&spans, account, observer_id);
     let failed_room =
         super::training_room_flow::training_launch_span(&spans, guest_account, "5905");
     assert_eq!(
