@@ -198,13 +198,16 @@ cargo test --locked --features integration-test-support --test admin_traces \
   exports_admin_http_access_lifecycle -- --ignored --exact
 ```
 
-The full native suite below also runs `postgres_to_encrypted_garage_with_isolated_clients`.
-Its repeat module installation checks the native success reply at the same
-revision and the absence of a commit span. Its XMPP acceptance checks that
+The full native suite below exercises the garage with plaintext and encrypted
+logins in `postgres_to_plaintext_garage_with_isolated_clients` and
+`postgres_to_encrypted_garage_with_isolated_clients`.
+The repeat module installation checks the native success reply at the same
+revision and the absence of a commit span. The XMPP acceptance checks that
 both roster pushes are delivered while a subsequent directory lookup fails.
-Its contact-edit trace checks a successful native acknowledgement alongside a
-failed presence refresh. Its Training Room traces check that the registry’s
-decisions and the native create or join responses share the incoming command trace.
+The contact-edit trace checks a successful native acknowledgement alongside a
+failed presence refresh. The encrypted case also checks that Training Room
+registry decisions and native create or join responses share the incoming
+command trace.
 
 ## E2E Tests
 
@@ -217,6 +220,21 @@ acceptance scenarios, context storage initialization, admin trace contracts,
 and garage workflows. The `wot-e2e` tool owns both resource preparation
 and the test suite. The release workflow builds the tool from the workflow
 revision and passes the tagged server checkout with `--workspace`.
+
+The [build step](../tools/wot-e2e/src/suite/build.rs) builds the standalone
+QuickyBaby executable, the six library test harnesses together and the three
+server integration harnesses together. Only the server integration build enables
+`integration-test-support`. The [suite](../tools/wot-e2e/src/suite.rs) uses
+Cargo’s reported executable paths and package directories to run the selected
+ignored tests. It rejects a selection that matches no tests. The two admin
+trace filters run in separate processes.
+
+The encrypted garage journey runs alongside the remaining garage tests in
+a separate process and database in the same PostgreSQL container. This isolates
+the trace collectors and identical player names. Direct Cargo runs against
+one database serialize the two login journeys. Session and grant tests reuse
+the same read-only starter catalog and scripts within a process. Projectile
+tests share immutable map inputs while each battle starts with fresh state.
 
 One [Rapier acceptance scenario](../src/battles/src/infrastructure/rapier_scenarios/acceptance/obstacle_climb.rs)
 drives three vehicles through the normal command and position delivery paths.
@@ -325,6 +343,20 @@ Cargo checks local crate freshness using file timestamps, so a shared target
 directory can reuse compiled crates from another checkout with the same package
 version. The E2E tool builds in a separate subdirectory so its artifacts stay
 isolated from the server checkout, including when publishing an older release.
+
+The [native setup](../.github/actions/setup-native-e2e/action.yml) selects
+up to four Cargo build jobs from the runner container’s cgroup v2 limits,
+allowing one CPU and 2 GiB per job. It defaults to two jobs if the limits
+are unavailable. A runner with two CPUs and 5 GiB uses two jobs. Four CPUs
+and 8 GiB allow four. The workflow does not change the runner allocation.
+
+For same-repository PRs, the [CI workflow](../.github/workflows/ci.yml)
+uses a 4 GiB sccache directory at `/cache/wot/sccache-pr` for registry
+dependencies. Workspace crates, including embedded migrations and web assets,
+always build in the fresh target. Each job uses its own compiler cache server
+socket and reports statistics at shutdown. Fork PRs, daily runs and release
+publishing do not enable this cache.
+
 The daily workflow runs at 08:00 Europe/Paris and can also run
 from the Actions tab.
 On the default branch it checks for a matching [release image](container.md)

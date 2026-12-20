@@ -3,8 +3,18 @@ use argon2::{
     Argon2, PasswordHasher,
     password_hash::{SaltString, rand_core::OsRng},
 };
-use wot_accounts::test_support::PostgresAccounts;
+use std::sync::{Arc, OnceLock};
+use wot_accounts::test_support::{GarageCatalog, PostgresAccounts};
+use wot_platform::mercury::app::dispatch::ScriptDispatch;
+use wot_resources::ResourceBundle;
 use wot_screenplay::Actor;
+
+pub struct SessionResources {
+    pub bundle: ResourceBundle,
+    pub starter: [String; 1],
+    pub catalog: Arc<GarageCatalog>,
+    pub script: Arc<ScriptDispatch>,
+}
 
 pub struct TestServer {
     pub database_url: String,
@@ -21,8 +31,24 @@ impl TestServer {
         }
     }
 
-    pub fn resources(&self) -> wot_resources::ResourceBundle {
-        wot_resources::ResourceBundle::open(&self.resource_dir).unwrap()
+    pub fn resources(&self) -> ResourceBundle {
+        ResourceBundle::open(&self.resource_dir).unwrap()
+    }
+
+    pub fn session_resources(&self) -> &'static SessionResources {
+        static RESOURCES: OnceLock<SessionResources> = OnceLock::new();
+        RESOURCES.get_or_init(|| {
+            let bundle = self.resources();
+            let starter = ["usa:A01_T1_Cunningham".to_owned()];
+            let catalog = GarageCatalog::load(bundle.clone(), &starter).unwrap();
+            let script = ScriptDispatch::new(wot_platform::mercury::script::load(&bundle).unwrap());
+            SessionResources {
+                bundle,
+                starter,
+                catalog: Arc::new(catalog),
+                script: Arc::new(script),
+            }
+        })
     }
 
     pub async fn repository(&self, connections: u32) -> PostgresAccounts {
@@ -75,7 +101,7 @@ pub async fn insert_player(
 
 pub fn gateway_accounts(
     repository: &PostgresAccounts,
-    catalog: &std::sync::Arc<wot_accounts::test_support::GarageCatalog>,
+    catalog: &Arc<GarageCatalog>,
 ) -> wot_player_sessions::GatewayAccounts {
     use wot_accounts::test_support::{Accounts, game_accounts, garage_commands, garage_queries};
 

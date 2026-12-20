@@ -1,7 +1,9 @@
+mod build;
+
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     time::Duration,
 };
@@ -22,118 +24,115 @@ pub async fn run(workspace: &Path, resources: &Path) -> Result<()> {
     }
 }
 
+const ENCRYPTED_GARAGE: &str = "postgres_to_encrypted_garage_with_isolated_clients";
+
 async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> Result<()> {
-    let connector = build_quickybaby(workspace).await?;
-    let address = database.start().await?;
-    let url = format!("postgresql://wot_test:ci-only@{address}/wot_test");
-    for arguments in [
-        &[
-            "-p",
-            "wot-resources",
-            "--features",
-            "catalog",
-            "m3_light_hull_keeps_authored_crew_surfaces",
-            "--",
-            "--ignored",
-        ][..],
-        &["-p", "wot-client", "--lib", "--", "--ignored"][..],
-        &["-p", "bot-quickybaby", "--lib", "--", "--ignored"][..],
-        &[
-            "-p",
-            "wot-accounts",
-            "--",
-            "--ignored",
-            "grant_receipts_serialize_retries_and_roll_back_stale_operations",
-            "launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage",
-            "archive_reconnaissance_loadout_uses_current_eu_factors",
-            "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
-            "reads_equipped_battle_performance_from_the_client_bundle",
-        ],
-        &[
-            "--features",
-            "integration-test-support",
-            "--test",
+    let (binaries, address) = tokio::try_join!(build::binaries(workspace), database.start())?;
+    let suite = Suite {
+        binaries,
+        resources,
+        address,
+    };
+    for (target, arguments) in [
+        (
+            "wot_resources",
+            &["m3_light_hull_keeps_authored_crew_surfaces"][..],
+        ),
+        ("wot_client", &[]),
+        ("bot_quickybaby", &[]),
+        (
+            "wot_accounts",
+            &[
+                "grant_receipts_serialize_retries_and_roll_back_stale_operations",
+                "launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage",
+                "archive_reconnaissance_loadout_uses_current_eu_factors",
+                "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
+                "reads_equipped_battle_performance_from_the_client_bundle",
+            ],
+        ),
+        (
             "modules",
-            "fitting_a_gun_conserves_shells_and_only_revises_real_changes",
-            "--",
-            "--ignored",
-            "--exact",
-        ],
-        &["-p", "wot-battles", "projectile_tests", "--", "--ignored"][..],
-        &[
-            "-p",
-            "wot-battles",
-            "rapier_scenarios::acceptance",
-            "--",
-            "--ignored",
-            "--test-threads=1",
-        ],
-        &[
-            "-p",
-            "wot-battles",
-            "munich_replay_obstacles",
-            "--",
-            "--ignored",
-        ],
-        &[
-            "-p",
-            "wot-server-runtime",
-            "--lib",
-            "initializes_context_storage",
-            "--",
-            "--ignored",
-        ],
-        &[
-            "--features",
-            "integration-test-support",
-            "--test",
-            "admin_traces",
-            "exports_admin_http_request_inputs",
-            "--",
-            "--ignored",
-        ],
+            &[
+                "--exact",
+                "fitting_a_gun_conserves_shells_and_only_revises_real_changes",
+            ],
+        ),
+        ("wot_battles", &["projectile_tests"]),
+        (
+            "wot_battles",
+            &["rapier_scenarios::acceptance", "--test-threads=1"],
+        ),
+        ("wot_battles", &["munich_replay_obstacles"]),
+        ("wot_server_runtime", &["initializes_context_storage"]),
         // The access lifecycle test installs a process-wide tracing subscriber.
-        &[
-            "--features",
-            "integration-test-support",
-            "--test",
-            "admin_traces",
-            "exports_admin_http_access_lifecycle",
-            "--",
-            "--ignored",
-        ],
-        &[
-            "-p",
-            "wot-server",
-            "--features",
-            "integration-test-support",
-            "--test",
-            "garage",
-            "--",
-            "--ignored",
-        ],
+        ("admin_traces", &["exports_admin_http_request_inputs"]),
+        ("admin_traces", &["exports_admin_http_access_lifecycle"]),
     ] {
-        let mut command = Command::new(env!("CARGO"));
-        if let Some(connector) = &connector {
-            command.env("WOT_QUICKYBABY_BIN", connector);
-        }
-        let status = command
-            .kill_on_drop(true)
-            .current_dir(workspace)
-            .args(["test", "--locked"])
-            .args(arguments)
-            .env("WOT_RESOURCE_DIR", resources)
-            .env("WOT_TEST_DATABASE_URL", &url)
+        suite.run(target, arguments, "wot_test").await?;
+    }
+
+    // Both login journeys look up the same player names and collect process-wide spans.
+    let (encrypted, remaining) = tokio::join!(
+        suite.run("garage", &["--exact", ENCRYPTED_GARAGE], "wot_encrypted"),
+        suite.run(
+            "garage",
+            &["--exact", "--skip", ENCRYPTED_GARAGE],
+            "wot_test"
+        ),
+    );
+    encrypted.and(remaining)
+}
+
+struct Suite<'a> {
+    binaries: build::Binaries,
+    resources: &'a Path,
+    address: SocketAddrV4,
+}
+
+impl Suite<'_> {
+    async fn run(&self, target: &str, arguments: &[&str], database: &str) -> Result<()> {
+        let binary = self.binaries.get(target)?;
+        let label = format!("{target} {}", arguments.join(" "));
+        let command = || {
+            let mut command = Command::new(&binary.path);
+            command
+                .kill_on_drop(true)
+                .current_dir(&binary.directory)
+                .arg("--ignored")
+                .args(arguments);
+            command
+        };
+        // libtest exits successfully even if a renamed filter no longer selects any tests.
+        let listing = command()
+            .arg("--list")
+            .output()
+            .await
+            .with_context(|| format!("List {label}"))?;
+        ensure!(
+            listing.status.success()
+                && String::from_utf8_lossy(&listing.stdout)
+                    .lines()
+                    .any(|line| line.ends_with(": test")),
+            "No runnable tests for {label}: {}",
+            String::from_utf8_lossy(&listing.stderr)
+        );
+        eprintln!("Running {label}");
+        let status = command()
+            .env(
+                "WOT_QUICKYBABY_BIN",
+                &self.binaries.get("bot-quickybaby")?.path,
+            )
+            .env("WOT_RESOURCE_DIR", self.resources)
+            .env(
+                "WOT_TEST_DATABASE_URL",
+                format!("postgresql://wot_test:ci-only@{}/{database}", self.address),
+            )
             .status()
             .await
-            .context("Start Cargo E2E tests")?;
-        ensure!(
-            status.success(),
-            "cargo test {} failed with {status}",
-            arguments.join(" ")
-        );
+            .with_context(|| format!("Start {label}"))?;
+        ensure!(status.success(), "{label} failed with {status}");
+        Ok(())
     }
-    Ok(())
 }
 
 struct Database {
@@ -205,6 +204,22 @@ impl Database {
                 .await
                 .context("Check PostgreSQL readiness")?;
             if status.success() {
+                let created = docker()
+                    .args([
+                        "exec",
+                        &self.name,
+                        "createdb",
+                        "-U",
+                        "wot_test",
+                        "wot_encrypted",
+                    ])
+                    .status()
+                    .await
+                    .context("Create isolated garage database")?;
+                ensure!(
+                    created.success(),
+                    "Create garage database failed with {created}"
+                );
                 let output = docker()
                     .args(["port", &self.name, "5432/tcp"])
                     .output()
@@ -249,44 +264,6 @@ fn loopback_address(address: &str) -> Result<SocketAddrV4> {
         "PostgreSQL did not publish a usable IPv4 loopback port"
     );
     Ok(address)
-}
-
-async fn build_quickybaby(workspace: &Path) -> Result<Option<PathBuf>> {
-    if !workspace.join("bots/bot-quickybaby/Cargo.toml").is_file() {
-        return Ok(None);
-    }
-    let output = Command::new(env!("CARGO"))
-        .kill_on_drop(true)
-        .current_dir(workspace)
-        .args([
-            "build",
-            "--locked",
-            "--package",
-            "bot-quickybaby",
-            "--bin",
-            "bot-quickybaby",
-            "--message-format=json-render-diagnostics",
-        ])
-        .stderr(Stdio::inherit())
-        .output()
-        .await
-        .context("Build the QuickyBaby E2E executable")?;
-    ensure!(
-        output.status.success(),
-        "QuickyBaby build failed with {}",
-        output.status
-    );
-    let executable = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find_map(|message| {
-            (message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == "bot-quickybaby")
-                .then(|| message["executable"].as_str().map(std::path::PathBuf::from))
-                .flatten()
-        })
-        .context("Cargo did not report the QuickyBaby executable path")?;
-    Ok(Some(executable))
 }
 
 async fn interrupted() -> Result<&'static str> {

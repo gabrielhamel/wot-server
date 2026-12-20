@@ -91,12 +91,16 @@ fn account_version(script: &ScriptDispatch) -> (&str, &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
-async fn postgres_to_encrypted_garage_with_isolated_clients() {
-    let mut operator = player_fixture::server_operator();
-    operator
+async fn postgres_to_plaintext_garage_with_isolated_clients() {
+    player_fixture::server_operator()
         .attempts_to_async(async |server| exercise_garage(server, LoginMode::Plaintext).await)
         .await;
-    operator
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
+async fn postgres_to_encrypted_garage_with_isolated_clients() {
+    player_fixture::server_operator()
         .attempts_to_async(async |server| {
             exercise_garage(server, LoginMode::EncryptedWithTraining).await
         })
@@ -109,6 +113,9 @@ enum LoginMode {
 }
 
 async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
+    // Both modes search for the same display names when run against a single test database.
+    static GARAGE_PLAYERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _players = GARAGE_PLAYERS.lock().await;
     let encrypted_login = matches!(mode, LoginMode::EncryptedWithTraining);
     let training_room_visible = matches!(mode, LoginMode::EncryptedWithTraining);
     telemetry_capture::exporter();

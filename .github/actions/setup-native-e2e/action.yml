@@ -16,12 +16,25 @@ runs:
         cache_root=/cache/wot
         mkdir -p "$cache_root"
         target_dir=$(mktemp -d "$RUNNER_TEMP/wot-cargo-target.XXXXXXXX")
+        build_jobs=2
+        if [[ -r /sys/fs/cgroup/cpu.max && -r /sys/fs/cgroup/memory.max ]]; then
+          read -r quota period < /sys/fs/cgroup/cpu.max
+          read -r memory < /sys/fs/cgroup/memory.max
+          if [[ $quota != max && $memory != max ]]; then
+            for build_jobs in 4 3 2 1; do
+              if (( quota >= build_jobs * period && memory >= build_jobs * 2 * 1024**3 )); then
+                break
+              fi
+            done
+          fi
+        fi
+        echo "Native Cargo build jobs: $build_jobs"
         {
           echo "WOT_CI_CACHE=$cache_root"
           echo "CARGO_HOME=$cache_root/cargo"
           echo "CARGO_TARGET_DIR=$target_dir"
           echo "RUSTUP_HOME=$cache_root/rustup"
-          echo "CARGO_BUILD_JOBS=2"
+          echo "CARGO_BUILD_JOBS=$build_jobs"
           echo "CARGO_PROFILE_DEV_DEBUG=0"
           echo "CARGO_INCREMENTAL=0"
         } >> "$GITHUB_ENV"
