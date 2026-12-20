@@ -215,6 +215,17 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
         panic!("expected prepared arena");
     };
     assert_eq!(battle.id(), 1);
+    for player in battle.battle.players.values() {
+        let ScriptValue::Dict(properties) = &player.entry.base_properties else {
+            panic!("expected Avatar BASE_AND_CLIENT properties");
+        };
+        let ScriptValue::String(wot_platform::mercury::script::StringValue::String(session_id)) =
+            &properties["sessionID"]
+        else {
+            panic!("expected Avatar session ID");
+        };
+        assert_eq!(session_id, &player.avatar_id.to_string());
+    }
     tokio::task::spawn_blocking(move || host.into_ability().shutdown(&handle))
         .await
         .unwrap()
@@ -232,33 +243,15 @@ pub(super) fn prepare_projectile_battle(
         panic!("expected prepared arena")
     };
     let crate::contract::PreparedBattle { id, mut battle } = *prepared;
-    battle.round.phase = RoundPhase::Battle;
     battle.ground = Arc::new(terrain::Terrain::flat());
     battle.obstacles = obstacles::Scenery::default();
-    let visible = battle
-        .players
-        .values()
-        .map(|participant| participant.vehicle.entity_id)
-        .collect::<HashSet<_>>();
-    for (&id, participant) in &mut battle.players {
-        participant.visible_vehicles = visible.clone();
-        participant.ready = true;
-        participant.entered = true;
-        participant.tank.position = if id == SHOOTER {
-            Vec3::ZERO
-        } else {
-            Vec3::new(2.0, 0.0, 3.0)
-        };
-        participant.tank.yaw = 0.0;
-        participant.tank.set_hull_tilt(Vec3::ZERO);
-    }
+    test_arena::activate(&mut battle);
     (id, battle, wire)
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR"]
 fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
-    let (id, mut battle, wire) = projectile_battle(&[1, 2, 2]);
+    let (id, mut battle) = test_arena::active(&[1, 2, 2]);
     let loading = battle.players.get_mut(&NEARBY_VICTIM).unwrap();
     loading.entered = false;
     loading.entry_pending = true;
@@ -267,7 +260,7 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
     let mut host = Actor::named("Arena host").who_can(BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id), (VICTIM, id), (NEARBY_VICTIM, id)].into(),
-        wire: Some(wire),
+        wire: None,
     });
     let (outbox, mut outputs) = tokio::sync::mpsc::channel(4);
     let mut delivery = QueuedDelivery::new(

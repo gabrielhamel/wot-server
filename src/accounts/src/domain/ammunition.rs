@@ -187,3 +187,6 @@ impl AmmunitionRules {
         Ok((VehicleAmmunition { loaded }, purchases))
     }
 }
+
+#[cfg(test)]
+mod tests;

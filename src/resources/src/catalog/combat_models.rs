@@ -668,20 +668,6 @@ mod tests {
                 assert_eq!(ballistics.far_damage, 1750.0);
                 assert_eq!(he.spall_damage, [875.0; 2]);
                 assert!(ballistics.device_damage[0] > he.spall_device_damage[0]);
-                let mut disabled = Element::new();
-                disabled.add_children("isActive", Value::Boolean(false));
-                let mut local = Element::new();
-                local.add_children("armorSpalls", Value::Element(Box::new(disabled)));
-                let overridden = mechanic
-                    .asks(|models| {
-                        models.shell_ballistics(Some(&local), Some(mounted), shell, false)
-                    })
-                    .unwrap()
-                    .explosive
-                    .unwrap();
-                assert_eq!(overridden.spall_damage, [0.0; 2]);
-                assert_eq!(overridden.spall_radius, 0.0);
-                assert_eq!(overridden.explosion_radius, explosion_radius);
             }
         }
         Ok(())
@@ -731,8 +717,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
+    fn mounted_shell(kind: &str) -> (Actor<CombatModels>, Element, Element) {
         let mechanic = Actor::named("Mechanic").who_can(CombatModels {
             materials: BTreeMap::new(),
             module_groups: BTreeMap::new(),
@@ -741,7 +726,7 @@ mod tests {
             stun_defaults: stun_defaults(None),
         });
         let mut shell = Element::new();
-        shell.add_children("kind", Value::String("ARMOR_PIERCING".into()));
+        shell.add_children("kind", Value::String(kind.into()));
         shell.add_children("caliber", Value::Integer(100));
         let mut damage = Element::new();
         damage.add_children("armor", Value::Integer(100));
@@ -750,6 +735,46 @@ mod tests {
         shared_shot.add_children("piercingPower", Value::Integer(100));
         shared_shot.add_children("speed", Value::Integer(800));
         shared_shot.add_children("gravity", Value::Integer(8));
+        (mechanic, shared_shot, shell)
+    }
+
+    #[test]
+    fn disabling_spalls_on_the_gun_preserves_the_shell_explosion() {
+        let (mechanic, shared, mut shell) = mounted_shell("HIGH_EXPLOSIVE");
+        let mut damage = Element::new();
+        damage.add_children("armor", Value::Integer(50));
+        damage.add_children("devices", Value::Integer(20));
+        let mut spalls = Element::new();
+        spalls.add_children("impactRadius", Value::Integer(2));
+        spalls.add_children("damage", Value::Element(Box::new(damage)));
+        shell.add_children("armorSpalls", Value::Element(Box::new(spalls)));
+        shell.add_children("explosionRadius", Value::Integer(5));
+        let profile = |local: Option<&Element>| {
+            mechanic
+                .asks(|models| models.shell_ballistics(local, Some(&shared), &shell, false))
+                .unwrap()
+                .explosive
+                .unwrap()
+        };
+        let inherited = profile(None);
+        assert_eq!(inherited.spall_damage, [50.0; 2]);
+        assert_eq!(inherited.spall_device_damage, [20.0; 2]);
+        assert_eq!(inherited.spall_radius, 2.0);
+
+        let mut disabled = Element::new();
+        disabled.add_children("isActive", Value::Boolean(false));
+        let mut local = Element::new();
+        local.add_children("armorSpalls", Value::Element(Box::new(disabled)));
+        let overridden = profile(Some(&local));
+        assert_eq!(overridden.spall_damage, [0.0; 2]);
+        assert_eq!(overridden.spall_device_damage, [0.0; 2]);
+        assert_eq!(overridden.spall_radius, 0.0);
+        assert_eq!(overridden.explosion_radius, 5.0);
+    }
+
+    #[test]
+    fn direct_fire_shells_scale_inherited_and_overridden_gravity() {
+        let (mechanic, shared_shot, shell) = mounted_shell("ARMOR_PIERCING");
         let mut local_shot = Element::new();
         local_shot.add_children("gravity", Value::Integer(16));
 

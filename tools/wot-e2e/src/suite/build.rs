@@ -1,3 +1,4 @@
+use super::Suite;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashMap,
@@ -15,6 +16,14 @@ pub(super) struct Executable {
 pub(super) struct Binaries(HashMap<String, Executable>);
 
 impl Binaries {
+    pub fn catalog_target(&self) -> &'static str {
+        if self.0.contains_key("catalog") {
+            "catalog"
+        } else {
+            "modules"
+        }
+    }
+
     pub fn get(&self, name: &str) -> Result<&Executable> {
         self.0
             .get(name)
@@ -74,21 +83,31 @@ impl Binaries {
     }
 }
 
-pub(super) async fn binaries(workspace: &Path) -> Result<Binaries> {
+pub(super) async fn binaries(workspace: &Path, selection: Suite) -> Result<Binaries> {
     let mut binaries = Binaries::default();
-    binaries
-        .compile(
-            workspace,
-            &["build", "-p", "bot-quickybaby", "--bin", "bot-quickybaby"],
-        )
-        .await?;
-    binaries
-        .compile(
-            workspace,
-            &[
-                "test",
-                "--no-run",
-                "--lib",
+    for arguments in targets(workspace, selection) {
+        binaries.compile(workspace, &arguments).await?;
+    }
+    Ok(binaries)
+}
+
+fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
+    let mut targets = Vec::new();
+    if selection.includes(Suite::E2e) {
+        targets.push(vec![
+            "build",
+            "-p",
+            "bot-quickybaby",
+            "--bin",
+            "bot-quickybaby",
+        ]);
+    }
+    let resources = selection.includes(Suite::Resources);
+    let database = selection.includes(Suite::Database);
+    if resources || database {
+        let mut libraries = vec!["test", "--no-run", "--lib", "-p", "wot-accounts"];
+        if resources {
+            libraries.extend([
                 "-p",
                 "wot-resources",
                 "-p",
@@ -96,42 +115,77 @@ pub(super) async fn binaries(workspace: &Path) -> Result<Binaries> {
                 "-p",
                 "bot-quickybaby",
                 "-p",
-                "wot-accounts",
-                "-p",
                 "wot-battles",
-                "-p",
-                "wot-server-runtime",
                 "--features",
                 "wot-resources/catalog",
-            ],
-        )
-        .await?;
-    binaries
-        .compile(
-            workspace,
-            &[
-                "test",
-                "--no-run",
-                "-p",
-                "wot-server",
-                "--features",
-                "integration-test-support",
-                "--test",
-                "modules",
-                "--test",
-                "admin_traces",
-                "--test",
-                "garage",
-            ],
-        )
-        .await?;
-    Ok(binaries)
+            ]);
+        }
+        if database {
+            libraries.extend(["-p", "wot-server-runtime"]);
+        }
+        targets.push(libraries);
+    }
+    let mut server = vec![
+        "test",
+        "--no-run",
+        "-p",
+        "wot-server",
+        "--features",
+        "integration-test-support",
+    ];
+    if resources {
+        // The publish workflow also runs this driver against older release checkouts.
+        let catalog = if workspace.join("tests/catalog.rs").is_file() {
+            "catalog"
+        } else {
+            "modules"
+        };
+        server.extend(["--test", catalog]);
+    }
+    if selection.includes(Suite::Services) {
+        server.extend(["--test", "admin_traces"]);
+    }
+    if selection.needs_database() {
+        server.extend(["--test", "garage"]);
+    }
+    targets.push(server);
+    targets
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use wot_screenplay::Actor;
+
+    #[test]
+    fn focused_suites_build_only_the_harnesses_that_use_their_fixtures() {
+        let checkout = tempfile::tempdir().unwrap();
+        let runner = Actor::named("Native runner").who_can(checkout.path());
+        let harnesses = |suite| {
+            runner.asks(|root| {
+                let mut selected = Vec::new();
+                for command in targets(root, suite) {
+                    for args in command.windows(2) {
+                        if let ["--test" | "--bin", name] = args {
+                            selected.push(*name);
+                        }
+                    }
+                }
+                selected
+            })
+        };
+        assert_eq!(harnesses(Suite::Resources), ["modules"]);
+        std::fs::create_dir(checkout.path().join("tests")).unwrap();
+        std::fs::write(checkout.path().join("tests/catalog.rs"), "").unwrap();
+        assert_eq!(
+            harnesses(Suite::All),
+            ["bot-quickybaby", "catalog", "admin_traces", "garage"]
+        );
+        assert_eq!(harnesses(Suite::Resources), ["catalog"]);
+        assert_eq!(harnesses(Suite::Database), ["garage"]);
+        assert_eq!(harnesses(Suite::Services), ["admin_traces", "garage"]);
+        assert_eq!(harnesses(Suite::E2e), ["bot-quickybaby", "garage"]);
+    }
 
     #[test]
     fn selects_only_the_connector_and_test_harnesses_in_their_package_directories() {

@@ -582,6 +582,29 @@ pub(super) struct EntryBootstrap {
 }
 
 impl ArenaEntry {
+    #[cfg(test)]
+    pub(super) fn empty_for_test(avatar_entity_id: u32, vehicle: &CreateArenaEntity) -> Self {
+        Self {
+            base_properties: WireValue::None,
+            avatar_entity_id,
+            cell: CreateCellPlayer {
+                space_id: 1,
+                vehicle_id: vehicle.entity_id,
+                position: vehicle.position,
+                direction: vehicle.direction,
+                properties: Vec::new(),
+            },
+            info: CreateArenaEntity {
+                entity_id: avatar_entity_id + 2,
+                ..vehicle.clone()
+            },
+            own_vehicle: ArenaEntityProperties(Vec::new()),
+            own_component: NrlCreateNode(Vec::new()),
+            roster: NrlCreateNode(Vec::new()),
+            gun_marker: NrlCreateNode(Vec::new()),
+        }
+    }
+
     pub(super) fn encode(
         &self,
         dispatch: &ScriptDispatch,

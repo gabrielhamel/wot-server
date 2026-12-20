@@ -634,3 +634,16 @@ impl GarageCatalog {
         Ok(cache)
     }
 }
+
+#[cfg(test)]
+fn mechanic() -> &'static wot_screenplay::Actor<GarageCatalog> {
+    use std::{path::Path, sync::LazyLock};
+    use wot_screenplay::Actor;
+
+    static MECHANIC: LazyLock<Actor<GarageCatalog>> = LazyLock::new(|| {
+        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
+        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
+        Actor::named("Garage mechanic").who_can(GarageCatalog::load(resources, &[]).unwrap())
+    });
+    &MECHANIC
+}

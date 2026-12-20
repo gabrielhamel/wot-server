@@ -96,9 +96,11 @@ runtime or repository dependency.
 
 ## Verification and limits
 
-tests/ammunition.rs covers shell conservation, depot-first purchases, alternate
-pricing, insufficient funds, unavailable types, ordering, duplicates, ownership,
-capacity, and checked numeric overflow. Gateway unit tests cover hostile lengths,
+[Domain tests](../src/accounts/src/domain/ammunition/tests.rs) cover depot-first
+purchases, alternate pricing, insufficient funds, unavailable types, shell order,
+duplicates, capacity and arithmetic overflow. [Application tests](../src/accounts/src/application/ammunition_tests.rs)
+check shell conservation across revisions, repeat requests, missing vehicles
+and revision overflow. Gateway unit tests cover hostile lengths,
 IDs, counts and unsupported combined requests. The garage integration also
 verifies that a combined request with invalid shells cannot change consumables.
 

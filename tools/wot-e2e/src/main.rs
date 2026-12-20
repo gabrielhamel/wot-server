@@ -8,7 +8,9 @@ use clap::{Parser, Subcommand};
 use std::{env, path::PathBuf};
 
 #[derive(Parser)]
-#[command(about = "Prepare current EU game resources and run the native E2E suite")]
+#[command(
+    about = "Prepare current EU game resources and run native integration and end-to-end tests"
+)]
 struct Options {
     #[arg(long, default_value = ".")]
     workspace: PathBuf,
@@ -23,10 +25,13 @@ enum Operation {
         #[arg(long)]
         cache_root: PathBuf,
     },
-    /// Run the native test suite with a temporary PostgreSQL container.
+    /// Run the selected tests with a temporary PostgreSQL container when needed.
     Test {
+        #[arg(long, value_enum, default_value = "all")]
+        suite: suite::Suite,
+        /// Extracted EU bundle. Optional for the database suite.
         #[arg(long)]
-        resources: PathBuf,
+        resources: Option<PathBuf>,
     },
 }
 
@@ -46,8 +51,10 @@ async fn main() -> Result<()> {
         Operation::Prepare { cache_root } => {
             resources::prepare(&workspace, &env::current_dir()?.join(cache_root))
         }
-        Operation::Test { resources } => {
-            suite::run(&workspace, &env::current_dir()?.join(resources)).await
+        Operation::Test { suite, resources } => {
+            let cwd = env::current_dir()?;
+            let resources = resources.map(|path| cwd.join(path));
+            suite::run(&workspace, suite, resources.as_deref()).await
         }
     }
 }

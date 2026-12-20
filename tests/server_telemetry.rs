@@ -200,54 +200,6 @@ async fn console_filter_is_independent_of_otlp() {
     }
 }
 
-#[test]
-fn resource_bundle_preserves_source_version_and_reads_legacy_manifests() {
-    let mut publisher = Actor::named("Resource publisher").who_can(ServerHome::new());
-    assert_eq!(
-        publisher.asks(game_version_in("resources")).as_deref(),
-        Some("synthetic-client-build")
-    );
-
-    publisher.attempts_to(write_legacy_manifest);
-    assert_eq!(publisher.asks(game_version_in("resources")), None);
-
-    publisher.attempts_to(publish_bundle("new-bundle", "source-version"));
-    assert_eq!(
-        publisher.asks(game_version_in("new-bundle")).as_deref(),
-        Some("source-version")
-    );
-}
-
-fn game_version_in(directory: &str) -> impl FnOnce(&ServerHome) -> Option<String> {
-    move |home| {
-        wot_resources::ResourceBundle::open(&home.0.join(directory))
-            .unwrap()
-            .game_version()
-            .map(str::to_owned)
-    }
-}
-
-fn write_legacy_manifest(home: &mut ServerHome) {
-    fs::write(
-        home.0.join("resources/manifest.json"),
-        r#"{"format_version":1,"component_client_classes":[]}"#,
-    )
-    .unwrap();
-}
-
-fn publish_bundle(directory: &str, version: &str) -> impl FnOnce(&mut ServerHome) {
-    move |home| {
-        let output = home.0.join(directory);
-        fs::create_dir(&output).unwrap();
-        wot_resources::ResourceBundle::write_manifest_with_version(
-            &output,
-            Default::default(),
-            Some(version.into()),
-        )
-        .unwrap();
-    }
-}
-
 fn assert_resource(resource: Option<Resource>) {
     let attributes = resource.unwrap().attributes;
     if let Some(version) = option_env!("WOT_GAME_VERSION").filter(|value| !value.is_empty()) {

@@ -319,21 +319,18 @@ fn positive(value: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::GarageCatalog;
+    use super::super::mechanic;
     use super::*;
-    use std::path::Path;
-    use wot_resources::ResourceBundle;
-    use wot_screenplay::Actor;
 
     #[test]
     #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
     fn reads_equipped_battle_performance_from_the_client_bundle() {
-        let resource_dir = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let resources = ResourceBundle::open(Path::new(&resource_dir)).unwrap();
-        let has_visuals =
-            resources.has_vehicle_visual("vehicles/american/A01_T1_Cunningham/normal/lod0/Hull");
-        let mechanic =
-            Actor::named("Mechanic").who_can(GarageCatalog::load(resources, &[]).unwrap());
+        let mechanic = mechanic();
+        let has_visuals = mechanic.asks(|catalog| {
+            catalog
+                .filesystem
+                .has_vehicle_visual("vehicles/american/A01_T1_Cunningham/normal/lod0/Hull")
+        });
         let stock_performance = |key| {
             mechanic.asks(|catalog| {
                 let vehicle = catalog.vehicle(key).unwrap();

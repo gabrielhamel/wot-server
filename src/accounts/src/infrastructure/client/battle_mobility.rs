@@ -579,17 +579,9 @@ fn read_modifiers(item: &Element, specialized: bool) -> Modifiers {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{GarageCatalog, mechanic};
     use super::*;
     use crate::{AccountSnapshot, Balances, CrewPassport, CrewSeat, CrewTraining, OwnedVehicle};
-    use std::path::Path;
-    use wot_screenplay::Actor;
-
-    use super::super::GarageCatalog;
-    fn mechanic() -> Actor<GarageCatalog> {
-        let root = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-        let resources = ResourceBundle::open(Path::new(&root)).unwrap();
-        Actor::named("Garage mechanic").who_can(GarageCatalog::load(resources, &[]).unwrap())
-    }
 
     fn prepared_vehicle(
         snapshot: &AccountSnapshot,

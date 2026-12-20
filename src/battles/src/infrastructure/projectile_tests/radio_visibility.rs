@@ -82,20 +82,48 @@ fn sixth_sense_starts_threat_search_for_its_trained_owner_and_expires_on_time() 
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
-fn custom_spotting_distance_reveals_vehicles_beyond_five_hundred_metres() {
-    let overrides = BTreeMap::from([
-        ("spotting_max_metres".to_owned(), 700.0),
-        ("spotting_draw_metres".to_owned(), 700.0),
-    ]);
-    let parameters = BattleParameters::from_overrides(&overrides).unwrap();
-    let (id, mut battle, wire) = prepare_projectile_battle(&[1, 2], parameters);
-    prepare_spotting_vehicle(battle.players.get_mut(&SHOOTER).unwrap(), 0.0, 650.0, 0.0);
-    prepare_spotting_vehicle(battle.players.get_mut(&VICTIM).unwrap(), 615.0, 500.0, 0.0);
-    let start = battle.started_at;
-    let mut delivery = ImpactDelivery::default();
-    let mut official = referee(id, &wire, &mut battle, &mut delivery);
-    official.attempts_to(update_visibility_at(start));
-    assert!(official.asks(sees(SHOOTER, 22)));
-    assert!(!official.asks(sees(VICTIM, 12)));
+fn distant_contacts_require_both_spotting_and_draw_range() {
+    for (spotting, draw, visible) in [
+        (500.0, 700.0, false),
+        (700.0, 500.0, false),
+        (700.0, 700.0, true),
+    ] {
+        let overrides = BTreeMap::from([
+            ("spotting_max_metres".to_owned(), spotting),
+            ("spotting_draw_metres".to_owned(), draw),
+        ]);
+        let (_, mut battle) = test_arena::active(&[1, 2]);
+        battle.parameters = BattleParameters::from_overrides(&overrides).unwrap();
+        prepare_spotting_vehicle(battle.players.get_mut(&SHOOTER).unwrap(), 0.0, 650.0, 0.0);
+        prepare_spotting_vehicle(battle.players.get_mut(&VICTIM).unwrap(), 615.0, 500.0, 0.0);
+        let mut spotter = Actor::named("Spotter").who_can(battle);
+        spotter.attempts_to(|battle| {
+            let combatants = battle
+                .players
+                .values()
+                .map(|player| {
+                    player.tank.spotting_state(
+                        player.vehicle.entity_id,
+                        player.team,
+                        false,
+                        false,
+                        battle.started_at,
+                    )
+                })
+                .collect::<Vec<_>>();
+            battle
+                .spotting
+                .update(&battle.parameters, 0, &combatants, |_, _, _, _| Some(0.0));
+        });
+        let sees = |viewer, target| {
+            spotter.asks(|battle| {
+                battle
+                    .project_visibility(&battle.players[&viewer])
+                    .0
+                    .contains(&target)
+            })
+        };
+        assert_eq!(sees(SHOOTER, 22), visible);
+        assert!(!sees(VICTIM, 12));
+    }
 }

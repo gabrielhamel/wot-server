@@ -35,6 +35,14 @@ pub struct MapGeometry {
 }
 
 impl MapGeometry {
+    #[cfg(feature = "map-test-support")]
+    pub fn flat_with_obstacles(obstacles: collision::ObstacleGeometry) -> Self {
+        Self {
+            ground: terrain::Terrain::flat(),
+            obstacles,
+        }
+    }
+
     pub fn load(resources: &ResourceBundle, geometry: &str, map_id: i32) -> Result<Self> {
         Ok(Self {
             ground: terrain::Terrain::load_elevation(resources, geometry)?,

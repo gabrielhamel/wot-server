@@ -1,4 +1,6 @@
 mod cosmetics;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub use cosmetics::*;
 mod consumables;
 pub use consumables::*;

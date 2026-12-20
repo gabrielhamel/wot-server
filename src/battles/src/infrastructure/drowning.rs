@@ -175,3 +175,29 @@ pub(super) fn publish_warning(
         delivery.disconnect(peer);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::hazards::HazardDeath;
+    use wot_screenplay::Actor;
+
+    #[test]
+    fn drowning_credits_the_shooter_only_while_the_shot_keeps_the_track_broken() {
+        let start = Instant::now();
+        let mut victim = Actor::named("Tracked driver").who_can(test_arena::participant(2, 2));
+        victim.attempts_to(|player| test_arena::break_left_track(player, start, 1.0, 12));
+        for (millis, attacker) in [(500, 12), (1000, 22), (2000, 22)] {
+            let deadline = Duration::from_millis(millis);
+            let death = victim.asks(|player| {
+                let expiry = DrowningExpiry {
+                    deadline,
+                    track_attacker: player.active_track_attacker(start + deadline),
+                    pusher: None,
+                };
+                HazardDeath::resolve(player.vehicle.entity_id, deadline, Some(&expiry), None)
+            });
+            assert_eq!(death, Some(HazardDeath::Drowning { attacker }));
+        }
+    }
+}

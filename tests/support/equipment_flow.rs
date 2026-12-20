@@ -592,30 +592,6 @@ pub fn exercise_experimental_upgrade(
     cache
 }
 
-pub fn verify_unaffordable_upgrade(
-    catalog: &wot_accounts::test_support::GarageCatalog,
-    mut snapshot: wot_accounts::test_support::AccountSnapshot,
-) {
-    use wot_accounts::test_support::{
-        EquipmentUpgradeSource, ProgressionCommand, ProgressionError,
-    };
-
-    snapshot.balances.credits = 2_999_999;
-    snapshot.balances.equipment_components = 399;
-    for item in [
-        BOUNTY_TURBO,
-        EXPERIMENTAL_ACCURACY_1,
-        EXPERIMENTAL_ACCURACY_2,
-    ] {
-        snapshot.progression.depot.insert(item, 1);
-        let command = ProgressionCommand::UpgradeEquipment(EquipmentUpgradeSource::Depot { item });
-        assert!(matches!(
-            catalog.plan_progression(snapshot.clone(), command),
-            Err(ProgressionError::NotEnoughMoney)
-        ));
-    }
-}
-
 pub(super) fn sync(peer: &mut Peer, dispatch: &ScriptDispatch, id: u16) -> Pickle {
     peer.command(
         dispatch,

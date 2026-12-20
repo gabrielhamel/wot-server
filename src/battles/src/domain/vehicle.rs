@@ -1902,6 +1902,127 @@ mod tests {
     }
 
     #[test]
+    fn hydraulic_siege_changes_speed_limits_only_when_the_switch_finishes() {
+        let mut driver = crew(tank(vec![]));
+        let start = Instant::now();
+        assert_eq!(
+            driver.attempts_to(|vehicle| vehicle.switch_siege(true, start)),
+            "siege_unavailable"
+        );
+        driver
+            .ability_mut()
+            .performance
+            .as_mut()
+            .unwrap()
+            .mobility
+            .hydraulic_siege = Some(wot_shared_kernel::HydraulicSiege {
+            enter_seconds: 2.0,
+            exit_seconds: 1.3,
+            damaged_engine_factor: 2.0,
+            speed_delta: [-2.0, -1.0],
+        });
+        let limits = |vehicle: &Tank| {
+            let performance = vehicle.performance.as_ref().unwrap();
+            [performance.forward_speed, performance.reverse_speed]
+        };
+        for (enable, at, duration, switching, before, after) in [
+            (true, start, 2000, 1, [12.0, 4.0], [10.0, 3.0]),
+            (
+                false,
+                start + Duration::from_secs(3),
+                1300,
+                3,
+                [10.0, 3.0],
+                [12.0, 4.0],
+            ),
+        ] {
+            assert_eq!(
+                driver.attempts_to(|vehicle| vehicle.switch_siege(enable, at)),
+                "accepted"
+            );
+            assert_eq!(
+                driver.attempts_to(|vehicle| vehicle.switch_siege(!enable, at)),
+                "siege_switch_in_progress"
+            );
+            let end = at + Duration::from_millis(duration);
+            assert!(!driver.attempts_to(|vehicle| {
+                vehicle.finish_siege_switch(end - Duration::from_millis(1))
+            }));
+            assert_eq!(driver.asks(Tank::siege_state), switching);
+            assert_eq!(driver.asks(limits), before);
+            assert!(driver.attempts_to(|vehicle| vehicle.finish_siege_switch(end)));
+            assert_eq!(driver.asks(limits), after);
+        }
+    }
+
+    #[test]
+    fn supported_side_applies_reload_targeting_and_vision_penalties_until_righted() {
+        use std::f32::consts::FRAC_PI_2;
+        let mut gunner = crew(tank(vec![(10, 5)]));
+        let now = Instant::now();
+        let tank = gunner.ability_mut();
+        tank.side_factors = crate::domain::recovery::SideFactors {
+            reload_time: 2.0,
+            turret_rotation: 0.5,
+            gun_rotation: 0.5,
+            aiming_time: 2.0,
+            dispersion: 2.0,
+            vision: 0.5,
+            firing_allowed: true,
+        };
+        tank.parameters.combat_rng = true;
+        let performance = tank.performance.as_mut().unwrap();
+        performance.gun.loading.reload_time = 8.0;
+        performance.gun.base_dispersion_angle = Some(0.005);
+        performance.spotting = Some(wot_shared_kernel::VehicleSpotting {
+            modifiers: Default::default(),
+            view_range: 400.0,
+            radio_range: 500.0,
+            still_concealment: 0.0,
+            moving_concealment: 0.0,
+            firing_multiplier: 1.0,
+            hull_bounds: [-Vec3::ONE, Vec3::ONE],
+            hull_offset: Vec3::ZERO,
+            turret_offset: Vec3::ZERO,
+            turret_top: 1.0,
+            gun_mount: Vec3::ZERO,
+        });
+        let base = tank.targeting_modifiers();
+        gunner.attempts_to(fire_at(now)).unwrap();
+        let tank = gunner.ability_mut();
+        let roll = Vec3::X * FRAC_PI_2;
+        let tipped_at = now + Duration::from_secs(2);
+        tank.sync_physics(Vec3::ZERO, roll, 0.0, 0.0, false);
+        assert_eq!(tank.targeting_modifiers(), base);
+        tank.sync_physics(Vec3::ZERO, roll, 0.0, 0.0, true);
+        assert!(tank.advance_ammunition(tipped_at));
+        assert_eq!(tank.reload_timers()[0].unwrap().remaining(tipped_at), 12.0);
+        let modifiers = tank.targeting_modifiers();
+        assert_eq!(
+            modifiers,
+            [base[0] * 2.0, base[1] * 2.0, base[2] * 0.5, base[3] * 0.5]
+        );
+        assert_eq!(
+            tank.spotting_state(12, 1, false, false, tipped_at)
+                .view_range,
+            200.0
+        );
+        assert!(!tank.gun_lock_active());
+        tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
+        let righted = tipped_at + Duration::from_secs(4);
+        assert!(tank.advance_ammunition(righted));
+        assert_eq!(tank.reload_timers()[0].unwrap().remaining(righted), 4.0);
+        assert_eq!(tank.targeting_modifiers(), base);
+        assert_eq!(
+            tank.spotting_state(12, 1, false, false, righted).view_range,
+            400.0
+        );
+
+        let filled = righted + Duration::from_secs(4);
+        assert!(tank.advance_ammunition(filled));
+    }
+
+    #[test]
     fn tipped_hulls_lose_drive_and_only_a_ground_supported_roof_blocks_fire() {
         let mut driver = crew(tank(vec![(10, 2)]));
         driver.attempts_to(drive(FORWARD));

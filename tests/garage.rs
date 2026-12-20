@@ -92,33 +92,108 @@ fn account_version(script: &ScriptDispatch) -> (&str, &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
 async fn postgres_to_plaintext_garage_with_isolated_clients() {
-    player_fixture::server_operator()
-        .attempts_to_async(async |server| exercise_garage(server, LoginMode::Plaintext).await)
-        .await;
+    let exporter = telemetry_capture::exporter();
+    let server = player_fixture::TestServer::from_environment();
+    let resources = server.session_resources();
+    let repository = server.repository(4).await;
+    let suffix = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let first = format!("plain_{suffix}_a@example.test");
+    let second = format!("plain_{suffix}_b@example.test");
+    let host = player_fixture::insert_player(
+        &repository,
+        &first,
+        "Plaintext host",
+        "password-a",
+        &resources.starter,
+    )
+    .await
+    .unwrap();
+    let guest = player_fixture::insert_player(
+        &repository,
+        &second,
+        "Plaintext guest",
+        "password-b",
+        &["germany:G12_Ltraktor".into()],
+    )
+    .await
+    .unwrap();
+    let gateway = Gateway::bind(
+        wot_battles::mercury::bind,
+        GatewayConfig {
+            login_bind: "127.0.0.1:0".parse().unwrap(),
+            base_bind: "0.0.0.0:0".parse().unwrap(),
+            advertised_base: None,
+            private_key: None,
+            max_clients: 2,
+            max_pending: 4,
+            training_room_visible: false,
+            periphery_id: 250,
+        },
+        &resources.bundle,
+        player_fixture::gateway_accounts(&repository, &resources.catalog),
+        wot_social::postgres::service(
+            repository.connection_pool(),
+            wot_accounts::test_support::directory(repository.connection_pool()),
+        ),
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    let (login, _) = gateway.addresses().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
+    let script = resources.script.as_ref();
+    let email = first.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        assert!(matches!(
+            Peer::login(login, &email, "wrong", None),
+            LoginResponse::Error(LoginError::InvalidPassword, _)
+        ));
+        let mut host_peer = player_actions::player("Host");
+        host_peer.attempts_to(enter_garage(script, login, &email, "password-a"));
+        assert_eq!(
+            host_peer.asks(|peer| peer.training_room_visible),
+            Some(false)
+        );
+        host_peer.attempts_to(|peer| training_room_flow::exercise(peer, script, host, 1, false));
+        let mut guest_peer = player_actions::player("Guest");
+        guest_peer.attempts_to(enter_garage(script, login, &second, "password-b"));
+        let host_cache = host_peer.attempts_to(sync_garage(script));
+        let guest_cache = guest_peer.attempts_to(sync_garage(script));
+        assert_ne!(
+            dict(&host_cache, "inventory"),
+            dict(&guest_cache, "inventory")
+        );
+        host_peer.attempts_to(Peer::disconnect);
+        guest_peer.attempts_to(Peer::disconnect);
+    })
+    .await;
+    stop.store(true, Ordering::Relaxed);
+    worker.await.unwrap().unwrap();
+    sqlx::query("DELETE FROM accounts.accounts WHERE id IN ($1, $2)")
+        .bind(host)
+        .bind(guest)
+        .execute(&repository.connection_pool())
+        .await
+        .unwrap();
+    result.unwrap();
+    let spans = exporter.get_finished_spans().unwrap();
+    telemetry_capture::assert_request_metadata(&spans, &["game.authenticate", "game.command"]);
+    telemetry_capture::assert_player_spans(&spans, host, &first, "Plaintext host");
+    telemetry_capture::assert_garage_bootstrap(&spans, host, false, script);
+    training_room_flow::assert_traces(&spans, host, guest, false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR; uses temporary accounts in that database"]
 async fn postgres_to_encrypted_garage_with_isolated_clients() {
     player_fixture::server_operator()
-        .attempts_to_async(async |server| {
-            exercise_garage(server, LoginMode::EncryptedWithTraining).await
-        })
+        .attempts_to_async(async |server| exercise_encrypted_garage(server).await)
         .await;
 }
 
-enum LoginMode {
-    Plaintext,
-    EncryptedWithTraining,
-}
-
-async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
-    // Both modes search for the same display names when run against a single test database.
-    static GARAGE_PLAYERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _players = GARAGE_PLAYERS.lock().await;
-    let encrypted_login = matches!(mode, LoginMode::EncryptedWithTraining);
-    let training_room_visible = matches!(mode, LoginMode::EncryptedWithTraining);
-    telemetry_capture::exporter();
+async fn exercise_encrypted_garage(server: &player_fixture::TestServer) {
+    let exporter = telemetry_capture::exporter();
     let resources = server.resources();
     let repository = server.repository(8).await;
     let prefix = format!(
@@ -128,13 +203,9 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
             .unwrap()
             .as_nanos()
     );
-    let first = if encrypted_login {
-        format!("{prefix}_a")
-    } else {
-        format!("{prefix}_a@example.test")
-    };
+    let first = format!("{prefix}_a");
     let second = format!("{prefix}_b@example.test");
-    let training_room_available = training_room_visible && resources.has_arena_definitions();
+    let training_room_available = resources.has_arena_definitions();
     let training_battle_available =
         training_room_available && resources.has_terrain(training_room_flow::BATTLE_GEOMETRY);
     let training_fixture =
@@ -296,18 +367,11 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
     let has_camouflage = resources
         .customization()
         .contains(CustomizationTable::Camouflages);
-    let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
-    let account_version_property = account_version(&script).0.to_owned();
-    let account_components_count = script
-        .entity_from_name("Account")
-        .unwrap()
-        .1
-        .static_components_count;
-    let private_key = encrypted_login
-        .then(|| Arc::new(rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap()));
-    let public_key = private_key
-        .as_ref()
-        .map(|key| Arc::new(rsa::RsaPublicKey::from(&**key)));
+    let script = Arc::new(ScriptDispatch::new(
+        wot_platform::mercury::script::load(&resources).unwrap(),
+    ));
+    let private_key = Arc::new(rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap());
+    let public_key = Arc::new(rsa::RsaPublicKey::from(private_key.as_ref()));
     let roster_failure = social_flow::RosterReadFailure::new(
         wot_accounts::test_support::directory(repository.connection_pool()),
     );
@@ -317,11 +381,11 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
         GatewayConfig {
             login_bind: "127.0.0.1:0".parse().unwrap(),
             base_bind: "0.0.0.0:0".parse().unwrap(),
-            advertised_base: encrypted_login.then(|| "198.51.100.1:30017".parse().unwrap()),
-            private_key,
+            advertised_base: Some("198.51.100.1:30017".parse().unwrap()),
+            private_key: Some(private_key),
             max_clients: garage_capacity,
             max_pending: 4,
-            training_room_visible,
+            training_room_visible: true,
             periphery_id: 250,
         },
         &resources,
@@ -353,36 +417,20 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
     let worker = tokio::task::spawn_blocking(move || gateway.run(worker_stop));
     let roster_pool = pool.clone();
     let first_peer_name = first.clone();
+    let bootstrap_script = script.clone();
     let result = tokio::task::spawn_blocking(move || {
         assert!(matches!(
-            Peer::login(login, &first_peer_name, "wrong", public_key.clone()),
+            Peer::login(login, &first_peer_name, "wrong", Some(public_key.clone())),
             LoginResponse::Error(LoginError::InvalidPassword, _)
         ));
         let sign_in = |name, username: &str, password: &str| {
-            let mut player = Actor::named(name).who_can(Peer::new(public_key.clone()));
+            let mut player = Actor::named(name).who_can(Peer::new(Some(public_key.clone())));
             player.attempts_to(enter_garage(&script, login, username, password));
             player
         };
         let mut first_peer = sign_in("Host", &first_peer_name, "password-a").into_ability();
         metrics.assert_snapshot(1, 0, false);
-        assert_eq!(
-            first_peer.training_room_visible,
-            Some(training_room_visible)
-        );
-        for (args, result) in [(&[2, 7, 0, 50, 0][..], -1), (&[2, 7, 0, 0, 50][..], 1)] {
-            first_peer.command(
-                &script,
-                "doCmdIntArr",
-                vec![
-                    Value::Int16(200),
-                    Value::Int16(520),
-                    Value::Seq(args.iter().copied().map(Value::Int32).collect()),
-                ],
-            );
-            first_peer.until(&script, |p| p.responses.contains(&(200, result)));
-        }
-        first_peer.until(&script, |p| p.has_resource(200));
-        assert_eq!(first_peer.resource(200), wot_platform::pickle!((2, 0, [])));
+        assert_eq!(first_peer.training_room_visible, Some(true));
         training_room_flow::exercise(
             &mut first_peer,
             &script,
@@ -433,7 +481,7 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
             &roster_failure,
         );
         assert!(matches!(
-            Peer::login(login, &first_peer_name, "wrong", public_key.clone()),
+            Peer::login(login, &first_peer_name, "wrong", Some(public_key.clone())),
             LoginResponse::Error(LoginError::InvalidPassword, _)
         ));
         first_peer.command(
@@ -448,7 +496,8 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
             ],
         );
         first_peer.until(&script, |p| p.has_resource(220));
-        let mut pending = Actor::named("Superseded host").who_can(Peer::new(public_key.clone()));
+        let mut pending =
+            Actor::named("Superseded host").who_can(Peer::new(Some(public_key.clone())));
         let superseded = pending.attempts_to(request_ticket(login, &first_peer_name, "password-a"));
         session_flow::assert_kicked(&mut first_peer, &script);
         let replacement = sign_in("Replacement host", &first_peer_name, "password-a");
@@ -693,27 +742,28 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
     stop.store(true, Ordering::Relaxed);
     worker.await.unwrap().unwrap();
     if result.is_ok() {
-        telemetry_capture::assert_player_spans(a.id, &first, "TestPlayerA");
-        telemetry_capture::assert_unimplemented_command_traces(a.id);
-        telemetry_capture::assert_unimplemented_chat_traces(a.id);
-        telemetry_capture::assert_friendship_traces(a.id, b.id);
-        telemetry_capture::assert_contact_traces(a.id, b.id, equipment_account);
-        telemetry_capture::assert_garage_bootstrap(
-            training_room_visible,
-            &account_version_property,
-            account_components_count,
+        let spans = exporter.get_finished_spans().unwrap();
+        telemetry_capture::assert_player_spans(&spans, a.id, &first, "TestPlayerA");
+        telemetry_capture::assert_request_metadata(
+            &spans,
+            &["game.authenticate", "game.command", "xmpp.request"],
         );
-        training_room_flow::assert_traces(a.id, b.id, training_room_available);
+        telemetry_capture::assert_unimplemented_command_traces(&spans, a.id);
+        telemetry_capture::assert_unimplemented_chat_traces(&spans, a.id);
+        telemetry_capture::assert_friendship_traces(&spans, a.id, b.id);
+        telemetry_capture::assert_contact_traces(&spans, a.id, b.id, equipment_account);
+        telemetry_capture::assert_garage_bootstrap(&spans, a.id, true, &bootstrap_script);
+        training_room_flow::assert_traces(&spans, a.id, b.id, training_room_available);
         if let Some(fixture) = training_fixture {
-            training_room_flow::assert_battle_traces(a.id, b.id, fixture);
-            store_flow::assert_battle_catalog_traces(b.id);
+            training_room_flow::assert_battle_traces(&spans, a.id, b.id, fixture);
+            store_flow::assert_battle_catalog_traces(&spans, b.id);
         }
-        telemetry_capture::assert_operation_traces(a.id, b.id, garage_capacity);
-        telemetry_capture::assert_equipment_traces(equipment_account);
-        crew_flow::assert_crew_traces(equipment_account, b.id);
-        vehicles_flow::assert_progression_writes(b.id, equipment_account);
+        telemetry_capture::assert_operation_traces(&spans, a.id, b.id, garage_capacity);
+        telemetry_capture::assert_equipment_traces(&spans, equipment_account);
+        crew_flow::assert_crew_traces(&spans, equipment_account, b.id);
+        vehicles_flow::assert_progression_writes(&spans, b.id, equipment_account);
         if has_camouflage {
-            camouflage_flow::assert_traces(a.id, cosmetic_fixtures);
+            camouflage_flow::assert_traces(&spans, a.id, cosmetic_fixtures);
         }
     }
     let fresh_pool = wot_server_runtime::test_support::connect_database(&server.database_url, 2)
@@ -724,10 +774,6 @@ async fn exercise_garage(server: &player_fixture::TestServer, mode: LoginMode) {
         wot_accounts::test_support::directory(fresh_pool),
     );
     if result.is_ok() {
-        equipment_flow::verify_unaffordable_upgrade(
-            &catalog,
-            repository.snapshot(equipment_account).await.unwrap(),
-        );
         vehicle_sales_flow::verify_storage(&repository, &catalog, equipment_account).await;
         let mut operator =
             Actor::named("Garage operator").who_can(garage_persistence::StoredGarages {

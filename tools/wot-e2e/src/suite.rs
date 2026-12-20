@@ -12,85 +12,160 @@ use tokio::process::Command;
 
 const POSTGRES_IMAGE: &str = "docker.io/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42";
 
-pub async fn run(workspace: &Path, resources: &Path) -> Result<()> {
-    wot_resources::ResourceBundle::open(resources).context("Open E2E resource bundle")?;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum Suite {
+    /// Run all native test groups, sharing build artifacts and PostgreSQL.
+    All,
+    /// Catalog, client, bot and battle integrations using the extracted bundle.
+    Resources,
+    /// Persistence, concurrency and database telemetry with PostgreSQL alone.
+    Database,
+    /// Authenticated HTTP and gateway integration with controlled failures.
+    Services,
+    /// Complete player, dashboard, Store and battle journeys.
+    E2e,
+}
 
-    let database = Database::new()?;
-    tokio::select! {
-        interrupt = interrupted() => {
-            bail!("E2E interrupted by {}", interrupt?);
+impl Suite {
+    fn includes(self, group: Self) -> bool {
+        self == Self::All || self == group
+    }
+
+    fn needs_resources(self) -> bool {
+        self != Self::Database
+    }
+
+    fn needs_database(self) -> bool {
+        self != Self::Resources
+    }
+}
+
+pub async fn run(workspace: &Path, selection: Suite, resources: Option<&Path>) -> Result<()> {
+    if selection.needs_resources() {
+        let path = resources.context("Provide --resources for this suite")?;
+        wot_resources::ResourceBundle::open(path).context("Open test resource bundle")?;
+    }
+    let database = selection.needs_database().then(Database::new).transpose()?;
+    let start = async {
+        match &database {
+            Some(database) => database
+                .start(selection.includes(Suite::E2e))
+                .await
+                .map(Some),
+            None => Ok(None),
         }
-        result = run_tests(workspace, resources, &database) => result,
+    };
+    tokio::select! {
+        interrupt = interrupted() => bail!("Tests interrupted by {}", interrupt?),
+        result = async {
+            let (binaries, address) = tokio::try_join!(build::binaries(workspace, selection), start)?;
+            Runner { binaries, resources, address }.run_selected(selection).await
+        } => result,
     }
 }
 
 const ENCRYPTED_GARAGE: &str = "postgres_to_encrypted_garage_with_isolated_clients";
+const DATABASE_FILTERS: &[&str] = &[
+    "social_flow::",
+    "database_failure_records_sql_error_status_and_metrics",
+];
+const SESSION_FILTER: &str = "session_flow::";
 
-async fn run_tests(workspace: &Path, resources: &Path, database: &Database) -> Result<()> {
-    let (binaries, address) = tokio::try_join!(build::binaries(workspace), database.start())?;
-    let suite = Suite {
-        binaries,
-        resources,
-        address,
-    };
-    for (target, arguments) in [
-        (
-            "wot_resources",
-            &["m3_light_hull_keeps_authored_crew_surfaces"][..],
-        ),
-        ("wot_client", &[]),
-        ("bot_quickybaby", &[]),
-        (
-            "wot_accounts",
-            &[
-                "grant_receipts_serialize_retries_and_roll_back_stale_operations",
-                "launch_applies_optics_binoculars_net_crew_and_seasonal_hull_camouflage",
-                "archive_reconnaissance_loadout_uses_current_eu_factors",
-                "training_loadout_applies_mobility_equipment_fuel_and_driver_perks",
-                "reads_equipped_battle_performance_from_the_client_bundle",
-            ],
-        ),
-        (
-            "modules",
-            &[
-                "--exact",
-                "fitting_a_gun_conserves_shells_and_only_revises_real_changes",
-            ],
-        ),
-        ("wot_battles", &["projectile_tests"]),
-        (
-            "wot_battles",
-            &["rapier_scenarios::acceptance", "--test-threads=1"],
-        ),
-        ("wot_battles", &["munich_replay_obstacles"]),
-        ("wot_server_runtime", &["initializes_context_storage"]),
-        // The access lifecycle test installs a process-wide tracing subscriber.
-        ("admin_traces", &["exports_admin_http_request_inputs"]),
-        ("admin_traces", &["exports_admin_http_access_lifecycle"]),
-    ] {
-        suite.run(target, arguments, "wot_test").await?;
+fn remaining_journeys() -> Vec<&'static str> {
+    [ENCRYPTED_GARAGE, SESSION_FILTER]
+        .into_iter()
+        .chain(DATABASE_FILTERS.iter().copied())
+        .flat_map(|filter| ["--skip", filter])
+        .collect()
+}
+
+struct Runner<'a> {
+    binaries: build::Binaries,
+    resources: Option<&'a Path>,
+    address: Option<SocketAddrV4>,
+}
+
+impl Runner<'_> {
+    async fn run_selected(&self, selection: Suite) -> Result<()> {
+        if selection.includes(Suite::Resources) {
+            eprintln!("Resource integration tests");
+            const RAPIER: &str = "rapier_scenarios::acceptance";
+            for (target, filters) in [
+                ("wot_resources", &[][..]),
+                ("wot_client", &[]),
+                ("bot_quickybaby", &[]),
+                ("wot_accounts", &["infrastructure::client::"]),
+                (self.binaries.catalog_target(), &[]),
+                ("wot_battles", &["--skip", "::measure_", "--skip", RAPIER]),
+                ("wot_battles", &[RAPIER, "--test-threads=1"]),
+            ] {
+                self.run(Suite::Resources, target, filters).await?;
+            }
+        }
+        if selection.includes(Suite::Database) {
+            eprintln!("PostgreSQL integration tests");
+            self.run(
+                Suite::Database,
+                "wot_accounts",
+                &["grant_receipts_serialize_retries_and_roll_back_stale_operations"],
+            )
+            .await?;
+            self.run(
+                Suite::Database,
+                "wot_server_runtime",
+                &["initializes_context_storage"],
+            )
+            .await?;
+            for filter in DATABASE_FILTERS {
+                self.run(Suite::Database, "garage", &[filter]).await?;
+            }
+        }
+        if selection.includes(Suite::Services) {
+            eprintln!("HTTP and session integration tests");
+            // The access lifecycle test installs a process-wide tracing subscriber.
+            self.run(
+                Suite::Services,
+                "admin_traces",
+                &["exports_admin_http_request_inputs"],
+            )
+            .await?;
+            self.run(
+                Suite::Services,
+                "admin_traces",
+                &["exports_admin_http_access_lifecycle"],
+            )
+            .await?;
+            self.run(Suite::Services, "garage", &[SESSION_FILTER])
+                .await?;
+        }
+        if selection.includes(Suite::E2e) {
+            eprintln!("End-to-end journeys");
+            let remaining = remaining_journeys();
+            let (encrypted, others) = tokio::join!(
+                self.run_in(
+                    Suite::E2e,
+                    "garage",
+                    &["--exact", ENCRYPTED_GARAGE],
+                    "wot_encrypted"
+                ),
+                self.run(Suite::E2e, "garage", &remaining),
+            );
+            encrypted.and(others)?;
+        }
+        Ok(())
     }
 
-    // Both login journeys look up the same player names and collect process-wide spans.
-    let (encrypted, remaining) = tokio::join!(
-        suite.run("garage", &["--exact", ENCRYPTED_GARAGE], "wot_encrypted"),
-        suite.run(
-            "garage",
-            &["--exact", "--skip", ENCRYPTED_GARAGE],
-            "wot_test"
-        ),
-    );
-    encrypted.and(remaining)
-}
+    async fn run(&self, group: Suite, target: &str, arguments: &[&str]) -> Result<()> {
+        self.run_in(group, target, arguments, "wot_test").await
+    }
 
-struct Suite<'a> {
-    binaries: build::Binaries,
-    resources: &'a Path,
-    address: SocketAddrV4,
-}
-
-impl Suite<'_> {
-    async fn run(&self, target: &str, arguments: &[&str], database: &str) -> Result<()> {
+    async fn run_in(
+        &self,
+        group: Suite,
+        target: &str,
+        arguments: &[&str],
+        database: &str,
+    ) -> Result<()> {
         let binary = self.binaries.get(target)?;
         let label = format!("{target} {}", arguments.join(" "));
         let command = || {
@@ -108,25 +183,40 @@ impl Suite<'_> {
             .output()
             .await
             .with_context(|| format!("List {label}"))?;
+        let count = String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .filter(|line| line.ends_with(": test"))
+            .count();
         ensure!(
-            listing.status.success()
-                && String::from_utf8_lossy(&listing.stdout)
-                    .lines()
-                    .any(|line| line.ends_with(": test")),
+            listing.status.success() && count > 0,
             "No runnable tests for {label}: {}",
             String::from_utf8_lossy(&listing.stderr)
         );
-        eprintln!("Running {label}");
-        let status = command()
-            .env(
+        eprintln!("Running {count} in {}", label.trim());
+        let mut test = command();
+        test.env_remove("WOT_RESOURCE_DIR")
+            .env_remove("WOT_TEST_DATABASE_URL")
+            .env_remove("WOT_QUICKYBABY_BIN");
+        if group.needs_resources() {
+            test.env(
+                "WOT_RESOURCE_DIR",
+                self.resources.context("Missing test bundle")?,
+            );
+        }
+        if group.needs_database() {
+            let address = self.address.context("Missing PostgreSQL address")?;
+            test.env(
+                "WOT_TEST_DATABASE_URL",
+                format!("postgresql://wot_test:ci-only@{address}/{database}"),
+            );
+        }
+        if group == Suite::E2e {
+            test.env(
                 "WOT_QUICKYBABY_BIN",
                 &self.binaries.get("bot-quickybaby")?.path,
-            )
-            .env("WOT_RESOURCE_DIR", self.resources)
-            .env(
-                "WOT_TEST_DATABASE_URL",
-                format!("postgresql://wot_test:ci-only@{}/{database}", self.address),
-            )
+            );
+        }
+        let status = test
             .status()
             .await
             .with_context(|| format!("Start {label}"))?;
@@ -158,7 +248,7 @@ impl Database {
         })
     }
 
-    async fn start(&self) -> Result<SocketAddrV4> {
+    async fn start(&self, isolate_encrypted: bool) -> Result<SocketAddrV4> {
         let status = docker()
             .args([
                 "run",
@@ -204,22 +294,24 @@ impl Database {
                 .await
                 .context("Check PostgreSQL readiness")?;
             if status.success() {
-                let created = docker()
-                    .args([
-                        "exec",
-                        &self.name,
-                        "createdb",
-                        "-U",
-                        "wot_test",
-                        "wot_encrypted",
-                    ])
-                    .status()
-                    .await
-                    .context("Create isolated garage database")?;
-                ensure!(
-                    created.success(),
-                    "Create garage database failed with {created}"
-                );
+                if isolate_encrypted {
+                    let created = docker()
+                        .args([
+                            "exec",
+                            &self.name,
+                            "createdb",
+                            "-U",
+                            "wot_test",
+                            "wot_encrypted",
+                        ])
+                        .status()
+                        .await
+                        .context("Create isolated garage database")?;
+                    ensure!(
+                        created.success(),
+                        "Create garage database failed with {created}"
+                    );
+                }
                 let output = docker()
                     .args(["port", &self.name, "5432/tcp"])
                     .output()

@@ -24,6 +24,7 @@ wot-resources = { workspace = true, features = ["maps","catalog"] }
 wot-shared-kernel.workspace = true
 
 [dev-dependencies]
+wot-resources = { workspace = true, features = ["map-test-support"] }
 wot-screenplay.workspace = true
 tempfile = "3.27.0"
 opentelemetry_sdk = { workspace = true, features = ["testing"] }

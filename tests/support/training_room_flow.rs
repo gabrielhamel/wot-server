@@ -21,6 +21,20 @@ pub fn exercise(
     vehicle_id: i64,
     available: bool,
 ) {
+    for (args, result) in [(&[2, 7, 0, 50, 0][..], -1), (&[2, 7, 0, 0, 50][..], 1)] {
+        peer.command(
+            script,
+            "doCmdIntArr",
+            vec![
+                Value::Int16(200),
+                Value::Int16(520),
+                Value::Seq(args.iter().copied().map(Value::Int32).collect()),
+            ],
+        );
+        peer.until(script, |p| p.responses.contains(&(200, result)));
+    }
+    peer.until(script, |p| p.has_resource(200));
+    assert_eq!(peer.resource(200), wot_platform::pickle!((2, 0, [])));
     let create = |peer: &mut Peer, arena, comment: &str| {
         peer.command(
             script,
@@ -848,8 +862,7 @@ pub(super) fn training_launch_span<'a>(
         .expect("Training Room launch for the decoded command")
 }
 
-pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
-    let traces = telemetry_capture::exporter().get_finished_spans().unwrap();
+pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64, available: bool) {
     let by_id: std::collections::HashMap<_, _> = traces
         .iter()
         .map(|span| {
@@ -894,6 +907,33 @@ pub fn assert_traces(account_id: i64, guest_account_id: i64, available: bool) {
     let assert_delivery = |operation, outcome, response| {
         assert_player_delivery(account_id, operation, outcome, response)
     };
+    for (outcome, response_code) in [("empty", "1"), ("invalid_request", "-1")] {
+        let listing = assert_delivery(
+            "player_sessions.list_training_rooms",
+            outcome,
+            "onCmdResponse",
+        );
+        assert!(has(listing, "input.args.count", "5"));
+        let root = parent_of(listing).and_then(parent_of).unwrap();
+        assert!(has(root, "input.command_id", "520"));
+        assert!(has(root, "input.request_id", "200"));
+        let resource = traces
+            .iter()
+            .find(|span| span.name == "mercury.response.resource" && child_of(span, listing));
+        let reply_parent = if outcome == "empty" {
+            assert!(has(listing, "output.rooms.count", "0"));
+            resource.expect("The empty room list is delivered as a resource")
+        } else {
+            assert!(resource.is_none());
+            listing
+        };
+        assert!(traces.iter().any(|span| {
+            span.name == "mercury.response"
+                && child_of(span, reply_parent)
+                && has(span, "output.response_code", response_code)
+                && has(span, "output.delivery", "sent")
+        }));
+    }
     let rejection = if available {
         "invalid_request"
     } else {
@@ -2773,17 +2813,10 @@ fn assert_roster_ready(script: &ScriptDispatch, updates: &[Vec<u8>], killed_vehi
     assert_eq!(destroyed_vehicle, killed_vehicle);
 }
 
-pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
+pub fn assert_battle_traces(traces: &[SpanData], host: i64, guest: i64, fixture: BattleFixture) {
     let shell_damage = fixture.shell_damage;
-    let traces = telemetry_capture::exporter().get_finished_spans().unwrap();
-    super::battle_chat_flow::assert_trace(&traces, 7251, "battles.messenger", "broadcast", 3);
-    super::battle_chat_flow::assert_trace(
-        &traces,
-        7252,
-        "battles.messenger",
-        "no_tactical_unit",
-        1,
-    );
+    super::battle_chat_flow::assert_trace(traces, 7251, "battles.messenger", "broadcast", 3);
+    super::battle_chat_flow::assert_trace(traces, 7252, "battles.messenger", "no_tactical_unit", 1);
     let attribute = |span: &SpanData, key: &str| {
         span.attributes
             .iter()
@@ -2798,7 +2831,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
                 && has(span, "output.outcome", "host_required")
         })
         .unwrap();
-    let zero = training_launch_span(&traces, host, "5905");
+    let zero = training_launch_span(traces, host, "5905");
     assert!(has(zero, "output.players.handoff_count", "0"));
     assert!(has(zero, "output.outcome", "launched_partial"));
     assert!(matches!(
@@ -3064,7 +3097,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
             })
     }));
 
-    let launch = training_launch_span(&traces, host, "5109");
+    let launch = training_launch_span(traces, host, "5109");
     let avatars: Vec<_> = traces
         .iter()
         .filter(|s| {
@@ -3607,7 +3640,7 @@ pub fn assert_battle_traces(host: i64, guest: i64, fixture: BattleFixture) {
         ("5111", host, "team_unlocked", "0"),
         ("5112", host, "team_ready", "0"),
     ] {
-        let launch = training_launch_span(&traces, account, request);
+        let launch = training_launch_span(traces, account, request);
         assert!(has(launch, "output.outcome", outcome));
         let readiness = traces
             .iter()

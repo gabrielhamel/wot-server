@@ -112,7 +112,7 @@ fn create(
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 async fn dynamic_huds_receive_methods_and_properties_only_while_attached() {
-    let dispatch = super::super::tests::dispatch();
+    let dispatch = crate::application::bundle_dispatch();
     let mut world = World::new(&dispatch, None).unwrap();
     world.seat.bot_id = 7;
     let mut first = Bundle::new();

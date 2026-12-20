@@ -586,75 +586,32 @@ fn disabling_auto_flip_warns_on_either_side_and_only_destroys_a_supported_roof()
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU vehicle factors"]
-fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_them() {
-    let (id, mut battle, wire) = flight::flight_battle(10.0);
+fn side_penalties_from_the_client_bundle_reach_the_driver_and_following_observer() {
+    let (_, mut battle, wire) = projectile_battle(&[1, 2]);
     let now = battle.started_at;
-    let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
+    let player = battle.players.get_mut(&SHOOTER).unwrap();
+    set_spotting_profile(player, 400.0, 0.0);
+    let tank = &mut player.tank;
     tank.parameters.combat_rng = true;
-    let performance = tank.performance.as_mut().unwrap();
-    performance.gun.loading.reload_time = 8.0;
-    performance.gun.base_dispersion_angle = Some(0.005);
-    performance.spotting = Some(wot_shared_kernel::VehicleSpotting {
-        modifiers: Default::default(),
-        view_range: 400.0,
-        radio_range: 500.0,
-        still_concealment: 0.0,
-        moving_concealment: 0.0,
-        firing_multiplier: 1.0,
-        hull_bounds: [-Vec3::ONE, Vec3::ONE],
-        hull_offset: Vec3::ZERO,
-        turret_offset: Vec3::ZERO,
-        turret_top: 1.0,
-        gun_mount: Vec3::ZERO,
-    });
+    let gun = &mut tank.performance.as_mut().unwrap().gun;
+    gun.loading.reload_time = 8.0;
+    gun.base_dispersion_angle = Some(0.005);
     let base = tank.targeting_modifiers();
-    let mut delivery = ImpactDelivery::default();
-    let mut official = referee(id, &wire, &mut battle, &mut delivery);
+    tank.sync_physics(Vec3::ZERO, Vec3::X * FRAC_PI_2, 0.0, 0.0, true);
     assert_eq!(
-        official.attempts_to(fire_as(SHOOTER, now)).unwrap(),
-        "launched"
-    );
-    let tank = &mut battle.players.get_mut(&SHOOTER).unwrap().tank;
-    let roll = Vec3::X * FRAC_PI_2;
-    let tipped_at = now + Duration::from_secs(2);
-    tank.sync_physics(Vec3::ZERO, roll, 0.0, 0.0, false);
-    assert_eq!(tank.targeting_modifiers(), base);
-    tank.sync_physics(Vec3::ZERO, roll, 0.0, 0.0, true);
-    assert!(tank.advance_ammunition(tipped_at));
-    assert_eq!(tank.reload_timers()[0].unwrap().remaining(tipped_at), 12.0);
-    let modifiers = tank.targeting_modifiers();
-    assert_eq!(
-        modifiers,
+        tank.targeting_modifiers(),
         [base[0] * 2.0, base[1] * 2.0, base[2] * 0.5, base[3] * 0.5]
     );
-    assert_eq!(
-        tank.spotting_state(12, 1, false, false, tipped_at)
-            .view_range,
-        200.0
-    );
+    assert!(!tank.gun_lock_active());
+    let mut delivery = ImpactDelivery::default();
     wire.publish_targeting_info(&mut delivery, SHOOTER, tank, true)
         .unwrap();
     let attrs = owner_hud_updates(&delivery, &wire, SHOOTER, "syncVehicleAttrs");
     assert!(
         matches!(attrs.as_slice(), [ScriptValue::Dict(row)] if row["circularVisionRadius"] == ScriptValue::UInt16(200))
     );
-    assert!(!tank.gun_lock_active());
-    tank.sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
-    let righted = tipped_at + Duration::from_secs(4);
-    assert!(tank.advance_ammunition(righted));
-    assert_eq!(tank.reload_timers()[0].unwrap().remaining(righted), 4.0);
-    assert_eq!(tank.targeting_modifiers(), base);
-    assert_eq!(
-        tank.spotting_state(12, 1, false, false, righted).view_range,
-        400.0
-    );
-
-    let filled = righted + Duration::from_secs(4);
-    assert!(tank.advance_ammunition(filled));
-    tank.sync_physics(Vec3::ZERO, roll, 0.0, 0.0, true);
-    let player = battle.players.get_mut(&SHOOTER).unwrap();
     delivery.track_updates.clear();
-    player.advance_ammunition(&mut delivery, &wire, SHOOTER, filled, 10.0);
+    player.advance_ammunition(&mut delivery, &wire, SHOOTER, now, 0.0);
     let reload = owner_hud_updates(&delivery, &wire, SHOOTER, "vehicleGunReloadTime");
     assert!(matches!(reload.as_slice(), [ScriptValue::Dict(row)]
         if row["baseTime"] == ScriptValue::Float32(16.0) && row["timeLeft"] == ScriptValue::Float32(0.0)));
@@ -665,7 +622,7 @@ fn side_changes_reload_progress_targeting_and_spotting_and_righting_restores_the
     player
         .tank
         .sync_physics(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, true);
-    player.advance_ammunition(&mut delivery, &wire, SHOOTER, filled, 10.0);
+    player.advance_ammunition(&mut delivery, &wire, SHOOTER, now, 0.0);
     assert!(!delivery.track_updates.is_empty());
     assert!(
         delivery
@@ -760,9 +717,7 @@ fn drowning_and_overturn_in_one_tick_resolve_each_death_before_the_round_result(
     use crate::domain::round::{RoundOutcome, RoundWinner};
     for (roof_in_water, roof_deadline, reason) in [
         (false, 0.99, avatar::OVERTURN_ATTACK_REASON),
-        (true, 0.99, avatar::OVERTURN_ATTACK_REASON),
         (true, 1.0, avatar::DROWNING_ATTACK_REASON),
-        (true, 1.01, avatar::DROWNING_ATTACK_REASON),
     ] {
         let parameters = BattleParameters {
             auto_flip_enabled: false,

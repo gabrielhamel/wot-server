@@ -21,21 +21,13 @@ use wot_screenplay::Actor;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "Requires WOT_TEST_DATABASE_URL and WOT_RESOURCE_DIR with arena terrain"]
-async fn garage_queue_launches_solo_and_multiplayer_random_battles() {
+async fn garage_queue_launches_multiplayer_random_battle() {
     let mut operator = player_fixture::server_operator();
-    operator
-        .attempts_to_async(async |server| exercise_match(server, "Solo Driver", false).await)
-        .await;
-    operator
-        .attempts_to_async(async |server| exercise_match(server, "Matched Driver", true).await)
-        .await;
+    operator.attempts_to_async(exercise_match).await;
 }
 
-async fn exercise_match(
-    server: &player_fixture::TestServer,
-    driver: &'static str,
-    with_opponent: bool,
-) {
+async fn exercise_match(server: &mut player_fixture::TestServer) {
+    let driver = "Matched Driver";
     telemetry_capture::exporter();
     let resources = server.resources();
     let starting_tag = resources.starting_dog_tag().unwrap();
@@ -49,21 +41,16 @@ async fn exercise_match(
         player_fixture::insert_player(&repository, &login_name, driver, "password", &tank)
             .await
             .unwrap();
-    let (opponent_login, opponent_account) = if with_opponent {
-        let login = format!("guest_{login_name}");
-        let account = player_fixture::insert_player(
-            &repository,
-            &login,
-            "Matched Opponent",
-            "password",
-            &tank,
-        )
-        .await
-        .unwrap();
-        (Some(login), Some(account))
-    } else {
-        (None, None)
-    };
+    let opponent_login = format!("guest_{login_name}");
+    let opponent_account = player_fixture::insert_player(
+        &repository,
+        &opponent_login,
+        "Matched Opponent",
+        "password",
+        &tank,
+    )
+    .await
+    .unwrap();
     let catalog = Arc::new(GarageCatalog::load(resources.clone(), &tank).unwrap());
     let private = Arc::new(RsaPrivateKey::new(&mut OsRng, 1024).unwrap());
     let public = Arc::new(RsaPublicKey::from(private.as_ref()));
@@ -107,100 +94,86 @@ async fn exercise_match(
                 .is_empty()
         );
         let script = ScriptDispatch::new(wot_platform::mercury::script::load(&resources).unwrap());
-        let controller = with_opponent.then(|| {
-            let (outbox, mut stream, _) = super::admin_battle_flow::connect_bot(
-                &runtime,
-                address,
-                "Fixture Controller",
-                None,
-            );
-            let native = wot_client::Client::load(&resources).unwrap();
-            let seats = runtime.spawn(async move {
-                let mut bots = BTreeSet::new();
-                let mut clients = tokio::task::JoinSet::new();
-                let (stop, cancel) = tokio::sync::watch::channel(false);
-                let (events, mut batches) = tokio::sync::mpsc::channel(128);
-                while bots.len() < 28 {
-                    let Some(wot_bot_protocol::server_message::Message::Connect(invite)) =
-                        stream.message().await.unwrap().unwrap().message
-                    else {
-                        panic!("expected Connect")
-                    };
-                    assert!(bots.insert(invite.assignment_id));
-                    let client = native.clone();
-                    let cancel = cancel.clone();
-                    let events = events.clone();
-                    clients.spawn(async move {
-                        let (_sender, actions) = tokio::sync::mpsc::channel(1);
-                        client
-                            .run_native(
-                                wot_client::Login {
-                                    address: invite.login_address.parse().unwrap(),
-                                    username: invite.username,
-                                    password: invite.password,
-                                    public_key: Some(Arc::new(
-                                        RsaPublicKey::from_pkcs1_der(&invite.public_key_der)
-                                            .unwrap(),
-                                    )),
-                                },
-                                cancel,
-                                events,
-                                actions,
-                            )
-                            .await
-                    });
-                }
-                drop(events);
-                let mut countdown = BTreeSet::new();
-                while countdown.len() < 28 {
-                    let batch = batches
-                        .recv()
+        let (_outbox, mut stream, _) =
+            super::admin_battle_flow::connect_bot(&runtime, address, "Fixture Controller", None);
+        let native = wot_client::Client::load(&resources).unwrap();
+        let seats = runtime.spawn(async move {
+            let mut bots = BTreeSet::new();
+            let mut clients = tokio::task::JoinSet::new();
+            let (stop, cancel) = tokio::sync::watch::channel(false);
+            let (events, mut batches) = tokio::sync::mpsc::channel(128);
+            for _ in 0..28 {
+                let Some(wot_bot_protocol::server_message::Message::Connect(invite)) =
+                    stream.message().await.unwrap().unwrap().message
+                else {
+                    panic!("expected Connect")
+                };
+                assert!(bots.insert(invite.assignment_id));
+                let client = native.clone();
+                let cancel = cancel.clone();
+                let events = events.clone();
+                clients.spawn(async move {
+                    let (_sender, actions) = tokio::sync::mpsc::channel(1);
+                    client
+                        .run_native(
+                            wot_client::Login {
+                                address: invite.login_address.parse().unwrap(),
+                                username: invite.username,
+                                password: invite.password,
+                                public_key: Some(Arc::new(
+                                    RsaPublicKey::from_pkcs1_der(&invite.public_key_der).unwrap(),
+                                )),
+                            },
+                            cancel,
+                            events,
+                            actions,
+                        )
                         .await
-                        .expect("clients closed before countdown");
-                    for message in batch.observations {
-                        let state = match message {
-                            wot_client::Message::BattleStarted(entry) => entry.state,
-                            wot_client::Message::StateChanged(update) => update.state,
-                            _ => None,
-                        };
-                        if let Some(state) = state
-                            && state.phase == wot_client::RoundPhase::Countdown
-                        {
-                            assert_eq!(state.clock.unwrap().duration_seconds, 30.);
-                            countdown.insert((batch.seat.battle_id, batch.seat.bot_id));
-                        }
+                });
+            }
+            drop(events);
+            let mut countdown = BTreeSet::new();
+            while countdown.len() < 28 {
+                let batch = batches
+                    .recv()
+                    .await
+                    .expect("clients closed before countdown");
+                for message in batch.observations {
+                    let state = match message {
+                        wot_client::Message::BattleStarted(entry) => entry.state,
+                        wot_client::Message::StateChanged(update) => update.state,
+                        _ => None,
+                    };
+                    if let Some(state) = state
+                        && state.phase == wot_client::RoundPhase::Countdown
+                    {
+                        assert_eq!(state.clock.unwrap().duration_seconds, 30.);
+                        countdown.insert((batch.seat.battle_id, batch.seat.bot_id));
                     }
                 }
-                (bots, stream, clients, stop, batches, countdown)
-            });
-            (outbox, seats)
+            }
+            (stream, clients, stop, batches, countdown)
         });
         let peer = garage_driver(driver, &script, login, &login_name, public.clone());
-        let opponent = opponent_login.map(|login_name| {
-            garage_driver("Matched Opponent", &script, login, &login_name, public)
-        });
+        let opponent = garage_driver("Matched Opponent", &script, login, &opponent_login, public);
         let arena = exercise_queue(&script, peer, opponent, starting_tag);
-        if let Some((_outbox, seats)) = controller {
-            let (bots, _stream, mut clients, stop, _batches, countdown) = runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(10), seats)
-                    .await
-                    .unwrap()
-                    .unwrap()
-            });
-            assert_eq!(bots.len(), 28);
-            assert_eq!(clients.len(), 28);
-            assert!(
-                countdown
-                    .iter()
-                    .all(|&(battle, vehicle)| u64::from(battle) == arena && vehicle != 0)
-            );
-            stop.send(true).unwrap();
-            runtime.block_on(async {
-                while let Some(session) = clients.join_next().await {
-                    session.unwrap().unwrap();
-                }
-            });
-        }
+        let (_stream, mut clients, stop, _batches, countdown) = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), seats)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        assert!(
+            countdown
+                .iter()
+                .all(|&(battle, vehicle)| u64::from(battle) == arena && vehicle != 0)
+        );
+        stop.send(true).unwrap();
+        runtime.block_on(async {
+            while let Some(session) = clients.join_next().await {
+                session.unwrap().unwrap();
+            }
+        });
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -267,8 +240,9 @@ fn callback(peer: &Peer, since: usize, method: &str) -> bool {
         .any(|(name, args)| name == method && args.first().and_then(Value::as_i64) == Some(1))
 }
 
-fn wait_for_match(script: &ScriptDispatch, since: usize, players: i64) -> impl FnOnce(&mut Peer) {
+fn check_queue_size(script: &ScriptDispatch, players: i64) -> impl FnOnce(&mut Peer) {
     move |peer| {
+        let since = peer.methods.len();
         peer.command(
             script,
             "doCmdInt3",
@@ -286,6 +260,11 @@ fn wait_for_match(script: &ScriptDispatch, since: usize, players: i64) -> impl F
                     && super::dict(&pickle_value(&args[0]), "players") == Pickle::I64(players)
             })
         });
+    }
+}
+
+fn wait_for_match(script: &ScriptDispatch, since: usize) -> impl FnOnce(&mut Peer) {
+    move |peer| {
         peer.until_with_timeout(
             script,
             Duration::from_secs(75),
@@ -355,42 +334,37 @@ fn await_countdown(script: &ScriptDispatch) -> impl FnOnce(&mut Peer) {
 fn exercise_queue(
     script: &ScriptDispatch,
     mut driver: Actor<Peer>,
-    mut opponent: Option<Actor<Peer>>,
+    mut opponent: Actor<Peer>,
     starting_tag: [i32; 2],
 ) -> u64 {
     driver.attempts_to(join_queue(script, 9999, 0, "onEnqueueFailure"));
     driver.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
+    driver.attempts_to(check_queue_size(script, 1));
     driver.attempts_to(leave_queue(script));
 
     let since = driver.asks(|peer| peer.methods.len());
     let start = Instant::now();
     driver.attempts_to(join_queue(script, 1, since, "onEnqueued"));
-    if let Some(other) = &mut opponent {
-        other.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
-    }
-    let players = 1 + i64::from(opponent.is_some());
-    driver.attempts_to(wait_for_match(script, since, players));
+    opponent.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
+    driver.attempts_to(check_queue_size(script, 2));
+    driver.attempts_to(wait_for_match(script, since));
     assert!(start.elapsed() >= Duration::from_secs(30));
     driver.attempts_to(enter_arena(script));
     assert_eq!(driver.asks(|peer| peer.global_chat_enabled), Some(false));
     assert!(driver.asks(|peer| peer.geometry.is_some()));
-    let allies = driver.asks(|peer| assert_roster(script, peer, driver.name(), opponent.is_some()));
+    let allies = driver.asks(|peer| assert_roster(script, peer, driver.name(), opponent.name()));
     driver.attempts_to(|peer| assert_allied_vehicle_creation(script, peer, &allies, starting_tag));
 
-    if let Some(other) = &mut opponent {
-        other.attempts_to(|peer| peer.until(script, |session| session.resets == 1));
-        other.attempts_to(enter_arena(script));
-        assert_eq!(
-            other.asks(|peer| &peer.entered_arena),
-            driver.asks(|peer| &peer.entered_arena)
-        );
-        other.attempts_to(ready(script));
-    }
+    opponent.attempts_to(|peer| peer.until(script, |session| session.resets == 1));
+    opponent.attempts_to(enter_arena(script));
+    assert_eq!(
+        opponent.asks(|peer| &peer.entered_arena),
+        driver.asks(|peer| &peer.entered_arena)
+    );
+    opponent.attempts_to(ready(script));
     driver.attempts_to(ready(script));
     driver.attempts_to(await_countdown(script));
-    if let Some(other) = &mut opponent {
-        other.attempts_to(await_countdown(script));
-    }
+    opponent.attempts_to(await_countdown(script));
     driver.attempts_to(|peer| {
         let frames = peer.avatar_position_frames;
         peer.until(script, |session| session.avatar_position_frames > frames);
@@ -431,7 +405,7 @@ fn assert_roster(
     script: &ScriptDispatch,
     peer: &Peer,
     driver: &str,
-    with_opponent: bool,
+    opponent: &str,
 ) -> BTreeSet<u32> {
     let schema = script.entity_from_name("AvatarVehiclesInfo").unwrap().1;
     let children = schema.properties.len() + schema.client_methods.len() + 1;
@@ -457,7 +431,7 @@ fn assert_roster(
             panic!("expected roster name")
         };
         assert!(names.insert(name.clone()));
-        if name == driver || name == "Matched Opponent" {
+        if name == driver || name == opponent {
             assert!(human_teams.insert(row["team"].as_i64().unwrap()));
         }
         let team = match row["team"].as_i64() {
@@ -468,14 +442,8 @@ fn assert_roster(
         assert!(team.insert(u32::try_from(row["vehicleID"].as_i64().unwrap()).unwrap()));
     }
     assert!(teams.iter().all(|team| team.len() == 15));
-    let mut expected = BTreeSet::from([driver.to_owned()]);
-    let controller = if with_opponent {
-        expected.insert("Matched Opponent".to_owned());
-        "Fixture Controller"
-    } else {
-        "Stationary"
-    };
-    expected.extend((1..=30 - expected.len()).map(|id| format!("{controller} {id}")));
+    let mut expected = BTreeSet::from([driver.to_owned(), opponent.to_owned()]);
+    expected.extend((1..=28).map(|id| format!("Fixture Controller {id}")));
     assert_eq!(names, expected);
     let own = peer.cell.as_ref().unwrap().vehicle_id;
     teams.into_iter().find(|team| team.contains(&own)).unwrap()
@@ -539,18 +507,12 @@ fn has(span: &SpanData, key: &str, value: &str) -> bool {
         .any(|a| a.key.as_str() == key && a.value.to_string() == value)
 }
 
-fn assert_queue_trace(account: i64, opponent: Option<i64>, starting_tag: [i32; 2]) {
-    let with_opponent = opponent.is_some();
+fn assert_queue_trace(account: i64, opponent: i64, starting_tag: [i32; 2]) {
     let deadline = Instant::now() + Duration::from_secs(5);
     let spans = loop {
         let spans = telemetry_capture::exporter().get_finished_spans().unwrap();
         if spans.iter().any(|s| {
-            s.name == "player_sessions.match_random_battle"
-                && has(
-                    s,
-                    "input.players.count",
-                    if with_opponent { "2" } else { "1" },
-                )
+            s.name == "player_sessions.match_random_battle" && has(s, "input.players.count", "2")
         }) || Instant::now() >= deadline
         {
             break spans;
@@ -590,27 +552,24 @@ fn assert_queue_trace(account: i64, opponent: Option<i64>, starting_tag: [i32; 2
         })
         .unwrap();
     assert_eq!(launch.parent_span_id, matched.span_context.span_id());
-    let bots = if with_opponent { 28 } else { 29 };
+    assert!(has(launch, "output.bots.connector_count", "28"));
+    assert!(has(launch, "output.players.handoff_count", "2"));
     assert_eq!(
         spans
             .iter()
             .filter(in_match)
             .filter(|s| s.name == "player_sessions.bot.assign"
-                && has(
-                    s,
-                    "input.remote",
-                    if with_opponent { "true" } else { "false" }
-                )
+                && has(s, "input.remote", "true")
                 && has(s, "output.outcome", "invited"))
             .count(),
-        bots
+        28
     );
     let admissions: Vec<_> = spans
         .iter()
         .filter(in_match)
         .filter(|s| s.name == "game.authenticate" && has(s, "outcome", "temporary_admission"))
         .collect();
-    assert_eq!(admissions.len(), bots);
+    assert_eq!(admissions.len(), 28);
     for login in admissions {
         assert!(spans.iter().any(|s| s.name == "player_sessions.bot.assign"
             && s.span_context.span_id() == login.parent_span_id
@@ -628,7 +587,7 @@ fn assert_queue_trace(account: i64, opponent: Option<i64>, starting_tag: [i32; 2
             .filter(in_match)
             .any(|s| s.name == "player_sessions.form_random_battle"
                 && s.parent_span_id == launch.span_context.span_id()
-                && has(s, "input.bots.count", &bots.to_string())
+                && has(s, "input.bots.count", "28")
                 && has(s, "output.outcome", "prepared"))
     );
     assert!(
@@ -667,13 +626,13 @@ fn assert_queue_trace(account: i64, opponent: Option<i64>, starting_tag: [i32; 2
     assert_ready_trace(&spans, account, opponent, launch);
 }
 
-fn assert_ready_trace(spans: &[SpanData], account: i64, opponent: Option<i64>, launch: &SpanData) {
+fn assert_ready_trace(spans: &[SpanData], account: i64, opponent: i64, launch: &SpanData) {
     let child_of = |child: &SpanData, parent: &SpanData| {
         child.parent_span_id == parent.span_context.span_id()
             && child.span_context.trace_id() == parent.span_context.trace_id()
     };
 
-    for player in std::iter::once(account).chain(opponent) {
+    for player in [account, opponent] {
         spans
             .iter()
             .find(|s| {

@@ -177,29 +177,19 @@ mod acceptance {
     }
 
     #[test]
-    #[ignore = "Requires WOT_RESOURCE_DIR"]
     fn flat_ground_retains_acceleration_braking_and_pivots() {
-        let (id, mut simulation) = prepare(2);
-        let mut acceleration_distances = Vec::new();
-        for material in [0, 2] {
-            let battle = simulation.active.get_mut(&id).unwrap();
-            battle.ground = Arc::new(terrain::Terrain::flat_with_material(material));
-            battle.obstacles = obstacles::Scenery::default();
-            battle.physics = physics::ArenaPhysics::new(
-                &battle.ground,
-                &battle.obstacles,
-                battle.map.bounds,
-                battle.parameters,
-            )
-            .unwrap();
+        for (material, expected_distance, expected_braking, expected_rotation) in
+            [(0, 8.54, 0.95, 0.91), (2, 3.95, 0.29, 0.45)]
+        {
+            let mut battle = test_arena::with_scene(
+                &[1],
+                terrain::Terrain::flat_with_material(material),
+                obstacles::Scenery::default(),
+            );
             let id = ParticipantId(1);
-            battle.players.get_mut(&ParticipantId(2)).unwrap().observer = true;
             let driver = battle.players.get_mut(&id).unwrap();
-            let mut entrant = Entrant::sample();
-            entrant.vehicle.performance = Some(profile());
-            driver.tank = entrant.tank();
             place(driver, Vec3::ZERO, 0.0);
-            let mut crew = take_control(battle, id);
+            let mut crew = take_control(&mut battle, id);
             crew.attempts_to(drive_for(1..=10));
             crew.attempts_to(control(1));
             crew.attempts_to(drive_for(11..=30));
@@ -212,22 +202,20 @@ mod acceptance {
             let player = &battle.players[&id];
             let braking = stopped.z - at_speed;
             let rotation = player.vehicle.direction.z;
-            eprintln!(
-                "material={material} acceleration distance={at_speed:.3} metres, braking distance={braking:.3} metres, pivot={rotation:.3} radians"
-            );
-            assert!(at_speed > 1.0 && braking >= 0.0 && rotation > 0.1);
             assert!(stopped.xz().distance(player.vehicle.position.xz()) < 0.35);
-            let (expected_distance, expected_braking, expected_rotation) = if material == 0 {
-                (8.54_f32, 0.95_f32, 0.91_f32)
-            } else {
-                (3.95, 0.29, 0.45)
-            };
-            assert!((at_speed - expected_distance).abs() < 0.25);
-            assert!((braking - expected_braking).abs() < 0.15);
-            assert!((rotation - expected_rotation).abs() < 0.10);
-            acceleration_distances.push(at_speed);
+            assert!(
+                (at_speed - expected_distance).abs() < 0.25,
+                "material={material}, acceleration distance={at_speed}"
+            );
+            assert!(
+                (braking - expected_braking).abs() < 0.15,
+                "material={material}, braking distance={braking}"
+            );
+            assert!(
+                (rotation - expected_rotation).abs() < 0.10,
+                "material={material}, pivot={rotation}"
+            );
         }
-        assert!(acceleration_distances[0] > acceleration_distances[1]);
     }
 
     #[test]

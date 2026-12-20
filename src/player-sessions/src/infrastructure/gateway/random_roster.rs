@@ -1,5 +1,9 @@
 use super::{battles::vehicle_loadout, *};
-use crate::domain::matchmaking::{Teams, TierWindow};
+use crate::{
+    application::connectors::Reservation,
+    contract::BotConnectors,
+    domain::matchmaking::{Teams, TierWindow},
+};
 use wot_accounts::contract::{CustomBattleLoadout, MatchmakingVehicle};
 use wot_battles::contract::{
     BattleLaunch, BattleMode, BattleParameters, BattleParticipant, RANDOM_TEAM_SIZE,
@@ -30,20 +34,13 @@ impl Gateway {
             .collect();
         let mut seats = Vec::new();
         let mut bots = Vec::new();
-        let mut name_counts = HashMap::new();
         let mut assignments = 0;
-        for _ in players.len()..RANDOM_BATTLE_SEATS {
-            let (controller, remote) = match self.connectors.reserve_random() {
-                Some((name, reservation)) => {
-                    assignments += 1;
-                    (name, Some(reservation))
-                }
-                None => ("Stationary".to_owned(), None),
-            };
+        for (name, remote) in bot_controllers(players.len(), self.connectors.clone()) {
+            assignments += usize::from(remote.is_some());
             let seat = self.reserve_seat(remote)?;
             bots.push(BotSeat {
                 identity: seat.identity,
-                name: numbered_name(&mut name_counts, controller),
+                name,
             });
             seats.push(seat);
         }
@@ -57,10 +54,20 @@ impl Gateway {
     }
 }
 
-fn numbered_name(counts: &mut HashMap<String, usize>, controller: String) -> String {
-    let count = counts.entry(controller.clone()).or_default();
-    *count += 1;
-    format!("{controller} {count}")
+fn bot_controllers(
+    players: usize,
+    connectors: BotConnectors,
+) -> impl Iterator<Item = (String, Option<Reservation>)> {
+    let mut counts = HashMap::<String, usize>::new();
+    (players..RANDOM_BATTLE_SEATS).map(move |_| {
+        let (controller, remote) = match connectors.reserve_random() {
+            Some((name, reservation)) => (name, Some(reservation)),
+            None => ("Stationary".to_owned(), None),
+        };
+        let count = counts.entry(controller.clone()).or_default();
+        *count += 1;
+        (format!("{controller} {count}"), remote)
+    })
 }
 
 #[tracing::instrument(name = "player_sessions.form_random_battle", skip_all, fields(
@@ -167,21 +174,72 @@ fn assemble_teams(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::RandomQueue;
+    use wot_bot_protocol::MAX_SEATS_PER_CONNECTOR;
     use wot_screenplay::Actor;
 
     #[test]
-    fn numbers_are_per_controller_and_include_stationary_seats() {
-        let mut matchmaker = Actor::named("Matchmaker").who_can(HashMap::new());
-        let names = ["Quickybaby", "Other", "Quickybaby", "Stationary", "Other"]
-            .map(|name| matchmaker.attempts_to(|counts| numbered_name(counts, name.into())));
+    fn solo_driver_gets_29_stationary_teammates_and_opponents_at_the_queue_deadline() {
+        let entered = Instant::now();
+        let deadline = entered + Duration::from_secs(30);
+        let mut matchmaker = Actor::named("Matchmaker").who_can(RandomQueue::new(30));
+        assert!(matchmaker.attempts_to(|queue| queue.join(1, "Solo Driver", entered)));
+        let due = |now| {
+            move |queue: &mut RandomQueue<_, _>| queue.take_due(now, RANDOM_BATTLE_SEATS, |_| true)
+        };
+        assert!(
+            matchmaker
+                .attempts_to(due(deadline - Duration::from_millis(1)))
+                .is_empty()
+        );
+        let players = matchmaker.attempts_to(due(deadline));
+        assert_eq!(players, ["Solo Driver"]);
+        let names = bot_controllers(players.len(), BotConnectors::default())
+            .map(|(name, reservation)| {
+                assert!(reservation.is_none());
+                name
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            (1..=29)
+                .map(|id| format!("Stationary {id}"))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn each_connector_and_the_stationary_fallback_number_their_own_seats() {
+        let registry = BotConnectors::default();
+        let (sender, _inbox) = tokio::sync::mpsc::channel(1);
+        let connectors = ["First", "Second"].map(|name| {
+            registry
+                .register(name, "127.0.0.1:20018".parse().unwrap(), sender.clone())
+                .unwrap()
+        });
+        let mut occupied = Vec::new();
+        for connector in &connectors {
+            occupied.extend(
+                (0..MAX_SEATS_PER_CONNECTOR - 2).map(|_| registry.reserve(&connector.id).unwrap()),
+            );
+        }
+        let matchmaker = Actor::named("Matchmaker").who_can(registry);
+        let seats =
+            matchmaker.asks(|registry| bot_controllers(24, registry.clone()).collect::<Vec<_>>());
+        let mut names = seats
+            .iter()
+            .map(|(name, remote)| (name.as_str(), remote.is_some()))
+            .collect::<Vec<_>>();
+        names.sort_unstable();
         assert_eq!(
             names,
             [
-                "Quickybaby 1",
-                "Other 1",
-                "Quickybaby 2",
-                "Stationary 1",
-                "Other 2"
+                ("First 1", true),
+                ("First 2", true),
+                ("Second 1", true),
+                ("Second 2", true),
+                ("Stationary 1", false),
+                ("Stationary 2", false),
             ]
         );
     }

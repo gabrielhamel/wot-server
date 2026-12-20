@@ -140,15 +140,11 @@ name = "admin_traces"
 required-features = ["integration-test-support"]
 
 [[test]]
-name = "ammunition"
+name = "catalog"
 required-features = ["integration-test-support"]
 
 [[test]]
 name = "garage"
-required-features = ["integration-test-support"]
-
-[[test]]
-name = "modules"
 required-features = ["integration-test-support"]
 
 [[test]]
@@ -157,10 +153,6 @@ required-features = ["integration-test-support"]
 
 [[test]]
 name = "transport_resilience"
-required-features = ["integration-test-support"]
-
-[[test]]
-name = "vehicles"
 required-features = ["integration-test-support"]
 
 [dependencies]

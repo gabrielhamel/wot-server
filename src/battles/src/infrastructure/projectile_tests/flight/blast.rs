@@ -4,48 +4,6 @@ use wot_shared_kernel::{ArmorDevice, Device, DeviceHealth};
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
-fn nonpenetrating_explosions_limit_new_crew_injuries_per_hit() {
-    use crate::domain::{armor::ImpactSegment, devices::DeviceStrike};
-
-    let (_, mut battle, _) = flight_battle(0.0);
-    let now = battle.started_at;
-    let victim = battle.players.get_mut(&VICTIM).unwrap();
-    victim.crew_size = 3;
-    let crew_hit = |role, explosive| {
-        Some(DeviceStrike {
-            explosion: explosive,
-            device: Device::Crew(role),
-            can_ignite_engine: false,
-            health: None,
-            damage: 1,
-            impact: ImpactSegment {
-                part: 1,
-                start: [0; 3],
-                end: [0; 3],
-            },
-        })
-    };
-    let strikes = [crew_hit(1, true), crew_hit(2, true), crew_hit(3, true)];
-    let cause = tracing::Span::current();
-    let mut crew = Actor::named("Crew under splash damage").who_can(victim);
-    let first = crew
-        .attempts_to(|victim| victim.apply_projectile_criticals(&strikes, true, 12, now, &cause));
-    assert_eq!(first.injured_crew, [1, 2]);
-    let second = crew
-        .attempts_to(|victim| victim.apply_projectile_criticals(&strikes, true, 12, now, &cause));
-    assert_eq!(second.injured_crew, [3]);
-    let shooter = battle.players.get_mut(&SHOOTER).unwrap();
-    shooter.crew_size = 3;
-    let strikes = [crew_hit(1, true), crew_hit(2, true), crew_hit(3, true)];
-    let mut crew = Actor::named("Crew under direct fire").who_can(shooter);
-    let penetrating = crew.attempts_to(|shooter| {
-        shooter.apply_projectile_criticals(&strikes, false, 22, now, &cause)
-    });
-    assert_eq!(penetrating.injured_crew, [1, 2, 3]);
-}
-
-#[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn ground_blast_can_critical_a_track_without_removing_hull_hp() {
     let spans = record_flight(|| {
         let (id, mut battle, wire) = flight_battle(0.0);

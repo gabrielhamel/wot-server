@@ -138,15 +138,14 @@ fn leaving_holds_the_tank_until_the_last_driver_leaves_its_team() {
 }
 
 #[test]
-#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn time_limit_publishes_one_result_and_returns_the_roster_after_the_results_period() {
-    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    let (id, mut battle) = test_arena::active(&[1, 2]);
     let limit = battle.started_at + TICK;
     battle.round.deadline = limit;
     let mut host = Actor::named("Arena host").who_can(BattleSimulation {
         active: [(id, battle)].into(),
         engagements: [(SHOOTER, id), (VICTIM, id)].into(),
-        wire: Some(wire),
+        wire: None,
     });
     let mut delivery = ImpactDelivery::default();
     let analyst = telemetry_analyst("time-limit");

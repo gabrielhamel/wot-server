@@ -472,9 +472,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn live_arena_ticks_while_preparation_is_blocked() {
-        use super::super::{Battle, Round, maps::ArenaMap, obstacles::Scenery, terrain::Terrain};
+        use super::super::test_arena;
         use crate::application::BattleMode;
-        use glam::Vec2;
 
         let handle = Handle::current();
         let (started, mut loading) = mpsc::channel(1);
@@ -493,50 +492,12 @@ mod tests {
             BTreeMap::new(),
             preparation,
         );
-        let now = Instant::now();
         let mut host = wot_screenplay::Actor::named("Arena host").who_can(worker);
         host.attempts_to(|worker| worker.reserve_start())
             .unwrap()
             .start(PreparedBattle {
                 id: 1,
-                battle: Battle {
-                    scenery_shot_rules: Default::default(),
-                    parameters: Default::default(),
-                    map: ArenaMap {
-                        season: Default::default(),
-                        name: "Test Map".into(),
-                        random_duration: None,
-                        geometry: String::new(),
-                        spawns: [Vec2::ZERO; 2],
-                        bounds: [Vec2::ZERO; 2],
-                        base_ids: Vec::new(),
-                    },
-                    ground: Arc::new(Terrain::empty()),
-                    obstacles: Scenery::default(),
-                    physics: crate::infrastructure::physics::ArenaPhysics::new(
-                        &Terrain::empty(),
-                        &Scenery::default(),
-                        [Vec2::splat(-1.0), Vec2::ONE],
-                        Default::default(),
-                    )
-                    .unwrap(),
-                    areas: Default::default(),
-                    spotting: Default::default(),
-                    pending_spotting_alerts: Default::default(),
-                    ramming_feedback: Default::default(),
-                    arena_type: 1,
-                    players: Default::default(),
-                    started_at: now,
-                    last_snapshot_tick: None,
-                    round: Round::new(now, Duration::from_secs(300), &Default::default()),
-                    launch: None,
-                    pings: Default::default(),
-                    prebattle_markers: Vec::new(),
-                    shot_sequence: 0,
-                    projectiles: Default::default(),
-                    finish_span: None,
-                    roster_count: 0,
-                },
+                battle: test_arena::empty(),
             });
 
         let timeout = Duration::from_secs(3);

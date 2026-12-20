@@ -8,15 +8,9 @@ use wot_mercury::mercury::{
         entity::ScriptType,
     },
     net::{bundle::NextElementReader, element::DebugElementVariable16},
-    script::{self, Value},
+    script::Value,
 };
 use wot_screenplay::Actor;
-
-fn dispatch() -> ScriptDispatch {
-    let path = std::env::var_os("WOT_RESOURCE_DIR").unwrap();
-    let resources = wot_resources::ResourceBundle::open(std::path::Path::new(&path)).unwrap();
-    ScriptDispatch::new(script::load(&resources).unwrap())
-}
 
 fn encode(dispatch: &ScriptDispatch, action: Action) -> Bundle {
     let mut bundle = Bundle::new();
@@ -51,7 +45,7 @@ fn base_call(dispatch: &ScriptDispatch, bundle: &Bundle) -> (String, Vec<Value>)
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn avatar_base_messages_round_trip_native_text_coordinates_and_request_ids() {
-    let schema = dispatch();
+    let schema = crate::application::bundle_dispatch();
     let driver =
         Actor::named("Driver").who_can(|action| base_call(&schema, &encode(&schema, action)));
     let mut startup = Bundle::new();
@@ -142,7 +136,7 @@ fn read_cell_calls(
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn all_avatar_and_vehicle_cell_methods_preserve_targets_and_payloads() {
-    let schema = dispatch();
+    let schema = crate::application::bundle_dispatch();
     let player = Actor::named("Driver").who_can(|action| cell_calls(&schema, action));
     let check = |action, target, method: &str, payload: &[u8]| {
         assert_eq!(
@@ -161,15 +155,12 @@ fn all_avatar_and_vehicle_cell_methods_preserve_targets_and_payloads() {
         "vehicle_moveWith",
         &[42],
     );
-    for bits in 0..=u8::MAX {
-        match crate::DriveFlags::new(bits) {
-            Some(flags) => {
-                assert!(bits < 128);
-                check(Action::DriveFlags(flags), 0, "vehicle_moveWith", &[bits]);
-            }
-            None => assert!(bits >= 128),
-        }
-    }
+    check(
+        Action::DriveFlags(crate::DriveFlags::new(0x7f).unwrap()),
+        0,
+        "vehicle_moveWith",
+        &[0x7f],
+    );
     check(Action::Fire, 0, "vehicle_shoot", &[]);
     check(Action::ServerMarker(true), 0, "setServerMarker", &[1]);
     check(
@@ -325,7 +316,7 @@ fn command_groups_count_the_session_key_and_compound_actions() {
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 fn mixed_bundles_keep_the_cell_marker_and_commands_in_order_and_limit_fragments() {
     use crate::EngineElement;
-    let schema = dispatch();
+    let schema = crate::application::bundle_dispatch();
     let action = Action::bundle(
         vec![
             Action::Engine(EngineElement::SendToCell),

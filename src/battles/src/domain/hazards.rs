@@ -74,23 +74,23 @@ mod tests {
     #[test]
     fn earlier_hazard_wins_and_drowning_wins_a_tie() {
         let drowning = DrowningExpiry {
-            deadline: Duration::from_secs(2),
+            deadline: Duration::from_secs(1),
             track_attacker: Some(12),
             pusher: Some(13),
         };
-        let now = Duration::from_secs(3);
+        let now = Duration::from_millis(1050);
         let referee = Actor::named("Referee").who_can(now);
         let decide =
             |deadline| referee.asks(death_of(5, Some(&drowning), Some(roof(deadline, Some(21)))));
         assert_eq!(
-            decide(1.0),
+            decide(0.99),
             Some(HazardDeath::Overturn {
                 attacker: 21,
-                duration_seconds: 1.0
+                duration_seconds: 0.99
             })
         );
-        assert_eq!(decide(2.0), Some(HazardDeath::Drowning { attacker: 12 }));
-        assert_eq!(decide(3.0), Some(HazardDeath::Drowning { attacker: 12 }));
+        assert_eq!(decide(1.0), Some(HazardDeath::Drowning { attacker: 12 }));
+        assert_eq!(decide(1.01), Some(HazardDeath::Drowning { attacker: 12 }));
     }
 
     #[test]

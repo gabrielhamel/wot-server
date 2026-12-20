@@ -1,8 +1,7 @@
 use super::{GarageMutation, OwnedVehicleChange};
 use crate::{
-    AccountSnapshot, EquipmentUpgradeSource, FREE_VEHICLE_SLOTS, GarageCatalog, ModuleInstallation,
-    ProgressionChange, ProgressionCommand, ProgressionError, VEHICLE_SLOT_CREDITS, VehicleCost,
-    offer_fulfillment::collector_tier_unlocked,
+    AccountSnapshot, EquipmentUpgradeSource, GarageCatalog, ModuleInstallation, ProgressionChange,
+    ProgressionCommand, ProgressionError, offer_fulfillment::collector_tier_unlocked,
 };
 
 pub(crate) enum NativeDepotKind {
@@ -240,12 +239,7 @@ pub(crate) fn plan_progression(
             mutation = GarageMutation::PremiumAccount;
         }
         ProgressionCommand::BuyVehicleSlot => {
-            let credits = if snapshot.balances.slots < FREE_VEHICLE_SLOTS {
-                0
-            } else {
-                VEHICLE_SLOT_CREDITS
-            };
-            snapshot.buy_vehicle_slot(VehicleCost { credits, gold: 0 })?;
+            snapshot.buy_vehicle_slot()?;
         }
         ProgressionCommand::BuyVehicle {
             vehicle,

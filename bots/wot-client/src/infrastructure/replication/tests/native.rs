@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 async fn every_battle_method_preserves_target_slot_arguments_and_packet_bytes() {
-    let dispatch = dispatch();
+    let dispatch = crate::application::bundle_dispatch();
     let mut world = World::new(&dispatch, None).unwrap();
     world.avatar = 51;
     let mut driver = Actor::named("Driver").who_can(world);
@@ -89,7 +89,7 @@ async fn every_battle_method_preserves_target_slot_arguments_and_packet_bytes() 
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the extracted EU client bundle"]
 async fn repeated_updates_and_post_round_elements_keep_their_order_across_bundles() {
-    let dispatch = dispatch();
+    let dispatch = crate::application::bundle_dispatch();
     let mut world = World::new(&dispatch, None).unwrap();
     world.avatar = 17;
     let mut driver = Actor::named("Spectator").who_can(world);
