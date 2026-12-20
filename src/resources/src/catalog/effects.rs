@@ -19,27 +19,12 @@ pub struct DamageStickerIds {
 }
 
 impl ResourceBundle {
-    pub fn has_damage_stickers(&self) -> bool {
-        self.has_file(STICKERS)
-    }
-
-    pub fn shot_effects(&self) -> Result<Option<ShotEffectDefinitions>> {
+    pub fn shot_effects(&self) -> Result<ShotEffectDefinitions> {
         let legacy = format!("{COMMON}/shot_effects.xml");
         let prefabs = format!("{COMMON}/prefab_effects/shot_effects.xml");
-        let vehicle = format!("{COMMON}/vehicle.xml");
-        if [&legacy, &prefabs, &vehicle]
-            .into_iter()
-            .all(|path| !self.has_file(path))
-        {
-            return Ok(None);
-        }
         let effects = self.read_xml(&legacy)?;
         let legacy = effect_indices(&effects)?;
-        let stickers = if self.has_damage_stickers() {
-            damage_sticker_ids(&effects, self.read_xml(STICKERS)?.as_ref())?
-        } else {
-            BTreeMap::new()
-        };
+        let stickers = damage_sticker_ids(&effects, self.read_xml(STICKERS)?.as_ref())?;
         let prefabs = effect_indices(self.read_xml(&prefabs)?.as_ref())?;
         let vehicle = self.vehicle_defaults()?;
         let defaults = vehicle
@@ -49,12 +34,12 @@ impl ResourceBundle {
             .iter_children_all()
             .filter_map(|(name, value)| Some((name.clone(), value.as_string()?.trim().to_owned())))
             .collect();
-        Ok(Some(ShotEffectDefinitions {
+        Ok(ShotEffectDefinitions {
             legacy,
             prefabs,
             stickers,
             defaults,
-        }))
+        })
     }
 }
 fn damage_sticker_ids(

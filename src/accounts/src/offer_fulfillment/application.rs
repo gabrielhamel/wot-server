@@ -4,8 +4,8 @@ use crate::application::{
     crew::{CrewSkinOwnership, check_crew_skin_limit},
 };
 use crate::{
-    AccountSnapshot, ConsumableRules, CrewRoster, DirectiveRules, EquipmentRules,
-    ProgressionChange, ProgressionError, VehiclePurchaseRules,
+    AccountSnapshot, ConsumableRules, DirectiveRules, EquipmentRules, ProgressionChange,
+    ProgressionError, VehiclePurchaseRules,
 };
 
 pub(crate) trait StorePurchaseCatalog {
@@ -14,25 +14,13 @@ pub(crate) trait StorePurchaseCatalog {
         account: &AccountSnapshot,
         offer: &StoreOffer,
     ) -> StoreItemFacts<'_>;
-    fn fulfillment(
-        &self,
-        account: &AccountSnapshot,
-        offer: &StoreOffer,
-    ) -> Result<StoreFulfillment<'_>, ProgressionError>;
+    fn fulfillment(&self, offer: &StoreOffer) -> Result<StoreFulfillment<'_>, ProgressionError>;
 }
 
 pub(crate) enum StoreFulfillment<'a> {
-    Premium {
-        days: i32,
-    },
-    Vehicle {
-        rules: VehiclePurchaseRules,
-        roster: CrewRoster,
-    },
-    Style {
-        id: u16,
-        limit: Option<u32>,
-    },
+    Premium { days: i32 },
+    Vehicle { rules: VehiclePurchaseRules },
+    Style { id: u16, limit: Option<u32> },
     CrewSkin(&'a dyn CrewSkinOwnership),
     Equipment(&'a EquipmentRules),
     Consumable(&'a ConsumableRules),
@@ -57,13 +45,12 @@ pub(crate) fn plan_store_purchase(
     );
     eligibility?;
     let mut mutation = GarageMutation::Progression(OwnedVehicleChange::None);
-    match catalog.fulfillment(&account, offer)? {
+    match catalog.fulfillment(offer)? {
         StoreFulfillment::Premium { days } => {
             account.extend_premium(days, crate::unix_now())?;
             mutation = GarageMutation::PremiumAccount;
         }
-        StoreFulfillment::Vehicle { rules, roster } => {
-            account.crew = Some(roster);
+        StoreFulfillment::Vehicle { rules } => {
             let inventory_id = rules.buy_store_vehicle(&mut account, offer.price)?;
             account.progression.unlocks.insert(offer.item);
             mutation = GarageMutation::Progression(OwnedVehicleChange::Acquired(inventory_id));
@@ -121,11 +108,7 @@ mod tests {
             StoreItemFacts::Unrestricted
         }
 
-        fn fulfillment(
-            &self,
-            _: &AccountSnapshot,
-            _: &StoreOffer,
-        ) -> Result<StoreFulfillment<'_>, ProgressionError> {
+        fn fulfillment(&self, _: &StoreOffer) -> Result<StoreFulfillment<'_>, ProgressionError> {
             self.fulfillment_calls.set(self.fulfillment_calls.get() + 1);
             Ok(StoreFulfillment::Directive(&self.rules))
         }
@@ -152,7 +135,7 @@ mod tests {
                 ..Default::default()
             },
             vehicles: Vec::new(),
-            crew: None,
+            crew: Default::default(),
             depot_shells: Default::default(),
             settings: Default::default(),
             progression: Default::default(),

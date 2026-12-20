@@ -75,7 +75,10 @@ The server uses one PostgreSQL database and one connection pool.
 embedded SQLx migration set. The `accounts`, `social` and `player_administration`
 schemas each contain a separate `_sqlx_migrations` table. Start new installations
 with an empty database. The server role needs permission to create schemas
-on first startup and when an upgrade introduces a new schema.
+when initializing each context. Accounts requires a complete crew roster
+for every player and an ammunition layout for each owned vehicle. SQLx stops
+startup if these columns contain null values. Snapshot reads also require a
+complete progression record. See [Accounts storage](../src/accounts/README.md).
 
 Player Administration stores named setups and launch history by administrator
 account ID. Social stores numeric player IDs and
@@ -115,7 +118,7 @@ the release image workflow. Local Cargo builds use the package version unless
 `WOT_SERVER_VERSION` is supplied at build time. Release images also include
 `wot.game.build_version` from the bundled version as formatted for the image tag.
 `wot.game.version` comes from the loaded bundle's `game_version`, copied from
-the source client's `version.xml`. Bundles without that field omit this attribute.
+the source client's `version.xml`.
 These resource attributes accompany logs, traces and metrics.
 
 Authentication spans include `outcome`, `network.protocol.name`,
@@ -251,9 +254,9 @@ decompiled client, `Account.py` forwards the notice to
 
 ## Runtime contract
 
-1. Login extracts `login` from the client's JSON username envelope when
-   `auth_method` is `basic`, then validates username/password asynchronously against
-   PostgreSQL. Plain usernames remain supported for protocol tools.
+1. Login requires a JSON username envelope with `login` and
+   `"auth_method": "basic"`. The gateway rejects malformed envelopes before
+   validating the username and password asynchronously against PostgreSQL.
 2. A random one-use handoff ticket binds the account and negotiated cipher to the
    source IP, expires after 30 seconds and is installed before login success.
 3. BaseApp consumes the ticket, negotiates the session and announces 10 Hz updates.

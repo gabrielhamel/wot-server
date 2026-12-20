@@ -67,20 +67,6 @@ pub(super) fn recycle_bin(crew: &CrewRoster) -> Value {
 }
 
 impl GarageCatalog {
-    pub(crate) fn crew_roster(&self, snapshot: &AccountSnapshot) -> anyhow::Result<CrewRoster> {
-        if let Some(crew) = &snapshot.crew {
-            return Ok(crew.clone());
-        }
-        let mut crew = CrewRoster::default();
-        for owned in &snapshot.vehicles {
-            if owned.has_crew {
-                let vehicle = self.owned_crew_vehicle(snapshot, owned.inventory_id)?;
-                self.add_vehicle_crew(&mut crew, &vehicle)?;
-            }
-        }
-        Ok(crew)
-    }
-
     pub(crate) fn add_vehicle_crew(
         &self,
         crew: &mut CrewRoster,

@@ -43,9 +43,9 @@ This avoids creating ammunition or silently discarding it when gun types change.
 
 ## Persistence, cache and resilience
 
-The migration `0001_initial_schema.sql` defines `accounts.progression`:
-unlocks, vehicle XP, module stock and per-inventory-ID loadouts. An absent loadout
-projects the stock configuration. A full sync
+Accounts saves unlocks, vehicle XP, module stock and per-vehicle loadouts in
+`accounts.progression`. Starter tanks have entries in the `installed` map.
+A vehicle without an entry uses the stock configuration from the catalog. A full sync
 combines saved unlocks with stock unlocks, projects installed modules into the
 vehicle compact descriptor and exposes module stock under its item type.
 

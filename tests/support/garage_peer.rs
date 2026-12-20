@@ -197,16 +197,26 @@ impl Peer {
         username: &str,
         password: &str,
     ) -> LoginResponse {
+        let envelope = serde_json::json!({
+            "login": username, "auth_method": "basic", "session": "test-session",
+            "auth_realm": "EU", "temporary": "1", "publication": "0"
+        })
+        .to_string();
+        self.authenticate_wire(login, envelope, password)
+    }
+
+    pub fn authenticate_wire(
+        &mut self,
+        login: SocketAddr,
+        username: String,
+        password: &str,
+    ) -> LoginResponse {
         self.socket
             .set_recv_timeout(Some(Duration::from_secs(15)))
             .unwrap();
         let mut bundle = Bundle::new();
         let request = LoginRequest {
-            username: serde_json::json!({
-                "login": username, "auth_method": "basic", "session": "test-session",
-                "auth_realm": "EU", "temporary": "1", "publication": "0"
-            })
-            .to_string(),
+            username,
             password: password.into(),
             context: r#"{"lang_id":"en"}"#.into(),
             blowfish_key: vec![42; 56],

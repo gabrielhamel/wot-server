@@ -12,7 +12,6 @@ mod start;
 pub(super) use start::{PendingTrainingBattle, TEAM_NOT_READY, TEAM_READY};
 pub(super) mod chat;
 mod invites;
-pub(super) use chat::CHAT_BROADCAST;
 pub(super) use invites::{ACCEPT_INVITE, DECLINE_INVITE};
 
 pub(super) const JOIN: i16 = 400;
@@ -305,7 +304,7 @@ impl Gateway {
         let Some(session) = self.sessions.get(&client) else {
             return Ok(());
         };
-        if !self.config.training_room_visible || !self.battle_worker.has_maps() {
+        if !self.config.training_room_visible {
             span.record("output.outcome", "unavailable");
             self.base
                 .entity(entity)?

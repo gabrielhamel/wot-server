@@ -16,18 +16,6 @@ pub(super) struct Executable {
 pub(super) struct Binaries(HashMap<String, Executable>);
 
 impl Binaries {
-    pub fn has_battle_library(&self) -> bool {
-        self.0.contains_key("wot_player_administration")
-    }
-
-    pub fn catalog_target(&self) -> &'static str {
-        if self.0.contains_key("catalog") {
-            "catalog"
-        } else {
-            "modules"
-        }
-    }
-
     pub fn get(&self, name: &str) -> Result<&Executable> {
         self.0
             .get(name)
@@ -89,13 +77,13 @@ impl Binaries {
 
 pub(super) async fn binaries(workspace: &Path, selection: Suite) -> Result<Binaries> {
     let mut binaries = Binaries::default();
-    for arguments in targets(workspace, selection) {
+    for arguments in targets(selection) {
         binaries.compile(workspace, &arguments).await?;
     }
     Ok(binaries)
 }
 
-fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
+fn targets(selection: Suite) -> Vec<Vec<&'static str>> {
     let mut targets = Vec::new();
     if selection.includes(Suite::E2e) {
         targets.push(vec![
@@ -125,13 +113,12 @@ fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
             ]);
         }
         if database {
-            libraries.extend(["-p", "wot-server-runtime"]);
-            if workspace
-                .join("src/player-administration/src/infrastructure/migrations")
-                .is_dir()
-            {
-                libraries.extend(["-p", "wot-player-administration"]);
-            }
+            libraries.extend([
+                "-p",
+                "wot-server-runtime",
+                "-p",
+                "wot-player-administration",
+            ]);
         }
         targets.push(libraries);
     }
@@ -144,13 +131,7 @@ fn targets(workspace: &Path, selection: Suite) -> Vec<Vec<&'static str>> {
         "integration-test-support",
     ];
     if resources {
-        // The publish workflow also runs this driver against older release checkouts.
-        let catalog = if workspace.join("tests/catalog.rs").is_file() {
-            "catalog"
-        } else {
-            "modules"
-        };
-        server.extend(["--test", catalog]);
+        server.extend(["--test", "catalog"]);
     }
     if selection.includes(Suite::Services) {
         server.extend(["--test", "admin_traces"]);
@@ -168,23 +149,14 @@ mod tests {
     use wot_screenplay::Actor;
 
     #[test]
-    fn selects_battle_library_tests_for_checkouts_with_admin_storage() {
-        let checkout = tempfile::tempdir().unwrap();
-        let runner = Actor::named("Native runner").who_can(checkout.path());
+    fn database_suites_always_build_admin_storage_tests() {
+        let runner = Actor::named("Native runner").who_can(targets);
         let builds_library = |suite| {
-            runner.asks(|root| {
-                targets(root, suite)
-                    .iter()
-                    .any(|args| args.contains(&"wot-player-administration"))
-            })
+            runner
+                .reads(suite)
+                .iter()
+                .any(|args| args.contains(&"wot-player-administration"))
         };
-        assert!(!builds_library(Suite::All));
-        std::fs::create_dir_all(
-            checkout
-                .path()
-                .join("src/player-administration/src/infrastructure/migrations"),
-        )
-        .unwrap();
         assert!(builds_library(Suite::Database));
         assert!(builds_library(Suite::All));
         assert!(!builds_library(Suite::Resources));
@@ -192,12 +164,11 @@ mod tests {
 
     #[test]
     fn focused_suites_build_only_the_harnesses_that_use_their_fixtures() {
-        let checkout = tempfile::tempdir().unwrap();
-        let runner = Actor::named("Native runner").who_can(checkout.path());
+        let runner = Actor::named("Native runner").who_can(targets);
         let harnesses = |suite| {
-            runner.asks(|root| {
+            runner.asks(|select| {
                 let mut selected = Vec::new();
-                for command in targets(root, suite) {
+                for command in select(suite) {
                     for args in command.windows(2) {
                         if let ["--test" | "--bin", name] = args {
                             selected.push(*name);
@@ -207,9 +178,6 @@ mod tests {
                 selected
             })
         };
-        assert_eq!(harnesses(Suite::Resources), ["modules"]);
-        std::fs::create_dir(checkout.path().join("tests")).unwrap();
-        std::fs::write(checkout.path().join("tests/catalog.rs"), "").unwrap();
         assert_eq!(
             harnesses(Suite::All),
             ["bot-quickybaby", "catalog", "admin_traces", "garage"]

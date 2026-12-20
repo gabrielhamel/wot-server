@@ -66,9 +66,7 @@ pub(super) struct CrewExtra {
 }
 
 pub(super) fn crew_extras(resources: &ResourceBundle) -> Result<HashMap<u32, CrewExtra>> {
-    let armor = resources
-        .armor_definitions()?
-        .context("Missing vehicle materials")?;
+    let armor = resources.armor_definitions()?;
     let vehicle = resources.vehicle_defaults()?;
     let extras = vehicle
         .get_child_element("extras")

@@ -41,7 +41,7 @@ impl GarageCatalog {
                     id: owned.inventory_id,
                     name,
                     unavailable_reason: self
-                        .check_battle_vehicle(owned, occupied.as_ref())
+                        .check_battle_vehicle(owned, &occupied)
                         .err()
                         .map(|reason| reason.to_string()),
                 }
@@ -66,9 +66,7 @@ impl GarageCatalog {
             .iter()
             .find(|owned| owned.inventory_id == inventory_id)
             .ok_or(BattleVehicleUnavailable::Unavailable)
-            .and_then(|owned| {
-                self.check_battle_vehicle(owned, occupied_crew_seats(account).as_ref())
-            });
+            .and_then(|owned| self.check_battle_vehicle(owned, &occupied_crew_seats(account)));
         let result = match readiness {
             Ok(()) => {
                 let projected = if let Some(edits) = edits {
@@ -103,7 +101,7 @@ impl GarageCatalog {
     fn check_battle_vehicle(
         &self,
         owned: &OwnedVehicle,
-        occupied: Option<&BTreeSet<(i64, usize)>>,
+        occupied: &BTreeSet<(i64, usize)>,
     ) -> Result<(), BattleVehicleUnavailable> {
         use BattleVehicleUnavailable::*;
         let offer = self
@@ -114,10 +112,8 @@ impl GarageCatalog {
             .ok_or(Unavailable)?;
         let catalog = self.vehicle(&offer.key).map_err(|_| Unavailable)?;
         let slots = catalog.crew_roles.len();
-        let complete = slots > 0
-            && occupied.map_or(owned.has_crew, |occupied| {
-                (0..slots).all(|slot| occupied.contains(&(owned.inventory_id, slot)))
-            });
+        let complete =
+            slots > 0 && (0..slots).all(|slot| occupied.contains(&(owned.inventory_id, slot)));
         if !complete {
             return Err(CrewIncomplete);
         }
@@ -125,12 +121,12 @@ impl GarageCatalog {
     }
 }
 
-fn occupied_crew_seats(account: &AccountSnapshot) -> Option<BTreeSet<(i64, usize)>> {
-    account.crew.as_ref().map(|crew| {
-        crew.members
-            .values()
-            .filter(|member| member.dismissed_at.is_none())
-            .filter_map(|member| member.seat.map(|seat| (seat.vehicle, seat.slot)))
-            .collect()
-    })
+fn occupied_crew_seats(account: &AccountSnapshot) -> BTreeSet<(i64, usize)> {
+    account
+        .crew
+        .members
+        .values()
+        .filter(|member| member.dismissed_at.is_none())
+        .filter_map(|member| member.seat.map(|seat| (seat.vehicle, seat.slot)))
+        .collect()
 }

@@ -430,7 +430,7 @@ pub enum ParticipantDeparture {
 pub struct BattleRuntime {
     maps: HashMap<i32, Option<ArenaMap>>,
     resources: ResourceBundle,
-    wire: Option<Arc<ArenaWire>>,
+    wire: Arc<ArenaWire>,
     terrain: HashMap<String, Weak<terrain::Terrain>>,
     obstacles: HashMap<i32, Weak<obstacles::Obstacles>>,
     scenery_shot_rules: Arc<wot_resources::catalog::DestructibleShotRules>,
@@ -440,20 +440,14 @@ pub struct BattleRuntime {
 impl BattleRuntime {
     fn load(dispatch: Arc<ScriptDispatch>, resources: &ResourceBundle) -> Result<Self> {
         let maps = maps::load(resources).context("Load arena maps")?;
-        let wire = if maps.values().any(Option::is_some) {
-            Some(Arc::new(
-                ArenaWire::bind(dispatch, resources).context("Validate arena layout")?,
-            ))
-        } else {
-            None
-        };
+        anyhow::ensure!(
+            maps.values().any(Option::is_some),
+            "No playable arena layouts in the resource bundle"
+        );
+        let wire = Arc::new(ArenaWire::bind(dispatch, resources).context("Validate arena layout")?);
         Ok(Self {
             maps,
-            scenery_shot_rules: Arc::new(if wire.is_some() {
-                resources.destructible_shot_rules()?
-            } else {
-                Default::default()
-            }),
+            scenery_shot_rules: Arc::new(resources.destructible_shot_rules()?),
             terrain: HashMap::new(),
             obstacles: HashMap::new(),
             resources: resources.clone(),
@@ -527,11 +521,12 @@ impl BattleRuntime {
             span.record("output.outcome", reason.outcome());
             return Ok(BattlePreparation::Rejected(reason));
         }
-        let (Some(Some(map)), Some(wire)) = (self.maps.get(&arena_type), &self.wire) else {
+        let Some(Some(map)) = self.maps.get(&arena_type) else {
             let reason = BattleLaunchRejection::ArenaUnavailable;
             span.record("output.outcome", reason.outcome());
             return Ok(BattlePreparation::Rejected(reason));
         };
+        let wire = &self.wire;
         let [background, engraving] = wire.starting_dog_tag;
         span.record("input.dog_tag.background_id", background);
         span.record("input.dog_tag.engraving_id", engraving);

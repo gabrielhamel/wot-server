@@ -238,8 +238,12 @@ mod tests {
     #[test]
     fn loads_definitions_and_component_metadata_from_a_bundle() {
         let directory = tempfile::tempdir().unwrap();
-        ResourceBundle::write_manifest(directory.path(), ["ExampleComponent".to_string()].into())
-            .unwrap();
+        ResourceBundle::write_manifest(
+            directory.path(),
+            ["ExampleComponent".to_string()].into(),
+            "fixture".into(),
+        )
+        .unwrap();
         let root = directory.path().join("res");
         std::fs::create_dir_all(root.join("scripts/entity_defs/interfaces")).unwrap();
         let empty = pxml::Element::new;

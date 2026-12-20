@@ -651,7 +651,7 @@ impl Connection {
                     players = self
                         .shared
                         .social
-                        .search(query.attribute("prefix").unwrap_or_default(), None)
+                        .search(query.attribute("prefix").unwrap_or_default())
                         .await?;
                 } else {
                     let items: Vec<_> = query
@@ -669,7 +669,7 @@ impl Connection {
                             players.extend(
                                 self.shared
                                     .social
-                                    .search(nickname, None)
+                                    .search(nickname)
                                     .await?
                                     .into_iter()
                                     .filter(|p| p.name.eq_ignore_ascii_case(nickname)),

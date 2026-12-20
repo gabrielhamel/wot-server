@@ -1,6 +1,6 @@
 use super::{
-    AccountSnapshot, CrewRoster, DepotProceeds, DepotSale, DepotStock, EquipmentPrice,
-    ProgressionError, ShellLayout, depot::return_to_depot,
+    AccountSnapshot, DepotProceeds, DepotSale, DepotStock, EquipmentPrice, ProgressionError,
+    ShellLayout, depot::return_to_depot,
 };
 use std::collections::BTreeSet;
 
@@ -40,7 +40,6 @@ impl VehicleSaleRequest {
         mut snapshot: AccountSnapshot,
         vehicle: VehicleForSale,
         catalog: &impl VehicleSaleCatalog,
-        mut roster: CrewRoster,
         at: u64,
     ) -> Result<AccountSnapshot, ProgressionError> {
         tracing::Span::current().record("output.outcome", "rejected");
@@ -118,6 +117,7 @@ impl VehicleSaleRequest {
             return Err(ProgressionError::NotEnoughSaleCredits);
         }
 
+        let mut roster = std::mem::take(&mut snapshot.crew);
         let crew: Vec<_> = roster
             .members
             .iter()
@@ -139,7 +139,7 @@ impl VehicleSaleRequest {
         roster.previous_crews.remove(&id);
         roster.auto_return.remove(&id);
         roster.accelerated_training.remove(&id);
-        snapshot.crew = Some(roster);
+        snapshot.crew = roster;
         snapshot.progression.unlocks.insert(vehicle.vehicle_type);
         snapshot.remove_sold_vehicle(id);
         tracing::Span::current().record("output.outcome", "sold");
@@ -205,10 +205,11 @@ mod tests {
             vehicles: vec![OwnedVehicle {
                 inventory_id: 7,
                 catalog_key: "test:tank".into(),
-                ammunition: None,
-                has_crew: false,
+                ammunition: crate::VehicleAmmunition {
+                    loaded: vec![(2, 9)],
+                },
             }],
-            crew: None,
+            crew: Default::default(),
             depot_shells: [(2, 4)].into(),
             progression: Default::default(),
             settings: Default::default(),
@@ -226,7 +227,7 @@ mod tests {
             fittings: vec![3],
             replaced_modules: vec![],
         };
-        request.settle(snapshot, vehicle, &Prices, CrewRoster::default(), 0)
+        request.settle(snapshot, vehicle, &Prices, 0)
     }
 
     #[test]

@@ -16,9 +16,9 @@ pub(super) enum PendingBattle {
     Training(training::PendingTrainingBattle),
 }
 
-pub(super) fn take_preparation(
-    pending: &mut HashMap<BattlePreparationId, PendingBattle>,
-    request: BattlePreparationId,
+pub(super) fn take_preparation<K: Eq + std::hash::Hash + std::fmt::Debug>(
+    pending: &mut HashMap<K, PendingBattle>,
+    request: K,
 ) -> Option<PendingBattle> {
     let launch = pending.remove(&request);
     if launch.is_none() {

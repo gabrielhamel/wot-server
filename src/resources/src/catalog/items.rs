@@ -85,32 +85,24 @@ impl ResourceBundle {
             .collect())
     }
 
-    pub fn material_kinds(&self) -> io::Result<Option<Box<Element>>> {
-        let path = "system/data/material_kinds.xml";
-        self.has_file(path).then(|| self.read_xml(path)).transpose()
+    pub fn material_kinds(&self) -> io::Result<Box<Element>> {
+        self.read_xml("system/data/material_kinds.xml")
     }
 
     pub fn vehicle_defaults(&self) -> io::Result<Box<Element>> {
         self.read_xml(&format!("{COMMON}/vehicle.xml"))
     }
 
-    pub fn vehicle_armor_defaults(&self) -> io::Result<Option<Box<Element>>> {
-        let path = format!("{COMMON}/vehicle_common.xml");
-        self.has_file(&path)
-            .then(|| self.read_xml(&path))
-            .transpose()
+    pub fn vehicle_armor_defaults(&self) -> io::Result<Box<Element>> {
+        self.read_xml(&format!("{COMMON}/vehicle_common.xml"))
     }
 
-    pub fn armor_definitions(&self) -> anyhow::Result<Option<ArmorDefinitions>> {
-        let Some(common) = self.vehicle_armor_defaults()? else {
-            return Ok(None);
-        };
+    pub fn armor_definitions(&self) -> anyhow::Result<ArmorDefinitions> {
+        let common = self.vehicle_armor_defaults()?;
         let defaults = common
             .get_child_element("materials")
             .context("Missing vehicle materials")?;
-        let kinds = self
-            .material_kinds()?
-            .context("Missing system/data/material_kinds.xml")?;
+        let kinds = self.material_kinds()?;
         let materials: BTreeMap<_, _> = kinds
             .iter_children_all()
             .filter_map(|(_, value)| {
@@ -156,36 +148,32 @@ impl ResourceBundle {
         .collect::<Result<Vec<_>>>()?
         .try_into()
         .map_err(|_| anyhow::anyhow!("Missing explosion factors"))?;
-        let path = format!("{COMMON}/stun.xml");
-        let stun = self
-            .has_file(&path)
-            .then(|| self.read_xml(&path))
-            .transpose()?;
-        Ok(Some(ArmorDefinitions {
+        let stun = self.read_xml(&format!("{COMMON}/stun.xml"))?;
+        Ok(ArmorDefinitions {
             materials,
             module_groups,
             projectile_speed_factor,
             explosion_factors,
-            stun_defaults: stun_defaults(stun.as_deref()),
-        }))
+            stun_defaults: stun_defaults(&stun)?,
+        })
     }
 }
 
-pub(super) fn stun_defaults(xml: Option<&Element>) -> ShellStun {
-    let factor = |key, fallback, max| {
-        xml.and_then(|xml| xml.get_child_float(key))
+fn stun_defaults(xml: &Element) -> Result<ShellStun> {
+    let factor = |key, max| {
+        xml.get_child_float(key)
             .filter(|value| (0.0..=max).contains(value))
-            .unwrap_or(fallback)
+            .with_context(|| format!("Invalid stun parameter {key}"))
     };
-    ShellStun {
+    Ok(ShellStun {
         radius: 0.0,
-        duration: factor("baseStunDuration", 30.0, 120.0),
-        guaranteed: factor("guaranteedStunDuration", 0.45, 1.0),
-        damage_coefficient: factor("damageDurationCoeff", 0.55, 1.0),
-        minimum: factor("minStunDuration", 5.0, 120.0),
-        turret_traverse: factor("stunFactorTurretTraverse", 0.6, 1.0),
-        view_range: factor("stunFactorViewDistance", 0.75, 1.0),
-        guaranteed_effect: factor("guaranteedStunEffect", 0.75, 1.0),
-        damage_effect_coefficient: factor("damageEffectCoeff", 0.25, 1.0),
-    }
+        duration: factor("baseStunDuration", 120.0)?,
+        guaranteed: factor("guaranteedStunDuration", 1.0)?,
+        damage_coefficient: factor("damageDurationCoeff", 1.0)?,
+        minimum: factor("minStunDuration", 120.0)?,
+        turret_traverse: factor("stunFactorTurretTraverse", 1.0)?,
+        view_range: factor("stunFactorViewDistance", 1.0)?,
+        guaranteed_effect: factor("guaranteedStunEffect", 1.0)?,
+        damage_effect_coefficient: factor("damageEffectCoeff", 1.0)?,
+    })
 }

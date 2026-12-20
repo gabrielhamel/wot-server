@@ -35,11 +35,7 @@ impl ResourceBundle {
     }
 
     pub fn vehicle_names(&self, nation: &str) -> Option<BTreeMap<String, String>> {
-        let locale = if nation == "uk" && self.has_file("text/lc_messages/gb_vehicles.mo") {
-            "gb"
-        } else {
-            nation
-        };
+        let locale = if nation == "uk" { "gb" } else { nation };
         self.translations(TranslationCatalog::Vehicles(locale))
     }
 

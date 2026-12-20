@@ -126,10 +126,6 @@ Run with `--help` to see the full list of flags and defaults.
 | `--fire-speed-mps` | 0.35 | Maximum hull speed before firing, in metres per second |
 | `--fire-turn-radians-per-second` | 0.08 | Maximum hull turn rate before firing, in radians per second |
 
-For setups previously tuned in the dashboard, pass the corresponding flags
-when starting the connector. The dashboard drops obsolete overrides when
-restoring saved battle setups.
-
 ## Behavior
 
 Mobile bots regroup with the nearest living ally, including human teammates.

@@ -110,8 +110,11 @@ the [PostgreSQL entry point](src/postgres.rs).
 Accounts owns the `accounts` PostgreSQL schema and its
 [embedded migrations](src/infrastructure/migrations/). It owns identity and Garage
 in this deployment and keeps initial garage provisioning atomic with account
-creation. Catalog adapters translate the resource bundle and versioned client
-formats.
+creation. New accounts start with 200,000 credits, 500 gold and zero bonds.
+A saved account requires a complete progression record and crew roster.
+Every owned vehicle has a saved ammunition layout, including vehicles bought
+without shells. Catalog adapters translate the resource bundle and current
+client formats.
 
 | Term | Meaning |
 | --- | --- |
@@ -133,7 +136,7 @@ formats.
 | Ammunition proposal | Validated next snapshot and purchase receipt, committed against its source revision. |
 | Garage projection | Compressed Python cache derived from a snapshot and client definitions. |
 | Battle vehicle | An owned or custom loadout projected for battle with the encoded descriptor, seasonal outfits, health, crew size, loaded ammunition, and performance from the equipped modules and supported mobility modifiers. Performance includes mounted wheel centres, widths and radii, shell ballistics, explosive and stun definitions, armor meshes, equipped turret bounds, engine compartment anchors, device health, and ramming modifiers from Spall Liner, Controlled Impact and battle-only loadout overrides. Controlled Impact supplies independent hull and suspension damage factors. |
-| Admin battle readiness | An owned catalog vehicle must be eligible for battle and have an active crew member in every seat. Legacy garages use their initial crew flag until a roster is persisted. |
+| Admin battle readiness | An owned catalog vehicle must be eligible for battle and have an active crew member in every seat. |
 | Custom battle loadout | An in-memory catalog tank for one player or bot in a single battle with stock modules by default, compatible module changes, optional equipment and consumables, per-seat perks and perk efficiency, an HP override, and configurable ammunition. |
 | Owned battle loadout | The equipped garage vehicle with optional per-battle edits. The projection retains the saved outfits, directive, and unedited loadout and crew values. |
 | Training vehicle descriptor | Compact descriptor for the Training Room roster. A player vehicle uses its owned loadout. The observer uses the stock descriptor from the resource bundle. |
@@ -156,20 +159,19 @@ formats.
 | Specialization | The vehicle type a member is trained for. |
 | Perk | A selected crew competency with progress based on crew XP. |
 
-Stock modules are derived from the extracted vehicle definitions. Legacy initial crew are projected
-from vehicle ownership until the first crew write or vehicle purchase. The
+Stock modules are derived from the extracted vehicle definitions. The starter
+garage includes the recruits assigned to each starting tank. The
 [crew guide](../../docs/crew.md) describes roster persistence and native operations.
 Module research, depot counts and changed loadouts are durable; see
 [module progression](../../docs/modules.md) and [tank purchases and sales](../../docs/vehicles.md).
-Untouched ammunition uses the existing default; changed ammunition and depot stock
-are durable. See [garage ammunition](../../docs/ammunition.md) for the use case,
+Loaded shells and depot stock persist across sessions. See [garage ammunition](../../docs/ammunition.md) for the use case,
 wire evidence and limits. [Garage equipment](../../docs/equipment.md) records
 equipment purchasing, mounting and removal. [Garage consumables](../../docs/consumables.md) covers regular consumable stock, slot changes and combined Auto Fill. [Garage directives](../../docs/directives.md)
 describes purchases, mounting and auto-resupply settings. The [Garage camouflage](../../docs/camouflage.md) describes stock, seasonal outfits and
 pricing. The [Garage Depot](../../docs/depot.md)
 records sale pricing, stock validation and cache updates. User balances and
-ownership come from PostgreSQL; the compatibility adapter supplies empty/default
-values for unsupported account features. See [server behavior](../../docs/server.md).
+ownership come from PostgreSQL. The native garage projection supplies the empty
+tables the client expects for unsupported account features. See [server behavior](../../docs/server.md).
 
 The published `PlayerDirectory` resolves numeric account IDs and display names
 for Social. Server composition shares one PostgreSQL pool. Each repository uses

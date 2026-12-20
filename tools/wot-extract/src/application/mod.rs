@@ -93,7 +93,7 @@ pub fn extract(game_dir: &Path, output: &Path) -> Result<Summary> {
             obstacles::extract_vehicle_collision(&mut client, &vehicle_collision, &root)?;
         count += vehicle_files;
         bytes += vehicle_bytes;
-        ResourceBundle::write_manifest_with_version(output, classes, game_version)
+        ResourceBundle::write_manifest(output, classes, game_version)
             .context("Write bundle manifest")?;
         Ok(Summary {
             files: count,

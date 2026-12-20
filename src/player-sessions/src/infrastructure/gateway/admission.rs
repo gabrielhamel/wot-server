@@ -329,7 +329,6 @@ impl Gateway {
             if let Some(player) = self.random_queue.leave(&client) {
                 player.wait.record("output.outcome", "disconnected");
             }
-            self.social_disconnect(client);
             self.remove_training_member(client);
             if self.battle_clients.remove(&participant).is_some() {
                 self.battle_departures

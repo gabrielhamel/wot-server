@@ -158,20 +158,20 @@ pub type CamouflageLayout = BTreeMap<VehicleSurface, Camouflage>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VehicleOutfit {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<u16>,
     pub camouflage: CamouflageLayout,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub paints: BTreeMap<PaintRegion, Paint>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inscriptions: BTreeMap<InscriptionSlot, Inscription>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projection_decals: Vec<ProjectionDecal>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attachments: BTreeMap<u16, Attachment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stat_tracker: Option<StatTracker>,
 }
 
@@ -840,20 +840,16 @@ mod tests {
                 gold: 7,
                 ..Default::default()
             },
-            crew: None,
+            crew: Default::default(),
             vehicles: [1, 2]
                 .map(|inventory_id| OwnedVehicle {
                     inventory_id,
                     catalog_key: String::new(),
-                    ammunition: None,
-                    has_crew: false,
+                    ammunition: crate::VehicleAmmunition { loaded: vec![] },
                 })
                 .to_vec(),
             depot_shells: Default::default(),
-            progression: serde_json::from_value(serde_json::json!({
-                "unlocks": [], "vehicle_xp": {}, "depot": {}, "installed": {}
-            }))
-            .unwrap(),
+            progression: Default::default(),
             settings: Default::default(),
         });
         let rules = BTreeMap::from([(

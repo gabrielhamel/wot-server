@@ -1,18 +1,11 @@
-use super::super::domain::{
-    ChatMessage, Player, PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
-};
+use super::super::domain::{ChatMessage, Player, PrivateConversation, PrivateMessageRejection};
 use super::PostgresSocial;
-use anyhow::Context;
 use sqlx::{Postgres, Transaction};
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
 #[tracing::instrument(name = "social.conversations.lock_pair", skip_all, fields(ddd.bounded_context.name = "social", input.first = first, input.second = second), err)]
-async fn locked_eligibility(
-    tx: &mut Tx<'_>,
-    first: i64,
-    second: i64,
-) -> anyhow::Result<PrivateChatEligibility> {
+async fn locked_pair_is_blocked(tx: &mut Tx<'_>, first: i64, second: i64) -> anyhow::Result<bool> {
     super::contacts::lock_pair(tx, first, second).await?;
     let statement = "SELECT EXISTS(SELECT 1 FROM social.social_contacts WHERE ignored AND ((owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)))";
     let ignored: bool = wot_platform::observability::database(
@@ -24,11 +17,7 @@ async fn locked_eligibility(
             .fetch_one(&mut **tx),
     )
     .await?;
-    Ok(if ignored {
-        PrivateChatEligibility::Blocked
-    } else {
-        PrivateChatEligibility::Allowed
-    })
+    Ok(ignored)
 }
 
 #[tracing::instrument(name = "social.conversations.retain_recent", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation), err)]
@@ -49,7 +38,6 @@ async fn retain_recent(tx: &mut Tx<'_>, owner: i64, conversation: i32) -> anyhow
 }
 
 struct StoredConversation {
-    id: u32,
     participants: [i64; 2],
     messages: Vec<StoredMessage>,
 }
@@ -63,7 +51,6 @@ impl StoredConversation {
     ) -> Option<PrivateConversation> {
         let [first, second] = self.participants;
         Some(PrivateConversation {
-            id: self.id,
             players: [
                 Player {
                     id: first,
@@ -121,7 +108,6 @@ async fn load(tx: &mut Tx<'_>, id: i32) -> anyhow::Result<StoredConversation> {
         .await
     }?;
     Ok(StoredConversation {
-        id: u32::try_from(id)?,
         participants: [first, second],
         messages,
     })
@@ -228,7 +214,7 @@ async fn send_to_peer(
     text: &str,
 ) -> anyhow::Result<Result<ChatMessage, PrivateMessageRejection>> {
     let (first, second) = (sender.id.min(peer), sender.id.max(peer));
-    if locked_eligibility(tx, first, second).await? == PrivateChatEligibility::Blocked {
+    if locked_pair_is_blocked(tx, first, second).await? {
         return Ok(Err(PrivateMessageRejection::Blocked));
     }
     let Some(conversation) = find_or_create_conversation(tx, first, second).await? else {
@@ -244,18 +230,6 @@ async fn send_to_peer(
 }
 
 impl PostgresSocial {
-    pub(super) async fn check_private_chat(
-        &self,
-        owner: i64,
-        peer: i64,
-    ) -> anyhow::Result<PrivateChatEligibility> {
-        let mut tx =
-            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        let eligibility = locked_eligibility(&mut tx, owner.min(peer), owner.max(peer)).await?;
-        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
-        Ok(eligibility)
-    }
-
     #[tracing::instrument(name = "social.conversations.history", skip_all, fields(
         ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer,
         output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty
@@ -270,7 +244,7 @@ impl PostgresSocial {
         let mut tx =
             wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
         let read = async {
-            if locked_eligibility(&mut tx, first, second).await? == PrivateChatEligibility::Blocked {
+            if locked_pair_is_blocked(&mut tx, first, second).await? {
                 return Ok(("blocked", Vec::new()));
             }
             let statement = "SELECT m.id,m.sender_id,m.sent_at,m.body FROM social.private_messages m JOIN social.private_conversations c ON c.id=m.conversation_id WHERE c.first_id=$1 AND c.second_id=$2 ORDER BY m.id DESC LIMIT 100";
@@ -299,43 +273,6 @@ impl PostgresSocial {
         }
     }
 
-    #[tracing::instrument(name = "social.conversations.open_conversation", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
-    pub(super) async fn open_conversation(
-        &self,
-        owner: i64,
-        peer: i64,
-    ) -> anyhow::Result<PrivateConversation> {
-        let names = self.require_players(owner, peer).await?;
-        let (first, second) = (owner.min(peer), owner.max(peer));
-        let mut tx =
-            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        locked_eligibility(&mut tx, first, second)
-            .await?
-            .require_allowed()?;
-        let id = find_or_create_conversation(&mut tx, first, second)
-            .await?
-            .context("Saved conversation limit reached")?;
-        retain_recent(&mut tx, owner, id).await?;
-        {
-            let statement = "UPDATE social.private_conversations SET first_open=first_open OR first_id=$2, second_open=second_open OR second_id=$2, last_used=extract(epoch FROM clock_timestamp()) WHERE id=$1";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement)
-                    .bind(id)
-                    .bind(owner)
-                    .execute(&mut *tx),
-            )
-            .await
-        }?;
-        let room = load(&mut tx, id).await?;
-        let room = room
-            .with_names(&names)
-            .ok_or_else(|| anyhow::anyhow!("Unknown player"))?;
-        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
-        Ok(room)
-    }
-
     pub(super) async fn save_private_message(
         &self,
         owner: i64,
@@ -362,88 +299,6 @@ impl PostgresSocial {
                 result
             }
         }
-    }
-
-    #[tracing::instrument(name = "social.conversations.send_message", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation, input.text.bytes = text.len()), err)]
-    pub(super) async fn send_message(
-        &self,
-        owner: i64,
-        conversation: u32,
-        text: &str,
-    ) -> anyhow::Result<PrivateConversation> {
-        let id = i32::try_from(conversation)?;
-        let (first, second): (i64, i64) = {
-            let statement = "SELECT first_id,second_id FROM social.private_conversations WHERE id=$1 AND (first_id=$2 OR second_id=$2)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query_as(statement)
-                    .bind(id)
-                    .bind(owner)
-                    .fetch_one(&self.pool),
-            )
-            .await
-        }?;
-        let names = self.require_players(first, second).await?;
-        let mut tx =
-            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        locked_eligibility(&mut tx, first, second)
-            .await?
-            .require_allowed()?;
-        let subscribed: bool = {
-            let statement = "SELECT CASE WHEN first_id=$2 THEN first_open ELSE second_open END FROM social.private_conversations WHERE id=$1";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query_scalar(statement)
-                    .bind(id)
-                    .bind(owner)
-                    .fetch_one(&mut *tx),
-            )
-            .await
-        }?;
-        anyhow::ensure!(subscribed, "Private window is closed");
-        append_message(&mut tx, [first, second], id, owner, text).await?;
-        let room = load(&mut tx, id).await?;
-        let room = room
-            .with_names(&names)
-            .ok_or_else(|| anyhow::anyhow!("Unknown player"))?;
-        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
-        Ok(room)
-    }
-
-    #[tracing::instrument(name = "social.conversations.close_conversation", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation), err)]
-    pub(super) async fn close_conversation(
-        &self,
-        owner: i64,
-        conversation: u32,
-    ) -> anyhow::Result<()> {
-        let mut tx =
-            wot_platform::observability::database("social", "BEGIN", self.pool.begin()).await?;
-        {
-            let statement = "SELECT pg_advisory_xact_lock($1)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement).bind(owner).execute(&mut *tx),
-            )
-            .await
-        }?;
-        let result = {
-            let statement = "UPDATE social.private_conversations SET first_open=CASE WHEN first_id=$2 THEN FALSE ELSE first_open END, second_open=CASE WHEN second_id=$2 THEN FALSE ELSE second_open END WHERE id=$1 AND (first_id=$2 OR second_id=$2)";
-            wot_platform::observability::database(
-                "social",
-                statement,
-                sqlx::query(statement)
-                    .bind(i32::try_from(conversation)?)
-                    .bind(owner)
-                    .execute(&mut *tx),
-            )
-            .await
-        }?;
-        anyhow::ensure!(result.rows_affected() == 1, "Unknown conversation");
-        wot_platform::observability::database("social", "COMMIT", tx.commit()).await?;
-        Ok(())
     }
 
     #[tracing::instrument(name = "social.conversations.restore_conversations", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner), err)]

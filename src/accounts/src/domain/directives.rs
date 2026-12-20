@@ -128,7 +128,7 @@ mod tests {
                 bonds: 5,
                 ..Default::default()
             },
-            crew: None,
+            crew: Default::default(),
             vehicles: Vec::new(),
             depot_shells: Default::default(),
             progression: Default::default(),

@@ -74,11 +74,7 @@ fn purchase_adds_stable_ownership_and_charges_requested_options() {
     assert_eq!(player.asks(wallet).slots, 2);
     assert_eq!(player.asks(vehicles)[0].inventory_id, 42);
     let vehicle = &player.asks(vehicles)[1];
-    assert!(vehicle.has_crew);
-    assert_eq!(
-        vehicle.ammunition.as_ref().unwrap().loaded,
-        vec![(100, 20), (200, 0)]
-    );
+    assert_eq!(vehicle.ammunition.loaded, vec![(100, 20), (200, 0)]);
 
     assert_eq!(
         player.attempts_to(buy_standard),
@@ -96,11 +92,8 @@ fn buying_without_crew_or_shells_grants_an_empty_loadout() {
 
     assert_eq!(player.asks(wallet).credits, 7_000);
     let vehicle = &player.asks(vehicles)[1];
-    assert!(!vehicle.has_crew);
-    assert_eq!(
-        vehicle.ammunition.as_ref().unwrap().loaded,
-        vec![(100, 0), (200, 0)]
-    );
+    assert!(player.asks(|account| account.crew.members.is_empty()));
+    assert_eq!(vehicle.ammunition.loaded, vec![(100, 0), (200, 0)]);
 }
 
 #[test]

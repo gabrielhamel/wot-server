@@ -816,7 +816,6 @@ fn default_value(ty: &Ty) -> WireValue {
     }
 }
 
-#[derive(Default)]
 struct ImpactMaterials {
     ground: u8,
     by_kind: HashMap<u32, u8>,
@@ -824,9 +823,7 @@ struct ImpactMaterials {
 
 impl ImpactMaterials {
     fn load(resources: &ResourceBundle) -> Result<Self> {
-        let Some(materials) = resources.material_kinds()? else {
-            return Ok(Self::default());
-        };
+        let materials = resources.material_kinds()?;
         let mut names = Vec::new();
         let mut by_kind = HashMap::new();
         for (_, value) in materials.iter_children_all() {

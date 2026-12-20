@@ -36,9 +36,7 @@ runs:
     - name: Prepare current EU client resources
       id: extract
       shell: bash
-      env:
-        SERVER_WORKSPACE: ${{ inputs.working-directory }}
-      working-directory: ${{ github.workspace }}
+      working-directory: ${{ inputs.working-directory }}
       run: |
         cargo +stable run --locked --target-dir "$CARGO_TARGET_DIR/driver" -p wot-e2e -- \
-          --workspace "$SERVER_WORKSPACE" prepare --cache-root "$WOT_CI_CACHE"
+          prepare --cache-root "$WOT_CI_CACHE"

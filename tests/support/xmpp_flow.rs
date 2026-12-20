@@ -382,7 +382,8 @@ pub fn exercise(
     let prior_item = second.until("</iq>");
     assert!(prior_roster.contains("type='result'"));
     assert!(
-        prior_item.contains("name='TestPlayerA'") && prior_item.contains("subscription='both'")
+        !prior_item.contains("<item "),
+        "Friendship requires approval: {prior_item}"
     );
     second.write(&format!(
         "<presence type='unsubscribed' to='{a_id}@wot-server.local'/>"
@@ -483,7 +484,6 @@ pub fn exercise(
     assert!(history.contains(&format!(
         "<body>Offline reply</body><wgexts xmlns='http://wargaming.net/xmpp#v2'><userid>{b_id}</userid><nickname>TestPlayerB</nickname>"
     )));
-    let legacy_room = crate::social_flow::open_private(a, script, 1120, b_id);
     second.write(&format!("<iq type='set' id='block-name'><block xmlns='urn:xmpp:blocking'><item jid='{a_id}@wot-server.local'><nickname>ForgedName</nickname></item></block></iq>"));
     assert!(second.until("</iq>").contains("type='result'"));
     let block_push = second.until("</iq>");
@@ -494,7 +494,6 @@ pub fn exercise(
     assert!(blocklist.contains("<nickname>TestPlayerA</nickname>"));
     assert!(blocklist.contains(&format!("<userid>{a_id}</userid>")));
 
-    crate::social_flow::assert_blocked_private_chat(a, b, script, legacy_room, b_id);
     first.write(&format!(
         "<presence id='blocked-friend' type='subscribe' to='{b_id}@wot-server.local'/>"
     ));
@@ -521,10 +520,6 @@ pub fn exercise(
         second
             .until("</iq>")
             .contains("<nickname>TestPlayerA</nickname>")
-    );
-    assert_eq!(
-        crate::social_flow::open_private(a, script, 1123, b_id),
-        legacy_room
     );
     let unblocked_history = first.history(b_id, "unblocked-history");
     assert!(unblocked_history.contains("Online reply"));
@@ -579,6 +574,5 @@ pub fn exercise(
             .contains(&format!("<item jid='{unknown}' subscription='remove'/>"))
     );
     final_peer.close();
-    crate::telemetry_capture::assert_private_chat_eligibility(a_id, b_id);
     crate::telemetry_capture::assert_history_traces(a_id, b_id);
 }

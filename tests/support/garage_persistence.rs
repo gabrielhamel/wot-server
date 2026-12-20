@@ -94,16 +94,19 @@ impl StoredGarages<'_> {
         &self,
         guest: i64,
         resources: &wot_resources::ResourceBundle,
-        training_battle_available: bool,
     ) {
         let repository = self.repository;
         let catalog = self.catalog;
         let modules = repository.snapshot(guest).await.unwrap();
-        assert_eq!(modules.revision, 37 + i64::from(training_battle_available));
+        assert_eq!(modules.revision, 38);
         assert_eq!(modules.balances.slots, 101);
         assert_eq!(modules.vehicles.len(), 3);
         assert_eq!(modules.vehicles[1].catalog_key, "germany:G06_PzII");
-        assert!(modules.vehicles[1].has_crew);
+        assert!(modules.crew.members.values().any(|member| {
+            member
+                .seat
+                .is_some_and(|seat| seat.vehicle == modules.vehicles[1].inventory_id)
+        }));
         assert_eq!(modules.vehicles[2].catalog_key, "italy:It06_M14_41");
         assert_eq!(
             modules.progression.vehicle_consumables(3).layout,
@@ -123,8 +126,6 @@ impl StoredGarages<'_> {
         assert!(
             modules.vehicles[0]
                 .ammunition
-                .as_ref()
-                .unwrap()
                 .loaded
                 .iter()
                 .all(|&(_, n)| n == 0)
@@ -166,8 +167,6 @@ impl StoredGarages<'_> {
             .retain(|v| v.catalog_key != "germany:G06_PzII");
         conflicting_source
             .crew
-            .as_mut()
-            .unwrap()
             .members
             .retain(|_, member| member.seat.is_none_or(|seat| seat.vehicle != 2));
         let conflicting_purchase = catalog
@@ -233,7 +232,7 @@ impl StoredGarages<'_> {
         let repository = self.repository;
         let catalog = self.catalog;
         let pool = self.pool;
-        let ammunition = stored.vehicles[0].ammunition.as_ref().unwrap();
+        let ammunition = &stored.vehicles[0].ammunition;
         let mut desired: Vec<_> = ammunition
             .loaded
             .iter()
@@ -300,46 +299,50 @@ pub async fn verify_conversation_history(
     assert_eq!(conversations[0].history[1].text, "Online reply");
     assert_eq!(conversations[0].history[2].sender.id, guest);
     assert_eq!(conversations[0].history[2].text, "Offline reply");
-    assert!(
-        fresh_social
-            .send(host, conversations[0].id, " ")
-            .await
-            .is_err()
-    );
-    assert!(
-        fresh_social
-            .send(host, conversations[0].id, &"x".repeat(2049))
-            .await
-            .is_err()
-    );
+    use wot_social::contract::{BlockListAction, BlockListUpdate, PrivateMessageRejection};
+    for text in [" ".to_owned(), "x".repeat(2049)] {
+        assert_eq!(
+            fresh_social
+                .send_private_message(host, guest, &text)
+                .await
+                .unwrap()
+                .unwrap_err(),
+            PrivateMessageRejection::InvalidBody
+        );
+    }
     for index in 0..105 {
         fresh_social
-            .send(host, conversations[0].id, &format!("retained-{index}"))
+            .send_private_message(host, guest, &format!("retained-{index}"))
             .await
+            .unwrap()
             .unwrap();
     }
     let stored = fresh_social.restore(guest).await.unwrap();
     assert_eq!(stored[0].history.len(), 100);
     assert_eq!(stored[0].history[0].text, "retained-5");
-    fresh_social
-        .change(guest, host, wot_social::contract::ContactChange::Ignore)
-        .await
-        .unwrap();
-    assert!(
+    assert!(matches!(
         fresh_social
-            .send(host, conversations[0].id, "Must not persist")
+            .update_block_list(guest, &[host], BlockListAction::Block)
             .await
-            .is_err()
+            .unwrap(),
+        BlockListUpdate::Applied { changed: 1, .. }
+    ));
+    assert_eq!(
+        fresh_social
+            .send_private_message(host, guest, "Must not persist")
+            .await
+            .unwrap()
+            .unwrap_err(),
+        PrivateMessageRejection::Blocked
     );
     assert!(fresh_social.restore(guest).await.unwrap().is_empty());
-    fresh_social
-        .change(
-            guest,
-            host,
-            wot_social::contract::ContactChange::RemoveIgnored,
-        )
-        .await
-        .unwrap();
+    assert!(matches!(
+        fresh_social
+            .update_block_list(guest, &[host], BlockListAction::Unblock)
+            .await
+            .unwrap(),
+        BlockListUpdate::Applied { changed: 1, .. }
+    ));
     assert_eq!(
         fresh_social.restore(guest).await.unwrap()[0]
             .history

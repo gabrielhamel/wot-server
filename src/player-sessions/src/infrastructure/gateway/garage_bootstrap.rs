@@ -198,7 +198,6 @@ impl Gateway {
             .showGUI(bootstrap::show_gui_ctx(account_id))?;
         span.record("output.outcome", "garage_created");
         info!(account_id, vehicles = snapshot.vehicle_count(), %client, "Garage account created");
-        self.notify_presence(account_id, true);
         Ok(())
     }
 }

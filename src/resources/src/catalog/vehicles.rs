@@ -59,13 +59,13 @@ impl ResourceBundle {
                 .is_ok_and(|definition| definition.get_child_boolean("IsEnabled") == Some(true))
         });
         let base_directory = base.directory.clone();
-        std::iter::once(base)
-            .chain(enabled.map(|extension| VehicleCatalog {
+        let extensions = enabled
+            .map(|extension| VehicleCatalog {
                 bundle: self,
                 directory: format!("{extension}/{base_directory}"),
-            }))
-            .filter(|catalog| self.has_file(&format!("{}/list.xml", catalog.directory)))
-            .collect()
+            })
+            .filter(|catalog| self.has_file(&format!("{}/list.xml", catalog.directory)));
+        std::iter::once(base).chain(extensions).collect()
     }
 
     pub fn vehicle_catalog_by_id(
@@ -110,13 +110,9 @@ impl ResourceBundle {
     }
 
     pub fn forbidden_vehicles(&self) -> io::Result<BTreeSet<String>> {
-        let config = match self
-            .read_xml("scripts/item_defs/vehicles/common/forbidden_vehicles_to_battle_config.xml")
-        {
-            Ok(config) => config,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-            Err(error) => return Err(error),
-        };
+        let config = self.read_xml(
+            "scripts/item_defs/vehicles/common/forbidden_vehicles_to_battle_config.xml",
+        )?;
         Ok(config
             .get_child_element("forbiddenVehicles")
             .into_iter()
@@ -210,7 +206,7 @@ mod tests {
     -> anyhow::Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
-        ResourceBundle::write_manifest(root, Default::default())?;
+        ResourceBundle::write_manifest(root, Default::default(), "fixture".into())?;
         for (extension, enabled, id) in [
             ("", true, 1),
             ("z", true, 4),
@@ -254,6 +250,9 @@ mod tests {
             .filter_map(|catalog| catalog.extension().map(str::to_owned))
             .collect();
         assert_eq!(extensions, ["a", "hidden", "z"]);
+        fs::remove_file(root.join("res/scripts/item_defs/vehicles/usa/list.xml"))?;
+        let catalogs = mechanic.asks(|resources| resources.vehicle_catalogs("usa"));
+        assert!(catalogs.first().unwrap().listed_vehicles().is_err());
         Ok(())
     }
 }

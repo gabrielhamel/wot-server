@@ -39,9 +39,9 @@ Checkout uses shop prices and leaves Depot stock intact.
 Flag 1 recruits crew; flag 16 buys stock ammunition. Crew cost types 0, 1 and 2
 use the published shop's free, 20,000-credit and 200-gold per-member options.
 Without the crew flag, the tank is delivered without crew. Without the ammunition
-flag, it has a valid empty shell layout. The supplied client uses the modern
-100,000-XP skill-efficiency crew format even though the legacy cost table retains
-role-level labels. See [garage crew](crew.md) for persistent crew management.
+flag, it has a valid empty shell layout. Each recruitment option supplies
+a fully qualified crew in the client's 100,000-XP skill-efficiency format.
+See [garage crew](crew.md) for persistent crew management.
 
 Purchases validate research, shop availability, price, balances, duplicate
 ownership and garage capacity. Garage `slots` is the total capacity, so buying a
@@ -135,13 +135,12 @@ Research/purchase work and template loading run on bounded blocking workers,
 not the UDP event loop. A newly bought vehicle can be projected immediately;
 no restart or catalog reload is needed.
 
-The migration `0001_initial_schema.sql` defines the
-**`accounts.progression`** JSONB column. Its fields are `unlocks`, `vehicle_xp`, `depot` and `installed`;
-`unlocks` includes researched tank IDs as well as module IDs. Ownership is
-stored in **`owned_vehicles`**, with the stable inventory ID, catalog key, saved
-ammunition and a `has_crew` flag, which defaults to true.
-A uniqueness constraint prevents duplicate ownership of a catalog key per
-account.
+The `progression` JSONB column of `accounts.accounts` stores vehicle XP, depot
+stock, installed modules and research. Its `unlocks` set includes researched
+tank and module IDs. The `crew_roster` column records crew assignments.
+Each row in `accounts.owned_vehicles` stores the stable inventory ID, catalog
+key and ammunition layout. A uniqueness constraint prevents duplicate
+ownership of a catalog key per account.
 
 The transaction guards the account's previous revision, debits credits/gold/free
 XP, persists progression including mounted consumables and shell stock, and
@@ -160,11 +159,11 @@ the garage projection.
 To inspect the result:
 
 ```sql
-SELECT id, credits, gold, free_xp, jsonb_pretty(progression)
+SELECT id, credits, gold, free_xp, jsonb_pretty(progression), jsonb_pretty(crew_roster)
 FROM accounts.accounts
 WHERE id = YOUR_ACCOUNT_ID;
 
-SELECT inventory_id, catalog_key, has_crew, ammunition
+SELECT inventory_id, catalog_key, ammunition
 FROM accounts.owned_vehicles
 WHERE account_id = YOUR_ACCOUNT_ID
 ORDER BY inventory_id;
@@ -201,8 +200,6 @@ Sources under `docs/references/wot-src/sources/res/scripts/`:
 
 Definitions and prices come from the configured installation. Discover it
 with `cargo game-client path` (see [game client setup](game-client.md)).
-Decompiled source is supporting
-reference, not proof of compatibility with a different build.
 
 [Vehicle domain tests](../src/accounts/src/domain/vehicles/tests.rs) cover
 optional crew and ammunition, wallet currencies, duplicate

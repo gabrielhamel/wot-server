@@ -3,8 +3,9 @@
 This offline context reads a World of Tanks installation and publishes the
 versioned resource bundle consumed by Accounts, Player Sessions and Battles. It owns package
 reading, source version provenance, input precedence and the resource selection for the implemented server.
-It uses the [bundle contract](../../src/resources/README.md) and Platform's
-Packed XML reader for the client's destruction definitions.
+It reads the game version from `version.xml` and package order from `paths.xml`.
+Both files are required. It uses the [Game Resources](../../src/resources/README.md)
+manifest writer and Packed XML reader.
 
 | Layer | Responsibility |
 | --- | --- |

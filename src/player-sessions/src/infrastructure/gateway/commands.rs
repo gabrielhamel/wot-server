@@ -57,20 +57,13 @@ impl Gateway {
             if let Some((request_id, cmd)) = command_ids(&request) {
                 span.record("input.request_id", request_id);
                 span.record("input.command_id", cmd);
-            } else {
-                match &request {
-                    AccountBase::RequestToken { request_id, .. }
-                    | AccountBase::MessengerOnActionByClientChat2 {
-                        request: request_id,
-                        ..
-                    } => {
-                        span.record("input.request_id", request_id);
-                    }
-                    AccountBase::ChatCommandFromClient { request_id, .. } => {
-                        span.record("input.request_id", request_id);
-                    }
-                    _ => {}
-                }
+            } else if let AccountBase::RequestToken { request_id, .. }
+            | AccountBase::MessengerOnActionByClientChat2 {
+                request: request_id,
+                ..
+            } = &request
+            {
+                span.record("input.request_id", request_id);
             }
             if let Err(error) = self.command(event.client, entity, request) {
                 span.record("output.outcome", "dispatch_failed");
@@ -339,10 +332,11 @@ impl Gateway {
             } => {
                 self.apply_outfit(client, entity, request_id, &ints, &strings)?;
             }
-            request @ (AccountBase::ChatCommandFromClient { .. }
-            | AccountBase::MessengerOnActionByClientChat2 { .. }) => {
-                self.social_command(client, entity, request)?;
-            }
+            AccountBase::MessengerOnActionByClientChat2 {
+                action,
+                request,
+                args,
+            } => self.training_chat_command(client, entity, action, request, args.strArg1.0)?,
             AccountBase::DoCmdInt3 {
                 request_id,
                 cmd: SYNC_DATA,
@@ -798,7 +792,7 @@ impl Gateway {
             let token = self.xmpp.issue(account_id, client.addr().ip())?;
             Pickle(wot_platform::pickle!({"databaseID": account_id, "token": (token.as_str())}))
         } else {
-            bootstrap::token_data(token_type, account_id)
+            bootstrap::token_data(account_id)
         };
         self.base
             .entity(entity)?

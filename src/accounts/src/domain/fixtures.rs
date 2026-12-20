@@ -9,7 +9,7 @@ pub const STARTER_ID: i64 = 42;
 
 pub fn driver_of(vehicle: &str, balances: Balances) -> Actor<AccountSnapshot> {
     Actor::named("Player").who_can(AccountSnapshot {
-        crew: None,
+        crew: Default::default(),
         id: 1,
         display_name: "Player".into(),
         revision: 1,
@@ -17,8 +17,9 @@ pub fn driver_of(vehicle: &str, balances: Balances) -> Actor<AccountSnapshot> {
         vehicles: vec![OwnedVehicle {
             inventory_id: STARTER_ID,
             catalog_key: vehicle.into(),
-            ammunition: None,
-            has_crew: true,
+            ammunition: super::VehicleAmmunition {
+                loaded: shell_rules().defaults,
+            },
         }],
         depot_shells: Default::default(),
         progression: Default::default(),

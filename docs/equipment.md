@@ -60,8 +60,9 @@ the shop prices for the confirmation.
 Purchases, upgrades, depot counts, mounted layouts, balances, and the revision
 commit together using the existing PostgreSQL progression transaction. The equipment
 layout map lives in `accounts.progression` and is keyed by owned vehicle
-inventory ID. Older rows default to empty slots and zero components. An
-identical layout request does not debit the account or advance the revision.
+inventory ID. The `equipment` map starts empty and the account starts with zero
+components. An identical layout request does not debit the account or advance
+the revision.
 
 ## Client contract
 
@@ -84,7 +85,7 @@ order. The layout cache uses full compact descriptors in garage slot order.
 `stats.crystal` and `stats.equipCoin` carry bond and component balances in
 both full syncs and equipment updates.
 
-## Compatibility evidence
+## Client evidence
 
 The client examined for this research reported `v.2.4.1.1 #993` in
 `version.xml`. Packed XML

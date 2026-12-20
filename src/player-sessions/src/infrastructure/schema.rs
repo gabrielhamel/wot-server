@@ -12,7 +12,6 @@ use wot_platform::script_dict;
 entity_schema! {
     pub Account {
         client {
-            fn onChatAction(data: ChatActionData);
             fn messenger_onActionByServer_chat2(action: i16, request: u16, args: MessengerArgs);
             fn showGUI(ctx: Pickle);
             fn onKickedFromServer(reason: String, kind: u8, expires_at: u32);
@@ -45,15 +44,6 @@ entity_schema! {
             fn accountPrebattle_createTraining(arena_type_id: i32, round_length: i32, is_opened: u8, comment: Bytes);
             fn doCmdIntArrStrArr(request_id: i16, cmd: i16, ints: Vec<i64>, strings: Vec<Bytes>);
             fn requestToken(request_id: u16, token_type: u8);
-            fn chatCommandFromClient(
-                request_id: i64,
-                action: u8,
-                channel: EntityId,
-                int_arg: i64,
-                short_arg: i16,
-                str_arg: String,
-                str_arg2: String,
-            );
         }
     }
 }
@@ -153,22 +143,5 @@ impl AccountBootstrap {
             ]
             .into(),
         )
-    }
-}
-
-script_dict! {
-    #[derive(Debug, Clone)]
-    pub struct ChatActionData {
-        pub requestID: i64,
-        pub action: u8,
-        pub actionResponse: u8,
-        pub time: f64,
-        pub sentTime: f64,
-        pub channel: EntityId,
-        pub originator: i64,
-        pub originatorNickName: String,
-        pub group: u8,
-        pub data: Pickle,
-        pub flags: u8,
     }
 }

@@ -118,14 +118,10 @@ pub(crate) fn plan_grant(
                 .ok_or(ProgressionError::CatalogUnavailable)?
                 .defaults
                 .clone();
-            let mut roster = catalog
-                .crew_roster(&snapshot)
-                .map_err(GarageCatalog::catalog_failure)?;
             let inventory_id = snapshot.next_vehicle_id()?;
-            snapshot.add_vehicle(inventory_id, key, ammunition, true);
+            snapshot.add_vehicle(inventory_id, key, ammunition);
             let spec = catalog.owned_crew_vehicle(&snapshot, inventory_id)?;
-            catalog.add_vehicle_crew(&mut roster, &spec)?;
-            snapshot.crew = Some(roster);
+            catalog.add_vehicle_crew(&mut snapshot.crew, &spec)?;
             snapshot.progression.unlocks.insert(vehicle);
             GarageMutation::Progression(OwnedVehicleChange::Acquired(inventory_id))
         }
@@ -153,15 +149,13 @@ fn add_special_recruit(
     let recruit = catalog
         .special_recruit_profile(id)
         .ok_or(GrantError::UnknownSpecialRecruit)?;
-    let roster = catalog
-        .crew_roster(snapshot)
-        .map_err(GarageCatalog::catalog_failure)?;
+    let roster = std::mem::take(&mut snapshot.crew);
     let (roster, member) = roster.grant_special_recruit(
         recruit,
         catalog.special_recruit_vehicles(snapshot, recruit.nation),
         snapshot.balances.berths,
     )?;
-    snapshot.crew = Some(roster);
+    snapshot.crew = roster;
     tracing::Span::current().record("output.member", member);
     Ok(member)
 }

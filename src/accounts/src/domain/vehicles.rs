@@ -61,13 +61,11 @@ impl AccountSnapshot {
         inventory_id: i64,
         catalog_key: &str,
         ammunition: ShellLayout,
-        has_crew: bool,
     ) {
         self.vehicles.push(OwnedVehicle {
             inventory_id,
             catalog_key: catalog_key.to_owned(),
-            ammunition: Some(VehicleAmmunition { loaded: ammunition }),
-            has_crew,
+            ammunition: VehicleAmmunition { loaded: ammunition },
         });
     }
 
@@ -225,12 +223,7 @@ impl VehiclePurchaseRules {
             .iter()
             .map(|&(id, count)| (id, if options.ammunition { count } else { 0 }))
             .collect();
-        snapshot.add_vehicle(
-            inventory_id,
-            &self.catalog_key,
-            ammunition,
-            options.crew.is_some(),
-        );
+        snapshot.add_vehicle(inventory_id, &self.catalog_key, ammunition);
     }
 }
 

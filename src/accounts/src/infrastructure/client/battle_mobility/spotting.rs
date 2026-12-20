@@ -123,10 +123,10 @@ impl BattleMobility {
         profile: &mut VehicleSpotting,
         vehicle: &Vehicle,
         catalog: &CatalogVehicle,
-        crew: Option<&BattleCrew<'_>>,
+        crew: &BattleCrew<'_>,
         inventory_id: i64,
         equipment_crew_bonus: f32,
-    ) -> Option<Arc<SpottingCrew>> {
+    ) -> Arc<SpottingCrew> {
         let mods = &mut profile.modifiers;
         let mut optics = 1.0;
         let mut binoculars = 0.0;
@@ -192,11 +192,6 @@ impl BattleMobility {
         }
         mods.stationary_view_range = profile.view_range * binoculars * optics_directive;
         profile.view_range *= optics * optics_directive;
-        let Some(crew) = crew else {
-            profile.moving_concealment *= 0.57;
-            profile.still_concealment *= 0.57;
-            return None;
-        };
         let seats = crew.roster.seats(inventory_id, catalog.crew_roles.len());
         let seats = catalog
             .crew_roles
@@ -251,6 +246,6 @@ impl BattleMobility {
             equipment: *profile,
         });
         *profile = crew.effective_profile(|_| false, false);
-        Some(crew)
+        crew
     }
 }

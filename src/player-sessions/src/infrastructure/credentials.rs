@@ -8,9 +8,6 @@ struct LoginEnvelope {
 }
 
 pub fn account_username(wire_username: &str) -> Result<String, LoginError> {
-    if !wire_username.trim_start().starts_with('{') {
-        return Ok(wire_username.to_owned());
-    }
     if wire_username.len() > 16 * 1024 {
         return Err(LoginError::MalformedRequest);
     }
@@ -36,7 +33,7 @@ mod tests {
                 .unwrap(),
             "demo"
         );
-        assert_eq!(gateway.reads("demo").unwrap(), "demo");
+        assert_eq!(gateway.reads("demo"), Err(LoginError::MalformedRequest));
         assert_eq!(
             gateway.reads(r#"{"login":"demo","auth_method":"token2","token2":"opaque"}"#),
             Err(LoginError::LoginNotAllowed)

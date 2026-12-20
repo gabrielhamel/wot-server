@@ -39,7 +39,6 @@ pub struct CrewRoster {
     pub members: BTreeMap<i64, CrewMember>,
     pub previous_crews: BTreeMap<i64, Vec<Option<i64>>>,
     pub auto_return: BTreeMap<i64, bool>,
-    #[serde(default)]
     pub(super) accelerated_training: BTreeSet<i64>,
     next_id: i64,
 }
@@ -69,16 +68,17 @@ pub struct CrewMember {
     pub specialization: u16,
     pub role: u8,
     pub passport: CrewPassport,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub seat: Option<CrewSeat>,
     pub training: CrewTraining,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub dismissed_at: Option<u64>,
-    #[serde(default)]
+    #[serde(deserialize_with = "Option::deserialize")]
     pub role_change_target: Option<u16>,
-    #[serde(default)]
+    #[serde(deserialize_with = "Option::deserialize")]
     pub skin: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub special_recruit: Option<u16>,
-    #[serde(default)]
     pub female: bool,
 }
 
@@ -598,7 +598,7 @@ impl AccountSnapshot {
         combat_xp: u32,
         crew_xp: u32,
     ) -> Result<(), ProgressionError> {
-        let roster = self.crew.as_mut().ok_or(ProgressionError::InvalidRequest)?;
+        let roster = &mut self.crew;
         let mut seen = BTreeSet::new();
         for id in battle_crew.iter().flatten().copied() {
             if !seen.insert(id) || !roster.members.contains_key(&id) {
@@ -874,7 +874,7 @@ mod tests {
     use wot_screenplay::Actor;
 
     fn crew_player() -> Actor<CrewRoster> {
-        Actor::named("Player").who_can(battle_account().crew.unwrap())
+        Actor::named("Player").who_can(battle_account().crew)
     }
 
     fn with_member(id: i64, change: impl FnOnce(&mut CrewMember)) -> impl FnOnce(&mut CrewRoster) {
@@ -910,7 +910,7 @@ mod tests {
     }
 
     fn battle_crew(account: &AccountSnapshot) -> &CrewRoster {
-        account.crew.as_ref().unwrap()
+        &account.crew
     }
 
     fn train_member(
@@ -918,7 +918,7 @@ mod tests {
         train: impl FnOnce(&mut CrewTraining),
     ) -> impl FnOnce(&mut AccountSnapshot) {
         move |account| {
-            let crew = account.crew.as_mut().unwrap();
+            let crew = &mut account.crew;
             train(&mut crew.members.get_mut(&id).unwrap().training);
         }
     }
@@ -974,6 +974,37 @@ mod tests {
         assert!(!player.asks(|roster| roster.accelerated_training_enabled(7)));
     }
 
+    #[test]
+    fn saved_rosters_require_training_settings_and_explicit_member_fields() {
+        let crew = battle_account().crew;
+        let saved = serde_json::to_value(&crew).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CrewRoster>(saved.clone()).unwrap(),
+            crew
+        );
+        let mut missing_settings = saved;
+        missing_settings
+            .as_object_mut()
+            .unwrap()
+            .remove("accelerated_training");
+        assert!(serde_json::from_value::<CrewRoster>(missing_settings).is_err());
+        let member = crew.members.values().next().unwrap();
+        for field in [
+            "seat",
+            "dismissed_at",
+            "role_change_target",
+            "skin",
+            "female",
+        ] {
+            let mut incomplete = serde_json::to_value(member).unwrap();
+            incomplete.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<CrewMember>(incomplete).is_err(),
+                "{field}"
+            );
+        }
+    }
+
     fn battle_account() -> AccountSnapshot {
         let mut crew = CrewRoster::default();
         for _ in 0..3 {
@@ -1001,7 +1032,7 @@ mod tests {
             display_name: String::new(),
             revision: 1,
             balances: Default::default(),
-            crew: Some(crew),
+            crew,
             vehicles: Vec::new(),
             depot_shells: Default::default(),
             progression: Default::default(),
@@ -1210,7 +1241,7 @@ mod tests {
     #[test]
     fn retraining_a_changed_role_charges_only_after_eligibility_and_funds_checks() {
         let mut account = battle_account();
-        let mut player = Actor::named("Player").who_can(account.crew.take().unwrap());
+        let mut player = Actor::named("Player").who_can(std::mem::take(&mut account.crew));
         player.attempts_to(with_member(1, |member| {
             member.role_change_target = Some(222);
             member.training.unspent_xp = CrewTraining::level_cost(100, 1);
@@ -1298,7 +1329,7 @@ mod tests {
         };
         let mut account = battle_account();
         account.progression.depot.insert(book.item, 2);
-        let mut crew = account.crew.take().unwrap();
+        let mut crew = std::mem::take(&mut account.crew);
         for (slot, member) in crew.members.values_mut().enumerate() {
             member.seat = Some(CrewSeat { vehicle: 1, slot });
         }

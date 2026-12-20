@@ -1,6 +1,5 @@
 //! Stock client vehicle collision models, materials and ammunition definitions.
 
-use super::items::stun_defaults;
 use crate::ResourceBundle;
 use crate::pxml::{Element, Value};
 use anyhow::{Context, Result};
@@ -41,15 +40,7 @@ pub struct CombatModels {
 
 impl CombatModels {
     pub fn load(fs: &ResourceBundle) -> Result<Self> {
-        let Some(definitions) = fs.armor_definitions()? else {
-            return Ok(Self {
-                materials: BTreeMap::new(),
-                module_groups: BTreeMap::new(),
-                projectile_speed_factor: 1.0,
-                explosion_factors: [0.5, 1.1, 0.05, 1.1],
-                stun_defaults: stun_defaults(None),
-            });
-        };
+        let definitions = fs.armor_definitions()?;
         Ok(Self {
             materials: definitions.materials,
             module_groups: definitions.module_groups,
@@ -94,9 +85,6 @@ impl CombatModels {
         let Some(path) = collision_model(local, base) else {
             return Ok(None);
         };
-        if self.materials.is_empty() {
-            return Ok(None);
-        }
         let Some(faces) = fs.vehicle_armor_faces(path)? else {
             return Ok(None);
         };
@@ -541,6 +529,18 @@ mod tests {
     use super::*;
     use wot_screenplay::Actor;
 
+    const STUN: ShellStun = ShellStun {
+        radius: 0.0,
+        duration: 30.0,
+        guaranteed: 0.45,
+        damage_coefficient: 0.55,
+        minimum: 5.0,
+        turret_traverse: 0.6,
+        view_range: 0.75,
+        guaranteed_effect: 0.75,
+        damage_effect_coefficient: 0.25,
+    };
+
     #[test]
     fn shell_range_uses_the_mounted_gun_override_and_inherits_missing_fields() {
         let gunner = Actor::named("Gunner").who_can(shell_range);
@@ -579,7 +579,7 @@ mod tests {
             .into(),
             projectile_speed_factor: 1.0,
             explosion_factors: [0.0; 4],
-            stun_defaults: stun_defaults(None),
+            stun_defaults: STUN,
         });
         let protection = mechanic
             .asks(|models| {
@@ -723,7 +723,7 @@ mod tests {
             module_groups: BTreeMap::new(),
             projectile_speed_factor: 0.5,
             explosion_factors: [0.0; 4],
-            stun_defaults: stun_defaults(None),
+            stun_defaults: STUN,
         });
         let mut shell = Element::new();
         shell.add_children("kind", Value::String(kind.into()));

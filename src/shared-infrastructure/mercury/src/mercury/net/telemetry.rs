@@ -31,7 +31,6 @@ impl DiagnosticWindow {
 #[derive(Debug)]
 pub(super) struct TransportTelemetry {
     listener: &'static str,
-    pub(super) sequence_drops: Counter<u64>,
     ack_rtt: Histogram<f64>,
     retransmissions: Counter<u64>,
     retry_exhaustion: Counter<u64>,
@@ -54,17 +53,8 @@ impl TransportTelemetry {
                 ])
                 .build()
         };
-        let sequence_drops = meter
-            .u64_counter("wot.mercury.reliable_sequence.drops")
-            .with_unit("{packet}")
-            .with_description("Mercury packets dropped for a mismatched last reliable sequence")
-            .build();
-        for direction in ["behind", "ahead"] {
-            sequence_drops.add(0, &[KeyValue::new("direction", direction)]);
-        }
         let telemetry = Self {
             listener,
-            sequence_drops,
             ack_rtt: histogram("wot.mercury.ack.rtt"),
             retransmissions: counter("wot.mercury.retransmissions", "{packet}"),
             retry_exhaustion: counter("wot.mercury.retry.exhaustion", "{packet}"),

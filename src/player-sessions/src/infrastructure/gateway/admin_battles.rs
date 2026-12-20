@@ -460,20 +460,7 @@ mod tests {
 
     #[test]
     fn unknown_and_duplicate_preparation_results_leave_other_replies_pending() {
-        let bundle = tempfile::tempdir().unwrap();
-        ResourceBundle::write_manifest(bundle.path(), Default::default()).unwrap();
-        let resources = ResourceBundle::open(bundle.path()).unwrap();
-        let address: SocketAddrV4 = "127.0.0.1:0".parse().unwrap();
-        let mut base = base::App::new(address.into(), Default::default()).unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut worker = wot_battles::mercury::bind(&mut base, &resources)
-            .unwrap()
-            .spawn_worker(runtime.handle(), address);
-        let [first, second, unknown] = std::array::from_fn(|_| {
-            worker
-                .prepare_with_roster(|| anyhow::bail!("no roster"), vec![])
-                .unwrap()
-        });
+        let [first, second, unknown] = [1_u64, 2, 3];
         let mut pending = HashMap::new();
         let [first_reply, mut second_reply] = [first, second].map(|id| {
             let (reply, result) = oneshot::channel();
@@ -488,7 +475,8 @@ mod tests {
             result
         });
         let mut gateway = Actor::named("Battle gateway").who_can(pending);
-        let log = bundle.path().join("preparation.log");
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("preparation.log");
         let subscriber = tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
@@ -533,6 +521,5 @@ mod tests {
             assert!(warnings.contains(&format!("preparation_id={id:?}")));
         }
         assert_eq!(warnings.lines().count(), 2);
-        worker.shutdown(runtime.handle()).unwrap();
     }
 }

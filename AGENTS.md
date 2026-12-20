@@ -185,8 +185,8 @@ message from the sender's team, tactical unit and arena settings.
 
 For durable writes, identify what the caller can learn at commit and what can
 still fail during delivery. Preserve typed outcomes that callers handle
-differently, such as a stale garage revision and a rejected purchase. Build
-legacy contact acknowledgements from the committed peer result. When changing garage
+differently, such as a stale garage revision and a rejected purchase. Build XMPP
+roster pushes from the committed friendship result. When changing garage
 publication, exercise a stale diff followed by reconnect and check the saved
 revision. See the [focused regression tests](docs/testing.md#focused-workflow-tests).
 

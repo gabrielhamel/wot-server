@@ -126,5 +126,5 @@ pub type DirectoryLookup<'a> =
 pub trait PlayerDirectory: Send + Sync {
     fn find<'a>(&'a self, ids: &'a [i64]) -> DirectoryLookup<'a>;
 
-    fn search<'a>(&'a self, prefix: &'a str, ids: Option<&'a [i64]>) -> DirectoryLookup<'a>;
+    fn search<'a>(&'a self, prefix: &'a str) -> DirectoryLookup<'a>;
 }

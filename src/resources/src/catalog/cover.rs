@@ -48,9 +48,7 @@ impl ResourceBundle {
                 .get_child_value("ground")
                 .context("Missing ground penetration loss")?,
         )?;
-        let materials = self
-            .material_kinds()?
-            .context("Missing system/data/material_kinds.xml")?;
+        let materials = self.material_kinds()?;
         let mut material_losses = BTreeMap::new();
         for (_, material) in materials.iter_child_elements() {
             if let Some(value) = material

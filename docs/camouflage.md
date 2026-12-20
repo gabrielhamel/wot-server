@@ -14,8 +14,8 @@ surface frees the copies for reuse. The wallet, ownership, and layout commit
 together against the current account revision. Reapplying the saved layout
 succeeds without charging or advancing the revision.
 
-Regenerate bundles created before camouflage support using the updated
-[resource extractor](resources.md). The server uses the merged Packed XML
+The [resource extractor](resources.md) includes the base customization
+catalogs and price groups. The server reads the merged Packed XML
 `scripts/item_defs/customization/camouflages/list.xml` and
 `scripts/item_defs/customization/priceGroups/list.xml` for definitions and prices.
 It uses the same prices for the shop stream and for charges. The server checks
@@ -169,7 +169,7 @@ outfit can hold up to three projected decals, each using one copy. Moving,
 resizing or mirroring a fitted decal reuses its copy. Removing it returns the
 copy to stock.
 
-The expanded bundle includes `projection_decals/list.xml` and the progression
+The bundle includes `projection_decals/list.xml` and the progression
 definitions. The installed EU catalog prices the Tiger decal at 160 gold.
 Progression-locked and style-only decals remain unavailable through this
 purchase flow.

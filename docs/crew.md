@@ -61,9 +61,9 @@ member without a seat occupies one barracks berth. An empty seat is represented 
   and 20,001 in order and adds one booklet. Zero earns no books. The same
   garage change removes the converted members and returns their equipped skins.
 
-Recruitment preserves the milestone's fully qualified initial recruits. The
-legacy recruitment price indices remain 0, 1 and 2 for free, 20,000 credits and
-200 gold. These prices apply to both individual hires and vehicle purchases.
+New recruits are fully qualified. Recruitment price indices 0, 1 and 2
+select free recruitment, 20,000 credits and 200 gold respectively. These
+prices apply to both individual hires and vehicle purchases.
 The [crew roster](../src/accounts/src/domain/crew.rs) decides retraining eligibility,
 price and efficiency using the current seat and target vehicle facts supplied
 by the resource catalog. It debits the account and updates specialization together.
@@ -71,11 +71,12 @@ The three courses have distinct effects when used for retraining.
 
 ## Persistence and wire contract
 
-The migration `0001_initial_schema.sql` defines `accounts.crew_roster`. For a null roster,
-Accounts reconstructs the existing stock crew using `owned_vehicles.has_crew`,
-vehicle inventory order and the installed vehicle roles. The first crew write or
-vehicle purchase persists that roster with its ID counter. Returning, dismissing
-or converting members leaves their historical inventory IDs reserved.
+Accounts saves the starter crew and its ID counter in the `crew_roster` JSONB
+column of `accounts.accounts` when creating the player. Each member has explicit
+seat, dismissal, role change and skin fields. Unset values are stored as
+`null`. A tank bought without crew has no members assigned to it.
+Returning, dismissing or converting members leaves their historical inventory
+IDs reserved.
 
 The server proposes the next snapshot, builds the client diff, and checks the
 source revision when committing the roster, balances, depot stock and any new
@@ -107,9 +108,9 @@ order. Native group metadata can accompany those requests.
 
 Vehicle inventory includes `crew`, `lastCrew` and `settings`. Accelerated
 training uses mask `0x01` in `settings`. The enabled vehicle inventory IDs are saved
-in the crew roster, with older rosters defaulting to off. Repeating the same
-setting succeeds without creating another revision. The roster allows
-enabling this setting on elite vehicles and disabling it on any owned
+in the crew roster under `accelerated_training`. The set starts empty.
+Repeating the same setting succeeds without creating another revision. The
+roster allows enabling this setting on elite vehicles and disabling it on any owned
 vehicle. The client uses
 `stats.eliteVehicles` to update availability after research.
 Tankman inventory
@@ -138,7 +139,7 @@ list. The client defaults the unearned `stats.XPpp` balance to zero.
 The reward ID comes from `scripts/item_defs/crewBooks/crewBooks.xml` in the
 installed EU client (executable SHA-256
 `fc80a8fcd804dba1ce54482d87950f4cbe31b3742eefd0c3de03dc28e941af7c`).
-The lookup and fallback are in the reference client's
+The reference client reads the reward ID in its
 `gui/impl/lobby/crew/container_vews/quick_training/` components and
 `helpers/server_settings.py`.
 

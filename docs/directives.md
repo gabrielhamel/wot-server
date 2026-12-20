@@ -6,11 +6,10 @@ first. If none is available, it buys one at the catalog price. Removing or
 swapping a directive returns the unused copy to the Depot. Applying the same
 directive again does not charge the account or advance its revision.
 
-Crew directives in the supplied catalog cost credits; equipment directives cost
-bonds. Accounts in this development server start with 10,000 bonds, like the
-existing development grants for credits and gold. Migration 0006 initializes
-that balance for existing accounts and persists it in PostgreSQL. The client
-calls bonds `crystal` in the shop and account cache.
+Crew directives in the supplied catalog cost credits. Equipment directives
+cost bonds. Accounts start with zero bonds. Administrators can grant bonds
+through the dashboard. The client calls bonds `crystal` in the shop and
+account cache.
 
 ## Client contract
 

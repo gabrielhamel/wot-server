@@ -39,18 +39,20 @@ pub struct Balances {
     pub credits: i64,
     pub gold: i64,
     pub bonds: i64,
-    #[serde(default)]
     pub equipment_components: i64,
     pub free_xp: i64,
     pub slots: i64,
     pub berths: i64,
 }
 
+pub(crate) const STARTING_CREDITS: i64 = 200_000;
+pub(crate) const STARTING_GOLD: i64 = 500;
+
 impl Default for Balances {
     fn default() -> Self {
         Self {
-            credits: 100_000_000,
-            gold: 1_000_000,
+            credits: STARTING_CREDITS,
+            gold: STARTING_GOLD,
             bonds: 0,
             equipment_components: 0,
             free_xp: 0,
@@ -64,8 +66,7 @@ impl Default for Balances {
 pub struct OwnedVehicle {
     pub inventory_id: i64,
     pub catalog_key: String,
-    pub ammunition: Option<VehicleAmmunition>,
-    pub has_crew: bool,
+    pub ammunition: VehicleAmmunition,
 }
 
 #[derive(Debug, Clone)]
@@ -74,7 +75,7 @@ pub struct AccountSnapshot {
     pub display_name: String,
     pub revision: i64,
     pub balances: Balances,
-    pub crew: Option<CrewRoster>,
+    pub crew: CrewRoster,
     pub vehicles: Vec<OwnedVehicle>,
     pub depot_shells: ShellStock,
     pub progression: ProgressionState,

@@ -131,34 +131,6 @@ pub(super) fn inventory(crew: &CrewRoster, depot: &BTreeMap<i32, u32>) -> Value 
     wot_platform::pickle!({1: (Value::Dict(stock)), 2: (Value::Dict(outfits))})
 }
 
-const FALLBACK_NAMES: &[(u16, &str)] = &[
-    (2, "Pavel Rybalko"),
-    (3, "Mikhail Katukov"),
-    (4, "George Patton"),
-    (7, "Charles de Gaulle"),
-    (101, "Vasily Chapaev"),
-    (102, "Oksana Shevchenko"),
-    (103, "Oliver Murdoc"),
-    (104, "Gabriel Lyman"),
-    (105, "Emran Shankar"),
-    (106, "Chester O’Brien"),
-    (107, "Conrad Vitmaer"),
-    (108, "Wilhelm Berghoff"),
-    (109, "Christophe Lambert"),
-    (110, "Audrey Dupont"),
-    (111, "Hideo Tanaka"),
-    (112, "Josef Švejk"),
-    (113, "Tzinedi Tzidane"),
-    (114, "Grzegorz Brzęczyszczykiewicz"),
-    (115, "Björn Ragnarsson"),
-    (116, "Alessandro Lotti"),
-    (120, "Hellu Van Oob"),
-    (121, "Kannot Gitgud"),
-    (122, "Toma Teu"),
-    (123, "Uni Corn"),
-    (124, "Arengee Penetrael"),
-];
-
 fn display_name(
     skin: &wot_resources::catalog::CrewSkinDefinition,
     names: &BTreeMap<String, String>,
@@ -174,9 +146,6 @@ fn display_name(
         .join(" ");
     if !localized.is_empty() {
         return localized;
-    }
-    if let Some((_, name)) = FALLBACK_NAMES.iter().find(|(key, _)| *key == skin.id) {
-        return (*name).to_owned();
     }
     skin.icon
         .as_deref()
@@ -235,12 +204,10 @@ impl GarageCatalog {
                 counts.insert(cd.id, count);
             }
         }
-        if let Some(crew) = &snapshot.crew {
-            for member in crew.members.values() {
-                if let Some(id) = member.skin {
-                    let count = counts.entry(id).or_insert(0);
-                    *count = count.saturating_add(1);
-                }
+        for member in snapshot.crew.members.values() {
+            if let Some(id) = member.skin {
+                let count = counts.entry(id).or_insert(0);
+                *count = count.saturating_add(1);
             }
         }
         counts
@@ -265,8 +232,8 @@ impl crate::application::crew::CrewSkinOwnership for GarageCatalog {
                 .get(&item)
                 .copied()
                 .unwrap_or_default();
-            let roster = self.crew_roster(snapshot).map_err(Self::catalog_failure)?;
-            let equipped = roster
+            let equipped = snapshot
+                .crew
                 .members
                 .values()
                 .filter(|member| member.skin == Some(id))

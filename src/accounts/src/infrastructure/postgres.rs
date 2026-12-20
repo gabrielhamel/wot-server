@@ -164,7 +164,7 @@ async fn save_garage_progression(
             .bind(snapshot.revision)
             .bind(snapshot.balances.gold)
             .bind(snapshot.balances.berths)
-            .bind(snapshot.crew.as_ref().map(sqlx::types::Json))
+            .bind(sqlx::types::Json(&snapshot.crew))
             .bind(snapshot.balances.bonds)
             .bind(snapshot.balances.slots)
             .bind(snapshot.balances.equipment_components)
@@ -205,7 +205,7 @@ async fn save_garage_progression(
                 .iter()
                 .find(|vehicle| vehicle.inventory_id == id)
                 .context("Acquired vehicle missing from planned garage")?;
-            let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition,has_crew) VALUES($1,$2,$3,$4,$5)";
+            let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition) VALUES($1,$2,$3,$4)";
             wot_platform::observability::database(
                 "accounts",
                 statement,
@@ -213,8 +213,7 @@ async fn save_garage_progression(
                     .bind(snapshot.id)
                     .bind(vehicle.inventory_id)
                     .bind(&vehicle.catalog_key)
-                    .bind(vehicle.ammunition.as_ref().map(sqlx::types::Json))
-                    .bind(vehicle.has_crew)
+                    .bind(sqlx::types::Json(&vehicle.ammunition))
                     .execute(&mut **tx),
             )
             .await?;
@@ -224,7 +223,7 @@ async fn save_garage_progression(
                 .vehicles
                 .iter()
                 .find(|vehicle| vehicle.inventory_id == id)
-                .and_then(|vehicle| vehicle.ammunition.as_ref())
+                .map(|vehicle| &vehicle.ammunition)
                 .context("Ammunition missing from planned vehicle")?;
             save_vehicle_ammunition(tx, snapshot.id, id, ammunition).await?;
         }
@@ -443,7 +442,7 @@ pub(super) async fn read_snapshot(
     .await?
     .ok_or(AccountNotFound(id))?;
     let vehicles = {
-        let statement = "SELECT inventory_id,catalog_key,ammunition,has_crew FROM accounts.owned_vehicles WHERE account_id=$1 ORDER BY inventory_id";
+        let statement = "SELECT inventory_id,catalog_key,ammunition FROM accounts.owned_vehicles WHERE account_id=$1 ORDER BY inventory_id";
         wot_platform::observability::database(
             "accounts",
             statement,
@@ -465,8 +464,8 @@ pub(super) async fn read_snapshot(
             berths: row.try_get("berths")?,
         },
         crew: row
-            .try_get::<Option<sqlx::types::Json<CrewRoster>>, _>("crew_roster")?
-            .map(|value| value.0),
+            .try_get::<sqlx::types::Json<CrewRoster>, _>("crew_roster")?
+            .0,
         progression: row
             .try_get::<sqlx::types::Json<ProgressionState>, _>("progression")?
             .0,
@@ -480,12 +479,11 @@ pub(super) async fn read_snapshot(
             .into_iter()
             .map(|vehicle| {
                 Ok(OwnedVehicle {
-                    has_crew: vehicle.try_get("has_crew")?,
                     inventory_id: vehicle.try_get("inventory_id")?,
                     catalog_key: vehicle.try_get("catalog_key")?,
                     ammunition: vehicle
-                        .try_get::<Option<sqlx::types::Json<VehicleAmmunition>>, _>("ammunition")?
-                        .map(|json| json.0),
+                        .try_get::<sqlx::types::Json<VehicleAmmunition>, _>("ammunition")?
+                        .0,
                 })
             })
             .collect::<Result<_>>()?,

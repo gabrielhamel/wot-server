@@ -289,7 +289,7 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
                     assert_eq!(diff, expected.unwrap());
                 }
                 PlayerGrant::SpecialRecruit { .. } => {
-                    member_id = after.crew.as_ref().unwrap().members.iter().find(|(_, member)| member.special_recruit.is_some()).map(|(&id, member)| {
+                    member_id = after.crew.members.iter().find(|(_, member)| member.special_recruit.is_some()).map(|(&id, member)| {
                         assert!(member.seat.is_none());
                         assert_eq!(member.passport.portrait, 15_531);
                         id
@@ -361,12 +361,12 @@ async fn admin_grants_reach_live_garage_and_survive_reconnect() {
         assert_eq!(persisted.balances.equipment_components, 31);
         assert_eq!(persisted.progression.depot.get(&book), Some(&5));
         assert_eq!(persisted.progression.depot.get(&skin_item), Some(&1));
-        assert!(persisted.crew.as_ref().unwrap().members.contains_key(&member_id.unwrap()));
+        assert!(persisted.crew.members.contains_key(&member_id.unwrap()));
         assert_eq!(persisted.progression.depot.get(&equipment), Some(&1));
         assert_eq!(persisted.balances.credits, 100_000_031 - 250_000);
         assert_eq!(persisted.vehicles[1].catalog_key, tank_key);
-        assert!(persisted.vehicles[1].has_crew);
-        assert!(persisted.vehicles[1].ammunition.as_ref().unwrap().loaded.iter().any(|&(_, count)| count > 0));
+        assert!(persisted.crew.members.values().any(|member| member.seat.is_some_and(|seat| seat.vehicle == persisted.vehicles[1].inventory_id)));
+        assert!(persisted.vehicles[1].ammunition.loaded.iter().any(|&(_, count)| count > 0));
         peer.disconnect();
         let mut returning = player("Returning grant recipient");
         returning.attempts_to(enter_garage(&script, login, &username, "grants"));
@@ -509,7 +509,7 @@ fn exercise_crew_book(
 ) {
     let snapshot = || runtime.block_on(accounts.snapshot(player)).unwrap();
     let before = snapshot();
-    let members = &before.crew.as_ref().unwrap().members;
+    let members = &before.crew.members;
     let (&last_member, last_seat) = members
         .iter()
         .filter_map(|(id, member)| {
@@ -565,7 +565,7 @@ fn exercise_crew_book(
     assert_eq!(trained.revision, incomplete.revision + 2);
     assert!(!trained.progression.depot.contains_key(&book));
     for (id, original) in members {
-        let training = &trained.crew.as_ref().unwrap().members[id].training;
+        let training = &trained.crew.members[id].training;
         if original.seat.is_some_and(|seat| seat.vehicle == 2) {
             assert!(training.skill_xp() > original.training.skill_xp());
         } else {

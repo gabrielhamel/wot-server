@@ -11,11 +11,8 @@ Accounts owns durable player state and publishes the snapshots and operations
 that the garage adapter translates into the versioned BigWorld protocol.
 
 Social owns contacts, private conversations and retained messages. The gateway
-adapts those operations for native XMPP and legacy BW/BW_CHAT2 clients, tracks
-presence, authenticates chat tokens through game sessions and routes delivery.
-Before opening or sending to a legacy private room, the gateway asks Social
-for current private chat eligibility through a bounded worker. It verifies
-that the peer still has the same live entity before delivering the result.
+authenticates XMPP tokens through game sessions, translates roster and message
+requests, tracks presence and routes delivery.
 Player Sessions delivers Training chat and roster updates to live room members.
 [Training Rooms](../training-rooms/README.md) owns membership, host departure,
 invitation eligibility and readiness. When a room is ready to launch, Player
@@ -105,7 +102,7 @@ deadline expires. During this interval the seat accepts no arena commands.
 | `application/admin_battles.rs` | Bounded request and reply contract for dashboard battle setup. |
 | [Dashboard launch](src/infrastructure/gateway/admin_battles.rs) and [roster projection](src/infrastructure/gateway/admin_battles/roster.rs) | The gateway lists connected players, checks seat readiness, and transfers current sessions into the Training arena. The preparation worker resolves owned, custom, observer, and bot loadouts for the selected roster. |
 | `infrastructure/gateway/training/start.rs` | Submit the room-confirmed roster for asynchronous arena preparation, recheck session generations and garage revisions, and hand off the committed participants. |
-| `infrastructure/gateway/training/chat.rs` | Open and close the native Training channel and relay messages to the active room roster. |
+| `infrastructure/gateway/training/chat.rs` | Open and close the native Training channel, apply the request budget and message cooldown, and relay messages to the active room roster. |
 | `infrastructure/gateway/training/invites.rs` | Keep active invitations by account ID and deliver them immediately or on garage sync. |
 | `infrastructure/gateway/ammunition.rs` | Shell request validation, bounded proposal/commit jobs and committed inventory, balance and receipt delivery. |
 | `infrastructure/gateway/progression.rs` | Equipment, directive, module, tank and depot request validation, bounded progression jobs and committed cache delivery. |
@@ -116,7 +113,6 @@ deadline expires. During this interval the seat accepts no arena commands.
 | `infrastructure/gateway/account_updates.rs` | Apply committed garage changes to session snapshots, check diff revisions before delivery, and update outstanding handoff tickets for external writes. |
 | `infrastructure/gateway/cosmetics.rs` | Decode native cosmetic stock purchases and binary seasonal and common outfits for the shared progression transaction. |
 | `infrastructure/gateway/expendables.rs` | Decode consumable and directive layouts and auto-resupply settings for the shared progression transaction. |
-| `infrastructure/gateway/social.rs` | Messenger wire translation, bounded async Social requests, presence and private delivery. |
 | `infrastructure/xmpp/` | Bounded TCP/XML handling, game-issued token admission, native roster, presence, offline/history and WG extension translation. |
 | `infrastructure/credentials.rs` | Translate the basic-login JSON envelope into an account identity; reject official token methods. |
 | `infrastructure/schema.rs` | Bind the Account wire schema and select its version property and default at startup from the Mercury ABI built with [Game Resources](../resources/) script definitions. |

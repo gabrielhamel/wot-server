@@ -62,6 +62,22 @@ pub fn plan_store_fulfillment(
 }
 
 impl GarageCatalog {
+    pub fn add_stock_vehicle(
+        &self,
+        snapshot: &mut AccountSnapshot,
+        inventory_id: i64,
+        catalog_key: &str,
+    ) -> anyhow::Result<()> {
+        let template = self.vehicle(catalog_key)?;
+        let ammunition = template
+            .ammunition_rules(&template.module_rules().stock)
+            .ok_or(ProgressionError::CatalogUnavailable)?;
+        snapshot.add_vehicle(inventory_id, catalog_key, ammunition.defaults.clone());
+        let vehicle = self.owned_crew_vehicle(snapshot, inventory_id)?;
+        self.add_vehicle_crew(&mut snapshot.crew, &vehicle)?;
+        Ok(())
+    }
+
     pub fn plan_grant(
         &self,
         account: AccountSnapshot,

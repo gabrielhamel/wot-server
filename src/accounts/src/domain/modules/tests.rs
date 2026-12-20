@@ -7,6 +7,30 @@ use ModuleKind::{Chassis, Gun, Turret};
 use std::collections::{BTreeMap, BTreeSet};
 use wot_screenplay::Actor;
 
+#[test]
+fn saved_progression_requires_entitlement_and_layout_fields() {
+    let progression = ProgressionState::default();
+    let saved = serde_json::to_value(&progression).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ProgressionState>(saved.clone()).unwrap(),
+        progression
+    );
+    for field in [
+        "cosmetics",
+        "premium_expires_at",
+        "equipment",
+        "directives",
+        "consumables",
+    ] {
+        let mut incomplete = saved.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<ProgressionState>(incomplete).is_err(),
+            "{field}"
+        );
+    }
+}
+
 fn driver() -> Actor<AccountSnapshot> {
     driver_of(
         "test:tank",
@@ -139,7 +163,6 @@ fn purchase_install_and_depot_swap_conserve_modules_and_money() {
 
 #[test]
 fn equipping_the_current_module_preserves_both_implicit_stock_and_saved_loadouts() {
-    let rules = rules();
     let mut player = driver();
     let original = player.asks(progress).clone();
     assert_eq!(
@@ -151,9 +174,7 @@ fn equipping_the_current_module_preserves_both_implicit_stock_and_saved_loadouts
     player.attempts_to(unlock([41]));
     assert_eq!(
         player.attempts_to(buy_and_fit(41)),
-        Ok(ModuleInstallation::WeaponChanged {
-            previous: rules.stock.clone()
-        })
+        Ok(ModuleInstallation::WeaponChanged)
     );
     let saved = player.asks(progress).clone();
     let balances = player.asks(wallet);

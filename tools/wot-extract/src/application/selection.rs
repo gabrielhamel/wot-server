@@ -34,7 +34,12 @@ const GARAGE_FILES: &[&str] = &[
     "scripts/item_defs/vehicles/common/post_progression/trees.xml",
 ];
 
-const BATTLE_EFFECT_FILES: &[&str] = &[
+const BATTLE_FILES: &[&str] = &[
+    "scripts/arena_defs/_list_.xml",
+    "scripts/arena_defs/_default_.xml",
+    "scripts/item_defs/vehicles/common/forbidden_vehicles_to_battle_config.xml",
+    "scripts/item_defs/vehicles/common/vehicle_common.xml",
+    "scripts/item_defs/vehicles/common/stun.xml",
     "scripts/destructibles.xml",
     "scripts/item_defs/vehicles/common/shot_effects.xml",
     "scripts/item_defs/vehicles/common/damage_stickers.xml",
@@ -121,13 +126,7 @@ pub(super) fn is_definition(root: &str, path: &str) -> bool {
     root.is_empty()
         && (ABI_FILES.contains(&path)
             || GARAGE_FILES.contains(&path)
-            || BATTLE_EFFECT_FILES.contains(&path)
-            || path == "scripts/item_defs/vehicles/common/forbidden_vehicles_to_battle_config.xml"
-            || matches!(
-                path,
-                "scripts/item_defs/vehicles/common/vehicle_common.xml"
-                    | "scripts/item_defs/vehicles/common/stun.xml"
-            )
+            || BATTLE_FILES.contains(&path)
             || matches!(
                 path,
                 "text/lc_messages/vehicle_customization.mo"
@@ -170,7 +169,7 @@ pub(super) fn required_files() -> impl Iterator<Item = String> {
     ABI_FILES
         .iter()
         .chain(GARAGE_FILES)
-        .chain(BATTLE_EFFECT_FILES)
+        .chain(BATTLE_FILES)
         .map(|path| (*path).to_owned())
         .chain(NATIONS.iter().flat_map(|nation| {
             [

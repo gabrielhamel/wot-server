@@ -202,7 +202,12 @@ mod tests {
     #[test]
     fn visits_extensions_in_abi_order_and_resolves_inherited_definitions() {
         let directory = tempfile::tempdir().unwrap();
-        ResourceBundle::write_manifest(directory.path(), ["Repeated".to_owned()].into()).unwrap();
+        ResourceBundle::write_manifest(
+            directory.path(),
+            ["Repeated".to_owned()].into(),
+            "fixture".into(),
+        )
+        .unwrap();
         let root = directory.path().join("res");
         let empty = Element::new();
         fs::create_dir_all(root.join("scripts/entity_defs/interfaces")).unwrap();

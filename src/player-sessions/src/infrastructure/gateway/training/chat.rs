@@ -9,11 +9,12 @@ const RESPONSE_SUCCESS: i16 = 0;
 const RESPONSE_FAILURE: i16 = 1;
 const INIT_UNIT_CHAT: i16 = 127;
 const DEINIT_UNIT_CHAT: i16 = 128;
-pub(in super::super) const CHAT_BROADCAST: i16 = 129;
+const CHAT_BROADCAST: i16 = 129;
 const ON_UNIT_MESSAGE_BROADCAST: i16 = 130;
 
 const NOT_READY: i32 = 2;
 const IN_COOLDOWN: i32 = 3;
+const NOT_IMPLEMENTED: i32 = 7;
 const WRONG_ARGS: i32 = 8;
 const MAX_MESSAGE_CHARS: usize = 512;
 const MESSAGE_COOLDOWN: Duration = Duration::from_millis(500);
@@ -46,8 +47,40 @@ pub(in crate::infrastructure::gateway) fn update_membership(
 }
 
 impl Gateway {
+    #[tracing::instrument(name = "player_sessions.training_chat_command", skip_all, fields(
+        ddd.bounded_context.name = "player_sessions", input.client.address = %client,
+        input.request_id = request_id, input.action = action, input.text.bytes = message.len(),
+        output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty
+    ), err)]
+    pub(in super::super) fn training_chat_command(
+        &mut self,
+        client: ClientKey,
+        entity: EntityKey<Account>,
+        action: i16,
+        request_id: u16,
+        message: Vec<u8>,
+    ) -> Result<()> {
+        let span = tracing::Span::current();
+        let Some(session) = self.sessions.get_mut(&client) else {
+            return Ok(());
+        };
+        if !session.training_chat_budget.admit(Instant::now()) {
+            span.record("output.outcome", "rate_limited");
+            return Ok(());
+        }
+        if action != CHAT_BROADCAST {
+            span.record("output.outcome", "unimplemented");
+            span.record("otel.status_code", "ERROR");
+            error!(request_id, action, "Chat action is not implemented");
+            return self.reject_training_chat(entity, request_id, NOT_IMPLEMENTED);
+        }
+        self.broadcast_training_chat(client, entity, request_id, message)?;
+        span.record("output.outcome", "dispatched");
+        Ok(())
+    }
+
     #[tracing::instrument(name = "player_sessions.broadcast_training_chat", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, input.text.bytes = message.len(), output.room.id = tracing::field::Empty, output.recipients.count = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty), err)]
-    pub(in super::super) fn broadcast_training_chat(
+    fn broadcast_training_chat(
         &mut self,
         client: ClientKey,
         entity: EntityKey<Account>,
@@ -79,11 +112,11 @@ impl Gateway {
             return self.reject_training_chat(entity, request_id, WRONG_ARGS);
         }
         let received_at = Instant::now();
-        if received_at < session.message_next {
+        if received_at < session.training_chat_next {
             span.record("output.outcome", "rate_limited");
             return self.reject_training_chat(entity, request_id, IN_COOLDOWN);
         }
-        session.message_next = received_at + MESSAGE_COOLDOWN;
+        session.training_chat_next = received_at + MESSAGE_COOLDOWN;
         let args = MessengerArgs {
             int64Arg1: sender.account_id,
             floatArg1: now(),

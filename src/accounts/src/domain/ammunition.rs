@@ -60,7 +60,6 @@ impl AccountSnapshot {
     pub(crate) fn unload_for_weapon_change(
         &mut self,
         inventory_id: i64,
-        previous: &AmmunitionRules,
         next: &AmmunitionRules,
     ) -> Result<bool, ProgressionError> {
         let vehicle = self
@@ -71,19 +70,16 @@ impl AccountSnapshot {
         let unloaded = VehicleAmmunition {
             loaded: next.defaults.iter().map(|&(id, _)| (id, 0)).collect(),
         };
-        if vehicle.ammunition.as_ref() == Some(&unloaded) {
+        if vehicle.ammunition == unloaded {
             return Ok(false);
         }
-        let shells = vehicle
-            .ammunition
-            .as_ref()
-            .map_or(&previous.defaults, |ammo| &ammo.loaded);
+        let shells = &vehicle.ammunition.loaded;
         let mut depot = self.depot_shells.clone();
         for &(item, count) in shells {
             return_to_depot(&mut depot, item, count)?;
         }
         self.depot_shells = depot;
-        vehicle.ammunition = Some(unloaded);
+        vehicle.ammunition = unloaded;
         Ok(true)
     }
 }

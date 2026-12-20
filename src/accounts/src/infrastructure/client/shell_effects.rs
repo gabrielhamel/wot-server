@@ -19,15 +19,7 @@ pub(super) struct ShellEffectCatalog(wot_resources::catalog::ShotEffectDefinitio
 
 impl ShellEffectCatalog {
     pub(super) fn load(resources: &ResourceBundle) -> Result<Self> {
-        let has_stickers = resources.has_damage_stickers();
-        if !has_stickers {
-            tracing::warn!(
-                ddd.bounded_context.name = "accounts",
-                resource.file = "scripts/item_defs/vehicles/common/damage_stickers.xml",
-                "Vehicle impact marks are unavailable. Re-extract the game resource bundle."
-            );
-        }
-        Ok(Self(resources.shot_effects()?.unwrap_or_default()))
+        Ok(Self(resources.shot_effects()?))
     }
 
     pub(super) fn resolve(&self, shot: Option<&Element>, shell: &Element) -> Option<ShellEffects> {

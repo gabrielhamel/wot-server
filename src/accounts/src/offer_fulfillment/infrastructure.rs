@@ -82,11 +82,7 @@ impl StorePurchaseCatalog for GarageCatalog {
         self.store_item_facts(account, &tiers, offer)
     }
 
-    fn fulfillment(
-        &self,
-        account: &AccountSnapshot,
-        offer: &StoreOffer,
-    ) -> Result<StoreFulfillment<'_>, ProgressionError> {
+    fn fulfillment(&self, offer: &StoreOffer) -> Result<StoreFulfillment<'_>, ProgressionError> {
         Ok(match offer.category {
             StoreCategory::PremiumAccount => StoreFulfillment::Premium {
                 days: offer
@@ -100,7 +96,6 @@ impl StorePurchaseCatalog for GarageCatalog {
                 rules: self
                     .purchase_rules(offer.item)
                     .map_err(Self::catalog_failure)?,
-                roster: self.crew_roster(account).map_err(Self::catalog_failure)?,
             },
             StoreCategory::Styles2d | StoreCategory::Styles3d => {
                 let (id, limit) = self.store_style_rules(offer.item);
