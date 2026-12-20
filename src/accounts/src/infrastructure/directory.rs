@@ -26,11 +26,7 @@ impl PostgresPlayerDirectory {
     }
 
     #[tracing::instrument(name = "accounts.directory.search", skip_all, fields(ddd.bounded_context.name = "accounts", input.prefix.bytes = prefix.len()), err)]
-    async fn search_names(
-        &self,
-        prefix: &str,
-        ids: Option<&[i64]>,
-    ) -> anyhow::Result<Vec<PlayerName>> {
+    async fn search_names(&self, prefix: &str) -> anyhow::Result<Vec<PlayerName>> {
         let pattern = format!(
             "{}%",
             prefix
@@ -38,13 +34,12 @@ impl PostgresPlayerDirectory {
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         );
-        let statement = "SELECT id, display_name FROM accounts.accounts WHERE lower(display_name) LIKE lower($1) AND ($2::bigint[] IS NULL OR id=ANY($2)) ORDER BY lower(display_name), id LIMIT 50";
+        let statement = "SELECT id, display_name FROM accounts.accounts WHERE lower(display_name) LIKE lower($1) ORDER BY lower(display_name), id LIMIT 50";
         let rows: Vec<(i64, String)> = database(
             "accounts",
             statement,
             sqlx::query_as(statement)
                 .bind(pattern)
-                .bind(ids)
                 .fetch_all(&self.pool),
         )
         .await?;
@@ -63,7 +58,7 @@ impl PlayerDirectory for PostgresPlayerDirectory {
         Box::pin(self.find_names(ids))
     }
 
-    fn search<'a>(&'a self, prefix: &'a str, ids: Option<&'a [i64]>) -> DirectoryLookup<'a> {
-        Box::pin(self.search_names(prefix, ids))
+    fn search<'a>(&'a self, prefix: &'a str) -> DirectoryLookup<'a> {
+        Box::pin(self.search_names(prefix))
     }
 }

@@ -8,8 +8,8 @@ use std::net::SocketAddr;
 use std::num::NonZero;
 use std::time::{Duration, Instant};
 
-use opentelemetry::{KeyValue, metrics::Meter};
-use tracing::{debug, instrument, trace, trace_span, warn};
+use opentelemetry::metrics::Meter;
+use tracing::{debug, trace, warn};
 
 use super::bundle::Bundle;
 use super::packet::{Packet, PacketConfig, PacketConfigError, PacketLocked};
@@ -293,7 +293,6 @@ impl Protocol {
         self.accept_from(packet, addr, None)
     }
 
-    #[instrument(name = "accept", level = "trace", skip(self, packet, session))]
     pub(crate) fn accept_from(
         &mut self,
         packet: Packet,
@@ -344,7 +343,6 @@ impl Protocol {
         // initially sent way before the current packet we are decoding.
         for piggyback in std::mem::take(packet.piggybacks_mut()) {
             trace!(bytes = piggyback.len(), "Processing piggyback packet");
-            let _span = trace_span!("pigb").entered();
             // Ignore any error on channel decoding.
             let _ = self.accept_inner(piggyback, addr, session, depth + 1);
         }
@@ -503,18 +501,13 @@ impl Protocol {
             // this given sequence number + 1.
             if let Some(on) = channel.on.as_deref_mut() {
                 let expected = on.in_reliable_expected_seq - 1;
-                let direction = match last_reliable_sequence_num.wrapping_cmp(expected) {
-                    Ordering::Less => Some("behind"),
+                let reason = match last_reliable_sequence_num.wrapping_cmp(expected) {
+                    Ordering::Less => Some("last_reliable_sequence_behind"),
                     Ordering::Equal => None,
-                    Ordering::Greater => Some("ahead"),
+                    Ordering::Greater => Some("last_reliable_sequence_ahead"),
                 };
-                if let Some(direction) = direction {
-                    if let Some(telemetry) = &self.telemetry {
-                        telemetry
-                            .sequence_drops
-                            .add(1, &[KeyValue::new("direction", direction)]);
-                    }
-                    reject(&mut self.telemetry, "last_reliable_sequence_mismatch");
+                if let Some(reason) = reason {
+                    reject(&mut self.telemetry, reason);
                     debug!(
                         "Invalid last reliable sequence number, expected: {expected}, got: {last_reliable_sequence_num}"
                     );
@@ -600,7 +593,6 @@ impl Channel<'_> {
     ///
     /// NOTE: FIXME: It's said that external interfaces don't allow off-channel reliable
     /// communication (see packet_receiver.cpp, line 977).
-    #[instrument(level = "trace", skip(self, bundle))]
     pub fn prepare(&mut self, bundle: &mut Bundle, reliable: bool) -> Option<Seq> {
         let time = Instant::now();
         let bundle_len = bundle.len() as u32;
@@ -1306,7 +1298,7 @@ mod tests {
             .unwrap()
             .scope_metrics()
             .flat_map(|scope| scope.metrics())
-            .find(|metric| metric.name() == "wot.mercury.reliable_sequence.drops")
+            .find(|metric| metric.name() == "wot.mercury.packet.rejections")
             .unwrap();
         let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
             panic!("expected a counter");
@@ -1315,15 +1307,22 @@ mod tests {
         let counts: HashMap<_, _> = sum
             .data_points()
             .map(|point| {
-                let label = point.attributes().next().unwrap();
-                assert_eq!(label.key.as_str(), "direction");
-                assert_eq!(point.attributes().count(), 1);
-                (label.value.as_str().into_owned(), point.value())
+                let labels: HashMap<_, _> = point
+                    .attributes()
+                    .map(|attribute| (attribute.key.as_str(), attribute.value.as_str()))
+                    .collect();
+                assert_eq!(labels.len(), 3);
+                assert_eq!(labels["listener"], "base");
+                assert_eq!(labels["session.stage"], "unestablished");
+                (labels["reason"].to_string(), point.value())
             })
             .collect();
         assert_eq!(
             counts,
-            HashMap::from([("behind".into(), 2), ("ahead".into(), 2)])
+            HashMap::from([
+                ("last_reliable_sequence_behind".into(), 2),
+                ("last_reliable_sequence_ahead".into(), 2)
+            ])
         );
     }
 }

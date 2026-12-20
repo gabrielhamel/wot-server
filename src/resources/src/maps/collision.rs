@@ -113,37 +113,26 @@ impl ObstacleGeometry {
         include_foliage: bool,
     ) -> Result<Self> {
         let path = format!("{geometry}/collision.bin");
-        if !resources.has_file(&path) {
-            tracing::Span::current().record("output.obstacles.instances", 0);
-            return Ok(Self::default());
-        }
         let mask = super::definitions::visibility_mask(resources, geometry, arena_type)?;
         let (header, input) = record_input(resources, &path)?;
-        let stride = match &header {
-            b"WCP1" => 56,
-            b"WCP2" => 60,
-            _ => anyhow::bail!("Invalid placement format in {path}"),
-        };
-        let placements = read_records(&path, input, stride, 200_000)?;
+        anyhow::ensure!(&header == b"WCP2", "Invalid placement format in {path}");
+        let placements = read_records(&path, input, 60, 200_000)?;
         let mut meshes = Vec::new();
         let mut ids = HashMap::new();
         let mut instances = Vec::new();
         let mut triangle_count = 0;
-        for mut placement in placements.chunks_exact(stride) {
+        for bytes in placements.as_chunks::<60>().0 {
+            let mut placement = bytes.as_slice();
             let id = placement.read_u32::<LE>()?;
             if placement.read_u32::<LE>()? & mask == 0 {
                 continue;
             }
-            let native = if stride == 60 {
-                let number = placement.read_u32::<LE>()?;
-                anyhow::ensure!(
-                    number == u32::MAX || number & 0xffff < 1024,
-                    "Invalid destructible index"
-                );
-                (number != u32::MAX).then_some(number)
-            } else {
-                None
-            };
+            let number = placement.read_u32::<LE>()?;
+            anyhow::ensure!(
+                number == u32::MAX || number & 0xffff < 1024,
+                "Invalid destructible index"
+            );
+            let native = (number != u32::MAX).then_some(number);
             let mut transform = [0.0; 12];
             placement.read_f32_into::<LE>(&mut transform)?;
             let transform = Affine3A::from_cols_array(&transform);
@@ -229,61 +218,32 @@ impl Mesh {
     fn load(resources: &ResourceBundle, id: u32) -> Result<Self> {
         let path = format!("collision-models/{id:08x}.mesh");
         let (header, input) = record_input(resources, &path)?;
-        let stride = match &header {
-            b"WCM1" => 40,
-            b"WCM2" => 48,
-            b"WCM3" => 52,
-            b"WCM4" | b"WCM5" => 56,
-            b"WCM6" => 60,
-            _ => anyhow::bail!("Invalid mesh format in {path}"),
-        };
-        let data = read_records(&path, input, stride, 1_000_000)?;
+        anyhow::ensure!(&header == b"WCM6", "Invalid mesh format in {path}");
+        let data = read_records(&path, input, 60, 1_000_000)?;
         let mut triangles = Vec::new();
         let mut bounds = Bounds::empty();
-        for mut record in data.chunks_exact(stride) {
+        for bytes in data.as_chunks::<60>().0 {
+            let mut record = bytes.as_slice();
             let material = record.read_u32::<LE>()?;
-            let impact_material = if stride == 60 {
-                record.read_u32::<LE>()?
-            } else {
-                material
-            };
-            let pass_flags = if stride >= 56 {
-                record.read_u32::<LE>()?
-            } else {
-                0
-            };
-            let known_flags = VEHICLES_PASS
-                | SHELLS_PASS
-                | match &header {
-                    b"WCM6" => RETAIN_VEHICLE_WALL | DESTROYED_PROJECTILE_COLLISION,
-                    b"WCM5" => RETAIN_VEHICLE_WALL,
-                    _ => 0,
-                };
+            let impact_material = record.read_u32::<LE>()?;
+            let pass_flags = record.read_u32::<LE>()?;
+            let known_flags =
+                VEHICLES_PASS | SHELLS_PASS | RETAIN_VEHICLE_WALL | DESTROYED_PROJECTILE_COLLISION;
             anyhow::ensure!(
                 pass_flags & !known_flags == 0,
                 "Invalid collision flags in {path}"
             );
-            let fragment = if stride >= 48 {
-                let id = record.read_u32::<LE>()?;
-                let health = record.read_u32::<LE>()?;
-                anyhow::ensure!((id == 0) == (health == 0), "Invalid mesh destructible");
-                let cascade = if stride >= 52 {
-                    record.read_u32::<LE>()?
-                } else {
-                    0
-                };
-                if stride >= 52 {
-                    anyhow::ensure!(
-                        (matches!(id, 0..=2) || (FIRST_MODULE..FIRST_MODULE + 13).contains(&id))
-                            && cascade & !CASCADE_MASK == 0
-                            && (id >= FIRST_MODULE || cascade == 0),
-                        "Invalid scenery cascade"
-                    );
-                }
-                (id != 0).then_some((id, health, cascade))
-            } else {
-                None
-            };
+            let id = record.read_u32::<LE>()?;
+            let health = record.read_u32::<LE>()?;
+            anyhow::ensure!((id == 0) == (health == 0), "Invalid mesh destructible");
+            let cascade = record.read_u32::<LE>()?;
+            anyhow::ensure!(
+                (matches!(id, 0..=2) || (FIRST_MODULE..FIRST_MODULE + 13).contains(&id))
+                    && cascade & !CASCADE_MASK == 0
+                    && (id >= FIRST_MODULE || cascade == 0),
+                "Invalid scenery cascade"
+            );
+            let fragment = (id != 0).then_some((id, health, cascade));
             anyhow::ensure!(
                 pass_flags & DESTROYED_PROJECTILE_COLLISION == 0
                     || fragment.is_some() && pass_flags & VEHICLES_PASS != 0,

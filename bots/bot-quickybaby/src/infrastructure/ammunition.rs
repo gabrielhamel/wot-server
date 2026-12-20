@@ -177,7 +177,6 @@ mod tests {
         let factor = resources
             .armor_definitions()
             .unwrap()
-            .unwrap()
             .projectile_speed_factor;
         let shots = guns
             .get_child_element("shared")

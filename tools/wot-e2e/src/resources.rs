@@ -168,9 +168,7 @@ fn game_version(xml: &str) -> Result<String> {
 
 fn check_manifest(bundle: &Path, version: &str) -> Result<()> {
     let resources = ResourceBundle::open(bundle)?;
-    let actual = resources
-        .game_version()
-        .context("Resource manifest has no game version")?;
+    let actual = resources.game_version();
     ensure!(
         actual == version,
         "Resource bundle at {} has version {actual}, expected {version}",
@@ -205,12 +203,8 @@ mod tests {
 
     fn write_manifest(version: &str) -> impl FnOnce(&mut TempDir) + '_ {
         move |bundle| {
-            ResourceBundle::write_manifest_with_version(
-                bundle.path(),
-                Default::default(),
-                Some(version.into()),
-            )
-            .unwrap();
+            ResourceBundle::write_manifest(bundle.path(), Default::default(), version.into())
+                .unwrap();
         }
     }
 

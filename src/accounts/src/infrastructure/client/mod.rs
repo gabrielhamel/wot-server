@@ -144,13 +144,10 @@ impl CatalogVehicle {
             .rev()
             .map(|&item| (item != 0).then(|| items::IntCompactDescr::from_int(i64::from(item)).id))
             .collect();
-        let rules = self
-            .ammunition_rules(&installed)
-            .context("Missing gun ammunition rules")?;
-        vehicle.shells = owned
-            .ammunition
-            .as_ref()
-            .map_or_else(|| rules.defaults.clone(), |ammo| ammo.loaded.clone());
+        self.ammunition_rules(&installed)
+            .context("Missing gun ammunition rules")?
+            .validate_layout(owned.ammunition.loaded.iter().copied())?;
+        vehicle.shells.clone_from(&owned.ammunition.loaded);
         Ok(vehicle)
     }
 
@@ -227,35 +224,26 @@ impl GarageCatalog {
             return Ok(None);
         };
         let projected = catalog.project(owned, snapshot)?;
-        let legacy_crew = if snapshot.crew.is_none() && owned.has_crew {
-            Some(self.crew_roster(snapshot)?)
-        } else {
-            None
-        };
-        let roster = snapshot.crew.as_ref().or(legacy_crew.as_ref());
-        let crew = if let Some(roster) = roster {
-            let crew_vehicle = self.crew_vehicle(catalog.modules.rules.vehicle)?;
-            let mut trained = BTreeSet::new();
-            for id in roster
-                .seats(inventory_id, catalog.crew_roles.len())
-                .into_iter()
-                .flatten()
+        let roster = &snapshot.crew;
+        let crew_vehicle = self.crew_vehicle(catalog.modules.rules.vehicle)?;
+        let mut trained = BTreeSet::new();
+        for id in roster
+            .seats(inventory_id, catalog.crew_roles.len())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(member) = roster.members.get(&id)
+                && crew_vehicle.perks_active_for(member, self)?
             {
-                if let Some(member) = roster.members.get(&id)
-                    && crew_vehicle.perks_active_for(member, self)?
-                {
-                    trained.insert(id);
-                }
+                trained.insert(id);
             }
-            Some(battle_mobility::BattleCrew { roster, trained })
-        } else {
-            None
-        };
+        }
+        let crew = battle_mobility::BattleCrew { roster, trained };
         let health_factor = self.battle_mobility.apply(
             &mut performance,
             &projected,
             &catalog,
-            crew.as_ref(),
+            &crew,
             inventory_id,
             &loadout,
         );
@@ -606,7 +594,7 @@ impl GarageCatalog {
             vehicles,
             ids: snapshot.vehicles.iter().map(|v| v.inventory_id).collect(),
             balances: snapshot.balances.clone(),
-            crew: self.crew_roster(snapshot)?,
+            crew: snapshot.crew.clone(),
             settings: snapshot.settings.clone(),
             depot_shells: snapshot.depot_shells.clone(),
             progression: snapshot.progression.clone(),

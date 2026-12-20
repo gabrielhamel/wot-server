@@ -82,7 +82,7 @@ fn projectile_runtime() -> BattleRuntime {
                 obstacles::Obstacles::load(&bundle, &map.geometry, PROJECTILE_ARENA).unwrap(),
             ),
             bundle,
-            dispatch: runtime.wire.unwrap().dispatch.clone(),
+            dispatch: runtime.wire.dispatch.clone(),
             map,
             shot_rules: runtime.scenery_shot_rules,
         }
@@ -93,7 +93,7 @@ fn projectile_runtime() -> BattleRuntime {
     BattleRuntime {
         maps: [(PROJECTILE_ARENA, Some(RESOURCES.map.clone()))].into(),
         resources: RESOURCES.bundle.clone(),
-        wire: Some(Arc::new(wire)),
+        wire: Arc::new(wire),
         terrain: [(
             RESOURCES.map.geometry.clone(),
             Arc::downgrade(&RESOURCES.terrain),
@@ -237,7 +237,7 @@ pub(super) fn prepare_projectile_battle(
     parameters: BattleParameters,
 ) -> (u32, Battle, Arc<ArenaWire>) {
     let mut runtime = projectile_runtime();
-    let wire = runtime.wire.clone().unwrap();
+    let wire = runtime.wire.clone();
     let (launch, ids) = battle_launch(teams, parameters);
     let BattlePreparation::Ready(prepared) = runtime.prepare(launch, ids).unwrap() else {
         panic!("expected prepared arena")

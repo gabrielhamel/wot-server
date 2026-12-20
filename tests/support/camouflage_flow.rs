@@ -16,94 +16,12 @@ const WINTER: i32 = 15_202;
 const GERMAN: i32 = 15_116;
 const USA_STARTER: i32 = 545;
 
-#[derive(Clone, Copy)]
-pub struct CosmeticFixtures {
-    pub has_exterior_styles: bool,
-    pub has_extension_styles: bool,
-    pub has_inscriptions: bool,
-    pub has_effects: bool,
-    pub has_decals: bool,
-    pub has_paints: bool,
-    pub has_attachments: bool,
-    pub has_stat_trackers: bool,
-}
-
-impl CosmeticFixtures {
-    pub fn from_resources(resources: &wot_resources::ResourceBundle) -> Self {
-        use wot_resources::catalog::CustomizationTable;
-        let has_exterior_styles = resources
-            .customization()
-            .contains(CustomizationTable::Styles);
-        let has_extension_styles = resources.customization_extensions().any(|extension| {
-            extension.extension() == Some("last_stand")
-                && extension.contains(CustomizationTable::Styles)
-        });
-        let has_inscriptions = has_extension_styles
-            && resources
-                .customization()
-                .contains(CustomizationTable::PersonalNumbers);
-        let has_effects = has_inscriptions
-            && resources
-                .customization()
-                .contains(CustomizationTable::Modifications);
-        let has_decals = has_effects
-            && resources
-                .customization()
-                .contains(CustomizationTable::ProjectionDecals);
-        let has_paints = has_decals
-            && resources
-                .customization()
-                .contains(CustomizationTable::Paints);
-        let has_attachments = has_extension_styles
-            && resources
-                .customization()
-                .contains(CustomizationTable::Attachments);
-        let has_stat_trackers = has_attachments
-            && resources
-                .customization()
-                .contains(CustomizationTable::StatTrackers);
-        Self {
-            has_exterior_styles,
-            has_extension_styles,
-            has_inscriptions,
-            has_effects,
-            has_decals,
-            has_paints,
-            has_attachments,
-            has_stat_trackers,
-        }
-    }
-
-    pub fn expected_revision(&self, has_camouflage: bool) -> i64 {
-        if has_camouflage {
-            11 + i64::from(self.has_extension_styles)
-                + 5 * i64::from(self.has_inscriptions)
-                + 3 * i64::from(self.has_effects)
-                + 4 * i64::from(self.has_decals)
-                + 3 * i64::from(self.has_paints)
-                + 4 * i64::from(self.has_attachments)
-                + 4 * i64::from(self.has_stat_trackers)
-        } else {
-            7
-        }
-    }
-}
-
 pub fn exercise(
     peer: &mut Peer,
     dispatch: &ScriptDispatch,
     before: &Pickle,
-    fixtures: CosmeticFixtures,
+    has_last_stand_styles: bool,
 ) -> Pickle {
-    let CosmeticFixtures {
-        has_exterior_styles,
-        has_extension_styles,
-        has_inscriptions,
-        has_effects,
-        has_decals,
-        has_paints,
-        ..
-    } = fixtures;
     let Pickle::I64(mut revision) = dict(before, "rev") else {
         panic!("Missing garage revision");
     };
@@ -119,66 +37,33 @@ pub fn exercise(
     peer.command(dispatch, "doCmdInt3", sync(780, 300));
     peer.until(dispatch, |p| p.has_resource(780));
     let shop = peer.resource(780);
-    let Pickle::Object(prices) = dict(&dict(&shop, "items"), "itemPrices") else {
+    let shop_items = dict(&shop, "items");
+    let Pickle::Object(prices) = dict(&shop_items, "itemPrices") else {
         panic!("Missing shop prices");
     };
-    assert_eq!(
-        row(
-            &dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo"),
-            descriptor(SUMMER)
-        ),
-        pickle!({"gold": 50})
-    );
-
-    if has_exterior_styles {
-        const GENERAL_2D_STYLE: i32 = (994 << 8) | 0x4c;
-        let shop_items = dict(&shop, "items");
-        assert_eq!(
-            row(
-                &dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo"),
-                GENERAL_2D_STYLE
-            ),
-            pickle!({})
-        );
-        let Pickle::Set(hidden) = dict(&shop_items, "notInShopItems") else {
-            panic!("Missing shop exclusions");
+    let price_rows = dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo");
+    let Pickle::Set(hidden) = dict(&shop_items, "notInShopItems") else {
+        panic!("Missing shop exclusions");
+    };
+    assert_eq!(row(&price_rows, descriptor(SUMMER)), pickle!({"gold": 50}));
+    const GENERAL_2D_STYLE: i32 = (994 << 8) | 0x4c;
+    assert_eq!(row(&price_rows, GENERAL_2D_STYLE), pickle!({}));
+    assert!(hidden.contains(&GENERAL_2D_STYLE.into()));
+    if has_last_stand_styles {
+        const LAST_STAND_STYLE: i32 = (6000 << 8) | 0x4c;
+        let Pickle::Dict(rows) = &price_rows else {
+            panic!("Missing price rows");
         };
-        assert!(hidden.contains(&GENERAL_2D_STYLE.into()));
-        if has_extension_styles {
-            const LAST_STAND_STYLE: i32 = (6000 << 8) | 0x4c;
-            let Pickle::Dict(price_rows) = dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo")
-            else {
-                panic!("Missing price rows");
-            };
-            assert!(hidden.contains(&LAST_STAND_STYLE.into()));
-            assert!(!price_rows.contains_key(&LAST_STAND_STYLE.into()));
-            send_outfits(peer, dispatch, 793, 43, &[(15, &[4, 16, 240, 46])], -1);
-        }
-        send_array(peer, dispatch, 792, 118, &[1, 42, GENERAL_2D_STYLE, 1], -2);
+        assert!(hidden.contains(&LAST_STAND_STYLE.into()));
+        assert!(!rows.contains_key(&LAST_STAND_STYLE.into()));
+        send_outfits(peer, dispatch, 793, 43, &[(15, &[4, 16, 240, 46])], -1);
     }
-
-    if has_effects {
-        let price_rows = dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo");
-        assert_eq!(row(&price_rows, (1 << 8) | 0x5c), pickle!({"gold": 300}));
-        let Pickle::Set(hidden) = dict(&dict(&shop, "items"), "notInShopItems") else {
-            panic!("Missing shop exclusions");
-        };
-        assert!(hidden.contains(&((3 << 8) | 0x5c).into()));
-    }
-
-    if has_decals {
-        let price_rows = dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo");
-        assert_eq!(row(&price_rows, (8 << 8) | 0x7c), pickle!({"gold": 160}));
-        let Pickle::Set(hidden) = dict(&dict(&shop, "items"), "notInShopItems") else {
-            panic!("Missing shop exclusions");
-        };
-        assert!(hidden.contains(&((501 << 8) | 0x7c).into()));
-    }
-
-    if has_paints {
-        let price_rows = dict(prices.state.as_ref().unwrap(), "_itemsPriceInfo");
-        assert_eq!(row(&price_rows, (141 << 8) | 0x1c), pickle!({"gold": 20}));
-    }
+    send_array(peer, dispatch, 792, 118, &[1, 42, GENERAL_2D_STYLE, 1], -2);
+    assert_eq!(row(&price_rows, (1 << 8) | 0x5c), pickle!({"gold": 300}));
+    assert!(hidden.contains(&((3 << 8) | 0x5c).into()));
+    assert_eq!(row(&price_rows, (8 << 8) | 0x7c), pickle!({"gold": 160}));
+    assert!(hidden.contains(&((501 << 8) | 0x7c).into()));
+    assert_eq!(row(&price_rows, (141 << 8) | 0x1c), pickle!({"gold": 20}));
 
     send_array(
         peer,
@@ -259,165 +144,159 @@ pub fn exercise(
     revision += 1;
     let remounted = update(peer, revision);
     assert_eq!(dict(&remounted, "stats"), dict(&removed, "stats"));
-    if has_extension_styles {
-        // Grass-green UK camouflage on all three Executor surfaces alongside its national emblem.
-        let executor_summer = [4, 12, 1, 1, 142, 121, 1, 3, 146, 121, 16];
-        send_outfits(
-            peer,
-            dispatch,
-            794,
-            43,
-            &[(15, blank), (1, blank), (2, &executor_summer), (4, blank)],
-            0,
-        );
-        revision += 1;
-        let executor = update(peer, revision);
-        assert_eq!(dict(&dict(&executor, "stats"), "gold"), (gold - 350).into());
-        let cosmetics = row(&dict(&executor, "inventory"), 12);
-        assert_eq!(
-            row(&cosmetics, 4),
-            pickle!({2: {(replacement(15_502)): {26705: 3}}})
-        );
-    }
-    if has_inscriptions {
-        let number = [4, 128, 1, 1, 7, 3, 3, b'0', b'6', b'7', 128, 8];
-        let mut prohibited = number;
-        prohibited[7..10].copy_from_slice(b"666");
-        let mut edited = number;
-        edited[9] = b'8';
-        send_outfits(peer, dispatch, 795, 43, &[(1, &prohibited)], -1);
-        send_outfits(peer, dispatch, 796, 43, &[(1, &number)], 0);
-        revision += 1;
-        let installed = update(peer, revision);
-        assert_eq!(
-            dict(&dict(&installed, "stats"), "gold"),
-            (gold - 400).into()
-        );
-        let inventory = row(&dict(&installed, "inventory"), 12);
-        assert_eq!(
-            row(&inventory, 4),
-            pickle!({9: {(replacement(3)): {26705: 1}}})
-        );
-        send_outfits(peer, dispatch, 797, 43, &[(1, &edited)], 0);
-        revision += 1;
-        assert_eq!(
-            dict(&update(peer, revision), "stats"),
-            dict(&installed, "stats")
-        );
-        send_outfits(peer, dispatch, 798, 43, &[(1, blank)], 0);
-        revision += 1;
-        let removed = update(peer, revision);
-        let inventory = row(&dict(&removed, "inventory"), 12);
-        assert_eq!(row(&inventory, 1), pickle!({9: {(replacement(3)): {0: 1}}}));
-        send_outfits(peer, dispatch, 799, 43, &[(1, &number)], 0);
-        revision += 1;
-        assert_eq!(
-            dict(&update(peer, revision), "stats"),
-            dict(&installed, "stats")
-        );
 
-        let mut mixed = vec![4, 136, 1, 1, 3, 153, 117, 128, 16];
-        mixed.extend_from_slice(&number[3..]);
-        send_outfits(peer, dispatch, 800, 43, &[(1, &mixed)], 0);
-        revision += 1;
-        let with_inscriptions = update(peer, revision);
-        assert_eq!(
-            dict(&dict(&with_inscriptions, "stats"), "gold"),
-            (gold - 450).into()
-        );
+    // Grass-green UK camouflage on all three Executor surfaces alongside its national emblem.
+    let executor_summer = [4, 12, 1, 1, 142, 121, 1, 3, 146, 121, 16];
+    send_outfits(
+        peer,
+        dispatch,
+        794,
+        43,
+        &[(15, blank), (1, blank), (2, &executor_summer), (4, blank)],
+        0,
+    );
+    revision += 1;
+    let executor = update(peer, revision);
+    assert_eq!(dict(&dict(&executor, "stats"), "gold"), (gold - 350).into());
+    let cosmetics = row(&dict(&executor, "inventory"), 12);
+    assert_eq!(
+        row(&cosmetics, 4),
+        pickle!({2: {(replacement(15_502)): {26705: 3}}})
+    );
 
-        if has_effects {
-            send_outfits(peer, dispatch, 801, 43, &[(1, &[4, 1, 1, 3])], -1);
-            send_outfits(peer, dispatch, 802, 43, &[(1, &[4, 1, 2, 1, 2])], -2);
-            let mut effect = vec![4, 137, 1, 1, 1];
-            effect.extend_from_slice(&mixed[3..]);
-            send_outfits(peer, dispatch, 803, 43, &[(1, &effect)], 0);
-            revision += 1;
-            let worn = update(peer, revision);
-            assert_eq!(dict(&dict(&worn, "stats"), "gold"), (gold - 750).into());
-            assert_eq!(
-                row(&row(&dict(&worn, "inventory"), 12), 4),
-                pickle!({5: {(replacement(1)): {26705: 1}}})
-            );
-            send_outfits(peer, dispatch, 804, 43, &[(1, &effect)], 0);
-            send_outfits(peer, dispatch, 805, 43, &[(1, &mixed)], 0);
-            revision += 1;
-            let removed = update(peer, revision);
-            assert_eq!(
-                row(&row(&dict(&removed, "inventory"), 12), 1),
-                pickle!({5: {(replacement(1)): {0: 1}}})
-            );
-            send_outfits(peer, dispatch, 806, 43, &[(1, &effect)], 0);
-            revision += 1;
-            assert_eq!(dict(&update(peer, revision), "stats"), dict(&worn, "stats"));
-            if has_decals {
-                // Tiger fits a square hull anchor, and this anchor only allows horizontal mirroring.
-                send_outfits(
-                    peer,
-                    dispatch,
-                    807,
-                    43,
-                    &[(1, &[4, 32, 1, 5, 8, 153, 117])],
-                    -1,
-                );
-                send_outfits(
-                    peer,
-                    dispatch,
-                    808,
-                    43,
-                    &[(1, &[4, 32, 1, 7, 8, 2, 152, 117])],
-                    -1,
-                );
-                send_outfits(
-                    peer,
-                    dispatch,
-                    809,
-                    43,
-                    &[(1, &[4, 32, 2, 5, 8, 152, 117, 5, 8, 152, 117])],
-                    -2,
-                );
-                let with_decal = |slot, scale| {
-                    let mut outfit = effect.clone();
-                    outfit[1] |= 32;
-                    // Insert the projected decal before the personal-number array.
-                    outfit.splice(11..11, [1, 15, 8, 1, slot, 117, scale]);
-                    outfit
-                };
-                let tiger = with_decal(152, 1);
-                send_outfits(peer, dispatch, 810, 43, &[(1, &tiger)], 0);
-                revision += 1;
-                let bought = update(peer, revision);
-                assert_eq!(dict(&dict(&bought, "stats"), "gold"), (gold - 910).into());
-                assert_eq!(
-                    row(&row(&dict(&bought, "inventory"), 12), 4),
-                    pickle!({7: {(replacement(8)): {26705: 1}}})
-                );
-                let moved = with_decal(157, 2);
-                send_outfits(peer, dispatch, 811, 43, &[(1, &moved)], 0);
-                revision += 1;
-                assert_eq!(
-                    dict(&update(peer, revision), "stats"),
-                    dict(&bought, "stats")
-                );
-                send_outfits(peer, dispatch, 812, 43, &[(1, &effect)], 0);
-                revision += 1;
-                let removed = update(peer, revision);
-                assert_eq!(
-                    row(&row(&dict(&removed, "inventory"), 12), 1),
-                    pickle!({7: {(replacement(8)): {0: 1}}})
-                );
-                send_outfits(peer, dispatch, 813, 43, &[(1, &moved)], 0);
-                revision += 1;
-                assert_eq!(
-                    dict(&update(peer, revision), "stats"),
-                    dict(&bought, "stats")
-                );
-                if has_paints {
-                    exercise_paint(peer, dispatch, &moved, gold - 910, &mut revision);
-                }
-            }
-        }
-    }
+    let number = [4, 128, 1, 1, 7, 3, 3, b'0', b'6', b'7', 128, 8];
+    let mut prohibited = number;
+    prohibited[7..10].copy_from_slice(b"666");
+    let mut edited = number;
+    edited[9] = b'8';
+    send_outfits(peer, dispatch, 795, 43, &[(1, &prohibited)], -1);
+    send_outfits(peer, dispatch, 796, 43, &[(1, &number)], 0);
+    revision += 1;
+    let installed = update(peer, revision);
+    assert_eq!(
+        dict(&dict(&installed, "stats"), "gold"),
+        (gold - 400).into()
+    );
+    let inventory = row(&dict(&installed, "inventory"), 12);
+    assert_eq!(
+        row(&inventory, 4),
+        pickle!({9: {(replacement(3)): {26705: 1}}})
+    );
+    send_outfits(peer, dispatch, 797, 43, &[(1, &edited)], 0);
+    revision += 1;
+    assert_eq!(
+        dict(&update(peer, revision), "stats"),
+        dict(&installed, "stats")
+    );
+    send_outfits(peer, dispatch, 798, 43, &[(1, blank)], 0);
+    revision += 1;
+    let removed = update(peer, revision);
+    let inventory = row(&dict(&removed, "inventory"), 12);
+    assert_eq!(row(&inventory, 1), pickle!({9: {(replacement(3)): {0: 1}}}));
+    send_outfits(peer, dispatch, 799, 43, &[(1, &number)], 0);
+    revision += 1;
+    assert_eq!(
+        dict(&update(peer, revision), "stats"),
+        dict(&installed, "stats")
+    );
+
+    let mut mixed = vec![4, 136, 1, 1, 3, 153, 117, 128, 16];
+    mixed.extend_from_slice(&number[3..]);
+    send_outfits(peer, dispatch, 800, 43, &[(1, &mixed)], 0);
+    revision += 1;
+    let with_inscriptions = update(peer, revision);
+    assert_eq!(
+        dict(&dict(&with_inscriptions, "stats"), "gold"),
+        (gold - 450).into()
+    );
+
+    send_outfits(peer, dispatch, 801, 43, &[(1, &[4, 1, 1, 3])], -1);
+    send_outfits(peer, dispatch, 802, 43, &[(1, &[4, 1, 2, 1, 2])], -2);
+    let mut effect = vec![4, 137, 1, 1, 1];
+    effect.extend_from_slice(&mixed[3..]);
+    send_outfits(peer, dispatch, 803, 43, &[(1, &effect)], 0);
+    revision += 1;
+    let worn = update(peer, revision);
+    assert_eq!(dict(&dict(&worn, "stats"), "gold"), (gold - 750).into());
+    assert_eq!(
+        row(&row(&dict(&worn, "inventory"), 12), 4),
+        pickle!({5: {(replacement(1)): {26705: 1}}})
+    );
+    send_outfits(peer, dispatch, 804, 43, &[(1, &effect)], 0);
+    send_outfits(peer, dispatch, 805, 43, &[(1, &mixed)], 0);
+    revision += 1;
+    let removed = update(peer, revision);
+    assert_eq!(
+        row(&row(&dict(&removed, "inventory"), 12), 1),
+        pickle!({5: {(replacement(1)): {0: 1}}})
+    );
+    send_outfits(peer, dispatch, 806, 43, &[(1, &effect)], 0);
+    revision += 1;
+    assert_eq!(dict(&update(peer, revision), "stats"), dict(&worn, "stats"));
+
+    // Tiger fits a square hull anchor, and this anchor only allows horizontal mirroring.
+    send_outfits(
+        peer,
+        dispatch,
+        807,
+        43,
+        &[(1, &[4, 32, 1, 5, 8, 153, 117])],
+        -1,
+    );
+    send_outfits(
+        peer,
+        dispatch,
+        808,
+        43,
+        &[(1, &[4, 32, 1, 7, 8, 2, 152, 117])],
+        -1,
+    );
+    send_outfits(
+        peer,
+        dispatch,
+        809,
+        43,
+        &[(1, &[4, 32, 2, 5, 8, 152, 117, 5, 8, 152, 117])],
+        -2,
+    );
+    let with_decal = |slot, scale| {
+        let mut outfit = effect.clone();
+        outfit[1] |= 32;
+        // Insert the projected decal before the personal-number array.
+        outfit.splice(11..11, [1, 15, 8, 1, slot, 117, scale]);
+        outfit
+    };
+    let tiger = with_decal(152, 1);
+    send_outfits(peer, dispatch, 810, 43, &[(1, &tiger)], 0);
+    revision += 1;
+    let bought = update(peer, revision);
+    assert_eq!(dict(&dict(&bought, "stats"), "gold"), (gold - 910).into());
+    assert_eq!(
+        row(&row(&dict(&bought, "inventory"), 12), 4),
+        pickle!({7: {(replacement(8)): {26705: 1}}})
+    );
+    let moved = with_decal(157, 2);
+    send_outfits(peer, dispatch, 811, 43, &[(1, &moved)], 0);
+    revision += 1;
+    assert_eq!(
+        dict(&update(peer, revision), "stats"),
+        dict(&bought, "stats")
+    );
+    send_outfits(peer, dispatch, 812, 43, &[(1, &effect)], 0);
+    revision += 1;
+    let removed = update(peer, revision);
+    assert_eq!(
+        row(&row(&dict(&removed, "inventory"), 12), 1),
+        pickle!({7: {(replacement(8)): {0: 1}}})
+    );
+    send_outfits(peer, dispatch, 813, 43, &[(1, &moved)], 0);
+    revision += 1;
+    assert_eq!(
+        dict(&update(peer, revision), "stats"),
+        dict(&bought, "stats")
+    );
+    exercise_paint(peer, dispatch, &moved, gold - 910, &mut revision);
+
     peer.command(dispatch, "doCmdInt3", sync(791, 100));
     peer.until(dispatch, |p| p.has_resource(791));
     let cache = peer.resource(791);
@@ -426,68 +305,45 @@ pub fn exercise(
     let outfits = row(&row(&cosmetics, 2), USA_STARTER);
     assert_eq!(row(&outfits, 2), Pickle::Bytes(saved_summer));
     assert!(matches!(row(&outfits, 1), Pickle::Bytes(_)));
-    let depot = if has_paints {
-        pickle!({1: {141: {0: 3}}, 2: {}})
-    } else {
-        pickle!({2: {}})
-    };
-    assert_eq!(row(&cosmetics, 1), depot);
-    let mut fitted = std::collections::BTreeMap::from([
+    assert_eq!(row(&cosmetics, 1), pickle!({1: {141: {0: 3}}, 2: {}}));
+    let fitted = std::collections::BTreeMap::from([
         (SUMMER.into(), pickle!({(USA_STARTER): 3})),
         (WINTER.into(), pickle!({(USA_STARTER): 1})),
+        (15_502.into(), pickle!({26705: 3})),
     ]);
-    if has_extension_styles {
-        fitted.insert(15_502.into(), pickle!({26705: 3}));
-    }
-    if has_inscriptions {
-        let executor = row(&row(&cosmetics, 2), 26705);
-        let Pickle::Bytes(winter) = row(&executor, 1) else {
-            panic!("Missing Executor winter outfit")
-        };
-        let decoded = decode_outfits(&[1], [winter.as_slice()].into_iter(), None).unwrap();
-        let winter_outfit = decoded.values().next().unwrap();
-        assert_eq!(winter_outfit.effect, has_effects.then_some(1));
-        if has_decals {
-            assert_eq!(
-                winter_outfit.projection_decals,
-                vec![ProjectionDecal {
-                    id: 8,
-                    slot_id: 15005,
-                    options: 1,
-                    scale: 2
-                }]
-            );
+    let executor = row(&row(&cosmetics, 2), 26705);
+    let Pickle::Bytes(winter) = row(&executor, 1) else {
+        panic!("Missing Executor winter outfit")
+    };
+    let decoded = decode_outfits(&[1], [winter.as_slice()].into_iter(), None).unwrap();
+    let winter_outfit = decoded.values().next().unwrap();
+    assert_eq!(winter_outfit.effect, Some(1));
+    assert_eq!(
+        winter_outfit.projection_decals,
+        vec![ProjectionDecal {
+            id: 8,
+            slot_id: 15005,
+            options: 1,
+            scale: 2
+        }]
+    );
+    assert_eq!(winter_outfit.paints.len(), 1);
+    assert_eq!(winter_outfit.paints[&PaintRegion::Hull].id, 141);
+    let winter = &winter_outfit.inscriptions;
+    assert_eq!(
+        winter[&InscriptionSlot::TurretFirst],
+        Inscription::Number {
+            id: 3,
+            digits: "067".into()
         }
-        if has_paints {
-            assert_eq!(winter_outfit.paints.len(), 1);
-            assert_eq!(winter_outfit.paints[&PaintRegion::Hull].id, 141);
-        }
-        let winter = &winter_outfit.inscriptions;
-        assert_eq!(
-            winter[&InscriptionSlot::TurretFirst],
-            Inscription::Number {
-                id: 3,
-                digits: "067".into()
-            }
-        );
-        assert_eq!(
-            winter[&InscriptionSlot::TurretSecond],
-            Inscription::Preset(15_001)
-        );
-        assert!(matches!(row(&executor, 2), Pickle::Bytes(_)));
-        let expected = if has_paints {
-            pickle!({1: {141: {26705: 1}}, 2: (Pickle::Dict(fitted)), 3: {15001: {26705: 1}}, 5: {1: {26705: 1}}, 7: {8: {26705: 1}}, 9: {3: {26705: 1}}})
-        } else if has_decals {
-            pickle!({2: (Pickle::Dict(fitted)), 3: {15001: {26705: 1}}, 5: {1: {26705: 1}}, 7: {8: {26705: 1}}, 9: {3: {26705: 1}}})
-        } else if has_effects {
-            pickle!({2: (Pickle::Dict(fitted)), 3: {15001: {26705: 1}}, 5: {1: {26705: 1}}, 9: {3: {26705: 1}}})
-        } else {
-            pickle!({2: (Pickle::Dict(fitted)), 3: {15001: {26705: 1}}, 9: {3: {26705: 1}}})
-        };
-        assert_eq!(row(&cosmetics, 4), expected);
-    } else {
-        assert_eq!(row(&cosmetics, 4), pickle!({2: (Pickle::Dict(fitted))}));
-    }
+    );
+    assert_eq!(
+        winter[&InscriptionSlot::TurretSecond],
+        Inscription::Preset(15_001)
+    );
+    assert!(matches!(row(&executor, 2), Pickle::Bytes(_)));
+    let expected = pickle!({1: {141: {26705: 1}}, 2: (Pickle::Dict(fitted)), 3: {15001: {26705: 1}}, 5: {1: {26705: 1}}, 7: {8: {26705: 1}}, 9: {3: {26705: 1}}});
+    assert_eq!(row(&cosmetics, 4), expected);
     cache
 }
 
@@ -785,69 +641,50 @@ pub fn exercise_stat_tracker(
     cache
 }
 
-pub fn assert_traces(
-    spans: &[opentelemetry_sdk::trace::SpanData],
-    account: i64,
-    fixtures: CosmeticFixtures,
-) {
+pub fn assert_traces(spans: &[opentelemetry_sdk::trace::SpanData], account: i64) {
     let field = |span: &opentelemetry_sdk::trace::SpanData, key: &str, expected: &str| {
         span.attributes
             .iter()
             .any(|a| a.key.as_str() == key && a.value.to_string() == expected)
     };
-    let mut requests = vec![
+    let requests = [
         (785, "42", "rejected"),
         (787, "42", "committed"),
         (788, "42", "unchanged"),
+        (795, "43", "rejected"),
+        (796, "43", "committed"),
+        (801, "43", "rejected"),
+        (803, "43", "committed"),
+        (807, "43", "rejected"),
+        (810, "43", "committed"),
+        (814, "42", "rejected"),
+        (815, "43", "rejected"),
+        (816, "43", "committed"),
+        (817, "43", "unchanged"),
+        (819, "43", "committed"),
+        (820, "43", "rejected"),
+        (822, "43", "rejected"),
+        (826, "43", "unchanged"),
+        (828, "43", "committed"),
+        (830, "43", "rejected"),
+        (832, "43", "rejected"),
+        (834, "43", "committed"),
+        (835, "43", "unchanged"),
     ];
-    if fixtures.has_inscriptions {
-        requests.extend([(795, "43", "rejected"), (796, "43", "committed")]);
-    }
-    if fixtures.has_effects {
-        requests.extend([(801, "43", "rejected"), (803, "43", "committed")]);
-    }
-    if fixtures.has_decals {
-        requests.extend([(807, "43", "rejected"), (810, "43", "committed")]);
-    }
-    if fixtures.has_paints {
-        requests.extend([
-            (814, "42", "rejected"),
-            (815, "43", "rejected"),
-            (816, "43", "committed"),
-            (817, "43", "unchanged"),
-            (819, "43", "committed"),
-        ]);
-    }
-    if fixtures.has_attachments {
-        requests.extend([
-            (820, "43", "rejected"),
-            (822, "43", "rejected"),
-            (826, "43", "unchanged"),
-            (828, "43", "committed"),
-        ]);
-        assert_cosmetic_grant_trace(
-            account,
-            spans,
-            "accounts.cosmetics.grant_attachment",
-            "input.attachment_id",
-            "2033",
-        );
-    }
-    if fixtures.has_stat_trackers {
-        requests.extend([
-            (830, "43", "rejected"),
-            (832, "43", "rejected"),
-            (834, "43", "committed"),
-            (835, "43", "unchanged"),
-        ]);
-        assert_cosmetic_grant_trace(
-            account,
-            spans,
-            "accounts.cosmetics.grant_stat_tracker",
-            "input.stat_tracker_id",
-            "1",
-        );
-    }
+    assert_cosmetic_grant_trace(
+        account,
+        spans,
+        "accounts.cosmetics.grant_attachment",
+        "input.attachment_id",
+        "2033",
+    );
+    assert_cosmetic_grant_trace(
+        account,
+        spans,
+        "accounts.cosmetics.grant_stat_tracker",
+        "input.stat_tracker_id",
+        "1",
+    );
     for (request, inventory_id, outcome) in requests {
         let apply = spans
             .iter()

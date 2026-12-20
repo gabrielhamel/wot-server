@@ -29,7 +29,7 @@ fn flat_map() -> Result<tempfile::TempDir> {
     let models = directory.path().join("res/collision-models");
     fs::create_dir_all(map.join("terrain"))?;
     fs::create_dir_all(&models)?;
-    ResourceBundle::write_manifest(directory.path(), Default::default())?;
+    ResourceBundle::write_manifest(directory.path(), Default::default(), "fixture".into())?;
     crate::pxml::to_writer(
         fs::File::create(map.join("space.settings"))?,
         &crate::pxml::Element::new(),
@@ -50,8 +50,46 @@ fn flat_map() -> Result<tempfile::TempDir> {
         map.join("terrain/00000000.hmp"),
         map.join("terrain/ffff0000.hmp"),
     )?;
+    let mut surface = b"mat\0".to_vec();
+    for field in [1u32, 0, 0, 1, 1, 0, 0, 0x7a697000, 0, 1] {
+        surface.extend(field.to_le_bytes());
+    }
+    let mut cells = flate2::write::ZlibEncoder::new(surface, flate2::Compression::fast());
+    cells.write_all(&[0x20])?;
+    let surface = cells.finish()?;
+    fs::write(map.join("terrain/00000000.mat"), &surface)?;
+    fs::write(map.join("terrain/ffff0000.mat"), surface)?;
 
     Ok(directory)
+}
+
+#[test]
+fn arena_demands_complete_terrain_and_scenery_but_allows_no_water_or_trees() -> Result<()> {
+    let directory = flat_map()?;
+    let map = directory.path().join("res/spaces/test");
+    let host = Actor::named("Host").who_can(ResourceBundle::open(directory.path())?);
+    assert!(host.asks(ResourceBundle::arena_definitions).is_err());
+    let load =
+        |bundle: &ResourceBundle| collision::ObstacleGeometry::load(bundle, "spaces/test", 7);
+    assert!(host.asks(load).is_err());
+    fs::write(map.join("collision.bin"), b"WCP2")?;
+    assert!(host.asks(load).is_err());
+    fs::write(map.join("foliage.bin"), b"WCF1")?;
+    assert!(host.asks(load)?.instances().is_empty());
+    fs::write(map.join("collision.bin"), b"WCP1")?;
+    assert!(
+        matches!(host.asks(load), Err(error) if error.to_string().contains("Invalid placement format"))
+    );
+    let load_terrain = |bundle: &ResourceBundle| terrain::Terrain::load(bundle, "spaces/test");
+    assert!(!host.asks(load_terrain)?.submerged(Vec3::ZERO));
+    fs::remove_file(map.join("terrain/00000000.mat"))?;
+    assert!(host.asks(load_terrain).is_err());
+    fs::remove_file(map.join("space.settings"))?;
+    assert!(
+        host.asks(|bundle| terrain::Terrain::load_elevation(bundle, "spaces/test"))
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]
@@ -91,8 +129,8 @@ fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Re
     }
     fs::write(map.join("collision.bin"), placement)?;
 
-    let mut mesh = b"WCM5".to_vec();
-    for field in [19u32, 0, 0, 0, 0] {
+    let mut mesh = b"WCM6".to_vec();
+    for field in [19u32, 20, 0, 0, 0, 0] {
         mesh.extend(field.to_le_bytes());
     }
     for coordinate in [0.0f32, 0.0, 30.0, 60.0, 0.0, 30.0, 0.0, 10.0, 30.0] {
@@ -151,7 +189,11 @@ fn geometry_queries_respect_terrain_and_variant_specific_mesh_placements() -> Re
     assert!(collision::ObstacleGeometry::load(&resources, "spaces/test", 7).is_err());
     assert!(!MapGeometry::load(&resources, "spaces/test", 7)?.shot_clear(origin, target));
 
-    fs::write(mesh_path, b"truncated")?;
+    fs::write(&mesh_path, b"WCM5")?;
+    assert!(
+        matches!(MapGeometry::load(&resources, "spaces/test", 7), Err(error) if error.to_string().contains("Invalid mesh format"))
+    );
+    fs::write(mesh_path, b"WCM6truncated")?;
     assert!(MapGeometry::load(&resources, "spaces/test", 7).is_err());
     Ok(())
 }
@@ -170,9 +212,9 @@ fn layered_map(walls: &[(f32, u32, u32, u32)]) -> Result<MapGeometry> {
         for coordinate in transform.to_cols_array() {
             placements.extend(coordinate.to_le_bytes());
         }
-        let mut mesh = b"WCM5".to_vec();
+        let mut mesh = b"WCM6".to_vec();
         let hp = if part == 0 { 0 } else { 5 };
-        for field in [19u32, flags, part, hp, 0] {
+        for field in [19u32, 19, flags, part, hp, 0] {
             mesh.extend(field.to_le_bytes());
         }
         for coordinate in [0.0f32, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 15.0, 0.0] {

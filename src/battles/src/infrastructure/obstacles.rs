@@ -31,9 +31,7 @@ impl Obstacles {
         ddd.bounded_context.name = "battles", input.geometry = geometry,
         input.arena_type_id = map_id, output.obstacles.instances = tracing::field::Empty,
         output.obstacles.trees = tracing::field::Empty,
-        output.obstacles.trees.skipped_unverified = tracing::field::Empty,
         output.obstacles.foliage = tracing::field::Empty,
-        output.obstacles.foliage.available = tracing::field::Empty,
         otel.status_code = tracing::field::Empty,
     ), err)]
     pub(super) fn load(resources: &ResourceBundle, geometry: &str, map_id: i32) -> Result<Self> {
@@ -326,7 +324,7 @@ mod tests {
     use wot_resources::pxml;
 
     #[test]
-    fn arena_load_omits_unverified_tree_colliders_and_preserves_verified_falls() {
+    fn arena_load_rejects_an_invalid_tree_catalog_and_preserves_verified_falls() {
         use crate::infrastructure::test_telemetry::*;
         use rapier3d::prelude::PhysicsWorld;
         use std::fs;
@@ -334,9 +332,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wot-trees-{:016x}", fastrand::u64(..)));
         let map = root.join("res/spaces/test");
         fs::create_dir_all(&map).unwrap();
-        ResourceBundle::write_manifest(&root, Default::default()).unwrap();
+        ResourceBundle::write_manifest(&root, Default::default(), "fixture".into()).unwrap();
         let resources = ResourceBundle::open(&root).unwrap();
         fs::write(map.join("collision.bin"), b"WCP2").unwrap();
+        fs::write(map.join("foliage.bin"), b"WCF1").unwrap();
         let settings = fs::File::create(map.join("space.settings")).unwrap();
         pxml::to_writer(settings, &pxml::Element::new()).unwrap();
 
@@ -344,31 +343,34 @@ mod tests {
         {
             let launch = tracing::info_span!("test_arena_launch");
             launch.in_scope(|| {
-                for (header, expected_count) in [(b"WCT1", 0), (b"WCT2", 1)] {
-                    let native = 0x8181_0024u32;
-                    let mut data = header.to_vec();
-                    data.extend(native.to_le_bytes());
-                    data.extend(3u32.to_le_bytes());
-                    for value in [0.0f32, 0.0, 0.0, 1.0, 12.0] {
-                        data.extend(value.to_le_bytes());
-                    }
-                    fs::write(map.join("trees.bin"), data).unwrap();
-                    let geometry = Obstacles::load(&resources, "spaces/test", 1).unwrap();
-                    let mut scene = Scenery::new(Arc::new(geometry));
-                    let mut world = PhysicsWorld::default();
-                    scene.physics_colliders(0).unwrap().update_near(
-                        &mut world,
-                        &scene,
-                        [(-Vec3::ONE, Vec3::ONE)],
-                    );
-                    assert_eq!(world.colliders.len(), expected_count);
-                    assert!(scene.blast_scenery(Vec3::Y * 14.0, 1.0, 10.0).is_empty());
-                    let breaks = scene.blast_scenery(Vec3::Y * 11.0, 1.0, 10.0);
-                    assert_eq!(breaks.len(), expected_count);
-                    if let Some(tree) = breaks.first() {
-                        assert_eq!((tree.native, tree.part), (Some(native), TREE_PART));
-                    }
+                fs::write(map.join("trees.bin"), b"WCT1").unwrap();
+                let result = Obstacles::load(&resources, "spaces/test", 1);
+                assert!(result.is_err());
+
+                let native = 0x8181_0024u32;
+                let mut data = b"WCT2".to_vec();
+                data.extend(native.to_le_bytes());
+                data.extend(3u32.to_le_bytes());
+                for value in [0.0f32, 0.0, 0.0, 1.0, 12.0] {
+                    data.extend(value.to_le_bytes());
                 }
+                fs::write(map.join("trees.bin"), data).unwrap();
+                let geometry = Obstacles::load(&resources, "spaces/test", 1).unwrap();
+                let mut scene = Scenery::new(Arc::new(geometry));
+                let mut world = PhysicsWorld::default();
+                scene.physics_colliders(0).unwrap().update_near(
+                    &mut world,
+                    &scene,
+                    [(-Vec3::ONE, Vec3::ONE)],
+                );
+                assert_eq!(world.colliders.len(), 1);
+                assert!(scene.blast_scenery(Vec3::Y * 14.0, 1.0, 10.0).is_empty());
+                let breaks = scene.blast_scenery(Vec3::Y * 11.0, 1.0, 10.0);
+                assert_eq!(breaks.len(), 1);
+                assert_eq!(
+                    (breaks[0].native, breaks[0].part),
+                    (Some(native), TREE_PART)
+                );
             });
         }
         fs::remove_dir_all(root).unwrap();
@@ -383,13 +385,22 @@ mod tests {
             .filter(|span| span.name == "battles.load_obstacles")
             .collect();
         assert_eq!(loads.len(), 2);
-        for (load, (skipped, count)) in loads.into_iter().zip([("true", "0"), ("false", "1")]) {
+        assert!(matches!(
+            loads[0].status,
+            opentelemetry::trace::Status::Error { .. }
+        ));
+        assert!(
+            loads[1]
+                .attributes
+                .iter()
+                .any(|field| field.key.as_str() == "output.obstacles.trees"
+                    && field.value.to_string() == "1")
+        );
+        for load in loads {
             assert_eq!(load.parent_span_id, launch.span_context.span_id());
             for (key, value) in [
                 ("ddd.bounded_context.name", "battles"),
                 ("input.geometry", "spaces/test"),
-                ("output.obstacles.trees.skipped_unverified", skipped),
-                ("output.obstacles.trees", count),
             ] {
                 assert!(
                     load.attributes

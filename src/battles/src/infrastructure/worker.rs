@@ -108,11 +108,10 @@ impl BattleRuntime {
             .maps
             .iter()
             .map(|(&id, map)| {
-                let name = self
-                    .wire
+                let name = map
                     .as_ref()
-                    .and(map.as_ref())
                     .filter(|map| self.resources.has_terrain(&map.geometry))
+                    .filter(|map| self.resources.has_scenery_collisions(&map.geometry))
                     .map(|map| AvailableMap {
                         name: map.name.clone(),
                         random_duration: map.random_duration,
@@ -123,7 +122,7 @@ impl BattleRuntime {
         let wire = self.wire.clone();
         let preparation =
             PreparationWorker::spawn(runtime, move |launch, ids| self.prepare(launch, ids));
-        BattleWorker::spawn(runtime, address, wire, maps, preparation)
+        BattleWorker::spawn(runtime, address, Some(wire), maps, preparation)
     }
 }
 
@@ -161,10 +160,6 @@ impl BattleWorker {
             maps,
             task,
         }
-    }
-
-    pub fn has_maps(&self) -> bool {
-        !self.maps.is_empty()
     }
 
     pub fn has_map(&self, arena_type: i32) -> bool {

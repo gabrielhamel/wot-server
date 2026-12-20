@@ -1,5 +1,5 @@
 use super::GarageCatalog;
-use crate::{AccountSnapshot, OwnedVehicle, VehicleAmmunition};
+use crate::AccountSnapshot;
 use anyhow::{Context, Result, ensure};
 
 pub(super) fn tech_tree(
@@ -47,7 +47,6 @@ impl GarageCatalog {
         snapshot: &mut AccountSnapshot,
         keys: &[String],
     ) -> Result<()> {
-        let mut roster = self.crew_roster(snapshot)?;
         for key in keys {
             let template = self.vehicle(key)?;
             let vehicle_id = template.modules.rules.vehicle;
@@ -69,37 +68,25 @@ impl GarageCatalog {
                 ammunition.defaults.iter().any(|&(_, count)| count > 0),
                 "Empty default ammunition"
             );
-            snapshot.vehicles.push(OwnedVehicle {
-                inventory_id,
-                catalog_key: key.clone(),
-                ammunition: Some(VehicleAmmunition {
-                    loaded: ammunition.defaults.clone(),
-                }),
-                has_crew: true,
-            });
+            snapshot.add_vehicle(inventory_id, key, ammunition.defaults.clone());
             snapshot.progression.installed.insert(inventory_id, loadout);
             let mut vehicle = self.owned_crew_vehicle(snapshot, inventory_id)?;
             vehicle.crew_locked = false;
             for (slot, roles) in vehicle.roles.iter().enumerate() {
                 let role = *roles.first().context("Missing crew role")?;
-                let member = roster.insert(self.new_crew_member(
+                let member = snapshot.crew.insert(self.new_crew_member(
                     &vehicle,
                     role,
-                    roster.next_passport_index(),
+                    snapshot.crew.next_passport_index(),
                 )?)?;
-                roster.assign(&vehicle, Some(slot), Some(member))?;
+                snapshot.crew.assign(&vehicle, Some(slot), Some(member))?;
             }
         }
         snapshot.balances.slots = snapshot
             .balances
             .slots
             .max(i64::try_from(snapshot.vehicles.len())?);
-        let defaults: std::collections::BTreeMap<i32, i32> =
-            serde_json::from_str(include_str!("starter_settings.json"))?;
-        for (key, value) in defaults {
-            snapshot.settings.entry(key).or_insert(value);
-        }
-        snapshot.crew = Some(roster);
+        snapshot.settings = serde_json::from_str(include_str!("starter_settings.json"))?;
         self.prepare(snapshot.clone())?;
         Ok(())
     }

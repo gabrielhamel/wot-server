@@ -16,10 +16,11 @@ uses depot stock first and buys only the missing shells, at the catalog price.
 Unavailable shells can be moved from existing stock but cannot be bought.
 Insufficient funds reject the whole proposal.
 
-A nullable owned_vehicles.ammunition stores the loaded (shell, count) pairs.
-An untouched vehicle retains its existing deterministic default ammunition.
-The first changed loadout becomes durable. accounts.depot_shells stores shared
-shell counts; both fields use domain JSON, separate from the client pickle format.
+Accounts saves the ordered (shell, count) pairs in `owned_vehicles.ammunition`
+when the vehicle enters the garage. A purchase without shells stores the
+compatible shell types with zero counts. Reconnect reads the saved layout.
+`accounts.depot_shells` stores shared shell counts. Both fields use domain
+JSON, separate from the client pickle format.
 A transaction updates credits, gold, depot stock, vehicle ammunition and revision.
 The previous revision is checked before writing, so competing proposals cannot
 spend the same balance or stock twice. Missing ownership rolls back the account
@@ -42,8 +43,7 @@ Positive IDs use the item's normal price. Negative IDs select its alternate pric
 for gold-priced shells the shop advertises credits at 400 credits per gold.
 The sign is normalized before ownership/compatibility checks, so id and -id
 cannot bypass duplicate checks. Returned loaded/layout IDs are positive; alternate
-purchase preference is not persisted. The old inventory-only CMD_EQUIP_SHELLS
-(103) is not implemented; no supplied modern GUI caller was found.
+purchase preference is not persisted.
 
 A mismatching shop revision gets RES_SHOP_DESYNC (-4) with shopRev in an
 extended response. Invalid framing gets RES_WRONG_ARGS (-2), busy sessions get
@@ -65,13 +65,12 @@ Reconnects for the same account are refused while its ammunition job is pending.
 Compression and projection finish before the database commit and run outside
 the UDP loop. A failed proposal sends no inventory or balance update.
 
-## Compatibility evidence
+## Client evidence
 
 Research on 2026-11-12 used the installed client's res/packages/scripts.pkg
 through the Development game-directory symlink. The previously recorded launcher
-build is 2.4.1.5514; that historical observation does not independently pin
-today's executable. These contracts are grounded in installed resources and
-Python bytecode, rather than inferred from older BigWorld engine behavior.
+build was 2.4.1.5514. These contracts come from installed resources and
+Python bytecode.
 
 Supporting decompilation under docs/references/wot-src/sources/res/scripts/:
 

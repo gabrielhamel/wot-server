@@ -359,7 +359,7 @@ fn postmortem_switch_only_follows_eligible_teammates() {
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn observer_focus_uses_the_subjects_contacts_and_advances_on_death() {
     let mut runtime = battle_runtime();
-    let wire = runtime.wire.clone().unwrap();
+    let wire = runtime.wire.clone();
     let (mut launch, ids) = battle_launch(&[2, 1, 2, 1, 2], Default::default());
     let seat = &mut launch.participants[0];
     seat.observer = true;
@@ -747,7 +747,7 @@ fn assert_destroyed_weapon_hud(
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn completing_entry_after_destruction_corrects_the_owners_health_and_weapon_hud() {
     let mut runtime = battle_runtime();
-    let wire = runtime.wire.clone().unwrap();
+    let wire = runtime.wire.clone();
     let equipment = wire
         .consumables
         .values()

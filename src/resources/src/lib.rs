@@ -41,8 +41,7 @@ pub struct ResourceBundle {
 #[derive(Deserialize, Serialize)]
 struct Manifest {
     format_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    game_version: Option<String>,
+    game_version: String,
     component_client_classes: BTreeSet<String>,
 }
 
@@ -75,6 +74,12 @@ impl ResourceBundle {
                 ),
             ));
         }
+        if manifest.game_version.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Empty game_version in {}", path.display()),
+            ));
+        }
         Ok(Self {
             #[cfg(any(feature = "maps", feature = "catalog", feature = "script"))]
             root: root.join("res"),
@@ -82,24 +87,22 @@ impl ResourceBundle {
         })
     }
 
-    pub fn game_version(&self) -> Option<&str> {
-        self.manifest.game_version.as_deref()
+    pub fn game_version(&self) -> &str {
+        &self.manifest.game_version
     }
 
     /// Write the manifest after the extracted files are ready.
     pub fn write_manifest(
         root: &Path,
         component_client_classes: BTreeSet<String>,
+        game_version: String,
     ) -> io::Result<()> {
-        Self::write_manifest_with_version(root, component_client_classes, None)
-    }
-
-    /// Include the source client's version.xml version when available.
-    pub fn write_manifest_with_version(
-        root: &Path,
-        component_client_classes: BTreeSet<String>,
-        game_version: Option<String>,
-    ) -> io::Result<()> {
+        if game_version.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A game version is required to write a resource manifest",
+            ));
+        }
         let mut file = BufWriter::new(
             File::options()
                 .write(true)
@@ -178,27 +181,35 @@ mod tests {
     use wot_screenplay::Actor;
 
     #[test]
-    fn manifest_round_trips_the_source_version_and_accepts_an_absent_version() {
+    fn manifest_requires_a_nonempty_source_version() {
         let mut publisher =
             Actor::named("Resource publisher").who_can(tempfile::tempdir().unwrap());
         publisher.attempts_to(|root| {
-            ResourceBundle::write_manifest_with_version(
+            assert!(
+                ResourceBundle::write_manifest(root.path(), Default::default(), " ".into())
+                    .is_err()
+            );
+            ResourceBundle::write_manifest(
                 root.path(),
                 Default::default(),
-                Some("source-version".into()),
+                "source-version".into(),
             )
             .unwrap();
         });
-        let open = |root: &tempfile::TempDir| ResourceBundle::open(root.path()).unwrap();
-        assert_eq!(publisher.asks(open).game_version(), Some("source-version"));
-
-        publisher.attempts_to(|root| {
-            std::fs::write(
-                root.path().join(MANIFEST),
-                r#"{"format_version":1,"component_client_classes":[]}"#,
-            )
-            .unwrap();
-        });
-        assert_eq!(publisher.asks(open).game_version(), None);
+        let open = |root: &tempfile::TempDir| ResourceBundle::open(root.path());
+        assert_eq!(
+            publisher.asks(open).unwrap().game_version(),
+            "source-version"
+        );
+        for manifest in [
+            r#"{"format_version":1,"component_client_classes":[]}"#,
+            r#"{"format_version":1,"game_version":" ","component_client_classes":[]}"#,
+        ] {
+            publisher
+                .attempts_to(|root| std::fs::write(root.path().join(MANIFEST), manifest).unwrap());
+            assert!(
+                matches!(publisher.asks(open), Err(error) if error.kind() == io::ErrorKind::InvalidData)
+            );
+        }
     }
 }

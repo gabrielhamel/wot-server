@@ -85,7 +85,11 @@ async fn grant_receipts_serialize_retries_and_roll_back_stale_operations() {
     let key = GrantOperationId::parse(&name).unwrap();
     let next_key = GrantOperationId::parse(&format!("{name}-next")).unwrap();
     let grant = grant_bonds(7);
-    let change = plan(reader.asks_async(account_snapshot(account)).await, 7);
+    let fresh = reader.asks_async(account_snapshot(account)).await;
+    assert_eq!(fresh.balances, crate::Balances::default());
+    assert_eq!(fresh.crew, crate::CrewRoster::default());
+    assert_eq!(fresh.progression, crate::ProgressionState::default());
+    let change = plan(fresh, 7);
     let mut retry = Actor::named("Retrying administrator").who_can(pool.clone());
     let (a, b) = tokio::try_join!(
         admin.attempts_to_async(commit_grant(&change, &key, grant)),

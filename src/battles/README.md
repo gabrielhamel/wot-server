@@ -17,6 +17,11 @@ collision records. Battles selects launchable variants, builds Rapier colliders
 and owns damage, fallen trees and all other per-arena changes. QuickyBaby uses
 the same static map reader in its own process.
 
+Startup requires a playable arena layout and valid arena protocol bindings.
+Preparation checks the selected map's terrain, surface tiles, collision
+geometry and foliage. A failed map load rejects that launch while existing
+arenas continue running.
+
 [Training Rooms](../training-rooms/README.md) owns room discovery,
 invitations, membership and team confirmation. Player Sessions delivers room
 updates and handles the handoff between the garage and the arena. When the room

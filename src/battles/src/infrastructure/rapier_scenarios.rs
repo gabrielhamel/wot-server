@@ -118,7 +118,7 @@ fn prepare_on(geometry: &str, count: u32) -> (u32, BattleSimulation) {
     let mut simulation = BattleSimulation {
         active: Default::default(),
         engagements: Default::default(),
-        wire: runtime.wire,
+        wire: Some(runtime.wire),
     };
     simulation.start(*prepared);
     let arena = simulation.active.get_mut(&id).unwrap();

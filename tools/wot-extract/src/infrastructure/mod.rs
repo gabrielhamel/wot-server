@@ -336,13 +336,8 @@ fn package_paths(game_dir: &Path, packages_dir: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     let paths_file = game_dir.join("paths.xml");
-    let order = match fs::read_to_string(&paths_file) {
-        Ok(xml) => xml,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(installed.into_iter().collect());
-        }
-        Err(error) => return Err(error).with_context(|| format!("Read {}", paths_file.display())),
-    };
+    let order = fs::read_to_string(&paths_file)
+        .with_context(|| format!("Read {}", paths_file.display()))?;
     listed_packages(&order, packages_dir, installed)
         .with_context(|| format!("Parse {}", paths_file.display()))
 }
@@ -369,21 +364,19 @@ fn listed_packages(
     Ok(packages)
 }
 
-pub fn game_version(game_dir: &Path) -> Result<Option<String>> {
-    let xml = match fs::read_to_string(game_dir.join("version.xml")) {
-        Ok(xml) => xml,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("Read source client version.xml"),
-    };
+pub fn game_version(game_dir: &Path) -> Result<String> {
+    let xml = fs::read_to_string(game_dir.join("version.xml"))
+        .context("Read source client version.xml")?;
     let document = roxmltree::Document::parse(&xml).context("Parse source client version.xml")?;
-    Ok(document
+    document
         .root_element()
         .children()
         .find(|node| node.has_tag_name("version"))
         .and_then(|node| node.text())
         .map(str::trim)
         .filter(|version| !version.is_empty())
-        .map(str::to_owned))
+        .map(str::to_owned)
+        .context("Missing game version in source client version.xml")
 }
 
 #[cfg(test)]
@@ -416,11 +409,18 @@ mod tests {
     }
 
     #[test]
-    fn skips_shaders_but_rejects_an_invalid_script_package() {
+    fn requires_package_order_skips_shaders_and_rejects_an_invalid_script_package() {
         let mut extractor =
             Actor::named("Resource extractor").who_can(tempfile::tempdir().unwrap());
         extractor.attempts_to(install_invalid_directory("shaders.pkg"));
-        extractor.asks(index).unwrap();
+        assert!(
+            extractor
+                .asks(index)
+                .err()
+                .unwrap()
+                .to_string()
+                .ends_with("paths.xml")
+        );
 
         extractor.attempts_to(|game| {
             fs::write(
@@ -441,6 +441,27 @@ mod tests {
             error.root_cause().to_string(),
             "invalid central directory header signature"
         );
+    }
+
+    #[test]
+    fn extraction_requires_a_source_version() {
+        let mut extractor =
+            Actor::named("Resource extractor").who_can(tempfile::tempdir().unwrap());
+        let version = |game: &TempDir| game_version(game.path());
+        assert!(extractor.asks(version).is_err());
+        for text in ["", "  ", "source build"] {
+            extractor.attempts_to(|game| {
+                fs::write(
+                    game.path().join("version.xml"),
+                    format!("<root><version>{text}</version></root>"),
+                )
+                .unwrap()
+            });
+            assert_eq!(
+                extractor.asks(version).ok().as_deref(),
+                (!text.trim().is_empty()).then_some(text)
+            );
+        }
     }
 
     #[test]

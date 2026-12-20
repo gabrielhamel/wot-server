@@ -70,8 +70,8 @@ skins with a positive catalog price in credits, gold or bonds. It honors
 item and price-group `notInShop` flags and region restrictions. Styles use
 the mapped Bond Shop offers. The extractor brings over `artefacts.mo`,
 `crew_skins.mo` and the British `gb_vehicles.mo` for localized display names.
-Re-extract the bundle to use those catalogs. The catalog also accepts older
-bundles with definition or mapped names as fallbacks.
+When a translation is missing, the Store uses a descriptive name from the
+item definition or the offer mapping.
 
 Vehicle purchases require a free garage slot and add the stock vehicle.
 Crew and ammunition can be acquired through the garage. Style purchases add

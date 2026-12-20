@@ -11,7 +11,7 @@ pub(crate) fn initialize(resources: &ResourceBundle) -> Result<Option<Otlp>> {
             .filter(|value| !value.is_empty())
             .unwrap_or(env!("CARGO_PKG_VERSION")),
         option_env!("WOT_GAME_VERSION"),
-        || resources.game_version().map(str::to_owned),
+        || Some(resources.game_version().to_owned()),
     ) {
         Ok(telemetry) => (telemetry, None),
         Err(error) => (None, Some(error)),

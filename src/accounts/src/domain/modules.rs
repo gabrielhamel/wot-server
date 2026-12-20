@@ -8,7 +8,7 @@ pub type ModuleLoadout = BTreeMap<ModuleKind, i32>;
 pub enum ModuleInstallation {
     Unchanged,
     Installed,
-    WeaponChanged { previous: ModuleLoadout },
+    WeaponChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -23,21 +23,16 @@ pub enum ModuleKind {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProgressionState {
-    #[serde(default)]
     pub cosmetics: super::CosmeticState,
-    #[serde(default)]
     pub premium_expires_at: u32,
     pub unlocks: BTreeSet<i32>,
     pub vehicle_xp: BTreeMap<i32, i64>,
     pub depot: BTreeMap<i32, u32>,
     pub installed: BTreeMap<i64, ModuleLoadout>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) last_vehicle_id: Option<i64>,
-    #[serde(default)]
     pub equipment: BTreeMap<i64, super::EquipmentLayout>,
-    #[serde(default)]
     directives: BTreeMap<i64, super::DirectiveSlot>,
-    #[serde(default)]
     consumables: BTreeMap<i64, super::VehicleConsumables>,
 }
 
@@ -294,7 +289,7 @@ impl ModuleRules {
         snapshot.progression.installed.insert(inventory_id, next);
         if weapon_changed {
             span.record("output.outcome", "weapon_changed");
-            Ok(ModuleInstallation::WeaponChanged { previous: current })
+            Ok(ModuleInstallation::WeaponChanged)
         } else {
             span.record("output.outcome", "installed");
             Ok(ModuleInstallation::Installed)

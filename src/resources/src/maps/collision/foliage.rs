@@ -19,13 +19,6 @@ pub struct Foliage {
 impl Foliage {
     pub(super) fn load(resources: &ResourceBundle, geometry: &str) -> Result<Self> {
         let path = format!("{geometry}/foliage.bin");
-        let available = resources.has_file(&path);
-        tracing::Span::current().record("output.obstacles.foliage.available", available);
-        if !available {
-            tracing::Span::current().record("output.obstacles.foliage", 0);
-            tracing::warn!(%geometry, "Foliage data is missing from the resource bundle. Re-extract client resources to enable vegetation concealment");
-            return Ok(Self::default());
-        }
         let (header, input) = record_input(resources, &path)?;
         anyhow::ensure!(&header == b"WCF1", "Invalid foliage format in {path}");
         let records = read_records(&path, input, 80, 100_000)?;

@@ -50,21 +50,19 @@ impl CrewSkillMultipliers {
             ramming_suspension_received,
             smooth_ride,
             snap_shot,
-        ] = fs
-            .crew_skill_multipliers([
-                ("driver_rammingMaster", "damageEnemiesByRamming"),
-                ("driver_rammingMaster", "vehicleRamDamageResistance"),
-                ("driver_rammingMaster", "vehicleRamChassisDamageResistance"),
-                (
-                    "driver_smoothDriving",
-                    "vehicleGunShotDispersionChassisMovement",
-                ),
-                (
-                    "gunner_smoothTurret",
-                    "vehicleGunShotDispersionTurretRotation",
-                ),
-            ])?
-            .unwrap_or([1.2, 0.75, 0.5, 1.0, 1.0]);
+        ] = fs.crew_skill_multipliers([
+            ("driver_rammingMaster", "damageEnemiesByRamming"),
+            ("driver_rammingMaster", "vehicleRamDamageResistance"),
+            ("driver_rammingMaster", "vehicleRamChassisDamageResistance"),
+            (
+                "driver_smoothDriving",
+                "vehicleGunShotDispersionChassisMovement",
+            ),
+            (
+                "gunner_smoothTurret",
+                "vehicleGunShotDispersionTurretRotation",
+            ),
+        ])?;
         Ok(Self {
             ramming_dealt,
             ramming_received,
@@ -230,7 +228,7 @@ impl BattleMobility {
         performance: &mut VehiclePerformance,
         vehicle: &Vehicle,
         catalog: &CatalogVehicle,
-        crew: Option<&BattleCrew<'_>>,
+        crew: &BattleCrew<'_>,
         inventory_id: i64,
         loadout: &ModuleLoadout,
     ) -> f32 {
@@ -272,14 +270,14 @@ impl BattleMobility {
             }
         }
         if let Some(spotting) = &mut performance.spotting {
-            performance.spotting_crew = self.apply_vision(
+            performance.spotting_crew = Some(self.apply_vision(
                 spotting,
                 vehicle,
                 catalog,
                 crew,
                 inventory_id,
                 modifiers.crew_bonus,
-            );
+            ));
         }
         let mass_factor = catalog
             .modules
@@ -311,69 +309,68 @@ impl BattleMobility {
         let mut repair_speed = modifiers.repair_speed * modifiers.chassis_repair_speed;
         performance.ramming.armor_protection_factor = modifiers.armor_protection;
         performance.crew_hit_chance_factor = modifiers.crew_hit_chance_factor;
-        if let Some(roster) = crew.map(|crew| crew.roster) {
-            let seats = roster.seats(inventory_id, catalog.crew_roles.len());
-            let members = seats.iter().map(|id| {
-                id.and_then(|id| roster.members.get(&id))
-                    .filter(|member| member.dismissed_at.is_none())
-            });
-            let brothers = members
-                .clone()
-                .flatten()
-                .map(|member| perk(member, BROTHERS_IN_ARMS, 1))
-                .sum::<f32>()
-                / catalog.crew_roles.len().max(1) as f32;
-            let crew_bonus = (modifiers.crew_bonus + 5.0 * brothers) / 100.0;
-            let repairs = members
-                .clone()
-                .flatten()
-                .map(|member| perk(member, REPAIRS, member.role))
-                .sum::<f32>()
-                / seats.len().max(1) as f32;
-            repair_speed *= 1.0 + FULL_CREW_REPAIRS_BONUS * repairs * (1.0 + crew_bonus);
-            let gunners = catalog
+        let roster = crew.roster;
+        let seats = roster.seats(inventory_id, catalog.crew_roles.len());
+        let members = seats.iter().map(|id| {
+            id.and_then(|id| roster.members.get(&id))
+                .filter(|member| member.dismissed_at.is_none())
+        });
+        let brothers = members
+            .clone()
+            .flatten()
+            .map(|member| perk(member, BROTHERS_IN_ARMS, 1))
+            .sum::<f32>()
+            / catalog.crew_roles.len().max(1) as f32;
+        let crew_bonus = (modifiers.crew_bonus + 5.0 * brothers) / 100.0;
+        let repairs = members
+            .clone()
+            .flatten()
+            .map(|member| perk(member, REPAIRS, member.role))
+            .sum::<f32>()
+            / seats.len().max(1) as f32;
+        repair_speed *= 1.0 + FULL_CREW_REPAIRS_BONUS * repairs * (1.0 + crew_bonus);
+        let gunners = catalog
+            .crew_roles
+            .iter()
+            .zip(members.clone())
+            .filter(|(roles, _)| roles.contains(&GUNNER));
+        let gunner_count = gunners.clone().count().max(1);
+        let snap_shot = gunners
+            .filter_map(|(roles, member)| Some(perk(member?, SNAP_SHOT, *roles.first()?)))
+            .sum::<f32>()
+            / gunner_count as f32;
+        performance.gun.dispersion_turret_rotation *=
+            1.0 + (self.crew_skills.snap_shot - 1.0) * snap_shot;
+        if let Some((role, driver)) =
+            catalog
                 .crew_roles
                 .iter()
-                .zip(members.clone())
-                .filter(|(roles, _)| roles.contains(&GUNNER));
-            let gunner_count = gunners.clone().count().max(1);
-            let snap_shot = gunners
-                .filter_map(|(roles, member)| Some(perk(member?, SNAP_SHOT, *roles.first()?)))
-                .sum::<f32>()
-                / gunner_count as f32;
-            performance.gun.dispersion_turret_rotation *=
-                1.0 + (self.crew_skills.snap_shot - 1.0) * snap_shot;
-            if let Some((role, driver)) =
-                catalog
-                    .crew_roles
-                    .iter()
-                    .zip(members)
-                    .find_map(|(roles, member)| {
-                        let primary = *roles.first()?;
-                        roles.contains(&DRIVER).then_some((primary, member?))
-                    })
-            {
-                mobility.terrain_resistance = mobility
-                    .terrain_resistance
-                    .map(|value| value / (1.0 + 0.43 * crew_bonus));
-                performance.hull_traverse *= 1.0 + 0.05 * perk(driver, CLUTCH_BRAKING, role);
-                let training = perk(driver, CONTROLLED_IMPACT, role);
-                performance.ramming.damage_dealt_factor =
-                    1.0 + (self.crew_skills.ramming_dealt - 1.0) * training;
-                performance.ramming.damage_received_factor =
-                    1.0 + (self.crew_skills.ramming_received - 1.0) * training;
-                performance.ramming.suspension_damage_received_factor =
-                    1.0 + (self.crew_skills.ramming_suspension_received - 1.0) * training;
-                mobility.dispersion_movement *=
-                    1.0 + (self.crew_skills.smooth_ride - 1.0) * perk(driver, SMOOTH_RIDE, role);
-                let engineer_kmh = perk(driver, ENGINEER, role);
-                performance.forward_speed += engineer_kmh / 3.6;
-                performance.reverse_speed += engineer_kmh / 3.6;
-                let off_road = perk(driver, OFF_ROAD_DRIVING, role);
-                let [hard, medium, soft] = &mut mobility.terrain_resistance;
-                *medium -= (*medium - *hard).max(0.0) * (0.05 * off_road);
-                *soft -= (*soft - *medium).max(0.0) * off_road;
-            }
+                .zip(members)
+                .find_map(|(roles, member)| {
+                    let primary = *roles.first()?;
+                    roles.contains(&DRIVER).then_some((primary, member?))
+                })
+        {
+            mobility.terrain_resistance = mobility
+                .terrain_resistance
+                .map(|value| value / (1.0 + 0.43 * crew_bonus));
+            performance.hull_traverse *= 1.0 + 0.05 * perk(driver, CLUTCH_BRAKING, role);
+            let training = perk(driver, CONTROLLED_IMPACT, role);
+            performance.ramming.damage_dealt_factor =
+                1.0 + (self.crew_skills.ramming_dealt - 1.0) * training;
+            performance.ramming.damage_received_factor =
+                1.0 + (self.crew_skills.ramming_received - 1.0) * training;
+            performance.ramming.suspension_damage_received_factor =
+                1.0 + (self.crew_skills.ramming_suspension_received - 1.0) * training;
+            mobility.dispersion_movement *=
+                1.0 + (self.crew_skills.smooth_ride - 1.0) * perk(driver, SMOOTH_RIDE, role);
+            let engineer_kmh = perk(driver, ENGINEER, role);
+            performance.forward_speed += engineer_kmh / 3.6;
+            performance.reverse_speed += engineer_kmh / 3.6;
+            let off_road = perk(driver, OFF_ROAD_DRIVING, role);
+            let [hard, medium, soft] = &mut mobility.terrain_resistance;
+            *medium -= (*medium - *hard).max(0.0) * (0.05 * off_road);
+            *soft -= (*soft - *medium).max(0.0) * off_road;
         }
         for track in [Device::TrackLeft, Device::TrackRight] {
             if let Some(health) = performance.device_health.get_mut(&track) {
@@ -581,7 +578,7 @@ fn read_modifiers(item: &Element, specialized: bool) -> Modifiers {
 mod tests {
     use super::super::{GarageCatalog, mechanic};
     use super::*;
-    use crate::{AccountSnapshot, Balances, CrewPassport, CrewSeat, CrewTraining, OwnedVehicle};
+    use crate::{AccountSnapshot, Balances, CrewPassport, CrewSeat, CrewTraining};
 
     fn prepared_vehicle(
         snapshot: &AccountSnapshot,
@@ -636,17 +633,13 @@ mod tests {
             display_name: "Scout".into(),
             revision: 1,
             balances: Default::default(),
-            crew: None,
-            vehicles: vec![OwnedVehicle {
-                inventory_id: 1,
-                catalog_key: key.to_owned(),
-                ammunition: None,
-                has_crew: true,
-            }],
+            crew: Default::default(),
+            vehicles: Vec::new(),
             depot_shells: Default::default(),
             progression: Default::default(),
             settings: Default::default(),
         };
+        catalog.add_stock_vehicle(&mut snapshot, 1, key).unwrap();
         let project = |snapshot: &AccountSnapshot| {
             mechanic
                 .asks(prepared_vehicle(snapshot, 1))
@@ -713,9 +706,7 @@ mod tests {
             .map(descriptor),
         );
         snapshot.progression.equipment.insert(1, layout);
-        let mut crew = mechanic
-            .asks(|catalog| catalog.crew_roster(&snapshot))
-            .unwrap();
+        let crew = &mut snapshot.crew;
         for member in crew.members.values_mut() {
             member.training.perks = vec![8];
             if member.role == 1 {
@@ -727,7 +718,6 @@ mod tests {
             }
             member.training.last_perk_level = 100;
         }
-        snapshot.crew = Some(crew);
         let camo = crate::Camouflage {
             id: 518,
             pattern_size: 1,
@@ -793,8 +783,6 @@ mod tests {
         assert!(with_mentor.radio_range < shared_role.radio_range);
         let transferred = snapshot
             .crew
-            .as_mut()
-            .unwrap()
             .members
             .values_mut()
             .find(|member| member.role == 1)
@@ -839,7 +827,7 @@ mod tests {
                 auto_resupply: false,
             }
         };
-        for member in snapshot.crew.as_mut().unwrap().members.values_mut() {
+        for member in snapshot.crew.members.values_mut() {
             member.specialization = vehicle.template.descr.type_id;
             member.training.perks = (0..64)
                 .filter(|&p| {
@@ -863,8 +851,6 @@ mod tests {
         assert_eq!(project(&snapshot).modifiers.designated_target_seconds, 0.0);
         let gunner = snapshot
             .crew
-            .as_mut()
-            .unwrap()
             .members
             .values_mut()
             .find(|member| member.role == GUNNER)
@@ -877,8 +863,6 @@ mod tests {
         assert!(project(&snapshot).still_concealment > full.still_concealment);
         let gunner = snapshot
             .crew
-            .as_mut()
-            .unwrap()
             .members
             .values_mut()
             .find(|member| member.role == GUNNER)
@@ -902,17 +886,13 @@ mod tests {
             display_name: "Scout".into(),
             revision: 1,
             balances: Default::default(),
-            crew: None,
-            vehicles: vec![OwnedVehicle {
-                inventory_id: 1,
-                catalog_key: key.into(),
-                ammunition: None,
-                has_crew: true,
-            }],
+            crew: Default::default(),
+            vehicles: Vec::new(),
             depot_shells: Default::default(),
             progression: Default::default(),
             settings: Default::default(),
         };
+        catalog.add_stock_vehicle(&mut snapshot, 1, key).unwrap();
         let mobility = &catalog.battle_mobility;
         let item = |items: &BTreeMap<u16, Item>, name: &str, item_type| {
             let (&id, _) = items.iter().find(|(_, item)| item.name == name).unwrap();
@@ -948,9 +928,7 @@ mod tests {
                 auto_resupply: false,
             },
         );
-        let mut crew = mechanic
-            .asks(|catalog| catalog.crew_roster(&snapshot))
-            .unwrap();
+        let crew = &mut snapshot.crew;
         let vehicle = mechanic.asks(|catalog| catalog.vehicle(key)).unwrap();
         for (index, id) in crew
             .seats(1, vehicle.crew_roles.len())
@@ -971,7 +949,6 @@ mod tests {
             }
             m.training.last_perk_level = 100;
         }
-        snapshot.crew = Some(crew);
         let spotting = mechanic
             .asks(prepared_vehicle(&snapshot, 1))
             .performance
@@ -1015,17 +992,16 @@ mod tests {
             display_name: "mobility test".to_owned(),
             revision: 0,
             balances: Balances::default(),
-            crew: None,
-            vehicles: vec![OwnedVehicle {
-                inventory_id,
-                catalog_key: key.to_owned(),
-                ammunition: None,
-                has_crew: false,
-            }],
+            crew: Default::default(),
+            vehicles: Vec::new(),
             depot_shells: Default::default(),
             progression: Default::default(),
             settings: Default::default(),
         };
+        let ammunition = vehicle
+            .ammunition_rules(&vehicle.module_rules().stock)
+            .unwrap();
+        snapshot.add_vehicle(inventory_id, key, ammunition.defaults.clone());
         let base = mechanic
             .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
@@ -1196,7 +1172,7 @@ mod tests {
                 ..roster.members[&1].clone()
             },
         );
-        snapshot.crew = Some(roster);
+        snapshot.crew = roster;
         let trained = mechanic
             .asks(prepared_vehicle(&snapshot, inventory_id))
             .performance;
@@ -1230,41 +1206,23 @@ mod tests {
 
         let m3_key = "usa:A04_M3_Grant";
         let m3 = mechanic.asks(|catalog| catalog.vehicle(m3_key)).unwrap();
-        let gunner_seats: Vec<_> = m3
-            .crew_roles
-            .iter()
-            .enumerate()
-            .filter(|(_, roles)| roles.first() == Some(&GUNNER))
-            .map(|(slot, _)| slot)
-            .collect();
-        assert_eq!(gunner_seats.len(), 2);
+        let m3_id = 2;
+        catalog
+            .add_stock_vehicle(&mut snapshot, m3_id, m3_key)
+            .unwrap();
         let untrained = m3
             .modules
             .battle_performance(&m3.modules.rules.stock)
             .unwrap();
-        snapshot.vehicles[0].catalog_key = m3_key.to_owned();
-        snapshot.progression = Default::default();
-        let roster = snapshot.crew.as_mut().unwrap();
-        let mut gunner = roster.members[&2].clone();
-        roster.members.clear();
-        for (index, slot) in gunner_seats.into_iter().enumerate() {
-            gunner.seat = Some(CrewSeat {
-                vehicle: inventory_id,
-                slot,
-            });
-            gunner.training = if index == 0 {
-                CrewTraining {
-                    perks: vec![SNAP_SHOT],
-                    last_perk_level: 100,
-                    ..Default::default()
-                }
-            } else {
-                CrewTraining::default()
-            };
-            roster.members.insert(index as i64, gunner.clone());
-        }
+        let mut gunners = snapshot.crew.members.values_mut().filter(|member| {
+            member.role == GUNNER && member.seat.is_some_and(|seat| seat.vehicle == m3_id)
+        });
+        let gunner = gunners.next().unwrap();
+        assert_eq!(gunners.count(), 1);
+        gunner.training.perks = vec![SNAP_SHOT];
+        gunner.training.last_perk_level = 100;
         let partly_trained = mechanic
-            .asks(prepared_vehicle(&snapshot, inventory_id))
+            .asks(prepared_vehicle(&snapshot, m3_id))
             .performance;
         assert!(
             (partly_trained.gun.dispersion_turret_rotation

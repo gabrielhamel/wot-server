@@ -1,13 +1,9 @@
 # Contacts and private chat
 
-The server enables the client's native XMPP messenger. Contacts search, saved
-friends, accurate presence, private-window titles, offline delivery and history
-use this path. No client mod or online-status spoofing is required. The previous
-BW/BW_CHAT2 adapter remains bound for protocol tools and older sessions; its rooms
-are ephemeral and do not share the native messenger's window state.
-
-Player Sessions also uses BW_CHAT2 for live messages between members of a
-[Training Room](wg-toolkit/session-flows.md#training-room-text-chat).
+The client's native XMPP messenger handles Contacts search, saved friends,
+presence, private windows, offline delivery and history. Player Sessions
+uses BW_CHAT2 for [Training Room messages](wg-toolkit/session-flows.md#training-room-text-chat).
+Battles handles [in-arena chat and tactical commands](battle-mechanics.md#in-arena-communication).
 
 ## Behavior and persistence
 
@@ -15,33 +11,31 @@ Players can find another nickname in Contacts and request friendship. The other
 player receives a request and can accept or decline. Pending requests survive
 disconnect and are delivered when the recipient connects. Acceptance adds both
 players to each other's rosters and enables shared presence. A declined request
-returns the sender's entry to an unconfirmed contact. Existing saved friends
-retain their prior status. Send message is available even when the recipient is
-offline.
-The XMPP window title is the target player's canonical display name. Creating a
-window does not notify the target; a message does. Closing a native window remains
-a client-local action and never closes the other player's window.
+returns the sender's entry to an unconfirmed contact. Players can send messages
+to offline recipients. The XMPP window title is the target player's canonical
+display name. Sending a message notifies the recipient. Opening and closing a
+window remain local actions.
 
-Social validates the recipient and text before changing any private window.
+Social validates the recipient and text before saving a message.
 A valid direct send checks bilateral blocks, opens or reuses the saved pair,
 records the message and updates both recent-window lists in one PostgreSQL
-transaction. XMPP delivers the message returned by that commit. An offline recipient's messages
-are available when they reconnect. Recent conversations are restored with their
-peer's name. Login replays only messages from the peer; a conversation without
-incoming messages gets a bodyless announcement identifying the peer. When the
-client requests history, the server returns both sides' messages in chronological
-order with the original sender, timestamp and stable message ID. The client uses
-those IDs to reconcile received messages. There is no live echo back to the
-sender: the native client already echoes its own text.
+transaction. XMPP delivers the message returned by that commit. An offline
+recipient's messages are available when they reconnect. Recent conversations are
+restored with their peer's name. Login replays only messages from the peer.
+A conversation without incoming messages gets a bodyless announcement
+identifying the peer. When the client requests history, the server returns both
+sides' messages in chronological order with the original sender, timestamp
+and stable message ID. The client uses
+those IDs to reconcile received messages. The native client echoes its own text
+so the server omits a live echo back to the sender.
 
 Retention is the **latest 100 messages per conversation**, including offline
 messages. Up to 300 saved pairs per account and 16 recent conversations restored
-at login bound storage and replay work. Opening another conversation rotates the
-recent set; it does not delete that pair's saved history. Messages predating this
-implementation were never stored and cannot be reconstructed. The initial
-schema includes the social tables alongside accounts and inventory.
+at login bound storage and replay work. Sending a message updates the recent
+set for both players. Rotation preserves saved history. Social stores these
+records in its own PostgreSQL schema.
 
-## Client evidence and compatibility
+## Client evidence
 
 Source paths below are relative to
 `docs/references/wot-src/sources/res/scripts/`. The decompiled tree
@@ -51,9 +45,8 @@ reference was `2.4.1.5498`.
 Confirmed from supplied client sources:
 
 - `client/gui/Scaleform/daapi/view/lobby/user_cm_handlers.py`,
-  `UserContextMenuInfo.canCreateChannel`: the BW fallback requires `isOnline`.
-  With XMPP enabled it instead checks the same-realm rule. This explains why the
-  official service allows offline messages while the earlier fallback did not.
+  `UserContextMenuInfo.canCreateChannel` checks the same-realm rule with
+  XMPP enabled, so a player can message an offline recipient.
 - `client/messenger/proto/__init__.py`, `ServerSettings.useToShowContacts`, and
   `proto/migration/contacts.py`: enabling XMPP changes Contacts to its native
   roster, search and private-message implementations.
@@ -71,7 +64,6 @@ Confirmed from supplied client sources:
 - `proto/xmpp/extensions/chat.py`, `messages/manager.py` and
   `messages/chat_session.py`: private history uses an IQ query in
   `http://wargaming.net/xmpp#private-message-history`, with `with` and `limit`.
-  The first-open toast came from the server's `item-not-found` fallback.
   A successful response sends an IQ result followed by chat stanzas from
   the server domain to the bound resource. Each `private-history` extension
   carries the IQ's `request-id`, and the final item has `final='true'`. An
@@ -89,8 +81,8 @@ Confirmed from supplied client sources:
   The latest 16 conversations are also restored at login. Requested history
   uses the same message UUIDs so the client can reconcile it with unread messages.
   History queries read the retained pair under the bilateral block check. A
-  missing pair returns an empty history. Opening windows and sending messages
-  determine which conversations are restored and their order.
+  missing pair returns an empty history. Reading history does not change the
+  conversations restored at login or their order.
   Sender metadata is `wgexts/userid/nickname`; message IDs use WG's `message-id`
   extension; timestamps use `urn:xmpp:delay` UTC stamps.
 - `proto/xmpp/messages/provider.py`: outgoing text is echoed locally before the
@@ -104,7 +96,7 @@ Confirmed from supplied client sources:
   therefore caused the reported self-named window and duplicate player names.
   The server sends self-authored messages only through the history response.
   `entities.py`, `XMPPChatChannelEntity.getPersistentState`, caches the title
-  and contact ID; close and reopen a previously misnamed window to recreate it.
+  and contact ID.
 - `proto/xmpp/contacts/{roster_tasks,block_tasks,note_tasks}.py`: roster,
   block-list and empty contact-notes initialization must all finish before
   incoming private messages are released. The service supports all three reads.
@@ -114,8 +106,8 @@ resource binding succeeding, followed by a GET in
 `http://wargaming.net/xmpp#filter-roster`. The executable contains that namespace
 and nearby roster item parsing strings. Returning an unsupported-feature error
 at this point left Contacts on **Connecting**. The server now serves saved
-friends under the requested roster namespace. Standard `jabber:iq:roster`
-remains available for roster changes and ordinary XMPP tools.
+friends under the requested roster namespace. Roster changes and pushes use
+the standard `jabber:iq:roster` namespace.
 
 The supplied `win64/WorldOfTanks.exe` contains SASL PLAIN/DIGEST-MD5 and Gloox
 error strings, corroborating the native XMPP transport. The implemented handshake
@@ -149,7 +141,7 @@ rejections leave the roster as it was before the IQ. The success push contains
 the canonical names of all requested players, including repeated no-op changes.
 
 A direct message blocked in either direction is discarded before saving or
-forwarding. For game compatibility this is silent: the stock client displays
+forwarding. This is silent because the stock client displays
 the same generic retry toast for message stanza errors and already echoes its
 outgoing text locally. A local echo is therefore not a delivery receipt.
 If either player requests history while the block is active, the server sends
@@ -215,13 +207,14 @@ attributes are never trusted as message authors.
 extension translation, presence fanout and live sockets. The TCP task limit equals
 `max_clients`; each session processes one stanza at a time. Incoming XML is bounded
 to 32 KiB, depth 16, and 64 socket reads per incomplete frame. DTDs are rejected.
-The shared request budget admits 32 requests per second; presence changes have a
-one-second interval; sends have a 500 ms cooldown and 2048-byte, nonblank UTF-8
-body limit. Database/stanza processing and writes have ten-second deadlines;
-unauthenticated connections expire after 30 seconds. Outbound live queues hold
-128 stanzas per peer; overflow evicts that connection, with committed text still
-available in history. Contact searches return at most 50 literal-prefix matches;
-block-list and roster operations remain bounded to 300 contacts.
+Each XMPP connection admits 32 requests per second. Presence changes have a
+one-second interval. Sends have a 500 ms cooldown and a 2048-byte, nonblank UTF-8
+body limit. Training chat has its own 32-request budget per second and 500 ms
+send cooldown per game session. Database operations, stanza processing and writes
+have ten-second deadlines. Unauthenticated connections expire after 30 seconds.
+Outbound live queues hold 128 stanzas per peer. Overflow evicts that connection,
+with committed text still available in history. Contact searches return at most
+50 literal-prefix matches. Block-list and roster operations allow up to 300 contacts.
 
 A bad XML frame, invalid credential, unauthorized recipient, ignored contact,
 queue overflow or recoverable database failure rejects that operation or closes
@@ -229,57 +222,11 @@ that socket. It never terminates the gateway. Native sessions are asynchronous;
 SQL does not block the UDP loop. Presence observer queries include only the bounded
 online set. Retention and recent-conversation rotation are transactional.
 
-## Legacy BW compatibility
-
-The BW fallback remains available through `chatCommandFromClient`; search uses
-`messenger_onActionByClient_chat2` action 2. Both bound method dictionaries come
-from `entity_defs/interfaces/{Chat,PlayerMessenger_chat2}.def` and `alias.xml`.
-`client_common/ClientChat.py`, `common/chat_shared.py` and
-`proto/bw/{UsersManager,ChannelsManager}.py` supply its request/event shapes.
-
-| Operation | BW command | BW response event |
-| --- | ---: | ---: |
-| Add friend / ignored | 3 / 4 | 15 / 14 |
-| Remove friend / ignored | 5 / 6 | 17 / 16 |
-| Open private room | 7 | 6 then 7 to requester only |
-| Read roster / presence | 9 / 10 | 13 / 19 |
-| Read private members | 36 | 3 |
-| Enter / leave private room | 37 / 38 | 6 then 7 / local 8 |
-| Send private text | 39 | Initialize recipient on first message; event 1 to both |
-
-Adding a BW friend sets the owner's directed entry to accepted. Ignoring a player
-creates an ignored entry and downgrades the peer's existing nonignored entry
-to saved. A removal clears only the requested type of entry. Social makes these
-decisions under the roster locks. A different peer can be added when the owner
-has 299 other contacts. At 300, BW returns its existing error response (code 9)
-and the roster stays intact. The XMPP roster save uses the same capacity and
-initially saves a new contact without accepting a friendship.
-
-For a changed or unchanged edit, the gateway acknowledges the request with
-the edited peer's details and immediately updates the caller’s presence
-subscription for that peer. An attempt to remove a friend from the ignore list
-preserves the subscription. A separate roster read reconciles other changes,
-including XMPP edits. A failed or timed-out refresh leaves the acknowledgement
-and the edited peer's subscription intact.
-
-These legacy rooms retain independent subscriptions, cap 16 rooms per player and
-are reclaimed on both subscriptions closing or either game session disconnecting.
-Legacy room opens, new subscriptions and private sends ask Social whether either
-participant has blocked the other. Each decision acquires both account locks in
-ID order and reads committed contacts. The gateway retains the recipients' live entity identities while the
-lookup runs and checks the session and room before delivery. An XMPP block or
-unblock therefore applies to the next legacy request, including an already-open
-window. An unavailable eligibility check rejects the operation.
-The native service, rather than a client patch or fake online presence, provides
-the requested offline and persistent behavior.
-
 ## Verification
 
-The user confirmed the earlier two-client BW messenger and independent-window
-fixes. The new native service has protocol/database verification and live
-local and remote Contacts initialization traces. In the live friend-request
-replay, removing the old entries and sending a new request from the remote
-client led to approval from the local client and two accepted database entries.
+In the live friend-request replay, the remote client sent a fresh request after
+the previous entries were removed. The local client approved it and the
+database recorded two accepted entries.
 The integration test also exercises offline replay and declining before approval.
 
 `tests/support/xmpp_flow.rs`, invoked by the opt-in garage integration test, obtains
@@ -296,13 +243,14 @@ before another authenticated client succeeds. A forged message `from` still
 persists the authenticated author. A fresh SQLx pool verifies durability,
 100-message retention, invalid body rejection and ignored-recipient rejection.
 
-[Social domain tests](../src/social/src/domain/tests.rs) cover independent
-windows, subscription, capacity, disconnects and the request budget.
+[Social domain tests](../src/social/src/domain/tests.rs) cover the request
+budget. [Block-list tests](../src/social/src/domain/contacts.rs) check
+capacity, repeat commands and reciprocal friendship updates.
 [Social integration tests](../tests/support/social_flow.rs) check committed
-contact outcomes with PostgreSQL and exercise native presence and malformed
-messages during the encrypted garage journey. XML unit
-tests cover partial/coalesced frames, depth and DTD rejection. Commands are in
-[Testing](testing.md). To validate in game, reconnect both clients, verify the peer
+friendship outcomes with PostgreSQL and rejection of unsupported garage chat
+actions. XML unit tests cover partial and coalesced frames, depth and DTD
+rejection. Commands are in [Testing](testing.md). To validate in game,
+reconnect both clients, verify the peer
 name as the title, send with one client disconnected, and log that client back in
 to verify its conversation and history. Also check that opening an unsent window
 and closing either side remain local actions.

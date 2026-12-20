@@ -237,13 +237,11 @@ The selected game clients transition directly from the garage to the Training
 arena. Players already in a Training Room or battle become available once
 they return to the garage and leave their room.
 
-### Upgrade an existing database
+### Recover dashboard access
 
-Existing accounts start with the **Player** role. If the database already has
-players, apply the server migrations and use a trusted PostgreSQL connection
-to promote a known account. Choose a player whose game login is an email
-address and whose password you know. Confirm that the statement updated one
-row before signing in.
+If no administrator can sign in, use a trusted PostgreSQL connection to
+promote a known account. Verify the player's email and ownership before
+granting access. Confirm that the statement updated one row.
 
 ```sql
 UPDATE accounts.accounts SET role = 'admin' WHERE username = 'operator@example.com';

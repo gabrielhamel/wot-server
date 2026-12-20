@@ -11,10 +11,6 @@ pub use collision::{FragmentHit, ShotPath, VehiclePath};
 pub mod terrain;
 
 impl ResourceBundle {
-    pub fn has_arena_definitions(&self) -> bool {
-        self.has_file("scripts/arena_defs/_list_.xml")
-    }
-
     pub fn has_terrain(&self, geometry: &str) -> bool {
         self.read_dir(&format!("{geometry}/terrain"))
             .is_ok_and(|mut entries| entries.next().is_some())

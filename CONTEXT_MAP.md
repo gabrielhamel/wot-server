@@ -102,13 +102,16 @@ follow the native game protocol. Battles receives one roster of participants and
 from the same team, vehicle and clock rules for every seat. Player Sessions
 keeps temporary channels open through the final reliable reset.
 
-[Social](src/social/README.md) owns directed contacts and private conversation
-membership, durable history and legacy per-player subscriptions. Accounts publishes the PlayerDirectory application contract. Social owns its
-PostgreSQL schema and stores numeric account references. Accounts, Social and Player Administration
-run independent SQLx migrations on one shared pool. Player Sessions
-consumes Social application operations and adapts native XMPP, both legacy
-messenger RPC versions, presence and committed participant delivery. Social commits a multi-player block-list change as one operation and returns the players for the XMPP push. Social applies one roster capacity rule to legacy contact edits and XMPP friendship transitions. It returns the committed contact edit for the native acknowledgement. XMPP receives the resulting state for both players and the names resolved before the change. Social checks bilateral ignores for XMPP conversations and legacy private chat. Social commits a recipient-directed message and both recent-window updates in one transaction. Player Sessions checks live delivery eligibility and maps
-the Social decision to each protocol. See [social protocol](docs/social.md).
+[Social](src/social/README.md) owns directed contacts, private conversations
+and retained messages. It uses Accounts' PlayerDirectory contract and stores
+numeric account references in its own schema. Accounts, Social and Player
+Administration run independent SQLx migrations on one shared pool.
+
+Player Sessions handles XMPP and live presence. Social returns committed
+friendship states and the names needed for roster pushes. It applies a block
+list update atomically and checks both players' block lists for private messages
+and history. A send commits the message and both recent conversation windows
+together. See [Social protocol](docs/social.md).
 
 [Player Administration](src/player-administration/README.md) authenticates operators and adapts Accounts' player
 listing, bootstrap, provisioning, roles, garage inspection and dashboard sessions to HTTP and the React Admin dashboard. It submits

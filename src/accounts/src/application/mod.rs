@@ -171,10 +171,7 @@ impl AmmunitionChange {
             .iter_mut()
             .find(|vehicle| vehicle.inventory_id == inventory_id)
             .ok_or(AmmoError::VehicleNotFound)?;
-        let current = vehicle
-            .ammunition
-            .as_ref()
-            .map_or(&rules.defaults, |ammo| &ammo.loaded);
+        let current = &vehicle.ammunition.loaded;
         let (ammunition, purchases) = rules.apply(
             current,
             requested,
@@ -183,7 +180,7 @@ impl AmmunitionChange {
         )?;
         let previous_revision = snapshot.revision;
         if &ammunition.loaded != current {
-            vehicle.ammunition = Some(ammunition);
+            vehicle.ammunition = ammunition;
             snapshot.revision = previous_revision
                 .checked_add(1)
                 .ok_or(AmmoError::InvalidLayout)?;
@@ -200,9 +197,8 @@ impl AmmunitionChange {
         self.snapshot
             .vehicles
             .iter()
-            .find(|vehicle| vehicle.inventory_id == self.inventory_id)?
-            .ammunition
-            .as_ref()
+            .find(|vehicle| vehicle.inventory_id == self.inventory_id)
+            .map(|vehicle| &vehicle.ammunition)
     }
 
     pub fn changed(&self) -> bool {

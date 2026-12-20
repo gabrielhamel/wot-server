@@ -141,21 +141,19 @@ pub(super) fn index_exterior_shop(fs: &ResourceBundle, prices: &mut ItemPrices) 
         .collect();
     let mut hidden = BTreeSet::new();
     let mut gate_styles = BTreeSet::new();
-    if fs.customization().contains(CustomizationTable::Styles) {
-        let styles = fs.customization().items(CustomizationTable::Styles)?;
-        for (id, style, group) in styles.entries() {
-            let id = id?;
-            let tags = style
-                .get_child_string("tags")
-                .or_else(|| group.get_child_string("tags"))
-                .unwrap_or_default();
-            let tags: BTreeSet<_> = tags.split_whitespace().collect();
-            hidden.insert((STYLE_TYPE, id));
-            // These styles are intrinsically invisible to the carousel but satisfy the
-            // hangar button's price-table membership check.
-            if tags.contains("hiddenInUI") && !tags.contains("c11n3D") {
-                gate_styles.insert(id);
-            }
+    let styles = fs.customization().items(CustomizationTable::Styles)?;
+    for (id, style, group) in styles.entries() {
+        let id = id?;
+        let tags = style
+            .get_child_string("tags")
+            .or_else(|| group.get_child_string("tags"))
+            .unwrap_or_default();
+        let tags: BTreeSet<_> = tags.split_whitespace().collect();
+        hidden.insert((STYLE_TYPE, id));
+        // These styles are intrinsically invisible to the carousel but satisfy the
+        // hangar button's price-table membership check.
+        if tags.contains("hiddenInUI") && !tags.contains("c11n3D") {
+            gate_styles.insert(id);
         }
     }
     for extension in fs.customization_extensions() {
@@ -220,25 +218,12 @@ fn style_display_name(style: &Element, names: &BTreeMap<String, String>) -> Stri
 
 impl CosmeticCatalog {
     pub(super) fn load(fs: &ResourceBundle, prices: &mut ItemPrices) -> Result<Self> {
-        if !fs.customization().contains(CustomizationTable::Camouflages)
-            && !fs.customization().contains(CustomizationTable::PriceGroups)
-        {
-            tracing::warn!("Resource bundle predates camouflage extraction");
-            return Ok(Self::default());
-        }
         let groups = fs.customization().price_groups()?;
         let mut catalog = Self::default();
         let names = fs
             .translations(TranslationCatalog::Customization)
             .unwrap_or_default();
-        let progressive_decals = if fs
-            .customization()
-            .contains(CustomizationTable::ProjectionDecals)
-        {
-            fs.customization().progressive_decals()?
-        } else {
-            BTreeSet::new()
-        };
+        let progressive_decals = fs.customization().progressive_decals()?;
         for (table, kind) in [
             (CustomizationTable::Camouflages, CosmeticKind::Camouflage),
             (CustomizationTable::Paints, CosmeticKind::Paint),
@@ -255,9 +240,6 @@ impl CosmeticCatalog {
                 CosmeticKind::ProjectionDecal,
             ),
         ] {
-            if table != CustomizationTable::Camouflages && !fs.customization().contains(table) {
-                continue;
-            }
             let list = fs.customization().items(table)?;
             for (id, item, group) in list.entries() {
                 let id = id?;
@@ -314,17 +296,10 @@ impl CosmeticCatalog {
                 );
             }
         }
-        if fs
-            .customization()
-            .contains(CustomizationTable::PersonalNumbers)
-        {
-            catalog.prohibited_numbers = fs.customization().prohibited_numbers()?;
-        }
-        if fs.customization().contains(CustomizationTable::Styles) {
-            let styles = fs.customization().items(CustomizationTable::Styles)?;
-            catalog.read_locked_styles(&styles)?;
-            styles::load(&mut catalog, &styles, prices, &names)?;
-        }
+        catalog.prohibited_numbers = fs.customization().prohibited_numbers()?;
+        let styles = fs.customization().items(CustomizationTable::Styles)?;
+        catalog.read_locked_styles(&styles)?;
+        styles::load(&mut catalog, &styles, prices, &names)?;
         Ok(catalog)
     }
 

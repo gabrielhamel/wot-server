@@ -145,9 +145,6 @@ impl ResourceBundle {
     ) -> Result<[f32; N]> {
         let path = "scripts/item_defs/tankmen/tankmen.xml";
         let mut result = [0.0; N];
-        if !self.has_file(path) {
-            return Ok(result);
-        }
         let doc = self.read_xml(path)?;
         for (result, (skill, name)) in result.iter_mut().zip(attributes) {
             *result = ["skills", skill, "UISettings", "descr"]
@@ -169,11 +166,8 @@ impl ResourceBundle {
     pub fn crew_skill_multipliers<const N: usize>(
         &self,
         attributes: [(&str, &str); N],
-    ) -> Result<Option<[f32; N]>> {
+    ) -> Result<[f32; N]> {
         let path = "scripts/item_defs/tankmen/tankmen.xml";
-        if !self.has_file(path) {
-            return Ok(None);
-        }
         let definitions = self.read_xml(path)?;
         let mut multipliers = [1.0; N];
         for (result, (skill, name)) in multipliers.iter_mut().zip(attributes) {
@@ -192,7 +186,7 @@ impl ResourceBundle {
                 .filter(|value| value.is_finite() && *value >= 0.0)
                 .with_context(|| format!("Missing {skill} multiplier {name}"))?;
         }
-        Ok(Some(multipliers))
+        Ok(multipliers)
     }
 }
 

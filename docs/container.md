@@ -22,11 +22,10 @@ and native Cargo dependencies with PR and daily E2E. See
 
 For a tag-triggered run, the publisher uses the pushed tag. After a successful
 daily E2E run, it selects the highest numeric server release tag and checks
-GHCR for that release paired with the current client version. If the image
-tag exists, the run skips publication. Otherwise the publisher runs native
-E2E from the release checkout with fresh PostgreSQL, stages the tested
-resource bundle, and builds the final image. The workflow revision supplies
-the E2E tool, and the release checkout supplies the extractor and tests.
+GHCR for both the server and QuickyBaby tags for the current client version.
+If either tag is missing, the publisher runs native E2E with fresh PostgreSQL,
+stages the tested resource bundle and builds each missing image. The release
+checkout supplies the extractor, E2E driver, tests and Dockerfiles.
 
 The final image packages the browser bundle produced by the server build. The
 publisher verifies the game version in the packaged manifest as the image's

@@ -42,14 +42,11 @@ pub(crate) fn plan_progression(
     let mut shell_purchases = Vec::new();
     match command {
         ProgressionCommand::Crew(command) => {
-            let mut roster = catalog
-                .crew_roster(&snapshot)
-                .map_err(GarageCatalog::catalog_failure)?;
-            let before = roster.clone();
+            let mut roster = snapshot.crew.clone();
             let balances = snapshot.balances.clone();
             hired_crew_member = catalog.apply_crew(&mut snapshot, &mut roster, command)?;
-            changed = roster != before || snapshot.balances != balances;
-            snapshot.crew = Some(roster);
+            changed = roster != snapshot.crew || snapshot.balances != balances;
+            snapshot.crew = roster;
         }
         ProgressionCommand::Cosmetics {
             inventory_id,
@@ -61,10 +58,7 @@ pub(crate) fn plan_progression(
         ProgressionCommand::SellVehicle(sale) => {
             let id = sale.inventory_id;
             let (vehicle, sale_catalog) = catalog.vehicle_for_sale(&snapshot, id)?;
-            let roster = catalog
-                .crew_roster(&snapshot)
-                .map_err(GarageCatalog::catalog_failure)?;
-            snapshot = sale.settle(snapshot, vehicle, &sale_catalog, roster, crate::unix_now())?;
+            snapshot = sale.settle(snapshot, vehicle, &sale_catalog, crate::unix_now())?;
             mutation = GarageMutation::Progression(OwnedVehicleChange::Sold(id));
         }
         ProgressionCommand::Buy { item, count } if catalog.native_equipment_item(item) => {
@@ -267,9 +261,6 @@ pub(crate) fn plan_progression(
             let rules = catalog
                 .purchase_rules(vehicle)
                 .map_err(GarageCatalog::catalog_failure)?;
-            let mut roster = catalog
-                .crew_roster(&snapshot)
-                .map_err(GarageCatalog::catalog_failure)?;
             let inventory_id = rules.buy(&mut snapshot, options, researched)?;
             mutation = GarageMutation::Progression(OwnedVehicleChange::Acquired(inventory_id));
             if !consumables.is_empty() {
@@ -286,9 +277,8 @@ pub(crate) fn plan_progression(
             }
             if options.crew.is_some() {
                 let spec = catalog.owned_crew_vehicle(&snapshot, inventory_id)?;
-                catalog.add_vehicle_crew(&mut roster, &spec)?;
+                catalog.add_vehicle_crew(&mut snapshot.crew, &spec)?;
             }
-            snapshot.crew = Some(roster);
             snapshot.progression.unlocks.insert(vehicle);
         }
 
@@ -310,14 +300,11 @@ pub(crate) fn plan_progression(
             )?;
             changed = installation != ModuleInstallation::Unchanged;
             let next = template.module_rules().loadout(&snapshot, inventory_id);
-            if let ModuleInstallation::WeaponChanged { previous } = installation {
-                let old_rules = template
-                    .ammunition_rules(&previous)
-                    .ok_or(ProgressionError::InvalidRequest)?;
+            if installation == ModuleInstallation::WeaponChanged {
                 let new_rules = template
                     .ammunition_rules(&next)
                     .ok_or(ProgressionError::InvalidRequest)?;
-                if snapshot.unload_for_weapon_change(inventory_id, old_rules, new_rules)? {
+                if snapshot.unload_for_weapon_change(inventory_id, new_rules)? {
                     mutation =
                         GarageMutation::Progression(OwnedVehicleChange::Ammunition(inventory_id));
                 }

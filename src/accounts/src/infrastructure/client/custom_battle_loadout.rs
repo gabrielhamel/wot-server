@@ -206,7 +206,7 @@ impl GarageCatalog {
             .find(|owned| owned.inventory_id == inventory_id)
             .context("Missing ready vehicle")?;
         let template = self.vehicle(&owned.catalog_key)?;
-        let crew = self.crew_roster(snapshot)?;
+        let crew = &snapshot.crew;
         let seats = crew.seats(inventory_id, template.crew_roles.len());
         let members = seats
             .iter()
@@ -272,10 +272,7 @@ impl GarageCatalog {
         let template = self.vehicle(key)?;
         let stock = &template.modules.rules.stock;
         let (nation, _) = key.split_once(':').context("Missing vehicle nation")?;
-        let names = self
-            .filesystem
-            .translations(TranslationCatalog::Vehicles(nation))
-            .unwrap_or_default();
+        let names = self.filesystem.vehicle_names(nation).unwrap_or_default();
         let localized_name = |key: Option<&String>| {
             let (_, key) = key?.split_once(':')?;
             names.get(key).filter(|name| !name.is_empty()).cloned()
@@ -532,12 +529,11 @@ impl GarageCatalog {
             display_name: String::new(),
             revision: 0,
             balances: Default::default(),
-            crew: Some(crew),
+            crew,
             vehicles: vec![OwnedVehicle {
                 inventory_id: VEHICLE,
                 catalog_key: offer.key.clone(),
-                ammunition: None,
-                has_crew: true,
+                ammunition: VehicleAmmunition { loaded: Vec::new() },
             }],
             depot_shells: Default::default(),
             progression: Default::default(),
@@ -636,17 +632,12 @@ impl GarageCatalog {
         } else if custom {
             Some(default_custom_ammunition(rules).collect())
         } else if installed != base_modules {
-            let current = owned.ammunition.as_ref().map(|a| &a.loaded).or_else(|| {
-                template
-                    .ammunition_rules(&base_modules)
-                    .map(|r| &r.defaults)
-            });
-            Some(
-                current
-                    .filter(|shells| rules.validate_layout(shells.iter().copied()).is_ok())
-                    .cloned()
-                    .unwrap_or_else(|| default_custom_ammunition(rules).collect()),
-            )
+            let current = &owned.ammunition.loaded;
+            if rules.validate_layout(current.iter().copied()).is_ok() {
+                None
+            } else {
+                Some(default_custom_ammunition(rules).collect())
+            }
         } else {
             None
         };
@@ -658,7 +649,7 @@ impl GarageCatalog {
                 .iter_mut()
                 .find(|vehicle| vehicle.inventory_id == inventory_id)
         {
-            vehicle.ammunition = Some(VehicleAmmunition { loaded });
+            vehicle.ammunition = VehicleAmmunition { loaded };
         }
         if let Some(items) = &loadout.equipment {
             let mut layout = [0; MAX_EQUIPMENT_SLOTS];
@@ -737,7 +728,7 @@ impl GarageCatalog {
         if loadout.crew_perks.is_empty() && loadout.crew_perk_efficiency.is_empty() {
             return Ok(true);
         }
-        let mut crew = self.crew_roster(snapshot)?;
+        let crew = &mut snapshot.crew;
         for (slot, id) in crew.seats(inventory_id, slots).into_iter().enumerate() {
             let perks = loadout.crew_perks.get(slot).and_then(Option::as_ref);
             let efficiency = loadout.crew_perk_efficiency.get(slot).copied().flatten();
@@ -765,7 +756,6 @@ impl GarageCatalog {
                 member.training.efficiency_xp = u32::from(percent) * (MAX_EFFICIENCY_XP / 100);
             }
         }
-        snapshot.crew = Some(crew);
         Ok(true)
     }
 }

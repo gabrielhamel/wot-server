@@ -71,3 +71,40 @@ pub fn xml_flag(section: &crate::pxml::Element, key: &str) -> bool {
             .get_child_string(key)
             .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wot_screenplay::Actor;
+
+    #[test]
+    fn missing_battle_catalogs_stop_loading_the_affected_rules() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        ResourceBundle::write_manifest(directory.path(), Default::default(), "fixture".into())?;
+        let host = Actor::named("Host").who_can(ResourceBundle::open(directory.path())?);
+        assert!(host.asks(ResourceBundle::forbidden_vehicles).is_err());
+        assert!(host.asks(CombatModels::load).is_err());
+        assert!(host.asks(ResourceBundle::shot_effects).is_err());
+        assert!(
+            host.asks(|bundle| bundle
+                .crew_skill_parameters([("commander_eagleEye", "circularVisionRadius")]))
+                .is_err()
+        );
+        assert!(
+            host.asks(|bundle| bundle
+                .crew_skill_multipliers([("driver_rammingMaster", "damageEnemiesByRamming")]))
+                .is_err()
+        );
+
+        let common = directory.path().join("res").join(items::COMMON);
+        std::fs::create_dir_all(&common)?;
+        crate::pxml::to_writer(
+            std::fs::File::create(common.join("shot_effects.xml"))?,
+            &crate::pxml::Element::new(),
+        )?;
+        assert!(
+            matches!(host.asks(ResourceBundle::shot_effects), Err(error) if error.to_string().contains("damage_stickers.xml"))
+        );
+        Ok(())
+    }
+}

@@ -4,7 +4,7 @@ mod module_fitting;
 use std::sync::LazyLock;
 use wot_accounts::test_support::{
     AccountSnapshot, Balances, CrewCommand, CrewRecruitment, EquipmentUpgradeSource, GarageCatalog,
-    GrantError, OwnedVehicle, PlayerGrant, ProgressionCommand, ProgressionError, StoreCategory,
+    GrantError, PlayerGrant, ProgressionCommand, ProgressionError, StoreCategory,
     plan_store_fulfillment,
 };
 use wot_screenplay::Actor;
@@ -25,22 +25,25 @@ fn catalog() -> &'static GarageCatalog {
 }
 
 fn driver_of(vehicle: &str) -> Actor<AccountSnapshot> {
-    Actor::named("Player").who_can(AccountSnapshot {
-        crew: None,
+    let mut snapshot = AccountSnapshot {
+        crew: Default::default(),
         id: 1,
         display_name: "Player".into(),
         revision: 1,
-        balances: Balances::default(),
-        vehicles: vec![OwnedVehicle {
-            inventory_id: 42,
-            catalog_key: vehicle.into(),
-            ammunition: None,
-            has_crew: true,
-        }],
+        balances: Balances {
+            credits: 100_000_000,
+            gold: 1_000_000,
+            ..Default::default()
+        },
+        vehicles: vec![],
         depot_shells: Default::default(),
         progression: Default::default(),
         settings: Default::default(),
-    })
+    };
+    catalog()
+        .add_stock_vehicle(&mut snapshot, 42, vehicle)
+        .unwrap();
+    Actor::named("Player").who_can(snapshot)
 }
 
 fn grant(
@@ -299,7 +302,7 @@ fn crew_skin_compatibility_depends_on_the_crew_member() {
     ));
     player.attempts_to(apply_skin(recruit, 110)).unwrap();
     assert_eq!(
-        player.asks(|account| account.crew.as_ref().unwrap().members[&recruit].skin),
+        player.asks(|account| account.crew.members[&recruit].skin),
         Some(110)
     );
 }

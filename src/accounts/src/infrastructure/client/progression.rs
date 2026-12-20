@@ -138,7 +138,7 @@ impl GarageCatalog {
         };
         let stats = self.progression_stats(
             snapshot,
-            self.crew_roster(snapshot)?.remaining_member_capacity(),
+            snapshot.crew.remaining_member_capacity(),
             self.default_unlocks(snapshot)?,
         );
         Ok(GarageDelta::DepotStock {
@@ -208,7 +208,7 @@ impl GarageCatalog {
         let mut boosters = BTreeMap::new();
         let mut booster_layouts = BTreeMap::new();
         let mut settings = BTreeMap::new();
-        let crew = self.crew_roster(next)?;
+        let crew = &next.crew;
         let previous_vehicles: BTreeMap<_, _> = previous
             .vehicles
             .iter()
@@ -238,7 +238,7 @@ impl GarageCatalog {
                 settings.insert(
                     Value::from(owned.inventory_id),
                     Value::from(super::account::vehicle_settings(
-                        &crew,
+                        crew,
                         &next.progression,
                         owned.inventory_id,
                     )),
@@ -299,19 +299,15 @@ impl GarageCatalog {
             inventory.extend(self.crew_inventory_diff(previous, next)?);
         }
         if previous.crew != next.crew {
-            let previous = super::crew::recycle_rows(&self.crew_roster(previous)?);
-            let next = super::crew::recycle_rows(&self.crew_roster(next)?);
+            let previous = super::crew::recycle_rows(&previous.crew);
+            let next = super::crew::recycle_rows(&next.crew);
             if previous != next {
                 recycle_bin = wot_platform::pickle!({"tankmen": {"buffer": (Value::Dict(changed_rows(&previous, &next)))}});
             }
         }
         if previous.crew != next.crew || previous.progression.depot != next.progression.depot {
-            let old = super::crew_skins::inventory(
-                &self.crew_roster(previous)?,
-                &previous.progression.depot,
-            );
-            let new =
-                super::crew_skins::inventory(&self.crew_roster(next)?, &next.progression.depot);
+            let old = super::crew_skins::inventory(&previous.crew, &previous.progression.depot);
+            let new = super::crew_skins::inventory(&next.crew, &next.progression.depot);
             let tables = changed_tables(Some(&old), &new);
             if !tables.is_empty() {
                 inventory.insert(
@@ -423,11 +419,7 @@ impl GarageCatalog {
         command: &ProgressionCommand,
     ) -> Value {
         if let Some(id) = change.hired_crew_member
-            && let Some(member) = change
-                .snapshot
-                .crew
-                .as_ref()
-                .and_then(|crew| crew.members.get(&id))
+            && let Some(member) = change.snapshot.crew.members.get(&id)
         {
             return wot_platform::pickle!({
                 "tmanInvID": (id),
@@ -459,14 +451,8 @@ impl GarageCatalog {
                 wot_platform::pickle!([((*book), (*count))])
             }
             ProgressionCommand::Crew(crate::CrewCommand::ConvertUndertrained) => {
-                let old = self
-                    .crew_roster(previous)
-                    .map_or(0, |crew| crew.members.len());
-                let new = change
-                    .snapshot
-                    .crew
-                    .as_ref()
-                    .map_or(0, |crew| crew.members.len());
+                let old = previous.crew.members.len();
+                let new = change.snapshot.crew.members.len();
                 wot_platform::pickle!({"count": (old.saturating_sub(new) as i64)})
             }
             _ => wot_platform::pickle!({}),

@@ -25,19 +25,19 @@ fn fitting_a_gun_conserves_shells_and_only_revises_real_changes() {
             .snapshot
     };
 
-    let legacy = player.attempts_to(fit_gun);
-    assert_eq!(legacy.revision, player.asks(|account| account.revision) + 1);
-    assert!(!legacy.depot_shells.is_empty());
-    let shell = *legacy.depot_shells.keys().next().unwrap();
+    let stock = player.attempts_to(fit_gun);
+    assert_eq!(stock.revision, player.asks(|account| account.revision) + 1);
+    assert!(!stock.depot_shells.is_empty());
+    let shell = *stock.depot_shells.keys().next().unwrap();
     player.attempts_to(|account| {
         account.depot_shells.insert(shell, 2);
-        account.vehicles[0].ammunition = Some(VehicleAmmunition {
+        account.vehicles[0].ammunition = VehicleAmmunition {
             loaded: vec![(shell, 3)],
-        });
+        };
     });
     let fitted = player.attempts_to(fit_gun);
     assert_eq!(fitted.depot_shells, BTreeMap::from([(shell, 5)]));
-    let unloaded = &fitted.vehicles[0].ammunition.as_ref().unwrap().loaded;
+    let unloaded = &fitted.vehicles[0].ammunition.loaded;
     assert!(!unloaded.is_empty());
     assert!(unloaded.iter().all(|(_, count)| *count == 0));
 

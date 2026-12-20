@@ -3,9 +3,8 @@ mod conversations;
 mod friendships;
 use super::application::SocialRepository;
 use super::domain::{
-    BlockListAction, BlockListUpdate, ChatMessage, Contact, ContactChange, ContactEdit,
-    FriendshipAction, FriendshipChange, FriendshipRoster, MAX_ROSTER_CONTACTS, Player,
-    PrivateChatEligibility, PrivateConversation, PrivateMessageRejection,
+    BlockListAction, BlockListUpdate, ChatMessage, Contact, FriendshipAction, FriendshipChange,
+    FriendshipRoster, MAX_ROSTER_CONTACTS, Player, PrivateConversation, PrivateMessageRejection,
 };
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -45,14 +44,10 @@ impl PostgresSocial {
 #[async_trait::async_trait]
 impl SocialRepository for PostgresSocial {
     #[tracing::instrument(name = "social.search", skip_all, fields(ddd.bounded_context.name = "social", input.prefix.bytes = prefix.len()), err)]
-    async fn search(
-        &self,
-        prefix: &str,
-        online_ids: Option<&[i64]>,
-    ) -> anyhow::Result<Vec<Player>> {
+    async fn search(&self, prefix: &str) -> anyhow::Result<Vec<Player>> {
         Ok(self
             .directory
-            .search(prefix, online_ids)
+            .search(prefix)
             .await?
             .into_iter()
             .map(|player| Player {
@@ -91,15 +86,6 @@ impl SocialRepository for PostgresSocial {
                 })
             })
             .collect())
-    }
-
-    async fn change(
-        &self,
-        owner: i64,
-        peer: i64,
-        change: ContactChange,
-    ) -> anyhow::Result<ContactEdit> {
-        self.change_contact(owner, peer, change).await
     }
 
     #[tracing::instrument(name = "social.contacts.change_block_list", skip_all, fields(
@@ -161,21 +147,8 @@ impl SocialRepository for PostgresSocial {
                 name: player.display_name,
             }))
     }
-    async fn private_chat_eligibility(
-        &self,
-        owner: i64,
-        peer: i64,
-    ) -> anyhow::Result<PrivateChatEligibility> {
-        self.check_private_chat(owner, peer).await
-    }
-
     async fn history(&self, owner: i64, peer: i64) -> anyhow::Result<Vec<ChatMessage>> {
         self.message_history(owner, peer).await
-    }
-
-    #[tracing::instrument(name = "social.open", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer), err)]
-    async fn open(&self, owner: i64, peer: i64) -> anyhow::Result<PrivateConversation> {
-        self.open_conversation(owner, peer).await
     }
 
     #[tracing::instrument(name = "social.conversations.send_private_message", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.text.bytes = text.len(), otel.status_code = tracing::field::Empty), err)]
@@ -192,19 +165,6 @@ impl SocialRepository for PostgresSocial {
             })
     }
 
-    #[tracing::instrument(name = "social.send", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation, input.text.bytes = text.len()), err)]
-    async fn send(
-        &self,
-        owner: i64,
-        conversation: u32,
-        text: &str,
-    ) -> anyhow::Result<PrivateConversation> {
-        self.send_message(owner, conversation, text).await
-    }
-    #[tracing::instrument(name = "social.close", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner, input.conversation = conversation), err)]
-    async fn close(&self, owner: i64, conversation: u32) -> anyhow::Result<()> {
-        self.close_conversation(owner, conversation).await
-    }
     #[tracing::instrument(name = "social.restore", skip_all, fields(ddd.bounded_context.name = "social", input.owner = owner), err)]
     async fn restore(&self, owner: i64) -> anyhow::Result<Vec<PrivateConversation>> {
         self.restore_conversations(owner).await

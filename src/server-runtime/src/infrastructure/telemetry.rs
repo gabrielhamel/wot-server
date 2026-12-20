@@ -13,7 +13,7 @@ pub(super) fn from_environment(resource_dir: &Path) -> Result<Option<Telemetry>>
         || {
             wot_resources::ResourceBundle::open(resource_dir)
                 .ok()
-                .and_then(|bundle| bundle.game_version().map(str::to_owned))
+                .map(|bundle| bundle.game_version().to_owned())
         },
     )?;
     if let Some(telemetry) = &telemetry {

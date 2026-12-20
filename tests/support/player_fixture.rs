@@ -4,7 +4,7 @@ use argon2::{
     password_hash::{SaltString, rand_core::OsRng},
 };
 use std::sync::{Arc, OnceLock};
-use wot_accounts::test_support::{GarageCatalog, PostgresAccounts};
+use wot_accounts::test_support::{AccountSnapshot, GarageCatalog, PostgresAccounts};
 use wot_platform::mercury::app::dispatch::ScriptDispatch;
 use wot_resources::ResourceBundle;
 use wot_screenplay::Actor;
@@ -71,6 +71,32 @@ pub async fn insert_player(
     password: &str,
     vehicles: &[String],
 ) -> Result<i64> {
+    insert_player_with_inventory(repository, username, display_name, password, 1, vehicles).await
+}
+
+pub async fn insert_player_with_inventory(
+    repository: &PostgresAccounts,
+    username: &str,
+    display_name: &str,
+    password: &str,
+    first_id: i64,
+    vehicles: &[String],
+) -> Result<i64> {
+    let catalog = &TestServer::from_environment().session_resources().catalog;
+    let mut snapshot = AccountSnapshot {
+        id: 0,
+        display_name: display_name.into(),
+        revision: 1,
+        balances: Default::default(),
+        crew: Default::default(),
+        vehicles: vec![],
+        depot_shells: Default::default(),
+        progression: Default::default(),
+        settings: Default::default(),
+    };
+    for (inventory_id, key) in (first_id..).zip(vehicles) {
+        catalog.add_stock_vehicle(&mut snapshot, inventory_id, key)?;
+    }
     let hash = Argon2::default()
         .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
         .map_err(|error| anyhow::anyhow!("Hash fixture password: {error}"))?
@@ -78,20 +104,22 @@ pub async fn insert_player(
     let pool = repository.connection_pool();
     let mut tx = pool.begin().await?;
     let id = sqlx::query_scalar(
-        "INSERT INTO accounts.accounts(username, display_name, password_hash) VALUES($1,$2,$3) RETURNING id",
+        "INSERT INTO accounts.accounts(username, display_name, password_hash, crew_roster, credits, gold) VALUES($1,$2,$3,$4,100000000,1000000) RETURNING id",
     )
     .bind(username)
     .bind(display_name)
     .bind(hash)
+    .bind(sqlx::types::Json(snapshot.crew))
     .fetch_one(&mut *tx)
     .await?;
-    for (index, key) in vehicles.iter().enumerate() {
+    for vehicle in snapshot.vehicles {
         sqlx::query(
-            "INSERT INTO accounts.owned_vehicles(account_id, inventory_id, catalog_key) VALUES($1,$2,$3)",
+            "INSERT INTO accounts.owned_vehicles(account_id, inventory_id, catalog_key, ammunition) VALUES($1,$2,$3,$4)",
         )
         .bind(id)
-        .bind(i64::try_from(index)? + 1)
-        .bind(key)
+        .bind(vehicle.inventory_id)
+        .bind(vehicle.catalog_key)
+        .bind(sqlx::types::Json(vehicle.ammunition))
         .execute(&mut *tx)
         .await?;
     }

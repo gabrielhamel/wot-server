@@ -4,15 +4,12 @@ use super::{
 };
 use crate::{
     AccountSnapshot, CreatePlayerError, PlayerAccount, PlayerPage, PlayerPagination,
-    PlayerProvision, PlayerRepository, PlayerRole,
+    PlayerProvision, PlayerRepository, PlayerRole, STARTING_CREDITS, STARTING_GOLD,
 };
 use anyhow::Result;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::sync::Arc;
 use wot_platform::observability::database;
-
-const STARTING_CREDITS: i64 = 200_000;
-const STARTING_GOLD: i64 = 500;
 
 #[derive(Clone)]
 pub struct PostgresPlayers {
@@ -301,7 +298,7 @@ async fn persist_starter_garage(
     }?;
     for owned in &next.vehicles {
         {
-            let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition,has_crew) VALUES($1,$2,$3,$4,$5)";
+            let statement = "INSERT INTO accounts.owned_vehicles(account_id,inventory_id,catalog_key,ammunition) VALUES($1,$2,$3,$4)";
             wot_platform::observability::database(
                 "accounts",
                 statement,
@@ -309,8 +306,7 @@ async fn persist_starter_garage(
                     .bind(id)
                     .bind(owned.inventory_id)
                     .bind(&owned.catalog_key)
-                    .bind(owned.ammunition.as_ref().map(sqlx::types::Json))
-                    .bind(owned.has_crew)
+                    .bind(sqlx::types::Json(&owned.ammunition))
                     .execute(&mut **tx),
             )
             .await

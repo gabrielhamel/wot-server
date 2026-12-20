@@ -1,4 +1,4 @@
-use super::{Friendship, FriendshipRejection, Player};
+use super::{Friendship, FriendshipRejection};
 
 pub(crate) const MAX_ROSTER_CONTACTS: i64 = 300;
 pub const MAX_BLOCK_LIST_ITEMS: usize = 300;
@@ -7,15 +7,6 @@ pub const MAX_BLOCK_LIST_ITEMS: usize = 300;
 pub enum BlockListAction {
     Block,
     Unblock,
-}
-
-impl From<BlockListAction> for ContactChange {
-    fn from(action: BlockListAction) -> Self {
-        match action {
-            BlockListAction::Block => Self::Ignore,
-            BlockListAction::Unblock => Self::RemoveIgnored,
-        }
-    }
 }
 
 pub enum BlockListUpdate {
@@ -38,50 +29,6 @@ impl BlockListUpdate {
 
 pub(super) fn roster_has_room(other_contacts: i64) -> bool {
     other_contacts < MAX_ROSTER_CONTACTS
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum ContactChange {
-    Friend,
-    Ignore,
-    RemoveFriend,
-    RemoveIgnored,
-}
-
-impl ContactChange {
-    pub(crate) fn adds_entry(self) -> bool {
-        matches!(self, Self::Friend | Self::Ignore)
-    }
-}
-
-/// The committed peer information needed to acknowledge a legacy contact edit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EditedContact {
-    Listed {
-        player: Player,
-        ignored: bool,
-    },
-    Removal {
-        peer: i64,
-        still_listed_as_friend: bool,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ContactEdit {
-    Changed(EditedContact),
-    Unchanged(EditedContact),
-    Rejected(FriendshipRejection),
-}
-
-impl ContactEdit {
-    pub fn outcome(&self) -> &'static str {
-        match self {
-            Self::Changed(_) => "changed",
-            Self::Unchanged(_) => "unchanged",
-            Self::Rejected(rejection) => rejection.outcome(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,11 +67,11 @@ impl ContactPair {
     ))]
     pub(crate) fn decide(
         self,
-        change: ContactChange,
+        change: BlockListAction,
         other_owner_contacts: i64,
     ) -> ContactTransition {
         let span = tracing::Span::current();
-        if change.adds_entry() {
+        if matches!(change, BlockListAction::Block) {
             span.record("input.roster.other_contacts", other_owner_contacts);
         }
         let transition = self.transition(change, other_owner_contacts);
@@ -132,25 +79,23 @@ impl ContactPair {
         transition
     }
 
-    fn transition(self, change: ContactChange, other_owner_contacts: i64) -> ContactTransition {
-        if change.adds_entry() && !roster_has_room(other_owner_contacts) {
+    fn transition(self, change: BlockListAction, other_owner_contacts: i64) -> ContactTransition {
+        if matches!(change, BlockListAction::Block) && !roster_has_room(other_owner_contacts) {
             return ContactTransition::Rejected(FriendshipRejection::ContactLimit);
         }
         let mut next = self;
         match change {
-            ContactChange::Friend | ContactChange::Ignore => {
-                let ignored = matches!(change, ContactChange::Ignore);
+            BlockListAction::Block => {
                 next.owner = Some(ContactEntry {
-                    ignored,
+                    ignored: true,
                     friendship: Friendship::Accepted,
                 });
-                if ignored && let Some(entry) = next.peer.as_mut().filter(|entry| !entry.ignored) {
+                if let Some(entry) = next.peer.as_mut().filter(|entry| !entry.ignored) {
                     entry.friendship = Friendship::Saved;
                 }
             }
-            ContactChange::RemoveFriend | ContactChange::RemoveIgnored => {
-                let ignored = matches!(change, ContactChange::RemoveIgnored);
-                if next.owner.is_some_and(|entry| entry.ignored == ignored) {
+            BlockListAction::Unblock => {
+                if next.owner.is_some_and(|entry| entry.ignored) {
                     next.owner = None;
                 }
             }
@@ -183,32 +128,26 @@ mod tests {
     }
 
     fn changing_contact(
-        change: ContactChange,
+        change: BlockListAction,
         other_contacts: i64,
     ) -> impl FnOnce(&ContactPair) -> ContactTransition {
         move |contacts| contacts.decide(change, other_contacts)
     }
 
     #[test]
-    fn legacy_add_accepts_a_directed_contact_at_299_and_rejects_a_full_roster() {
-        let pair = ContactPair {
-            owner: None,
-            peer: ignored(),
-        };
-        let owner = Actor::named("Owner").who_can(pair);
+    fn blocking_a_player_requires_space_on_the_roster() {
+        let owner = Actor::named("Owner").who_can(ContactPair::default());
         assert_eq!(
-            owner.asks(changing_contact(ContactChange::Friend, 299)),
+            owner.asks(changing_contact(BlockListAction::Block, 299)),
             ContactTransition::Changed(ContactPair {
-                owner: friend(Friendship::Accepted),
-                peer: ignored()
+                owner: ignored(),
+                peer: None
             })
         );
-        for change in [ContactChange::Friend, ContactChange::Ignore] {
-            assert_eq!(
-                owner.asks(changing_contact(change, 300)),
-                ContactTransition::Rejected(FriendshipRejection::ContactLimit)
-            );
-        }
+        assert_eq!(
+            owner.asks(changing_contact(BlockListAction::Block, 300)),
+            ContactTransition::Rejected(FriendshipRejection::ContactLimit)
+        );
     }
 
     #[test]
@@ -225,7 +164,7 @@ mod tests {
             };
             let owner = Actor::named("Owner").who_can(pair);
             assert_eq!(
-                owner.asks(changing_contact(ContactChange::Ignore, 299)),
+                owner.asks(changing_contact(BlockListAction::Block, 299)),
                 ContactTransition::Changed(ContactPair {
                     owner: ignored(),
                     peer: expected_peer
@@ -235,64 +174,40 @@ mod tests {
     }
 
     #[test]
-    fn removals_only_affect_the_matching_directed_entry_and_can_be_repeated() {
+    fn unblocking_only_removes_an_ignored_entry_and_can_be_repeated() {
         let peer = friend(Friendship::Accepted);
-        for (owner, change, other) in [
-            (
-                ignored(),
-                ContactChange::RemoveIgnored,
-                ContactChange::RemoveFriend,
-            ),
-            (
-                friend(Friendship::Saved),
-                ContactChange::RemoveFriend,
-                ContactChange::RemoveIgnored,
-            ),
+        let blocked = ContactPair {
+            owner: ignored(),
+            peer,
+        };
+        let removed = ContactPair { owner: None, peer };
+        let unchanged = ContactPair {
+            owner: friend(Friendship::Saved),
+            peer,
+        };
+        for (pair, expected) in [
+            (blocked, ContactTransition::Changed(removed)),
+            (removed, ContactTransition::Unchanged(removed)),
+            (unchanged, ContactTransition::Unchanged(unchanged)),
         ] {
-            let pair = ContactPair { owner, peer };
             let owner = Actor::named("Owner").who_can(pair);
             assert_eq!(
-                owner.asks(changing_contact(other, 300)),
-                ContactTransition::Unchanged(pair)
-            );
-            let removed = ContactPair { owner: None, peer };
-            assert_eq!(
-                owner.asks(changing_contact(change, 300)),
-                ContactTransition::Changed(removed)
-            );
-            assert_eq!(
-                Actor::named("Owner")
-                    .who_can(removed)
-                    .asks(changing_contact(change, 300)),
-                ContactTransition::Unchanged(removed)
+                owner.asks(changing_contact(BlockListAction::Unblock, 300)),
+                expected
             );
         }
     }
 
     #[test]
-    fn repeated_adds_leave_existing_entries_unchanged() {
+    fn blocking_an_ignored_player_again_leaves_both_entries_unchanged() {
         let pair = ContactPair {
             owner: ignored(),
             peer: friend(Friendship::Saved),
         };
         let owner = Actor::named("Owner").who_can(pair);
         assert_eq!(
-            owner.asks(changing_contact(ContactChange::Ignore, 299)),
+            owner.asks(changing_contact(BlockListAction::Block, 299)),
             ContactTransition::Unchanged(pair)
-        );
-        let friends = ContactPair {
-            owner: friend(Friendship::Accepted),
-            ..pair
-        };
-        assert_eq!(
-            owner.asks(changing_contact(ContactChange::Friend, 299)),
-            ContactTransition::Changed(friends)
-        );
-        assert_eq!(
-            Actor::named("Owner")
-                .who_can(friends)
-                .asks(changing_contact(ContactChange::Friend, 299)),
-            ContactTransition::Unchanged(friends)
         );
     }
 }

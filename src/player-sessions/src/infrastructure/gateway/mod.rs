@@ -33,7 +33,6 @@ mod random_battle;
 mod random_queue;
 mod random_roster;
 mod settings;
-mod social;
 mod sockets;
 mod store;
 mod temporary;
@@ -41,7 +40,7 @@ mod training;
 use crate::application::store::StoreToken;
 use admission::{DeferredLogin, LoginAttempt};
 use battles::PendingBattle;
-use wot_social::contract::{Contact, Conversations, Player, SocialService};
+use wot_social::contract::{RequestBudget, SocialService};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -115,12 +114,8 @@ struct Session {
     store_token: Option<StoreToken>,
     crew_running: bool,
     crew_queue: VecDeque<crew::QueuedCrewCommand>,
-    social_pending: Option<social::PendingOperation>,
-    social_ready: bool,
-    social_budget: wot_social::contract::RequestBudget,
-    contacts: social::PresenceRoster,
-    social_next: Instant,
-    message_next: Instant,
+    training_chat_budget: RequestBudget,
+    training_chat_next: Instant,
 }
 
 struct TracedCompletion {
@@ -138,12 +133,6 @@ impl TracedCompletion {
 }
 
 enum Completion {
-    Social {
-        client: ClientKey,
-        entity: EntityKey<Account>,
-        request: social::Request,
-        result: Result<social::Reply>,
-    },
     Credentials {
         attempt: LoginAttempt,
         result: Result<Option<i64>>,
@@ -162,8 +151,6 @@ enum Completion {
 
 pub struct Gateway {
     xmpp: super::xmpp::XmppServer,
-    social: SocialService,
-    conversations: Conversations,
     login: login::App,
     base: base::App,
     config: GatewayConfig,
@@ -243,7 +230,7 @@ impl Gateway {
         let admissions = Admissions::new(config.max_pending);
         let xmpp = super::xmpp::XmppServer::from_listener(
             xmpp_listener,
-            social.clone(),
+            social,
             config.max_clients,
             &runtime,
         )?;
@@ -255,19 +242,12 @@ impl Gateway {
         let connectors = crate::contract::BotConnectors::default();
         let (admin_battles, admin_battle_requests) =
             crate::contract::TrainingBattleLaunches::channel(connectors.clone());
-        if config.training_room_visible && !battle_worker.has_maps() {
-            tracing::warn!(
-                "Training Room creation is unavailable. Re-extract the resource bundle with arena definitions."
-            );
-        }
         let garage_bootstraps =
             garage_bootstrap::GarageJobs::new(config.max_clients, garage_bootstrap::CONCURRENCY);
         let random_queue = crate::domain::RandomQueue::new(config.max_clients);
         Ok(Self {
             xmpp,
             random_queue,
-            social,
-            conversations: Conversations::default(),
             login,
             base,
             config,
@@ -540,16 +520,6 @@ impl Gateway {
 
     fn complete(&mut self, completion: Completion) {
         match completion {
-            Completion::Social {
-                client,
-                entity,
-                request,
-                result,
-            } => {
-                if let Err(error) = self.social_complete(client, entity, request, result) {
-                    error!(%error, "Social response failed");
-                }
-            }
             Completion::Credentials {
                 attempt,
                 result,
@@ -596,12 +566,8 @@ impl Gateway {
                     store_token: None,
                     crew_running: false,
                     crew_queue: VecDeque::new(),
-                    social_pending: None,
-                    social_ready: false,
-                    social_budget: Default::default(),
-                    contacts: social::PresenceRoster::default(),
-                    social_next: Instant::now(),
-                    message_next: Instant::now(),
+                    training_chat_budget: RequestBudget::default(),
+                    training_chat_next: Instant::now(),
                 },
             );
             let _ = self.base.update_frequency(client, 10, 1, 0);

@@ -62,7 +62,7 @@ impl GarageInspection {
                 let entry = catalog.vehicle_catalog_entry(&vehicle.catalog_key);
                 let name = entry
                     .as_ref()
-                    .map_or(vehicle.catalog_key.as_str(), |entry| entry.name)
+                    .map_or("Unknown vehicle", |entry| entry.name)
                     .to_owned();
                 let stat_trackers = catalog
                     .stat_tracker_options(&snapshot, vehicle.inventory_id)

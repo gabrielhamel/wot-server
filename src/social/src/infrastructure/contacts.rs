@@ -1,7 +1,7 @@
 use super::PostgresSocial;
 use crate::domain::{
-    BlockListAction, BlockListUpdate, ContactChange, ContactEdit, ContactEntry, ContactPair,
-    ContactTransition, EditedContact, Friendship, FriendshipRejection, Player,
+    BlockListAction, BlockListUpdate, ContactEntry, ContactPair, ContactTransition, Friendship,
+    FriendshipRejection, Player,
 };
 use sqlx::{Postgres, Transaction};
 use wot_platform::observability::database;
@@ -75,7 +75,7 @@ async fn apply_contact_change(
     tx: &mut Tx<'_>,
     owner: i64,
     peer: i64,
-    change: ContactChange,
+    change: BlockListAction,
 ) -> anyhow::Result<ContactTransition> {
     let statement = "SELECT owner_id,ignored,friendship FROM social.social_contacts WHERE (owner_id=$1 AND peer_id=$2) OR (owner_id=$2 AND peer_id=$1)";
     let rows: Vec<(i64, bool, i16)> = database(
@@ -99,7 +99,7 @@ async fn apply_contact_change(
             pair.peer = entry;
         }
     }
-    let other_owner_contacts = if change.adds_entry() {
+    let other_owner_contacts = if matches!(change, BlockListAction::Block) {
         let statement =
             "SELECT count(*) FROM social.social_contacts WHERE owner_id=$1 AND peer_id<>$2";
         database(
@@ -138,7 +138,7 @@ async fn apply_block_list(
     }
     let mut changed = 0;
     for player in &players {
-        match apply_contact_change(tx, owner, player.id, action.into()).await? {
+        match apply_contact_change(tx, owner, player.id, action).await? {
             ContactTransition::Changed(_) => changed += 1,
             ContactTransition::Unchanged(_) => {}
             ContactTransition::Rejected(reason) => return Ok(BlockListUpdate::Rejected(reason)),
@@ -187,66 +187,6 @@ impl PostgresSocial {
             result => {
                 database("social", "ROLLBACK", tx.rollback()).await?;
                 result
-            }
-        }
-    }
-
-    #[tracing::instrument(name = "social.contacts.change", skip_all, fields(
-        ddd.bounded_context.name = "social", input.owner = owner, input.peer = peer, input.change = ?change
-    ), err)]
-    pub(super) async fn change_contact(
-        &self,
-        owner: i64,
-        peer: i64,
-        change: ContactChange,
-    ) -> anyhow::Result<ContactEdit> {
-        let player = if change.adds_entry() {
-            let mut names = self.player_names(&[owner, peer]).await?;
-            let Some(name) = names.remove(&peer).filter(|_| names.contains_key(&owner)) else {
-                return Ok(ContactEdit::Rejected(FriendshipRejection::UnknownPlayer));
-            };
-            Some(Player { id: peer, name })
-        } else {
-            None
-        };
-        let mut tx = database("social", "BEGIN", self.pool.begin()).await?;
-        let decision = async {
-            if matches!(change, ContactChange::Ignore) {
-                lock_pair(&mut tx, owner, peer).await?;
-            } else {
-                lock_roster(&mut tx, owner).await?;
-            }
-            apply_contact_change(&mut tx, owner, peer, change).await
-        }
-        .await;
-        match decision {
-            Ok(decision) => {
-                database("social", "COMMIT", tx.commit()).await?;
-                let pair = match decision {
-                    ContactTransition::Rejected(reason) => {
-                        return Ok(ContactEdit::Rejected(reason));
-                    }
-                    ContactTransition::Changed(pair) | ContactTransition::Unchanged(pair) => pair,
-                };
-                let edited = match player {
-                    Some(player) => EditedContact::Listed {
-                        player,
-                        ignored: pair.owner.is_some_and(|entry| entry.ignored),
-                    },
-                    None => EditedContact::Removal {
-                        peer,
-                        still_listed_as_friend: pair.owner.is_some_and(|entry| !entry.ignored),
-                    },
-                };
-                Ok(if matches!(decision, ContactTransition::Changed(_)) {
-                    ContactEdit::Changed(edited)
-                } else {
-                    ContactEdit::Unchanged(edited)
-                })
-            }
-            Err(error) => {
-                database("social", "ROLLBACK", tx.rollback()).await?;
-                Err(error)
             }
         }
     }

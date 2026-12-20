@@ -1,4 +1,4 @@
-use crate::{ResourceBundle, pxml};
+use crate::ResourceBundle;
 use anyhow::{Context, Result};
 use byteorder::{LittleEndian, ReadBytesExt};
 use flate2::read::ZlibDecoder;
@@ -76,11 +76,9 @@ impl Terrain {
         let mut terrain = Self::load_elevation(resources, geometry)?;
         for &(x, z) in terrain.tiles.keys() {
             let key = format!("{geometry}/terrain/{:04x}{:04x}.mat", x as u16, z as u16);
-            if resources.has_file(&key) {
-                let tile = SurfaceTile::decode(BufReader::new(resources.read(&key)?))
-                    .with_context(|| format!("Decode {key}"))?;
-                terrain.surfaces.insert((x, z), tile);
-            }
+            let tile = SurfaceTile::decode(BufReader::new(resources.read(&key)?))
+                .with_context(|| format!("Decode {key}"))?;
+            terrain.surfaces.insert((x, z), tile);
         }
         tracing::Span::current().record("output.terrain.surface_tiles", terrain.surfaces.len());
         terrain.water = Self::load_water(resources, geometry)?;
@@ -89,13 +87,10 @@ impl Terrain {
 
     pub(super) fn load_elevation(resources: &ResourceBundle, geometry: &str) -> Result<Self> {
         let settings = format!("{geometry}/space.settings");
-        let metres = if resources.has_file(&settings) {
-            pxml::from_reader(BufReader::new(resources.read(&settings)?))?
-                .get_child_float("chunkSize")
-                .unwrap_or(DEFAULT_CHUNK_METRES)
-        } else {
-            DEFAULT_CHUNK_METRES
-        };
+        let metres = resources
+            .read_xml(&settings)?
+            .get_child_float("chunkSize")
+            .unwrap_or(DEFAULT_CHUNK_METRES);
         anyhow::ensure!(
             metres.is_finite() && (1.0..=1000.0).contains(&metres),
             "Invalid terrain tile size"

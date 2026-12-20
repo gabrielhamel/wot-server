@@ -148,7 +148,7 @@ pub async fn verify_storage(repository: &PostgresAccounts, catalog: &GarageCatal
         Default::default()
     );
     assert_eq!(stored.progression.directive_slot(1), Default::default());
-    let roster = stored.crew.as_ref().unwrap();
+    let roster = &stored.crew;
     assert!(!roster.accelerated_training_enabled(1));
     assert!(
         roster

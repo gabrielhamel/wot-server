@@ -17,8 +17,8 @@ marked `notInShop` can only be mounted from stock. Factory built-in and mode
 specific equipment provisioning are outside this milestone.
 
 The ordered layout and auto-resupply preference are stored in
-`accounts.progression` by owned vehicle ID. Old rows default to empty slots and
-the original auto-resupply preference. Layout, stock, balances, and any shell
+`accounts.progression` by owned vehicle ID. The `consumables` map starts
+empty. Layout, stock, balances, and any shell
 changes commit under one PostgreSQL revision check. A rejected part of a
 combined layout leaves the whole account unchanged.
 

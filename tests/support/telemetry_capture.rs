@@ -379,10 +379,7 @@ pub fn assert_unimplemented_chat_traces(spans: &[SpanData], account: i64) {
             && span.parent_span_id == parent.span_context.span_id()
     };
 
-    for (request, action, response) in [
-        ("1901", "32767", "messenger_onActionByServer_chat2"),
-        ("1902", "255", "onChatAction"),
-    ] {
+    for (request, action) in [("1901", "32767"), ("1902", "2")] {
         let root = spans
             .iter()
             .find(|span| {
@@ -391,11 +388,16 @@ pub fn assert_unimplemented_chat_traces(spans: &[SpanData], account: i64) {
                     && has_attribute(span, "input.request_id", request)
             })
             .expect("missing Mercury chat request");
+        let dispatch = spans
+            .iter()
+            .find(|span| span.name == "player_sessions.commands.command" && child_of(span, root))
+            .expect("missing command dispatch");
         let command = spans
             .iter()
             .find(|span| {
-                span.name == "player_sessions.social.social_command"
-                    && span.span_context.trace_id() == root.span_context.trace_id()
+                span.name == "player_sessions.training_chat_command"
+                    && child_of(span, dispatch)
+                    && has_attribute(span, "ddd.bounded_context.name", "player_sessions")
                     && has_attribute(span, "input.action", action)
                     && has_attribute(span, "input.request_id", request)
             })
@@ -403,8 +405,8 @@ pub fn assert_unimplemented_chat_traces(spans: &[SpanData], account: i64) {
         assert_error(command, "Chat action is not implemented");
         assert!(spans.iter().any(|span| {
             span.name == "mercury.response"
-                && span.span_context.trace_id() == root.span_context.trace_id()
-                && has_attribute(span, "rpc.method", response)
+                && child_of(span, command)
+                && has_attribute(span, "rpc.method", "messenger_onActionByServer_chat2")
                 && has_attribute(span, "output.delivery", "sent")
         }));
     }
@@ -507,7 +509,7 @@ pub fn assert_friendship_traces(spans: &[SpanData], owner: i64, peer: i64) {
     for (id, actor, target, action, outcome, writes) in [
         ("request-friend", owner, peer, "Request", "changed", 1),
         ("repeat-friend", owner, peer, "Request", "unchanged", 0),
-        ("accept-friend", peer, owner, "Accept", "changed", 1),
+        ("accept-friend", peer, owner, "Accept", "changed", 2),
         ("blocked-friend", owner, peer, "Request", "blocked", 0),
     ] {
         let handle = spans
@@ -649,7 +651,11 @@ pub fn assert_block_list_traces(owner: i64) {
         assert!(trace.iter().all(|span| span.name != "social.roster"));
         let queries = children(storage, "postgresql.query");
         if let Some(end) = end {
-            assert_eq!(children(storage, "social.contacts.decide").len(), 2);
+            let decisions = children(storage, "social.contacts.decide");
+            assert_eq!(decisions.len(), 2);
+            for decision in decisions {
+                assert!(has_attribute(decision, "input.change", action));
+            }
             for boundary in ["BEGIN", end] {
                 assert_eq!(
                     queries
@@ -662,168 +668,6 @@ pub fn assert_block_list_traces(owner: i64) {
         } else {
             assert!(queries.is_empty());
         }
-    }
-}
-
-pub fn assert_contact_traces(spans: &[SpanData], owner: i64, peer: i64, other: i64) {
-    for (request, actor, target, change, outcome, writes, response) in [
-        ("1004", owner, peer, "Friend", "changed", 1, "0"),
-        ("1020", peer, owner, "Ignore", "changed", 2, "0"),
-        ("1022", peer, owner, "RemoveFriend", "unchanged", 0, "0"),
-        ("1150", owner, peer, "Friend", "changed", 1, "0"),
-        ("1151", owner, other, "Ignore", "contact_limit", 0, "9"),
-    ] {
-        let root = spans
-            .iter()
-            .find(|span| {
-                span.name == "game.command"
-                    && has_attribute(span, "user.id", &actor.to_string())
-                    && has_attribute(span, "input.request_id", request)
-            })
-            .unwrap();
-        let trace: Vec<_> = spans
-            .iter()
-            .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
-            .collect();
-        let child = |parent: &SpanData, name: &str| {
-            *trace
-                .iter()
-                .find(|span| {
-                    span.name == name && span.parent_span_id == parent.span_context.span_id()
-                })
-                .unwrap_or_else(|| {
-                    panic!("missing {name} under {} for request {request}", parent.name)
-                })
-        };
-        let job = trace
-            .iter()
-            .find(|span| span.name == "player_sessions.social.social_job")
-            .unwrap();
-        let operation = child(job, "social.change");
-        assert!(has_attribute(operation, "input.owner", &actor.to_string()));
-        assert!(has_attribute(operation, "input.peer", &target.to_string()));
-        assert!(has_attribute(operation, "output.outcome", outcome));
-        let transaction = child(operation, "social.contacts.change");
-        let decision = child(transaction, "social.contacts.decide");
-        assert!(has_attribute(
-            decision,
-            "ddd.bounded_context.name",
-            "social"
-        ));
-        assert!(has_attribute(decision, "input.change", change));
-        assert!(has_attribute(decision, "output.outcome", outcome));
-        if request == "1150" || request == "1151" {
-            let other_contacts = if request == "1150" { "299" } else { "300" };
-            assert!(has_attribute(
-                decision,
-                "input.roster.other_contacts",
-                other_contacts
-            ));
-        }
-        let queries = trace.iter().filter(|span| {
-            span.parent_span_id == transaction.span_context.span_id()
-                && span.name == "postgresql.query"
-        });
-        assert!(
-            queries
-                .clone()
-                .any(|span| has_attribute(span, "db.query.text", "COMMIT"))
-        );
-        let writes_in_transaction = queries
-            .filter(|span| {
-                ["INSERT", "DELETE", "UPDATE"]
-                    .iter()
-                    .any(|name| has_attribute(span, "db.operation.name", name))
-            })
-            .count();
-        assert_eq!(
-            writes_in_transaction, writes,
-            "directed writes for {request}"
-        );
-        let complete = trace
-            .iter()
-            .find(|span| span.name == "player_sessions.social.social_complete")
-            .unwrap();
-        assert!(has_attribute(complete, "output.outcome", outcome));
-        assert!(!matches!(complete.status, Status::Error { .. }));
-        assert!(!trace.iter().any(|span| span.name == "social.roster"
-            && span.parent_span_id == operation.span_context.span_id()));
-        if request == "1004" {
-            let refresh = child(job, "player_sessions.social.refresh_presence");
-            assert!(has_attribute(refresh, "output.outcome", "unavailable"));
-            assert!(matches!(refresh.status, Status::Error { .. }));
-        }
-        let reply = trace
-            .iter()
-            .find(|span| {
-                span.name == "player_sessions.social.send_chat"
-                    && has_attribute(span, "input.request_id", request)
-            })
-            .unwrap();
-        assert!(has_attribute(reply, "output.response", response));
-        assert!(trace.iter().any(|span| span.name == "mercury.response"
-            && has_attribute(span, "rpc.method", "onChatAction")
-            && has_attribute(span, "output.delivery", "sent")));
-    }
-}
-
-pub fn assert_private_chat_eligibility(owner: i64, peer: i64) {
-    let spans = exporter().get_finished_spans().unwrap();
-    let owner = owner.to_string();
-    let peer = peer.to_string();
-    for (request, outcome) in [
-        ("1120", "allowed"),
-        ("1121", "blocked"),
-        ("1122", "blocked"),
-        ("1125", "blocked"),
-        ("1123", "allowed"),
-    ] {
-        let root = spans
-            .iter()
-            .find(|span| {
-                span.name == "game.command"
-                    && has_attribute(span, "user.id", &owner)
-                    && has_attribute(span, "input.request_id", request)
-            })
-            .expect("private chat command");
-        let trace: Vec<_> = spans
-            .iter()
-            .filter(|span| span.span_context.trace_id() == root.span_context.trace_id())
-            .collect();
-        let job = trace
-            .iter()
-            .find(|span| span.name == "player_sessions.social.social_job")
-            .expect("bounded Social job");
-        let policy = trace
-            .iter()
-            .find(|span| {
-                span.name == "social.private_chat_eligibility"
-                    && span.parent_span_id == job.span_context.span_id()
-            })
-            .expect("Social eligibility decision");
-        assert!(has_attribute(policy, "ddd.bounded_context.name", "social"));
-        assert!(has_attribute(policy, "input.owner", &owner));
-        assert!(has_attribute(policy, "input.peer", &peer));
-        assert!(has_attribute(policy, "output.outcome", outcome));
-        let pair = trace
-            .iter()
-            .find(|span| {
-                span.name == "social.conversations.lock_pair"
-                    && span.parent_span_id == policy.span_context.span_id()
-            })
-            .expect("serialized participant check");
-        assert!(trace.iter().any(|span| span.name == "postgresql.query"
-            && span.parent_span_id == pair.span_context.span_id()
-            && span.attributes.iter().any(|attr| {
-                attr.key.as_str() == "db.query.text"
-                    && attr
-                        .value
-                        .as_str()
-                        .contains("social.social_contacts WHERE ignored")
-            })));
-        assert!(trace.iter().any(|span| span.name == "mercury.response"
-            && has_attribute(span, "rpc.method", "onChatAction")
-            && has_attribute(span, "output.delivery", "sent")));
     }
 }
 
@@ -861,6 +705,38 @@ pub fn assert_xmpp_connection_failure(peer: SocketAddr, reason: &str) {
             .any(|event| event.name == "exception")
     );
     assert!(has_attribute(&connection, "output.outcome", "failed"));
+}
+
+pub fn assert_invalid_username(spans: &[SpanData]) {
+    let rejected = spans
+        .iter()
+        .find(|span| {
+            span.name == "game.authenticate" && has_attribute(span, "outcome", "invalid_username")
+        })
+        .unwrap();
+    assert!(
+        !rejected
+            .attributes
+            .iter()
+            .any(|a| a.key.as_str().starts_with("user."))
+    );
+    let in_request =
+        |span: &&SpanData| span.span_context.trace_id() == rejected.span_context.trace_id();
+    assert!(
+        !spans
+            .iter()
+            .filter(in_request)
+            .any(|span| span.name.starts_with("accounts."))
+    );
+    assert!(
+        spans
+            .iter()
+            .filter(in_request)
+            .any(|span| span.name == "mercury.login.response"
+                && span.parent_span_id == rejected.span_context.span_id()
+                && has_attribute(span, "output.response_code", "64")
+                && has_attribute(span, "output.delivery", "sent"))
+    );
 }
 
 pub fn assert_player_spans(spans: &[SpanData], account: i64, login: &str, display_name: &str) {

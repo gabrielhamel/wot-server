@@ -19,7 +19,7 @@ pub fn exercise(
     script: &ScriptDispatch,
     account_id: i64,
     vehicle_id: i64,
-    available: bool,
+    visible: bool,
 ) {
     for (args, result) in [(&[2, 7, 0, 50, 0][..], -1), (&[2, 7, 0, 0, 50][..], 1)] {
         peer.command(
@@ -47,14 +47,14 @@ pub fn exercise(
             ],
         );
     };
-    let failure = if available { 6 } else { 14 };
+    let failure = if visible { 6 } else { 14 };
     create(peer, i32::MAX, "");
     peer.until(script, |peer| {
         peer.methods.iter().any(|(name, args)| {
             name == "onPrebattleJoinFailure" && args == &[Value::UInt8(failure)]
         })
     });
-    if !available {
+    if !visible {
         return;
     }
 
@@ -862,7 +862,7 @@ pub(super) fn training_launch_span<'a>(
         .expect("Training Room launch for the decoded command")
 }
 
-pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64, available: bool) {
+pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64, visible: bool) {
     let by_id: std::collections::HashMap<_, _> = traces
         .iter()
         .map(|span| {
@@ -934,7 +934,7 @@ pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64
                 && has(span, "output.delivery", "sent")
         }));
     }
-    let rejection = if available {
+    let rejection = if visible {
         "invalid_request"
     } else {
         "unavailable"
@@ -944,7 +944,7 @@ pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64
         rejection,
         "onPrebattleJoinFailure",
     );
-    if available {
+    if visible {
         let create = assert_delivery(
             "player_sessions.create_training_room",
             "created",
@@ -1057,17 +1057,17 @@ pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64
                         && has(span, "output.outcome", outcome)
                 })
                 .unwrap();
-            let social = traces
+            let chat = traces
                 .iter()
                 .find(|span| {
-                    span.name == "player_sessions.social.social_command"
+                    span.name == "player_sessions.training_chat_command"
                         && child_of(broadcast, span)
                 })
                 .unwrap();
             let command = traces
                 .iter()
                 .find(|span| {
-                    span.name == "player_sessions.commands.command" && child_of(social, span)
+                    span.name == "player_sessions.commands.command" && child_of(chat, span)
                 })
                 .unwrap();
             assert!(traces.iter().any(|span| span.name == "game.command"
@@ -1091,7 +1091,7 @@ pub fn assert_traces(traces: &[SpanData], account_id: i64, guest_account_id: i64
                     !broadcast
                         .attributes
                         .iter()
-                        .chain(&social.attributes)
+                        .chain(&chat.attributes)
                         .any(|attr| attr.value.to_string().contains(chat::HOST_TEXT))
                 );
             }
@@ -1465,8 +1465,6 @@ pub struct BattleFixture {
     shell_range: f32,
     shell_speed: f32,
     shell_gravity: f32,
-    has_obstacles: bool,
-    has_damage_stickers: bool,
     has_vehicle_bounds: bool,
 }
 
@@ -1489,7 +1487,7 @@ pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixtur
         element.get_child_element(name)
     })
     .unwrap();
-    let common = resources.vehicle_armor_defaults().unwrap().unwrap();
+    let common = resources.vehicle_armor_defaults().unwrap();
     let speed_factor = common
         .get_child_value_at(&["miscParams", "projectileSpeedFactor"])
         .and_then(|value| value.as_float())
@@ -1503,20 +1501,17 @@ pub fn battle_fixture(resources: &wot_resources::ResourceBundle) -> BattleFixtur
         shell_range: shot.get_child_float("maxDistance").unwrap(),
         shell_speed: shot.get_child_float("speed").unwrap() * speed_factor,
         shell_gravity: shot.get_child_float("gravity").unwrap() * speed_factor.powi(2),
-        has_obstacles: resources.has_scenery_collisions(BATTLE_GEOMETRY),
         has_vehicle_bounds: resources
             .vehicle_collision_bounds(
                 "vehicles/american/A01_T1_Cunningham/collision_client/Chassis",
             )
             .unwrap()
             .is_some(),
-        has_damage_stickers: resources.has_damage_stickers(),
     }
 }
 
 // Lakeville Encounter has a clear firing line along the lakeside road.
 pub const BATTLE_ARENA_TYPE: i32 = (1 << 16) | 5;
-pub const BATTLE_GEOMETRY: &str = "spaces/07_lakeville";
 const EARLY_RETURN_SYNC: i16 = 5120;
 
 fn room_roster(peer: &mut Peer, script: &ScriptDispatch, start: usize) -> Vec<Pickle> {
@@ -2124,23 +2119,21 @@ pub fn exercise_battle(
         assert_eq!((params >> 8) & 0xffff, 370);
         assert_eq!(impact[2], tracer[3]);
         assert_eq!(impact[3], tracer[4]);
-        if fixture.has_damage_stickers {
-            let Value::Seq(stickers) = &peer.damage_stickers[&second] else {
-                panic!("expected target damage sticker array");
-            };
-            let [Value::Dict(sticker)] = stickers.as_slice() else {
-                panic!("expected one persistent damage sticker");
-            };
-            assert_eq!(sticker["networkID"], point["networkID"]);
-            let Value::UInt64(sticker_segment) = sticker["segment"] else {
-                panic!("expected packed sticker segment");
-            };
-            assert_eq!(sticker_segment >> 8, segment >> 8);
-            assert_eq!(
-                sticker["params"].as_i64().unwrap(),
-                params | (tracer[4].as_i64().unwrap() << 24)
-            );
-        }
+        let Value::Seq(stickers) = &peer.damage_stickers[&second] else {
+            panic!("expected target damage sticker array");
+        };
+        let [Value::Dict(sticker)] = stickers.as_slice() else {
+            panic!("expected one persistent damage sticker");
+        };
+        assert_eq!(sticker["networkID"], point["networkID"]);
+        let Value::UInt64(sticker_segment) = sticker["segment"] else {
+            panic!("expected packed sticker segment");
+        };
+        assert_eq!(sticker_segment >> 8, segment >> 8);
+        assert_eq!(
+            sticker["params"].as_i64().unwrap(),
+            params | (tracer[4].as_i64().unwrap() << 24)
+        );
         let (_, _, health) = peer
             .vehicle_methods
             .iter()
@@ -2266,32 +2259,30 @@ pub fn exercise_battle(
     assert_gun_marker(host, guest, script, first, fixture.shell_speed);
     let reload_count = reload_times(host).len();
     assert_ground_impact(host, guest, script);
-    if fixture.has_obstacles {
-        std::thread::scope(|scope| {
-            let (aiming, aimed) = std::sync::mpsc::channel::<()>();
-            let observer = &mut *guest;
-            scope.spawn(move || {
-                observer.until(script, |_| {
-                    !matches!(aimed.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
-                });
+    std::thread::scope(|scope| {
+        let (aiming, aimed) = std::sync::mpsc::channel::<()>();
+        let observer = &mut *guest;
+        scope.spawn(move || {
+            observer.until(script, |_| {
+                !matches!(aimed.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
             });
-            host.until(script, |peer| {
-                let times = reload_times(peer);
-                times[reload_count..].contains(&0.0)
-            });
-            let stone_wall = glam::Vec3::new(-50.5, 9.0, 359.0);
-            let offset = stone_wall - host.positions[&first];
-            host.vehicle_command(
-                script,
-                first,
-                "trackRelativePointWithGun",
-                vec![Value::Vector3(offset)],
-            );
-            wait_for_gun_marker_at(host, script, first, stone_wall, fixture.shell_gravity, 0.15);
-            drop(aiming);
         });
-        assert_scene_impact(host, guest, script, 2, 20.0..80.0);
-    }
+        host.until(script, |peer| {
+            let times = reload_times(peer);
+            times[reload_count..].contains(&0.0)
+        });
+        let stone_wall = glam::Vec3::new(-50.5, 9.0, 359.0);
+        let offset = stone_wall - host.positions[&first];
+        host.vehicle_command(
+            script,
+            first,
+            "trackRelativePointWithGun",
+            vec![Value::Vector3(offset)],
+        );
+        wait_for_gun_marker_at(host, script, first, stone_wall, fixture.shell_gravity, 0.15);
+        drop(aiming);
+    });
+    assert_scene_impact(host, guest, script, 2, 20.0..80.0);
     host.cell_command(
         script,
         "vehicle_stopTrackingWithGun",
@@ -3193,22 +3184,20 @@ pub fn assert_battle_traces(traces: &[SpanData], host: i64, guest: i64, fixture:
     {
         assert!(impact.start_time >= earliest_impact);
     }
-    if fixture.has_damage_stickers {
-        assert!(has(hit, "output.damage_stickers.count", "1"));
-        let sticker_updates: Vec<_> = traces
-            .iter()
-            .filter(|span| child_of(span, hit) && span.name == "battles.damage_stickers")
-            .collect();
-        assert_eq!(sticker_updates.len(), 1);
-        for update in sticker_updates {
-            assert!(has(update, "input.damage_stickers.count", "1"));
-            assert!(update.start_time >= earliest_impact);
-            assert!(traces.iter().any(|delivery| {
-                child_of(delivery, update)
-                    && delivery.name == "mercury.arena_delivery"
-                    && has(delivery, "output.delivery", "sent")
-            }));
-        }
+    assert!(has(hit, "output.damage_stickers.count", "1"));
+    let sticker_updates: Vec<_> = traces
+        .iter()
+        .filter(|span| child_of(span, hit) && span.name == "battles.damage_stickers")
+        .collect();
+    assert_eq!(sticker_updates.len(), 1);
+    for update in sticker_updates {
+        assert!(has(update, "input.damage_stickers.count", "1"));
+        assert!(update.start_time >= earliest_impact);
+        assert!(traces.iter().any(|delivery| {
+            child_of(delivery, update)
+                && delivery.name == "mercury.arena_delivery"
+                && has(delivery, "output.delivery", "sent")
+        }));
     }
     assert_eq!(
         traces
@@ -3245,11 +3234,7 @@ pub fn assert_battle_traces(traces: &[SpanData], host: i64, guest: i64, fixture:
             .iter()
             .any(|attribute| attribute.key.as_str() == "output.hit_direction.radians")
     );
-    let impact_outcomes = [
-        Some("ground_impact"),
-        fixture.has_obstacles.then_some("obstacle_impact"),
-    ];
-    for outcome in impact_outcomes.into_iter().flatten() {
+    for outcome in ["ground_impact", "obstacle_impact"] {
         let impact = traces
             .iter()
             .find(|s| training_shot(s) && has(s, "output.outcome", outcome))

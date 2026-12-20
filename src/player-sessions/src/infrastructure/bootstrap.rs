@@ -135,14 +135,10 @@ pub fn show_gui_ctx(database_id: i64) -> Pickle {
     ]))
 }
 
-pub fn token_data(token_type: u8, database_id: i64) -> Pickle {
-    let token = match token_type {
-        1 => PickleValue::I64(0),
-        _ => PickleValue::Bytes(Vec::new()),
-    };
+pub fn token_data(database_id: i64) -> Pickle {
     Pickle(pickle_dict([
         ("databaseID", PickleValue::I64(database_id)),
-        ("token", token),
+        ("token", PickleValue::Bytes(Vec::new())),
     ]))
 }
 

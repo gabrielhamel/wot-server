@@ -333,9 +333,8 @@ async fn exports_admin_http_request_inputs() {
     owned_keys.sort_unstable();
     assert_eq!(owned_keys, starter_keys);
     assert!(!snapshot.settings.is_empty());
-    let crew = snapshot.crew.as_ref().expect("starter crew persisted");
+    let crew = &snapshot.crew;
     for vehicle in &snapshot.vehicles {
-        assert!(vehicle.has_crew);
         assert!(crew.members.values().any(|member| {
             member
                 .seat
@@ -348,9 +347,11 @@ async fn exports_admin_http_request_inputs() {
                 .contains_key(&vehicle.inventory_id)
         );
         assert!(
-            vehicle.ammunition.as_ref().is_some_and(|ammunition| {
-                ammunition.loaded.iter().any(|&(_, count)| count > 0)
-            })
+            vehicle
+                .ammunition
+                .loaded
+                .iter()
+                .any(|&(_, count)| count > 0)
         );
     }
 

@@ -1,13 +1,14 @@
 # Game resources
 
 `wot-resources` reads the full extracted World of Tanks bundle used by the server
-and QuickyBaby. `ResourceBundle::open` validates the manifest. Callers then use
+and QuickyBaby. `ResourceBundle::open` checks the bundle format and requires
+a source game version. Callers then use
 the reader for the resource family they need. The crate resolves paths and
 extensions, decodes files, and exposes immutable game data.
 
 Arena definitions expose the Standard Battle team limit and round duration.
 Battles uses these resource values, the two teams’ spawn positions and installed
-terrain to select maps for Random Battle matchmaking.
+terrain and scenery to select maps for Random Battle matchmaking.
 
 | Reader | What it provides |
 | --- | --- |
@@ -27,7 +28,9 @@ intervals up to 65,536 metres per segment, and reports up to 32 ordered
 distinct intact fragments by native object or placement and part. Solid cover,
 missing elevation or exceeding the fragment budget blocks the segment.
 Both probes accept a caller's per-battle destruction state.
-Battles also loads surface materials, water and vegetation for the simulation. Packed XML and gettext
+Battles requires matching surface tiles and the foliage catalog for the
+simulation. It loads water, numbered trees and countdown markers on maps
+that have them. Packed XML and gettext
 codecs are also available to offline tools that work on the original game data.
 
 ## Catalog lookup

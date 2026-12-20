@@ -95,7 +95,7 @@ impl Runner<'_> {
                 ("wot_client", &[]),
                 ("bot_quickybaby", &[]),
                 ("wot_accounts", &["infrastructure::client::"]),
-                (self.binaries.catalog_target(), &[]),
+                ("catalog", &[]),
                 ("wot_battles", &["--skip", "::measure_", "--skip", RAPIER]),
                 ("wot_battles", &[RAPIER, "--test-threads=1"]),
             ] {
@@ -116,14 +116,12 @@ impl Runner<'_> {
                 &["initializes_context_storage"],
             )
             .await?;
-            if self.binaries.has_battle_library() {
-                self.run(
-                    Suite::Database,
-                    "wot_player_administration",
-                    &["battle_history_preserves_launches_across_restarts"],
-                )
-                .await?;
-            }
+            self.run(
+                Suite::Database,
+                "wot_player_administration",
+                &["battle_history_preserves_launches_across_restarts"],
+            )
+            .await?;
             for filter in DATABASE_FILTERS {
                 self.run(Suite::Database, "garage", &[filter]).await?;
             }

@@ -393,8 +393,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         .await
         .unwrap();
 
-    sqlx::query("UPDATE accounts.owned_vehicles SET has_crew = false WHERE account_id = $1 AND inventory_id = 2")
+    let mut crew = Accounts::new(repository.clone())
+        .snapshot(account)
+        .await
+        .unwrap()
+        .crew;
+    crew.members
+        .retain(|_, member| member.seat.is_none_or(|seat| seat.vehicle != 2));
+    sqlx::query("UPDATE accounts.accounts SET crew_roster = $2 WHERE id = $1")
         .bind(account)
+        .bind(sqlx::types::Json(crew))
         .execute(&repository.connection_pool())
         .await
         .unwrap();
@@ -1469,9 +1477,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .iter()
             .find(|vehicle| vehicle.inventory_id == 3)
             .unwrap()
-            .ammunition
-            .as_ref(),
-        Some(&styled_ammo)
+            .ammunition,
+        styled_ammo
     );
 
     let spans = exporter.get_finished_spans().unwrap();

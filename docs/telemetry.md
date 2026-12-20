@@ -22,7 +22,6 @@ collector. Each series describes one server process.
 | `wot.battle.tick.duration`            | Histogram | Seconds     | Time for the worker to advance all active arenas and enqueue their outputs, including waits for output capacity.                                                          |
 | `wot.battle.tick.delay`               | Histogram | Seconds     | Time between the scheduled tick deadline and the worker starting arena processing.                                                                                        |
 | `wot.battle.tick.skipped`             | Counter   | Ticks       | Number of subsequent deadlines the worker discarded when a tick started at least one full interval late. The interval is 100 ms.                                          |
-| `wot.mercury.reliable_sequence.drops` | Counter   | Packets     | Unreliable on-channel Mercury packets discarded because their last-reliable-sequence footer differs from the receiver's last contiguous reliable sequence.                |
 | `wot.mercury.ack.rtt`                 | Histogram | Seconds     | Time from the first successful UDP send of a reliable packet to processing its first matching ACK.                                                                        |
 | `wot.mercury.retransmissions`        | Counter   | Packets     | Reliable retransmission attempts, labeled by socket outcome.                                                                                                               |
 | `wot.mercury.retry.exhaustion`       | Counter   | Packets     | Reliable packets discarded after the retry deadline, by listener and session stage.                                                                                       |
@@ -46,14 +45,13 @@ gateway when it drains the queue. See the [metric instruments](../src/player-ses
 and [battle scheduler](../src/battles/src/infrastructure/worker.rs).
 
 The [Mercury receive check](../src/shared-infrastructure/mercury/src/mercury/net/proto.rs)
-counts each rejected packet once. The `direction` label is `behind` or
-`ahead` in Mercury's wrapping sequence space. Both series start at zero.
-The counter measures this specific transport rejection. Establishing packet
-reordering or congestion requires additional network evidence. In Mimir,
-query drops per five minutes by direction:
+counts each packet rejected for a last-reliable-sequence mismatch once in
+`wot.mercury.packet.rejections`. Its reason identifies whether the sender is
+ahead or behind the receiver in Mercury's wrapping sequence space. This Mimir
+query shows the number of drops in each direction over five minutes.
 
 ```promql
-sum by (direction) (increase(wot_mercury_reliable_sequence_drops{job="wot-server"}[5m]))
+sum by (reason) (increase(wot_mercury_packet_rejections{job="wot-server",reason=~"last_reliable_sequence_(ahead|behind)"}[5m]))
 ```
 
 The [Mercury transport instruments](../src/shared-infrastructure/mercury/src/mercury/net/telemetry.rs)
@@ -82,10 +80,8 @@ Packet rejections classify packet size, decryption, footer decoding, protocol
 limits, channel validation, and dropped fragments by a fixed `reason`.
 `listener` is `base` or `login`. `session.stage` is `established` if the
 sender has a registered BaseApp session at the time of observation, or
-`unestablished` otherwise. The legacy sequence mismatch counter and its
-corresponding rejection reason describe the same packets. Ordinary duplicate
-reliable packets are handled by the receive protocol and do not count as
-rejections.
+`unestablished` otherwise. The receive protocol handles duplicate reliable
+packets without counting them as rejections.
 
 Each listener and session stage emits at most one reject burst span per
 five-second observation window, on the eighth reject. The span describes the
@@ -677,20 +673,18 @@ the same garage trace under its `leaveArena` command.
           player_sessions.publish_training_invite  [active]
             mercury.response                      [update, sent]
 
-Legacy private opens, new subscriptions and sends retain the Mercury command
-trace through the Social worker, the `social.private_chat_eligibility`
-decision, its pair locks and PostgreSQL read, and the outgoing chat response. The decision records the two account IDs
-and whether the pair was allowed or blocked. The completion records a stale
-session when the entity changed while the lookup was pending.
-
 Training text chat opens and closes under the room membership trace.
-Each broadcast records the message size, the room and the number of queued
-recipients. The client request acknowledgement and each outgoing message
-retain the original Mercury command trace. Chat text stays out of spans.
+`player_sessions.training_chat_command` records the BW_CHAT2 request ID,
+action and size of the first string argument in bytes. Exhausting the session
+request budget records `rate_limited`. An unsupported action records
+`unimplemented`, sets error status and sends a failure reply in the same trace.
+Action 129 dispatches a broadcast. The child span records the room, delivery
+count or rejection reason, including a send cooldown. The acknowledgement and
+each outgoing message retain the command trace. Chat text stays out of spans.
 
     game.command                                  [messenger_onActionByClient_chat2]
       player_sessions.commands.command
-        player_sessions.social.social_command
+        player_sessions.training_chat_command    [dispatched, action 129]
           player_sessions.broadcast_training_chat [broadcast, 2 recipients]
             mercury.response                      [chat message to sender, sent]
             mercury.response                      [chat message to guest, sent]
@@ -859,9 +853,16 @@ connection closes with `output.outcome=disconnected` and
 `output.disconnect.reason=session_revoked`. The connection span stays open
 through offline presence cleanup. XMPP connection failures set error status.
 
-An XMPP block or unblock request calls `social.update_block_list` once. The service resolves the players before opening the Social transaction. The trace contains the individual contact decisions and a single commit or rollback for the batch. The IQ response records the batch outcome. A malformed JID is rejected before the Social call.
+An XMPP nickname search links `player_sessions.xmpp.iq`, `social.search`
+and `accounts.directory.search` to the database query. The trace records
+the prefix length in bytes and the result count. It omits the search text.
 
-Legacy contact edits pass from `social.change` to `social.contacts.change`, which calls `social.contacts.decide` under the roster lock. The gateway records expected contact rejections on `player_sessions.social.social_complete` and marks storage failures as errors. A committed edit carries the affected peer into the native acknowledgement and presence update. The separate `player_sessions.social.refresh_presence` span records whether the full roster could be refreshed. Its failure leaves the command outcome intact.
+An XMPP block or unblock request calls `social.update_block_list` once.
+The service resolves the players before opening the Social transaction.
+`social.contacts.decide` records the action and outcome for each pair under
+the roster locks. A single commit or rollback covers the batch. The IQ
+handler records the batch outcome. A malformed JID is rejected before the
+Social call.
 
 A native friendship request links `xmpp.request`, `player_sessions.xmpp.handle`, `social.friendship` and the locked PostgreSQL operation. The `social.friendships.decide` span records the outcome. A changed pair adds a save span for each directed state that changed. Repeated and blocked requests complete without contact writes. XMPP encodes the committed states and available player names directly from the Social result. Delivery stays under the originating request.
 
@@ -1020,9 +1021,8 @@ their own trace. Sixth Sense holds the detection span until its delay ends
 and parents `battles.sixth_sense` to it. The alert span parents the owner
 delivery. Delivery failure records error status and disconnects the affected
 session. Arena preparation records the number of loaded foliage placements
-and tree trunks through `battles.load_obstacles`. When it skips an older
-tree catalog, the same span records zero loaded trunks and
-`output.obstacles.trees.skipped_unverified=true`.
+and tree trunks through `battles.load_obstacles`. Invalid map data fails
+preparation and records an error on the load span.
 
 ### Battle feedback and departure
 

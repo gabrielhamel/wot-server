@@ -1027,8 +1027,8 @@ engine force. The Rust solver uses a scaled trunk proxy for vehicle contact.
 Shells pass through standing trunks, as in the Toolkit model. Bushes listed
 in the vegetation catalog remain pass-through vegetation and provide
 concealment. The supplied client's `AreaDestructibles.py` deactivates a bush
-when its native ID arrives in a `fallenTrees` update. The server skips older
-tree catalogs that could contain those IDs. Fallen trees no
+when its native ID arrives in a `fallenTrees` update. The extractor excludes
+those IDs from the `WCT2` tree catalog. Fallen trees no
 longer block hulls in the server. The native `fallenTrees` record carries the
 object index, the maximum pitch, the fall direction and the initial speed
 step. Each drive contact supplies its own direction and speed, including when a
@@ -1567,7 +1567,7 @@ volume inside the mounted hull's collision bounds, centered laterally and
 vertically. The average longitudinal position of the exhaust hardpoints
 anchors the volume, which is moved inward as needed to fit the bounds. A shot
 must reach that volume through actual armor and pass the engine's module
-damage roll. Re-extract the client bundle to get exhaust hardpoints. The
+damage roll. The
 estimate may differ from the production hitbox, especially on vehicles
 with exhaust routed away from the engine.
 

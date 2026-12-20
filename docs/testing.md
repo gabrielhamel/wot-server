@@ -156,7 +156,7 @@ cargo test --locked -p wot-accounts --lib -- domain::vehicles domain::modules do
 cargo test --locked -p wot-social --lib domain::
 cargo test --locked -p wot-accounts --lib domain::crew_conversion::tests
 cargo test --locked -p wot-player-sessions --lib domain::tests
-cargo test --locked -p wot-player-sessions --lib social::presence::tests
+cargo test --locked -p wot-player-sessions --lib credentials::tests
 cargo test --locked -p wot-player-sessions --lib unknown_and_duplicate_preparation_results
 cargo test --locked -p wot-player-sessions --lib currency_updates_encode_the_committed_balance_and_revisions
 ```
@@ -168,11 +168,10 @@ which recipients retain chat history, when a sender can send again, how Mercury
 encodes live messages and history, and how it handles invalid selectors,
 oversized messages and malformed ping coordinates. The Accounts checkout cases
 exercise a purchase, an outdated revision and insufficient funds using an
-in-memory catalog. The Player Sessions cases check that a committed contact edit
-survives a failed roster refresh and that an older refresh cannot overwrite a
-newer edit or explicit roster read.
+in-memory catalog. The Player Sessions cases check that login requires a
+well-formed username envelope with basic authentication.
 
-The Player Sessions preparation test submits work to a local Battles worker and
+The Player Sessions preparation test injects request IDs and
 checks that unmatched or repeated IDs leave other dashboard replies pending.
 The dashboard battle regression pauses owned-vehicle projection, completes a
 garage request for a different player, and changes the selected garage before
@@ -193,7 +192,7 @@ garage workflows.
 
 ```sh
 cargo test --locked --features integration-test-support --test garage \
-  social_flow::committed_contact_edit_survives_a_failed_roster_lookup -- --ignored --exact
+  social_flow::friendship_acknowledgement_uses_the_committed_roster -- --ignored --exact
 ```
 
 To check history persistence with PostgreSQL, run
@@ -212,7 +211,6 @@ that a stale revision rolls back the receipt so the caller can retry.
 | Garage test | What to verify |
 | --- | --- |
 | `social_flow::friendship_acknowledgement_uses_the_committed_roster` | Acceptance returns both names and committed states through a later directory failure. A repeated acceptance returns the same roster, and removal still succeeds by ID during a directory outage. |
-| `social_flow::committed_contact_edit_survives_a_failed_roster_lookup` | Adding a friend returns the canonical name despite a subsequent roster lookup failure. Retrying is a no-op, and removing the wrong contact kind retains the friendship. |
 | `store_flow::store_purchase_updates_the_garage_and_rejects_replay` | A repeat or empty native preference write preserves the quoted revision. A checkout that loses the revision race and a later submission with that stale revision both return `Stale`. Gold and Premium expiry retain their pre-purchase values. |
 | `grants_flow::admin_grants_reach_live_garage_and_survive_reconnect` | A concurrent garage write wins the revision race. The grant reports `Busy` and credits no gold. |
 | `session_flow::replayed_grants_recover_stale_garages_and_tickets` | A grant commits before the gateway receives its result. Retrying refreshes a pending handoff or reconnects a synchronized garage behind the durable revision. A later retry on a current garage preserves the connection. |
@@ -231,16 +229,17 @@ cargo test --locked --features integration-test-support --test admin_traces \
   exports_admin_http_access_lifecycle -- --ignored --exact
 ```
 
-The plaintext login checks invalid credentials, automatic routing, inventory
-isolation, the disabled Training Rooms response and their traces. The encrypted
-journey covers the full garage, social and Training flows once.
+The plaintext login rejects a malformed username envelope before any account
+lookup. It then checks a wrong password, a successful login, automatic routing,
+inventory isolation and the response when Training Rooms are disabled. The
+encrypted journey covers the full garage, XMPP and Training flows.
 The repeat module installation checks the native success reply at the same
 revision and the absence of a commit span. The XMPP acceptance checks that
 both roster pushes are delivered while a subsequent directory lookup fails.
-The contact-edit trace checks a successful native acknowledgement alongside a
-failed presence refresh. The encrypted case also checks that Training Room
-registry decisions and native create or join responses share the incoming
-command trace.
+The encrypted case also checks that Training Room registry decisions and
+native create or join responses share the incoming command trace. A server
+statistics request checks the live player count and verifies that the response
+stays in the same trace without a database read.
 
 ## E2E Tests
 
@@ -272,8 +271,7 @@ The [build step](../tools/wot-e2e/src/suite/build.rs) batches the selected
 library and server test targets. Only the server test build enables
 `integration-test-support`. Cargo supplies the executable paths and package
 directories. A selection that matches no tests fails the run. Publishing
-uses the driver from the workflow revision with the tagged checkout passed
-as `--workspace`.
+runs the driver and the selected suites from the same release checkout.
 
 The encrypted garage journey runs alongside the other journeys with an
 isolated database and trace collector. The catalog checks share an immutable
@@ -389,7 +387,7 @@ Each job builds into a fresh Cargo target directory under `RUNNER_TEMP`.
 Cargo checks local crate freshness using file timestamps, so a shared target
 directory can reuse compiled crates from another checkout with the same package
 version. The E2E tool builds in a separate subdirectory so its artifacts stay
-isolated from the server checkout, including when publishing an older release.
+isolated from the server test binaries.
 
 The [native setup](../.github/actions/setup-native-e2e/action.yml) selects
 up to four Cargo build jobs from the runner container’s cgroup v2 limits,
@@ -505,8 +503,8 @@ garage journey uses the client's basic-login JSON envelope and verifies Account/
 cache isolation, all three resource streams, committed settings/revisions, explicit
 unsupported-command failure, duplicate-login refusal and disconnect/reconnect with
 capacity reclamation. A fresh connection pool also reads committed preferences.
-With a freshly extracted bundle containing `scripts/arena_defs/`, the suite also
-verifies Training Room creation for Studzianki, the host roster, the owned-vehicle
+
+The suite verifies Training Room creation for Studzianki, the host roster, the owned-vehicle
 ready response, the bonus type and roster limits used by the native client,
 switching to Observer and back, moving a player into an occupied team and
 emptying the original team, room settings, and voice-chat changes. Two peers check the shared list
@@ -523,7 +521,8 @@ guest from an assigned team, updating the player count and closing the
 guest's chat. Guests cannot exclude other players and hosts cannot exclude
 themselves. The test also checks trace parent links for successful and rejected requests. The plaintext
 journey exercises the unavailable response with Training Rooms disabled.
-With the current extracted terrain tiles, two encrypted peers then exercise the native Start Battle command sequence,
+
+Two encrypted peers exercise the native Start Battle command sequence,
 including failed guest and unready-team attempts, team unlock, handoff on the
 same channels, a common space with distinct team vehicles, readiness and
 countdown, and return to the garage after leaving. The suite pauses one
@@ -566,8 +565,7 @@ penetrating hull segment and its direction in the local frame, the damage
 fraction, the projectile's world travel yaw and the received damage-log AP type.
 It checks the recipient counts and exported parent spans, verifies that the
 stop is sent after the scheduled flight time and that an immediate second shot
-is rejected during reload. With the extracted damage sticker catalog, the
-victim decodes the target's persistent sticker property and verifies the
+is rejected during reload. The victim decodes the target's persistent sticker property and verifies the
 geometry and shell effect parameters. The exported
 delivery spans carry the original shot parent across the wait for contact.
 The same peers exercise [garage ammunition](ammunition.md): rejected requests
@@ -621,11 +619,10 @@ credit and bond charges, stock reuse, removal, auto-resupply settings, and
 cache persistence across reconnect. It rejects invalid layouts, non-directives,
 unavailable purchases, unsupported vehicles and stale shop revisions.
 
-The same peers also exercise Contacts search, saved friends, private messages,
-ignore enforcement and rejected chat requests followed by valid messages, plus
-native XMPP authentication, offline persistence, history/reconnect, retention and malformed XML recovery;
-see [Social verification](social.md#validation). It is a real PostgreSQL + UDP integration test, not a claim of rendered game UI or
-a throughput benchmark. An RSA-encrypted login path is covered by the same harness.
+The same peers exercise XMPP authentication, Contacts search, friendships,
+block lists, private messages, offline persistence, history, reconnect,
+retention and malformed XML recovery. The garage also checks that unsupported
+chat commands fail explicitly. See [Social verification](social.md#verification).
 
 Start the release binary with the arguments in the [server guide](server.md)
 to validate the database, resources, schema binding and sockets. Stop with

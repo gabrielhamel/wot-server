@@ -130,8 +130,8 @@ impl GarageCatalog {
     pub(crate) fn special_recruit_counts(&self, snapshot: &AccountSnapshot) -> BTreeMap<i32, u32> {
         snapshot
             .crew
-            .iter()
-            .flat_map(|crew| crew.members.values())
+            .members
+            .values()
             .filter_map(|member| Some((recruit_id(member.nation, member.special_recruit?), 1)))
             .collect()
     }

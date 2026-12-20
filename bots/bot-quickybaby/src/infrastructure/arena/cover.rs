@@ -171,7 +171,16 @@ async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
     let (_provider, exporter, _guard) = trace_capture();
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
     let directory = tempfile::tempdir().unwrap();
-    ResourceBundle::write_manifest(directory.path(), Default::default()).unwrap();
+    ResourceBundle::write_manifest(directory.path(), Default::default(), "fixture".into()).unwrap();
+    let definitions = directory.path().join("res/scripts/arena_defs");
+    std::fs::create_dir_all(&definitions).unwrap();
+    for file in ["_list_.xml", "_default_.xml"] {
+        wot_resources::pxml::to_writer(
+            std::fs::File::create(definitions.join(file)).unwrap(),
+            &wot_resources::pxml::Element::new(),
+        )
+        .unwrap();
+    }
     let resources = ResourceBundle::open(directory.path()).unwrap();
     let mut arena = Arena::load(resources, settings(), &metrics).await.unwrap();
     let (mut driver, started) = range_driver(&mut arena);

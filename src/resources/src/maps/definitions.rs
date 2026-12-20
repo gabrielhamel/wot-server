@@ -46,9 +46,6 @@ pub enum ArenaMode {
 impl ResourceBundle {
     pub fn arena_definitions(&self) -> Result<Vec<ArenaDefinition>> {
         const LIST: &str = "scripts/arena_defs/_list_.xml";
-        if !self.has_file(LIST) {
-            return Ok(Vec::new());
-        }
         let list = self.read_xml(LIST)?;
         let defaults = self.read_xml("scripts/arena_defs/_default_.xml")?;
         let names = self
