@@ -40,14 +40,16 @@ For separate pods, set `--bot-bind 0.0.0.0:20018` on the server and
 `--endpoint http://bot-control:20018` on the connector, where `bot-control`
 is the internal Service name. The default listener remains loopback only.
 
-Allow the connector to reach LoginApp and BaseApp on UDP (ports 20016 and
-20017 by default).
-The invitation advertises the bound IPv4 LoginApp address or the interface
-used to reach the connector for a wildcard bind. BaseApp uses the same
-address selection as for players, including `--advertised-base`. Ensure these
-addresses are routable from the connector. A client on another network may
-need a private route to LoginApp.
-The game connection follows the server's native login and session protocol.
+Allow the connector to reach both game listeners directly over UDP (LoginApp
+on 20016 and BaseApp on 20017 by default). For each listener, Player Sessions
+uses the bound IPv4 address and port. With a wildcard bind it selects the
+interface facing the connector for the invitation and the interface facing
+the LoginApp sender for the BaseApp reply.
+
+Temporary seats bypass the public `--advertised-base` override. This keeps
+in-cluster traffic on the direct route. Both listeners must see the same
+source IP for the seat because LoginApp binds its one-use ticket to that IP.
+If the connector runs on another network, provide routes to both listeners.
 
 ## Session lifecycle
 
@@ -128,7 +130,9 @@ over a participant. The stream carries no battle state or gameplay commands.
 
 `bot.register` propagates a W3C parent to `player_sessions.bot.register`.
 The launch trace reaches `player_sessions.bot.assign`, the invitation and
-`bot.connect`. Native game commands start their usual Mercury traces.
+`bot.connect`. For a failed start, compare the assignment's `output.stage`
+with the `client.handshake` spans for `login_app` and `base_app`.
+Native game commands start their usual Mercury traces.
 Correlate the client and server using battle and entity IDs. Do not append
 trace headers to game packets or record passwords, login tickets or key
 material in telemetry. See [telemetry](telemetry.md).

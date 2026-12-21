@@ -3,6 +3,10 @@ use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
 };
 
+pub(super) fn direct_endpoint(bound: SocketAddr, peer: SocketAddr) -> io::Result<SocketAddrV4> {
+    advertised_base(None, bound, peer)
+}
+
 pub(super) fn advertised_base(
     configured: Option<SocketAddrV4>,
     bound: SocketAddr,
@@ -83,6 +87,16 @@ mod tests {
                 "127.0.0.1:41000".parse().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn connector_and_player_on_the_same_network_use_different_base_routes() {
+        let bound = "10.0.0.1:20017".parse().unwrap();
+        let public = "198.51.100.1:30017".parse().unwrap();
+        let peer = Actor::named("Remote peer").who_can("10.0.1.2:41000".parse().unwrap());
+        let direct = peer.asks(|&addr| direct_endpoint(bound, addr)).unwrap();
+        assert_eq!(SocketAddr::V4(direct), bound);
+        assert_eq!(peer.asks(destination(Some(public), bound)).unwrap(), public);
     }
 
     #[test]

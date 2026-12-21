@@ -203,7 +203,8 @@ fn battle_error(error: TrainingBattleError) -> ApiError {
         }
         TrainingBattleError::PlayerUnavailable
         | TrainingBattleError::VehicleUnavailable(_)
-        | TrainingBattleError::BotConnectorUnavailable(_) => StatusCode::CONFLICT,
+        | TrainingBattleError::BotConnectorUnavailable(_)
+        | TrainingBattleError::BotAdmissionFailed(_) => StatusCode::CONFLICT,
         TrainingBattleError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         TrainingBattleError::PreparationFailed => StatusCode::INTERNAL_SERVER_ERROR,
     };

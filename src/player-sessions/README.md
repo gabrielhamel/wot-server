@@ -60,8 +60,10 @@ For a native Training Room, the bounded Battles preparation worker resolves the 
 vehicle and observer seats while the gateway continues serving other clients. The same worker
 projects dashboard player and bot loadouts from the captured selections.
 Player Sessions returns seat-specific rejections to the dashboard. It reserves connector capacity
-before preparation and sends invitations once the arena is prepared. It
-rechecks garages after all temporary seats have joined.
+before preparation and sends invitations once the arena is prepared.
+`BotConnectorUnavailable` identifies an unavailable reservation.
+`BotAdmissionFailed` identifies an invited seat that failed to join.
+The gateway rechecks garages after all temporary seats have joined.
 
 The roster handoff counts completed transfers
 and retains the failed seats for departure when the arena activates. A dashboard
@@ -117,7 +119,7 @@ deadline expires. During this interval the seat accepts no arena commands.
 | `infrastructure/credentials.rs` | Translate the basic-login JSON envelope into an account identity; reject official token methods. |
 | `infrastructure/schema.rs` | Bind the Account wire schema and select its version property and default at startup from the Mercury ABI built with [Game Resources](../resources/) script definitions. |
 | `infrastructure/bootstrap.rs` | Client bootstrap settings, the Store hostname allowlist, account-specific GUI context and placeholder web-service token responses. |
-| `infrastructure/endpoint.rs` | Resolve the BaseApp handoff: loopback for local peers when bound, then the configured destination or route to each client. |
+| `infrastructure/endpoint.rs` | Resolve direct LoginApp and BaseApp routes for temporary seats. Apply the public BaseApp override for remote players. |
 
 Player Sessions traces game commands, XMPP requests, worker scheduling, completion
 handling and response delivery. It retains request parents across the grant,

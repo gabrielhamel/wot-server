@@ -37,7 +37,7 @@ with `WOT_DATABASE_URL` to keep it out of process arguments, or pass
 | `--login-bind` | `0.0.0.0:20016` UDP. |
 | `--base-bind` | `0.0.0.0:20017` UDP for BaseApp and TCP for native XMPP. Port zero selects a port available on both transports. |
 | `--bot-bind` | `127.0.0.1:20018` TCP for [connector management](bot-control.md#remote-connectors). Plaintext HTTP/2. Bind only on trusted networks. |
-| `--advertised-base` | Automatically choose the route to each client. Pass an address such as `192.168.1.10:20017` for an explicit handoff destination. |
+| `--advertised-base` | Override the automatic BaseApp route for remote players, for example with `192.168.1.10:20017`. Temporary bot sessions always use the direct route. |
 | `--db-connections` | `16` maximum PostgreSQL connections, allowed range 1–256. |
 | `--max-clients` | `256` admitted clients and pending handoffs, including reserved temporary seats. Allowed range 1–256. Random Battles need at least 30 slots. |
 | `--max-pending` | `32` pending login requests, allowed range 1–256. |
@@ -54,10 +54,12 @@ with `WOT_DATABASE_URL` to keep it out of process arguments, or pass
 When BaseApp listens on all interfaces or loopback, a localhost client always
 receives `127.0.0.1` and the actual bound BaseApp port, even when `--advertised-base`
 is configured. This avoids sending local sessions through the router's public
-address. Other clients receive the explicit destination when configured, or the
+address. Remote players receive the explicit destination when configured, or the
 route-selected interface address otherwise. A concrete non-loopback BaseApp bind
 does not support this loopback shortcut. Client server-list entries on other
 machines must point to this computer's reachable address on port 20016.
+[Bot connectors](bot-control.md#remote-connectors) need direct UDP access
+to both game listeners even when a public player address is configured.
 
 PostgreSQL is a separate service; start the existing Compose instance with
 `docker compose up -d --wait` if stopped. Embedded migrations run automatically,

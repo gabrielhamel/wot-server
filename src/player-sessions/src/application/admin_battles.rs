@@ -165,6 +165,8 @@ pub enum TrainingBattleError {
         "Bot {0}'s connector is disconnected or at capacity. Select an available behavior and try again."
     )]
     BotConnectorUnavailable(usize),
+    #[error("Bot {0} could not join the battle. Check its game server connection and try again.")]
+    BotAdmissionFailed(usize),
     #[error("The battle server is busy or unavailable. Try again shortly.")]
     Unavailable,
     #[error("The arena could not be prepared.")]
@@ -181,6 +183,7 @@ impl TrainingBattleError {
             Self::VehicleUnavailable(reason) => reason.outcome(),
             Self::InvalidBot => "invalid_bot",
             Self::BotConnectorUnavailable(_) => "bot_connector_unavailable",
+            Self::BotAdmissionFailed(_) => "bot_admission_failed",
             Self::Unavailable => "unavailable",
             Self::PreparationFailed => "preparation_failed",
         }

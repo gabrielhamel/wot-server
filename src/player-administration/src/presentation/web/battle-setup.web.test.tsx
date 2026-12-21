@@ -116,6 +116,49 @@ it("starts and restores a battle with only bots when no players are connected", 
   expect(await restored.asks(control("row", /Prokhorovka 0 2/))).toBeVisible();
 });
 
+it("reports a bot admission failure and retries the same two connector seats", async () => {
+  const telemetry = captureTraces();
+  const failure =
+    "Bot 1 could not join the battle. Check its game server connection and try again.";
+  const posts = withBotOnlyBattle(failure);
+  const host = await visitBattles();
+  await host.attemptsTo(select(field("Map and battle type"), "Prokhorovka"));
+  for (const bot of ["Bot 1", "Bot 2"]) {
+    await host.attemptsTo(
+      press("Add bot"),
+      openPicker(`Vehicle for ${bot}`),
+      chooseTank("T-34"),
+      select(field(`Behavior for ${bot}`), "QuickyBaby"),
+    );
+  }
+
+  await host.attemptsTo(startBattle);
+  expect(await host.asks(message(failure))).toBeVisible();
+  expect(await host.asks(control("button", "Battle history (0)"))).toBeVisible();
+  const { parent } = telemetry.expectRequest(
+    posts[0]?.trace ?? null,
+    "web.admin.start_battle",
+    "/api/admin/battles",
+    409,
+  );
+  expect(parent?.attributes).toMatchObject({
+    "input.bots.connector_count": 2,
+    "output.outcome": "conflict",
+  });
+  expect(telemetry.serializedSpanData()).not.toContain(failure);
+
+  await host.attemptsTo(startBattle);
+  expect(await host.asks(message("Battle started."))).toBeVisible();
+  expect(screen.queryByText(failure)).toBeNull();
+  expect(posts[1]?.body).toEqual(posts[0]?.body);
+  telemetry.expectRequest(
+    posts[1]?.trace ?? null,
+    "web.admin.start_battle",
+    "/api/admin/battles",
+    200,
+  );
+});
+
 it("starts Training with players and a customized bot", { timeout: 15_000 }, async () => {
   const telemetry = captureTraces();
   const roster = withTrainingRoster();
