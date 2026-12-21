@@ -445,7 +445,9 @@ fn record_launch_failure(error: TrainingBattleError) {
     span.record("output.outcome", error.outcome());
     if matches!(
         error,
-        TrainingBattleError::Unavailable | TrainingBattleError::PreparationFailed
+        TrainingBattleError::Unavailable
+            | TrainingBattleError::PreparationFailed
+            | TrainingBattleError::BotAdmissionFailed(_)
     ) {
         span.record("otel.status_code", "ERROR");
         error!(outcome = error.outcome(), "Admin battle launch failed");

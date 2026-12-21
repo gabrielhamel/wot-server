@@ -216,18 +216,30 @@ parents `player_sessions.bot.register`. A duplicate display name returns
 `player_sessions.bot.connect` covers the management stream lifetime.
 
 For each [temporary login](../src/player-sessions/src/infrastructure/gateway/temporary.rs),
-`player_sessions.bot.assign` carries the launch trace to the invitation and
-the corresponding `game.authenticate` span. A successful temporary login records
-`temporary_admission`. The client’s `player_sessions.enable` span reports
-`awaiting_arena` while the gateway prepares the handoff. The assignment records the
-participant ID and whether an external connector handles the seat. The
-temporary username, password, ticket, keys and assignment payload stay out of
-telemetry. An external assignment carries the W3C parent to `bot.connect`,
+`player_sessions.bot.assign` parents `game.authenticate`,
+`player_sessions.bot.accept_ticket` and `player_sessions.enable`.
+`temporary_admission` means LoginApp issued a ticket. BaseApp checks that
+the ticket comes from the same IP and records `peer_mismatch` on a mismatch.
+After the client enables entities, the gateway reports `awaiting_arena`.
+The assignment records the participant ID and whether an external connector
+handles the seat. The temporary username, password, ticket, keys and assignment
+payload stay out of telemetry. An external assignment carries the W3C parent to `bot.connect`,
 which starts a `bot.participant` task. A stationary client runs directly
 under the assignment. In either case `client.session` spans the Mercury
 session and adds the arena and vehicle IDs on entry. `input.native_stream`
 identifies delivery of complete bundles. Chat traces include the numeric
 action and request ID. Message text, packet bytes and credentials stay local.
+
+When a dashboard start returns HTTP 409, `bot_connector_unavailable` means
+the connector was unavailable before invitation. `bot_admission_failed`
+means a reserved seat failed to join. Check `output.stage` on the failed
+assignment for the step the gateway was waiting for. The two
+[`client.handshake` spans](../bots/wot-client/src/infrastructure/connection.rs)
+under `client.session` show the actual LoginApp and BaseApp destinations and
+how many attempts each took. A BaseApp timeout after an accepted LoginApp
+reply points to the second UDP exchange. Only a matching ticket received
+by the server produces an `accept_ticket` span. The absence of that span
+alone cannot identify where a packet was lost.
 
 QuickyBaby exports OTLP traces, logs and metrics as `wot-bot-quickybaby` by
 default. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on both processes. In Tempo, search

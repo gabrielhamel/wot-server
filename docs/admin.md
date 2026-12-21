@@ -203,7 +203,9 @@ standalone [QuickyBaby client](bot-control.md#register-and-launch) to make that
 behavior available. Saved battle setups remember connector names. The panel
 restores the selection automatically when a connector with that name becomes
 available, including after a reconnect. Until then, choose an available
-behavior or wait for the saved connector to return.
+behavior or wait for the saved connector to return. If the panel says a bot
+could not join, check that the connector can reach both
+[game listeners](bot-control.md#remote-connectors) and retry the same setup.
 Each bot starts with stock modules, default ammunition and 100% perk
 efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to
@@ -294,7 +296,7 @@ sending a JSON body. The browser sends the cookie on same-origin API calls.
 | `GET /api/admin/battles/saved?page=1`, `GET /api/admin/battles/history?page=1` | Returns `data` and `total` for the signed-in administrator. Pages start at 1 and contain up to 30 summaries. Each summary has a decimal string `id`, `name` (null for history), `map_name`, `player_count`, `bot_count` and `created_at` in Unix milliseconds. |
 | `GET /api/admin/battles/saved/{id}`, `GET /api/admin/battles/history/{id}` | Returns the setup. Missing entries and entries owned by another administrator return `404`. |
 | `POST /api/admin/battles/saved` | Accepts `name` (1–128 UTF-8 bytes after trimming), `map_name` and `setup` in a request of up to 64 KiB. Returns `201` with the decimal string `id`, or `409` for a duplicate name. |
-| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id`, `players_handed_off` and `history_saved` after queuing activation. A false `history_saved` indicates an unconfirmed history write. Send `"players": []` for a bot-only battle. A successful launch then returns `players_handed_off: 0`. Returns `400` for an invalid setup, `409` for an unavailable player or owned vehicle, or `503` when the queue is busy. |
+| `POST /api/admin/battles` | Accepts `arena_type`, `duration_seconds`, `players`, `bots` and optional `parameters`. Returns `battle_id`, `players_handed_off` and `history_saved` after queuing activation. A false `history_saved` indicates an unconfirmed history write. Send `"players": []` for a bot-only battle. A successful launch then returns `players_handed_off: 0`. Returns `400` for an invalid setup, `409` for an unavailable player, owned vehicle or connector or a bot that failed to join, and `503` when the queue is busy. |
 | `GET /api/admin/vehicles` | `200 OK` with searchable vehicle entries containing `id`, `key`, `name` and `tier`. |
 | `GET /api/admin/crew-books`, `GET /api/admin/improved-equipment`, `GET /api/admin/bounty-equipment`, `GET /api/admin/experimental-equipment` | `200 OK` with grantable depot items containing `id` and `name`. |
 | `GET /api/admin/attachments` | `200 OK` with grantable 3D attachments containing `id`, `name`, and `max_owned` (null if the catalog sets no limit). |
@@ -359,9 +361,12 @@ Each bot entry contains `team`, a `loadout`, and an optional `behavior` of
 `stationary` or `connector`. Omit `behavior` to select Stationary. For
 `connector`, supply `connector_id` from the authenticated
 `GET /api/admin/battles/bot-connectors` response. The initial battle-options
-response also includes `bot_connectors`. A disconnected or full connector
-returns HTTP 409 with the affected bot number. Custom player tanks and bots
-use the same loadout format with a catalog `vehicle` ID.
+response also includes `bot_connectors`. HTTP 409 identifies the affected
+bot number and distinguishes a disconnected or full connector from a bot
+that could not join the game. The server cancels the launch and releases
+the reservations.
+
+Custom player tanks and bots use the same loadout format with a catalog `vehicle` ID.
 Optional `modules` maps module positions to IDs. Omitted positions use stock
 on a custom tank and the installed module on an owned tank. Optional
 `equipment` and

@@ -9,7 +9,8 @@ pub(super) type GarageJobs =
 
 impl Gateway {
     #[tracing::instrument(name = "player_sessions.enable", skip_all,
-        parent = self.sessions.get(&client).and_then(|session| session.garage_return.as_ref()?.id()), fields(
+        parent = self.sessions.get(&client).and_then(|session| session.garage_return.as_ref()?.id())
+            .or_else(|| self.temporary.enable_parent(client)), fields(
         ddd.bounded_context.name = "player_sessions", input.client.address = %client,
         input.participant.id = tracing::field::Empty,
         output.account.version_property = tracing::field::Empty,

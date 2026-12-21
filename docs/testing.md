@@ -410,8 +410,10 @@ secret reports E2E or publishing failures and successful new publications.
 An existing image produces no Discord notification.
 
 The admin battle E2E case starts before any player logs into the game.
-It rejects empty and one-sided rosters, then launches a connector against a
-Stationary bot. It checks zero garage transfers, both temporary sessions,
+It rejects empty and one-sided rosters. A connector reports failure after
+receiving a LoginApp ticket. The test checks the HTTP 409, the BaseApp stage
+in the launch trace and rejection of the cancelled ticket. The same connector
+then retries against a Stationary bot. It checks zero garage transfers, both temporary sessions,
 the countdown, active play, victory after the connector leaves and release
 of both seats. The launch trace links the HTTP response to the gateway,
 bot invitations, arena activation and the history write. The test reads the
@@ -637,8 +639,11 @@ Startup tests cover required arguments, defaults and overrides, invalid
 values, key reuse and console log filtering. Endpoint checks verify that
 wildcard listeners advertise a concrete route-selected IPv4 address and actual
 port. Local clients bypass explicit public overrides when BaseApp
-listens on wildcard/loopback; non-loopback clients retain the override, including
-its separately configured port. Concrete non-loopback listeners remain explicit. The garage integration tests bind BaseApp to `0.0.0.0:0` without reserving a port
+listens on wildcard or loopback. Remote players retain the override, including
+its separately configured port. Temporary seats use the direct endpoint on
+the same network. A silent UDP listener exercises all five BaseApp attempts
+and checks the exported timeout alongside the accepted LoginApp reply.
+The garage integration tests bind BaseApp to `0.0.0.0:0` without reserving a port
 ahead of time. Plaintext login checks automatic routing; encrypted login configures
 an unreachable public override and verifies the local handoff still reaches the garage.
 

@@ -348,7 +348,9 @@ function emptyRoster(connectors: (typeof quickyBabyConnector)[] = []) {
   );
 }
 
-export function withBotOnlyBattle() {
+export function withBotOnlyBattle(
+  firstConflict = "Bot 2's connector is disconnected or at capacity.",
+) {
   const library = withBattleLibrary();
   const posts: { trace: string | null; body: AdminBattleSetup }[] = [];
   httpServer.use(
@@ -359,10 +361,7 @@ export function withBotOnlyBattle() {
       const body = (await request.json()) as AdminBattleSetup;
       posts.push({ trace: request.headers.get("traceparent"), body });
       if (posts.length === 1) {
-        return HttpResponse.json(
-          { message: "Bot 2's connector is disconnected or at capacity." },
-          { status: 409 },
-        );
+        return HttpResponse.json({ message: firstConflict }, { status: 409 });
       }
       return library.launch(body);
     }),

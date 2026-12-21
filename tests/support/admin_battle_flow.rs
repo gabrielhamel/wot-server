@@ -125,13 +125,35 @@ fn exercise_bot_only_battle(
     }
 
     let runtime = admin.ability().runtime;
-    let (_sender, stream, connector) = connect_bot(runtime, bot_address, "Solo driver", None);
-    let assigned = assigned_peer(runtime, stream);
-    let (status, receipt) = admin.attempts_to(setup(json!([
+    let (reports, stream, connector) = connect_bot(runtime, bot_address, "Solo driver", None);
+    let roster_with_driver = json!([
         {"team": 1, "behavior": "connector", "connector_id": connector.session_id,
          "loadout": {"vehicle": vehicle}},
         stationary
-    ])));
+    ]);
+    let failed = decline_invitation(runtime, reports.clone(), stream, |invite| {
+        let mut peer = Peer::new(None);
+        let super::LoginResponse::Success(ticket) = peer.authenticate(
+            invite.login_address.parse().unwrap(),
+            &invite.username,
+            &invite.password,
+        ) else {
+            panic!("expected temporary admission");
+        };
+        (peer, ticket)
+    });
+    let (status, error) = admin.attempts_to(setup(roster_with_driver.clone()));
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(
+        error["message"],
+        "Bot 1 could not join the battle. Check its game server connection and try again."
+    );
+    let (stream, (mut rejected, ticket)) = runtime.block_on(failed).unwrap();
+    rejected.assert_handoff_rejected(&ticket);
+    metrics.assert_sessions(0, 0, 0, false);
+
+    let assigned = assigned_peer(runtime, stream);
+    let (status, receipt) = admin.attempts_to(setup(roster_with_driver));
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(receipt["players_handed_off"], 0);
     assert_eq!(receipt["history_saved"], true);
@@ -341,6 +363,29 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
                 )
         ));
     }
+    let (failed, _) = launch("2", "bot_admission_failed", "409");
+    let rejected = spans
+        .iter()
+        .find(|span| {
+            span.name == "player_sessions.bot.assign"
+                && span.parent_span_id == failed.span_context.span_id()
+                && get(span, "input.remote").as_deref() == Some("true")
+        })
+        .unwrap();
+    assert_eq!(get(rejected, "output.stage").as_deref(), Some("base_app"));
+    assert_eq!(
+        get(rejected, "output.outcome").as_deref(),
+        Some("admission_failed")
+    );
+    for span in [rejected, failed] {
+        assert!(matches!(
+            span.status,
+            opentelemetry::trace::Status::Error { .. }
+        ));
+        assert!(!span.events.is_empty());
+    }
+    assert!(!spans.iter().any(|span| span.name == "battles.activate"
+        && span.parent_span_id == failed.span_context.span_id()));
     let (gateway, handler) = launch("2", "launched", "200");
     for span in [gateway, handler] {
         assert_eq!(get(span, "output.battle.id"), Some(battle_id.to_string()));
@@ -366,9 +411,24 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
                     && get(s, "input.remote").as_deref() == Some(remote)
             })
             .unwrap();
-        assert!(spans.iter().any(|s| s.name == "game.authenticate"
-            && s.parent_span_id == assignment.span_context.span_id()
-            && get(s, "outcome").as_deref() == Some("temporary_admission")));
+        assert_eq!(get(assignment, "output.stage").as_deref(), Some("ready"));
+        for (name, field, value) in [
+            ("game.authenticate", "outcome", "temporary_admission"),
+            (
+                "player_sessions.bot.accept_ticket",
+                "output.outcome",
+                "accepted",
+            ),
+            ("player_sessions.enable", "output.outcome", "awaiting_arena"),
+        ] {
+            assert!(
+                spans.iter().any(|s| s.name == name
+                    && s.parent_span_id == assignment.span_context.span_id()
+                    && s.span_context.trace_id() == assignment.span_context.trace_id()
+                    && get(s, field).as_deref() == Some(value)),
+                "missing {name} for remote={remote}"
+            );
+        }
     }
     for name in ["battles.prepare", "battles.activate"] {
         let stage = children().find(|s| s.name == name).unwrap();
@@ -397,6 +457,79 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
         get(result, "output.battle.finish_reason").as_deref(),
         Some("1")
     );
+}
+
+#[tokio::test]
+async fn client_trace_identifies_an_unanswered_baseapp_handshake() {
+    use std::{
+        net::UdpSocket,
+        time::{Duration, Instant},
+    };
+    use wot_platform::mercury::app::login;
+
+    let exporter = telemetry_capture::exporter();
+    let mut login = login::App::new("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = login.addr().unwrap();
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let std::net::SocketAddr::V4(base) = silent.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let server = tokio::task::spawn_blocking(move || {
+        let login::Event::Login(request) =
+            login.poll_until(Instant::now() + Duration::from_secs(5))
+        else {
+            panic!("missing login request")
+        };
+        login
+            .answer_login_success(request.addr, base, 42, String::new())
+            .unwrap();
+        assert!(matches!(
+            login.poll_until(Instant::now()),
+            login::Event::Timeout
+        ));
+    });
+    let driver = Actor::named("Bot").who_can(wot_client::Client::new(Arc::new(
+        ScriptDispatch::new(Default::default()),
+    )));
+    let (_stop, cancel) = tokio::sync::watch::channel(false);
+    let invite = wot_client::Login {
+        address,
+        username: "test participant".into(),
+        password: "test secret".into(),
+        public_key: None,
+    };
+    driver
+        .ability()
+        .stationary(invite, cancel)
+        .await
+        .unwrap_err();
+    server.await.unwrap();
+    let spans = exporter.get_finished_spans().unwrap();
+    let timeout = spans
+        .iter()
+        .find(|s| {
+            s.name == "client.handshake"
+                && get(s, "server.port") == Some(base.port().to_string())
+                && get(s, "input.stage").as_deref() == Some("base_app")
+        })
+        .unwrap();
+    assert_eq!(get(timeout, "output.outcome").as_deref(), Some("timeout"));
+    assert_eq!(get(timeout, "output.attempts").as_deref(), Some("5"));
+    assert!(matches!(
+        timeout.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(!timeout.events.is_empty());
+    assert!(spans.iter().any(|s| s.name == "client.session"
+        && s.span_context.span_id() == timeout.parent_span_id
+        && s.span_context.trace_id() == timeout.span_context.trace_id()
+        && get(s, "output.outcome").as_deref() == Some("failed")));
+    assert!(spans.iter().any(|s| s.name == "client.handshake"
+        && s.parent_span_id == timeout.parent_span_id
+        && s.span_context.trace_id() == timeout.span_context.trace_id()
+        && get(s, "input.stage").as_deref() == Some("login_app")
+        && get(s, "output.response_code").as_deref() == Some("1")
+        && get(s, "output.outcome").as_deref() == Some("accepted")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -540,7 +673,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             periphery_id: 250,
             login_bind: "127.0.0.1:0".parse().unwrap(),
             base_bind: "127.0.0.1:0".parse().unwrap(),
-            advertised_base: None,
+            advertised_base: Some("198.51.100.1:30017".parse().unwrap()),
             private_key: None,
             max_clients: 32,
             max_pending: 4,
@@ -1133,7 +1266,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         battle["bots"][1]["connector_id"] = json!("0123456789abcdef0123456789abcdef");
         let (status, stale_connector) = admin.attempts_to(launch_battle(battle.clone()));
         assert_eq!(status, 409, "{stale_connector}");
-        assert!(stale_connector["message"].as_str().unwrap().contains("Bot 2"));
+        assert!(stale_connector["message"].as_str().unwrap().contains("Bot 2's connector is disconnected or at capacity"));
         let (grpc_commands, grpc, registration) = connect_bot(&runtime, bot_address, "QuickyBaby", None);
 
         assert_eq!(admin.asks(bot_connectors).1, json!([
@@ -1141,10 +1274,10 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ]));
         battle["bots"][1]["connector_id"] = json!(registration.session_id);
         let stress_loadout = battle["bots"][0]["loadout"].clone();
-        let declined = decline_invitation(&runtime, grpc_commands.clone(), grpc);
+        let declined = decline_invitation(&runtime, grpc_commands.clone(), grpc, std::convert::identity);
         let (status, error) = admin.attempts_to(launch_battle(battle.clone()));
         assert_eq!(status, 409, "{error}");
-        assert!(error["message"].as_str().unwrap().contains("Bot 2"));
+        assert!(error["message"].as_str().unwrap().contains("Bot 2 could not join the battle"));
         let (grpc, expired) = runtime.block_on(declined).unwrap();
         assert!(matches!(Peer::login(login, &expired.username, &expired.password, None),
                          super::LoginResponse::Error(_, _)), "cancelled credential was accepted");
@@ -1759,6 +1892,25 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         get(native_session, "output.outcome").as_deref(),
         Some("finished")
     );
+    for stage in ["login_app", "base_app"] {
+        let handshake = spans
+            .iter()
+            .find(|s| {
+                s.name == "client.handshake"
+                    && s.parent_span_id == native_session.span_context.span_id()
+                    && s.span_context.trace_id() == native_session.span_context.trace_id()
+                    && get(s, "input.stage").as_deref() == Some(stage)
+            })
+            .unwrap();
+        assert_eq!(
+            get(handshake, "output.outcome").as_deref(),
+            Some("accepted")
+        );
+        assert_eq!(
+            get(handshake, "server.address").as_deref(),
+            Some("127.0.0.1")
+        );
+    }
     for (method, outcome, request) in [
         ("ackPhysicsCorrection", "sent", None),
         ("vehicle_changeSetting", "sent", None),
@@ -2441,21 +2593,26 @@ fn alternative_gun(
     panic!("fixture has no compatible alternative gun");
 }
 
-fn decline_invitation(
+fn decline_invitation<T: Send + 'static>(
     runtime: &tokio::runtime::Handle,
     reports: tokio::sync::mpsc::Sender<bot_api::ClientMessage>,
     mut stream: tonic::Streaming<bot_api::ServerMessage>,
-) -> tokio::task::JoinHandle<(tonic::Streaming<bot_api::ServerMessage>, bot_api::Connect)> {
+    before_failure: impl FnOnce(bot_api::Connect) -> T + Send + 'static,
+) -> tokio::task::JoinHandle<(tonic::Streaming<bot_api::ServerMessage>, T)> {
     runtime.spawn(async move {
         let Some(GrpcEvent::Connect(invite)) = stream.message().await.unwrap().unwrap().message
         else {
             panic!("expected login invitation")
         };
+        let assignment_id = invite.assignment_id.clone();
+        let result = tokio::task::spawn_blocking(move || before_failure(invite))
+            .await
+            .unwrap();
         reports
             .send(bot_api::ClientMessage {
                 message: Some(client_message::Message::ConnectFailed(
                     bot_api::ConnectFailed {
-                        assignment_id: invite.assignment_id.clone(),
+                        assignment_id: assignment_id.clone(),
                     },
                 )),
             })
@@ -2469,8 +2626,8 @@ fn decline_invitation(
         let Some(GrpcEvent::Cancel(cancel)) = response.message else {
             panic!("expected cancellation")
         };
-        assert_eq!(cancel.assignment_id, invite.assignment_id);
-        (stream, invite)
+        assert_eq!(cancel.assignment_id, assignment_id);
+        (stream, result)
     })
 }
 

@@ -22,6 +22,8 @@ each affected field. The dashboard opens the parameter controls and marks those 
 Player Sessions resolves ready garage players and hands them off to
 the arena prepared by Battles. The shared tank configuration form
 uses Accounts options for owned tanks, custom player tanks and bots. Each bot seat carries the chosen behavior into the launch request.
+The dashboard distinguishes connector availability from a failed game connection.
+Both return HTTP 409 with the affected bot number and keep the setup available for retry.
 
 | Layer | Responsibilities |
 | --- | --- |

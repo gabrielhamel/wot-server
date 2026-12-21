@@ -23,6 +23,16 @@ An **action** requests native entity methods or an engine element. Stationary
 participants complete the same login, readiness and network maintenance
 without issuing driving commands.
 
+## Diagnosing admission
+
+Follow the two `client.handshake` spans under `client.session`. The
+`login_app` stage requests admission and records the numeric reply code.
+The `base_app` stage uses the address returned by LoginApp and completes
+when the client receives its session key. Check `server.address`,
+`server.port`, `output.attempts` and `output.outcome` on each stage.
+A timeout means five attempts elapsed without a reply. Cancellation
+records the number of attempts made before the session stopped.
+
 ## Reading a session
 
 Use `Client::run_native` with a bounded channel of `NativeBundle` for the

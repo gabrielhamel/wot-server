@@ -1,4 +1,5 @@
 //! One admission per reserved seat. Only the gateway can bind a reservation to a live channel.
+use super::super::endpoint::direct_endpoint;
 use super::*;
 use crate::{application::connectors::Reservation, contract::TrainingBattleError};
 use rsa::{
@@ -36,7 +37,7 @@ enum Admission {
         client: ClientKey,
         enabled: bool,
     },
-    Failed,
+    Failed(&'static str),
 }
 
 pub(super) struct Seat {
@@ -70,18 +71,86 @@ impl Seat {
     }
 
     fn failed(&self, now: Instant) -> bool {
-        matches!(self.admission, Admission::Failed)
+        matches!(self.admission, Admission::Failed(_))
             || self.local.as_ref().is_some_and(|sender| sender.is_closed())
             || (!self.ready()
                 && (self.remote.as_ref().is_some_and(Reservation::failed)
                     || self.deadline.is_some_and(|deadline| deadline <= now)))
     }
 
+    fn stage(&self) -> &'static str {
+        match self.admission {
+            Admission::Reserved => "invitation",
+            Admission::Invited { .. } => "login_app",
+            Admission::Ticket { .. } => "base_app",
+            Admission::Connected { enabled: false, .. } => "enable_entities",
+            Admission::Connected { enabled: true, .. } => "ready",
+            Admission::Failed(stage) => stage,
+        }
+    }
+
+    fn fail(&mut self) {
+        self.admission = Admission::Failed(self.stage());
+    }
+
+    #[tracing::instrument(name = "player_sessions.bot.accept_ticket", parent = &self.parent,
+        skip_all, fields(
+            ddd.bounded_context.name = "player_sessions",
+            input.participant.id = self.identity.id.0,
+            output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty
+        )
+    )]
+    fn accept_ticket(&mut self, addr: SocketAddr, base: &mut base::App) -> Option<ClientKey> {
+        let Admission::Ticket {
+            addr: origin,
+            cipher,
+            ..
+        } = &self.admission
+        else {
+            return None;
+        };
+        let span = Span::current();
+        if addr.ip() != origin.ip() {
+            span.record("output.outcome", "peer_mismatch");
+            tracing::warn!("Temporary BaseApp ticket came from a different IP than LoginApp");
+            return None;
+        }
+        if self.failed(Instant::now()) {
+            span.record("output.outcome", "inactive");
+            return None;
+        }
+        let Some(client) = base.answer_login_success(addr, Arc::clone(cipher)) else {
+            self.fail();
+            span.record("output.outcome", "reply_failed");
+            span.record("otel.status_code", "ERROR");
+            error!("Could not establish temporary BaseApp session");
+            return None;
+        };
+        span.record("output.outcome", "accepted");
+        self.admission = Admission::Connected {
+            client,
+            enabled: false,
+        };
+        Some(client)
+    }
+
     fn cancel(&mut self, base: &mut base::App) {
+        if !matches!(self.admission, Admission::Reserved) {
+            let stage = self.stage();
+            self.parent.record("output.stage", stage);
+            if self.failed(Instant::now()) {
+                self.parent.record("output.outcome", "admission_failed");
+                self.parent.record("otel.status_code", "ERROR");
+                error!(parent: &self.parent, stage, "Bot could not join the prepared arena");
+            } else {
+                self.parent.record("output.outcome", "cancelled");
+            }
+        }
         if let Some(client) = self.client() {
             base.disconnect_client(client);
         }
-        self.admission = Admission::Failed;
+        self.admission = Admission::Reserved;
+        self.deadline = None;
         self.remote = None;
         if let Some(stop) = self.local.take() {
             let _ = stop.send(true);
@@ -132,6 +201,14 @@ impl TemporarySessions {
                 Admission::Invited { username: user, .. } if user == username => seat.parent.id(),
                 _ => None,
             })
+    }
+
+    pub fn enable_parent(&self, client: ClientKey) -> Option<tracing::Id> {
+        self.pending
+            .values()
+            .flat_map(|launch| &launch.seats)
+            .find(|seat| seat.client() == Some(client))
+            .and_then(|seat| seat.parent.id())
     }
 
     fn pending_seats(&mut self) -> impl Iterator<Item = &mut Seat> {
@@ -189,24 +266,9 @@ impl TemporarySessions {
         addr: SocketAddr,
         base: &mut base::App,
     ) -> Option<ClientKey> {
-        let seat = self.pending_seats().find(|seat| {
-            matches!(seat.admission, Admission::Ticket { key: k, addr: origin, .. }
-                if key == k && addr.ip() == origin.ip())
-        })?;
-        if seat.failed(Instant::now()) {
-            return None;
-        }
-        let Admission::Ticket { cipher, .. } =
-            std::mem::replace(&mut seat.admission, Admission::Failed)
-        else {
-            return None;
-        };
-        let client = base.answer_login_success(addr, cipher)?;
-        seat.admission = Admission::Connected {
-            client,
-            enabled: false,
-        };
-        Some(client)
+        self.pending_seats()
+            .find(|seat| matches!(seat.admission, Admission::Ticket { key: k, .. } if key == k))?
+            .accept_ticket(addr, base)
     }
 
     pub fn enable(&mut self, client: ClientKey) -> Option<ParticipantId> {
@@ -256,7 +318,7 @@ impl TemporarySessions {
 
     pub fn remove(&mut self, client: ClientKey) -> Option<ParticipantId> {
         if let Some(seat) = self.pending_seats().find(|s| s.client() == Some(client)) {
-            seat.admission = Admission::Failed;
+            seat.fail();
         }
         let seat = self.active.remove(&client)?;
         if let Some((_, span)) = seat.reset {
@@ -330,6 +392,7 @@ impl Gateway {
     #[tracing::instrument(name = "player_sessions.bot.assign", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.participant.id = seat.identity.id.0,
         input.remote = seat.remote.is_some(), output.outcome = tracing::field::Empty,
+        output.stage = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ), err)]
     fn invite(&self, seat: &mut Seat) -> Result<()> {
@@ -342,8 +405,7 @@ impl Gateway {
             .as_ref()
             .map(|r| r.endpoint)
             .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
-        let address =
-            super::super::endpoint::advertised_base(None, self.login.addr()?, peer)?.into();
+        let address = direct_endpoint(self.login.addr()?, peer)?.into();
         if let Some(remote) = &mut seat.remote {
             let der = key
                 .as_ref()
@@ -376,7 +438,6 @@ impl Gateway {
         }
         seat.admission = Admission::Invited { username, password };
         seat.deadline = Some(Instant::now() + INVITATION_TIMEOUT);
-        Span::current().record("output.outcome", "invited");
         Ok(())
     }
 
@@ -402,16 +463,17 @@ impl Gateway {
                 .answer_login_error(addr, LoginError::InvalidPassword, String::new());
             return true;
         };
-        let destination = self.base.addr().and_then(|bound| {
-            super::super::endpoint::advertised_base(self.config.advertised_base, bound, addr)
-        });
+        let destination = self
+            .base
+            .addr()
+            .and_then(|bound| direct_endpoint(bound, addr));
         let Ok(destination) = destination else {
             self.login
                 .answer_login_error(addr, LoginError::NoBaseApp, String::new());
             span.record("outcome", "destination_unavailable");
             span.record("otel.status_code", "ERROR");
             error!("Temporary BaseApp route unavailable");
-            seat.admission = Admission::Failed;
+            seat.fail();
             return true;
         };
         let Some(key) = ticket_key else {
@@ -476,10 +538,12 @@ impl Gateway {
                 if seat.failed(now) {
                     if launch.fallback && seat.remote.is_some() {
                         seat.cancel(&mut self.base);
-                        seat.deadline = None;
-                        seat.admission = Admission::Reserved;
                     } else {
-                        failed = Some(index + 1);
+                        failed = Some(if matches!(seat.admission, Admission::Reserved) {
+                            TrainingBattleError::BotConnectorUnavailable(index + 1)
+                        } else {
+                            TrainingBattleError::BotAdmissionFailed(index + 1)
+                        });
                         break;
                     }
                 }
@@ -489,15 +553,14 @@ impl Gateway {
                     let parent = seat.parent.clone();
                     if let Err(error) = parent.in_scope(|| self.invite(seat)) {
                         seat.parent.record("otel.status_code", "ERROR");
-                        seat.parent.record("output.outcome", "failed");
                         tracing::error!(parent: &seat.parent, %error, "Could not issue temporary admission");
-                        seat.admission = Admission::Failed;
+                        seat.fail();
                     }
                     self.temporary.next_login = Some(now + LOGIN_SPACING);
                 }
             }
-            let result = if let Some(row) = failed {
-                Some(Err(TrainingBattleError::BotConnectorUnavailable(row).into()))
+            let result = if let Some(error) = failed {
+                Some(Err(error.into()))
             } else if launch.seats.iter().all(Seat::ready) {
                 launch
                     .prepared
@@ -523,6 +586,8 @@ impl Gateway {
         let mut clients = Vec::with_capacity(launch.seats.len());
         for mut seat in launch.seats {
             if let Some(client) = seat.client() {
+                seat.parent.record("output.stage", "ready");
+                seat.parent.record("output.outcome", "invited");
                 let participant = seat.identity.id;
                 if let Some(reservation) = &mut seat.remote {
                     reservation.activate();
@@ -549,6 +614,61 @@ mod tests {
     use super::*;
     use wot_screenplay::Actor;
 
+    fn pending(admission: Admission, expiry: Instant) -> Seat {
+        Seat {
+            identity: Identity {
+                id: ParticipantId(1),
+                public_id: i64::MAX - 1,
+            },
+            remote: None,
+            local: None,
+            admission,
+            deadline: Some(expiry),
+            parent: Span::none(),
+        }
+    }
+
+    #[test]
+    fn a_different_ip_cannot_consume_the_temporary_ticket() {
+        use opentelemetry::trace::TracerProvider;
+        use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+        use tracing_subscriber::prelude::*;
+
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("ticket-test")));
+        let _capture = tracing::subscriber::set_default(subscriber);
+        let mut base = base::App::new("127.0.0.1:0".parse().unwrap(), Default::default()).unwrap();
+        let ticket = Admission::Ticket {
+            key: 42,
+            addr: "10.0.1.2:41000".parse().unwrap(),
+            cipher: Arc::new(Blowfish::new_from_slice(&[42; 56]).unwrap()),
+        };
+        let mut bot =
+            Actor::named("Bot").who_can(pending(ticket, Instant::now() + INVITATION_TIMEOUT));
+        let other = "10.0.1.3:41000".parse().unwrap();
+        assert!(
+            bot.attempts_to(|seat| seat.accept_ticket(other, &mut base))
+                .is_none()
+        );
+        assert!(bot.asks(|seat| matches!(seat.admission, Admission::Ticket { key: 42, .. })));
+        let spans = exporter.get_finished_spans().unwrap();
+        let rejection = spans
+            .iter()
+            .find(|s| s.name == "player_sessions.bot.accept_ticket")
+            .unwrap();
+        assert!(
+            rejection
+                .attributes
+                .iter()
+                .any(|a| a.key.as_str() == "output.outcome"
+                    && a.value.to_string() == "peer_mismatch")
+        );
+    }
+
     #[test]
     fn only_a_current_invitation_authenticates_the_reserved_seat() {
         let issued = Instant::now();
@@ -559,25 +679,18 @@ mod tests {
         assert_eq!(account.len(), username.len());
         assert!(!is_temporary_username(account));
         let expiry = issued + INVITATION_TIMEOUT;
-        let mut gateway = Actor::named("LoginApp").who_can(Seat {
-            identity: Identity {
-                id: ParticipantId(1),
-                public_id: i64::MAX - 1,
-            },
-            remote: None,
-            local: None,
-            admission: Admission::Invited {
+        let mut gateway = Actor::named("LoginApp").who_can(pending(
+            Admission::Invited {
                 username: username.clone(),
                 password: password.clone(),
             },
-            deadline: Some(expiry),
-            parent: Span::none(),
-        });
+            expiry,
+        ));
         assert!(gateway.asks(|seat| seat.authenticates(&username, &password, issued)));
         assert!(!gateway.asks(|seat| seat.authenticates(&username, "incorrect", issued)));
         assert!(!gateway.asks(|seat| seat.authenticates("other", &password, issued)));
         assert!(!gateway.asks(|seat| seat.authenticates(&username, &password, expiry)));
-        gateway.attempts_to(|seat| seat.admission = Admission::Failed);
+        gateway.attempts_to(Seat::fail);
         assert!(!gateway.asks(|seat| seat.authenticates(&username, &password, issued)));
     }
 }
