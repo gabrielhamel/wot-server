@@ -181,23 +181,35 @@ See the [server guide](docs/server.md) for more configuration options or the
 <details>
 <summary>Random Battles and Training Rooms</summary>
 
-- Press **Battle!** to enter a 30-second matchmaking window. Play 15 vs. 15
-  on a random Standard map, with bots filling the remaining seats.
-  [Random Battles](docs/battle-mechanics.md#random-battles)
+- Press **Battle!** to join a 30-second matchmaking window. One player is
+  enough to start a 15 vs. 15 Random Battle on a Standard map. Bots fill
+  the remaining seats. [Random Battles](docs/battle-mechanics.md#random-battles)
 - Browse public and invitation-only Training Rooms, invite players, and use room
-  text chat. Hosts can set the map and time limit, organize teams, and start
-  a shared battle once both teams are ready.
+  chat. Hosts choose the map, time limit, and teams. After a round, players
+  return to the room if it’s still open.
   [Training Rooms](docs/wg-toolkit/session-flows.md#training-room-visibility)
-- Drive with terrain-dependent grip and slopes, push other tanks, and collide
-  with or destroy supported scenery. Aim, select shells, and reload single-shot,
-  magazine-fed, or autoreloading guns.
-- Shells take time to reach their targets. Battles resolve penetration, screens,
-  ricochets, artillery trajectories and splash, and damage to modeled modules
-  and crew. The client receives tracers, impact effects, and directional
-  indicators for blocked shots. Vehicle impacts can leave persistent marks.
-- Finish a round by team elimination, departures, or a time-limit draw. Players
-  return to the garage when they leave or the round closes.
-  [Battle mechanics](docs/battle-mechanics.md)
+- Coordinate with team chat, tactical unit chat, radial commands, and minimap
+  pings. [Battle communication](docs/battle-mechanics.md#in-arena-communication)
+
+</details>
+
+<details>
+<summary>Combat and spectating</summary>
+
+- Spot enemies using view range, line of sight, and concealment. Allies in
+  radio range share sightings, including minimap contacts beyond draw distance.
+  [Spotting and radio](docs/battle-mechanics.md#visibility-and-replication)
+- Drive over slopes, push tanks and wrecks, and destroy supported scenery.
+  Ramming, hard landings, and drowning can put a tank out of action.
+- Aim manually or use auto-aim. Gun dispersion and shell travel time affect
+  where shots land. Battles model penetration, ricochets, artillery splash,
+  module damage, crew injuries, and fires.
+  [Battle mechanics](docs/battle-mechanics.md#movement-aiming-and-projectiles)
+- In Training, use repair kits, first aid kits, and fire extinguishers.
+  [Consumables](docs/battle-mechanics.md#consumables)
+- After your tank is destroyed, follow surviving teammates or switch back to
+  your wreck. Rounds end by elimination, departures, or a time-limit draw.
+  [Spectating](docs/battle-mechanics.md#native-battle-feedback-and-postmortem-view)
 
 </details>
 
@@ -210,11 +222,16 @@ See the [server guide](docs/server.md) for more configuration options or the
 - Grant tanks, credits, gold, bonds, free XP, Experimental Equipment components,
   crew books, Improved, Bounty and Experimental Equipment, 2D and 3D styles,
   3D attachments, stat trackers, crew skins, and special recruits.
-- Launch Training battles directly from players' garages. Choose the map and
-  teams, assign owned tanks or Observer seats where available, and add
-  bots with custom equipment, consumables, and crew perks. Each bot joins
-  through a temporary game session without a separate account.
-  [Dashboard guide](docs/admin.md) · [Bot control](docs/bot-control.md)
+- Launch Training battles with connected players, bots, or both. Assign tanks,
+  Observer seats, and tactical units. Adjust spotting, friendly fire, and
+  other battle parameters. [Battle setup](docs/admin.md#launch-a-training-battle)
+- Save named setups, including unfinished rosters, and reload previous launches
+  from your private battle history. The dashboard restores your latest recorded
+  launch when you open **Battles**.
+- Choose stationary or controller-driven bots and customize their equipment,
+  consumables, and crew perks. Each bot uses a temporary game session and
+  follows the same visibility and control rules as players.
+  [Bot control](docs/bot-control.md)
 
 ![Admin dashboard showing a player's balances, resource grants and garage](docs/images/dashboard.png)
 
@@ -234,25 +251,13 @@ _Dashboard preview with sample player data._
 </details>
 </details>
 
-<details>
-<summary><strong>Upcoming</strong></summary>
+### Up next — Battle results
 
-- **Battle results and progression.** Apply battle results and rewards to
-  account progression. [Battle results](https://github.com/gabrielhamel/wot-server/issues/28)
-- **Spotting and radio.** Add vehicle detection, line of sight, concealment,
-  and sharing of spotted positions with allies over radio.
-  [Visibility and replication](docs/battle-mechanics.md#visibility-and-replication)
-- **More combat mechanics.** Complete module damage and crew injury effects,
-  implement repair kits, first-aid kits and fire extinguishers, and add ramming
-  and fall damage. [Penetration and damage](docs/battle-mechanics.md#penetration-damage-and-feedback)
-- **More battle modes and Training Room support.** Add base capture, Training
-  Room voice chat, and in-battle spectating.
-  [Training Room behavior](docs/wg-toolkit/session-flows.md#creating-a-training-room)
-- **More Store and exterior support.** Editable and progressive styles, Personal
-  Reserves, and Premium Account battle benefits remain open.
-  [Store gaps](docs/store-missing-features.md)
-
-</details>
+The server already determines the winner or declares a draw. The next step
+is to apply rewards, Combat XP, Crew XP, ammunition use, and resupply costs
+exactly once per eligible battle. Players should see the same balances and
+loadouts after reconnecting or restarting the server.
+[Battle economy](docs/battle-mechanics.md#battle-economy)
 
 Follow the [project roadmap](https://github.com/users/gabrielhamel/projects/9/views/1)
 for milestone and issue updates.
