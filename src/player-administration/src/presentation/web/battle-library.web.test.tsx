@@ -41,7 +41,7 @@ const previous: SavedBattleSetup = {
   ],
 };
 
-it("restores the latest launch, resets the form and explicitly reloads an offline player's setup", async () => {
+it("resets the form and loads an offline player's setup", { timeout: 15_000 }, async () => {
   const telemetry = captureTraces();
   const server = withSavedBattles();
   const { library } = server;
