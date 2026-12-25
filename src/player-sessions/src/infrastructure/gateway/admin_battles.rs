@@ -1,8 +1,12 @@
-use super::{battles::GarageHandoff, *};
+use super::{
+    battles::{BotSeat, GarageHandoff},
+    *,
+};
 use crate::application::admin_battles::{
     AvailablePlayer, BattleChoice, BattleLaunchReceipt, BattleOptions, BattleRequest,
     TRAINING_BATTLE_LIMITS, TrainingBattleError, TrainingBattleSeat, TrainingBattleSetup,
 };
+use crate::domain::{STATIONARY_CONTROLLER, bot_display_name};
 use tokio::sync::oneshot;
 use wot_battles::contract::{
     BattleLaunch, BattleLaunchRejection, BattleMode, BattleParameters, BattlePreparation,
@@ -269,6 +273,7 @@ impl Gateway {
         let mut bots = Vec::with_capacity(setup.bots.len());
         let mut connector_names = Vec::with_capacity(setup.bots.len());
         for (index, bot) in setup.bots.into_iter().enumerate() {
+            let number = index + 1;
             let entities = self.reserve_battle_entity_ids();
             let remote = match (bot.behavior, bot.connector_id.as_deref()) {
                 (crate::contract::BotBehavior::Connector, Some(connector)) => {
@@ -276,15 +281,23 @@ impl Gateway {
                     Some(
                         self.connectors
                             .reserve(&connector)
-                            .ok_or(BotConnectorUnavailable(index + 1))?,
+                            .ok_or(BotConnectorUnavailable(number))?,
                     )
                 }
                 (crate::contract::BotBehavior::Stationary, None) => None,
                 _ => return Err(InvalidBot),
             };
-            connector_names.push(remote.as_ref().map(|reservation| reservation.name.clone()));
+            let connector = remote.as_ref().map(|reservation| reservation.name.as_str());
+            let name = bot_display_name(connector.unwrap_or(STATIONARY_CONTROLLER), number);
+            connector_names.push(connector.map(str::to_owned));
             let seat = self.reserve_seat(remote).map_err(projection_failed)?;
-            bots.push((seat.identity, bot));
+            bots.push((
+                BotSeat {
+                    identity: seat.identity,
+                    name,
+                },
+                bot,
+            ));
             seats.push(seat);
             ids.push(entities);
         }

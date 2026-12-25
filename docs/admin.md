@@ -206,6 +206,14 @@ available, including after a reconnect. Until then, choose an available
 behavior or wait for the saved connector to return. If the panel says a bot
 could not join, check that the connector can reach both
 [game listeners](bot-control.md#remote-connectors) and retry the same setup.
+
+In battle, each bot uses its controller's display name and its position in
+the dashboard's bot list. For example, the first three bots might appear as
+`QuickyBaby 1`, `Stationary 2` and `QuickyBaby 3`. Both teams share the same
+numbering, starting at 1 for each launch. Saved setups and history keep the
+controller name and bot order, so loading a setup recreates the same names
+unless you change the roster.
+
 Each bot starts with stock modules, default ammunition and 100% perk
 efficiency in every crew seat. Custom player tanks start with the same defaults. Open **Customize Bot** to select equipment, consumables and fully
 trained perks, then use each seat’s slider to set perk efficiency from 0% to

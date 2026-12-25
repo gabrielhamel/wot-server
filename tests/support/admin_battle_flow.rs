@@ -26,6 +26,7 @@ use wot_bot_protocol::{
     self as bot_api, bot_connector_client::BotConnectorClient, client_message,
     server_message::Message as GrpcEvent,
 };
+use wot_platform::mercury::script::StringValue;
 use wot_player_administration::contract::{DashboardConfig, router};
 use wot_player_sessions::{Gateway, GatewayConfig};
 
@@ -163,9 +164,8 @@ fn exercise_bot_only_battle(
     assert_eq!(driver.entered_arena, Some((id, arena)));
     assert!(!driver.created && !driver.shown);
     let vehicles = roster(script, &driver);
-    assert_eq!(vehicles.len(), 2);
-    assert!(vehicles.contains(&(driver.cell.as_ref().unwrap().vehicle_id, 1)));
-    assert!(vehicles.iter().any(|(_, team)| *team == 2));
+    assert_names(&vehicles, &[("Solo driver 1", 1), ("Stationary 2", 2)]);
+    assert_eq!(driver.avatar_name.as_deref(), Some("Solo driver 1"));
     driver.command(script, "setClientReady", vec![]);
     driver.until(script, |p| {
         super::battle_chat_flow::active(p, 0) && p.arena_tick.is_some()
@@ -372,6 +372,7 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
                 && get(span, "input.remote").as_deref() == Some("true")
         })
         .unwrap();
+    assert_eq!(get(rejected, "input.bot.slot").as_deref(), Some("1"));
     assert_eq!(get(rejected, "output.stage").as_deref(), Some("base_app"));
     assert_eq!(
         get(rejected, "output.outcome").as_deref(),
@@ -404,13 +405,14 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
             .filter(|s| s.parent_span_id == gateway.span_context.span_id())
     };
     assert!(!children().any(|s| s.name == "player_sessions.handoff_to_arena"));
-    for remote in ["true", "false"] {
+    for (slot, remote) in [("1", "true"), ("2", "false")] {
         let assignment = children()
             .find(|s| {
                 s.name == "player_sessions.bot.assign"
                     && get(s, "input.remote").as_deref() == Some(remote)
             })
             .unwrap();
+        assert_eq!(get(assignment, "input.bot.slot").as_deref(), Some(slot));
         assert_eq!(get(assignment, "output.stage").as_deref(), Some("ready"));
         for (name, field, value) in [
             ("game.authenticate", "outcome", "temporary_admission"),
@@ -1075,6 +1077,11 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .filter(|entity| entity.type_id == vehicle_type).count() == 4);
         use wot_platform::mercury::net::codec::Codec;
         let own = peer.cell.as_ref().unwrap().vehicle_id;
+        let participants = roster(&script, &peer);
+        assert_names(&participants, &[
+            ("Battle Commander", 1), ("Scripted driver 1", 1),
+            ("Stationary 2", 1), ("Opposing driver 3", 2),
+        ]);
         let mut bot_health = peer.arena_entities.iter()
             .filter(|entity| entity.type_id == vehicle_type)
             .map(|entity| {
@@ -1089,11 +1096,13 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
                     match (&*property.name, value) {
                         ("health", value) => health = value.as_i64(),
                         ("publicInfo", Value::Dict(info)) => {
+                            let seat = participants.iter().find(|seat| seat.id == entity.entity_id).unwrap();
+                            assert_eq!(info["name"], Value::String(StringValue::String(seat.name.clone())));
                             max_health = info["maxHealth"].as_i64();
                             if entity.entity_id == own {
                                 assert_eq!(
                                     info["compDescr"],
-                                    Value::String(wot_platform::mercury::script::StringValue::Raw(descriptor.clone())),
+                                    Value::String(StringValue::Raw(descriptor.clone())),
                                 );
                             }
                         }
@@ -1127,7 +1136,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let driver_avatar = driver.player_entity_id;
         let player_avatar = peer.player_entity_id;
         assert!(bots.contains(&controlled));
-        assert_eq!(roster(&script, &driver), roster(&script, &peer));
+        assert_eq!(driver.avatar_name.as_deref(), Some("Scripted driver 1"));
+        assert_eq!(roster(&script, &driver), participants);
         driver.command(&script,"setClientReady",vec![]);
         drop((stream, scripted_stream));
         assert!(matches!(Peer::login(login, &invite.username, &invite.password, None),
@@ -1135,14 +1145,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         peer.command(&script, "setClientReady", vec![]);
         peer.until(&script, |p| p.methods.iter().any(|(name, args)| {
             if name != "updateArena" || args[0].as_i64() != Some(3) { return false; }
-            let Value::String(wot_platform::mercury::script::StringValue::Raw(data)) = &args[1] else { return false; };
+            let Value::String(StringValue::Raw(data)) = &args[1] else { return false; };
             matches!(wot_platform::client_formats::pickle::from_reader(flate2::read::ZlibDecoder::new(data.as_slice())),
                 Ok(super::Pickle::Tuple(fields)) if fields.first() == Some(&super::Pickle::I64(2))
                     && fields.get(2) == Some(&super::Pickle::I64(2)))
         }));
         peer.until(&script, |p| p.methods.iter().any(|(name, args)| {
             if name != "updateArena" || args[0].as_i64() != Some(3) { return false; }
-            let Value::String(wot_platform::mercury::script::StringValue::Raw(data)) = &args[1] else { return false; };
+            let Value::String(StringValue::Raw(data)) = &args[1] else { return false; };
             matches!(wot_platform::client_formats::pickle::from_reader(flate2::read::ZlibDecoder::new(data.as_slice())),
                 Ok(super::Pickle::Tuple(fields)) if fields.first() == Some(&super::Pickle::I64(3)))
         }) && p.arena_tick.is_some());
@@ -1212,7 +1222,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         });
         drop(opposition_stream);
         assert_eq!(u64::from(opponent.battle_id), battle_id);
-        assert!(roster(&script, &driver).contains(&(opponent.bot_id, 2)));
+        assert!(participants.iter().any(|seat| seat.id == opponent.bot_id && seat.team == 2));
         assert_team_one_victory(&mut driver, &script, result_start);
         assert!(super::messenger_flow::action(&driver, result_start, 23, 0).is_none());
         peer.enable_entities();
@@ -1314,9 +1324,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             }
         }
         let Value::Dict(public) = public.unwrap() else { panic!("expected Vehicle public info") };
-        use wot_platform::mercury::script::StringValue::Raw;
-        assert_eq!(public["compDescr"], Value::String(Raw(styled_descriptor)));
-        let Value::String(wot_platform::mercury::script::StringValue::String(outfit)) = &public["outfit"] else {
+        assert_eq!(public["compDescr"], Value::String(StringValue::Raw(styled_descriptor)));
+        let Value::String(StringValue::String(outfit)) = &public["outfit"] else {
             panic!("expected the saved style descriptor");
         };
         assert_eq!(outfit.as_bytes(), &[4, 16, 111]);
@@ -1332,7 +1341,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         ally.cell_command(&script,"setServerMarker",vec![Value::UInt8(1)]);
         ally.until(&script, |p| !gun_markers(p,&script).is_empty() && p.vehicle_position_frames.len()==3);
         assert_eq!(ally.vehicle_position_frames.keys().collect::<Vec<_>>(), peer.vehicle_position_frames.keys().collect::<Vec<_>>());
-        let hidden = roster(&script, &ally).into_iter().find(|(_,team)|*team==2).unwrap().0;
+        let participants = roster(&script, &ally);
+        assert_names(&participants, &[
+            ("Battle Commander", 1), ("Interrupted Driver", 2),
+            ("Stationary 1", 1), ("QuickyBaby 2", 1),
+        ]);
+        assert_eq!(roster(&script, &peer), participants);
+        assert_eq!(roster(&script, &rival), participants);
+        let hidden = participants.iter().find(|seat| seat.team == 2).unwrap().id;
         assert!(!ally.positions.contains_key(&hidden));
         let counts = peer.observe_consecutive_arena_ticks(&script, 5).vehicles;
         assert_eq!(counts.len(), 3);
@@ -1502,12 +1518,16 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         traced_peer.enable_entities();
         traced_peer.until(&script, |p| p.arena_roster.is_some());
         traced_peer.command(&script, "setClientReady", vec![]);
-        let own=traced_peer.cell.as_ref().unwrap().vehicle_id;
-        let seats=roster(&script,&traced_peer).into_iter().filter(|(id,_)|*id!=own).collect::<Vec<_>>();
-        assert_eq!(seats.len(), 3);
-        let expected_peers: Vec<_> = seats.iter().map(|(id,team)| {
-            let peers = seats.iter().filter(|(other,t)| t==team && other!=id).count();
-            (*id, u32::try_from(peers).unwrap())
+        let own = traced_peer.cell.as_ref().unwrap().vehicle_id;
+        let mut seats = roster(&script, &traced_peer);
+        assert_names(&seats, &[
+            ("Traced Command Driver", 1), ("QuickyBaby 1", 1),
+            ("QuickyBaby 2", 1), ("QuickyBaby 3", 2),
+        ]);
+        seats.retain(|seat| seat.id != own);
+        let expected_peers: Vec<_> = seats.iter().map(|seat| {
+            let peers = seats.iter().filter(|other| other.team == seat.team && other.id != seat.id).count();
+            (seat.id, u32::try_from(peers).unwrap())
         }).collect();
         traced_peer.until_with_diagnostics(&script, |_| connector.pending_export(&expected_peers).is_none(),
             |_| format!(" (waiting for {})", connector.pending_export(&expected_peers).unwrap_or_default()));
@@ -1599,9 +1619,14 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.until(&script, |p| p.arena_roster.is_some());
         let observer_id = observer_battle["battle_id"].as_u64().unwrap();
         assert_eq!(recovered.entered_arena, Some((observer_id, arena)));
-        let allies: Vec<_> = roster(&script,&recovered).into_iter()
-            .filter(|(id,team)| *team==1 && *id!=recovered.cell.as_ref().unwrap().vehicle_id)
-            .map(|(id,_)|id).collect();
+        let seats = roster(&script, &recovered);
+        assert_names(&seats, &[
+            ("Interrupted Driver", 1), ("Stationary 1", 1),
+            ("Stationary 2", 1), ("Stationary 3", 2),
+        ]);
+        let allies: Vec<_> = seats.iter()
+            .filter(|seat| seat.team == 1 && seat.id != recovered.cell.as_ref().unwrap().vehicle_id)
+            .map(|seat| seat.id).collect();
         exercise_spectator_viewpoints(&mut recovered, &script, &allies);
         recovered.command(&script, "leaveArena", vec![]);
         recovered.until(&script, |p| p.resets == 2);
@@ -2144,6 +2169,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             .iter()
             .any(|span| span.name == "player_sessions.bot.assign"
                 && span.parent_span_id == owned_launch.span_context.span_id()
+                && get(span, "input.bot.slot").as_deref() == Some("2")
                 && get(span, "input.remote").as_deref() == Some("true")
                 && get(span, "output.outcome").as_deref() == Some("invited"))
     );
@@ -2641,7 +2667,6 @@ async fn native_opponent(
     use wot_client::{
         Action, ChatChannel, EngineElement, Message, MethodCall, NativeElement, NrlChange,
     };
-    use wot_platform::mercury::script::StringValue;
     let Some(GrpcEvent::Connect(invite)) = stream.message().await.unwrap().unwrap().message else {
         panic!("expected login invitation")
     };
@@ -2788,7 +2813,6 @@ async fn native_opponent(
 }
 
 fn assert_team_one_victory(peer: &mut Peer, script: &ScriptDispatch, since: usize) {
-    use wot_platform::mercury::script::StringValue;
     peer.until(script, |p| p.resets == 1);
     let mut messages = peer.methods[since..].iter();
     let (_, outcome) = messages
@@ -2839,7 +2863,22 @@ fn assigned_peer(
     })
 }
 
-fn roster(script: &ScriptDispatch, peer: &Peer) -> Vec<(u32, u8)> {
+#[derive(Debug, PartialEq)]
+struct RosterSeat {
+    id: u32,
+    team: u8,
+    name: String,
+}
+
+fn assert_names(seats: &[RosterSeat], expected: &[(&str, u8)]) {
+    let names = seats
+        .iter()
+        .map(|seat| (seat.name.as_str(), seat.team))
+        .collect::<Vec<_>>();
+    assert_eq!(names, expected);
+}
+
+fn roster(script: &ScriptDispatch, peer: &Peer) -> Vec<RosterSeat> {
     use wot_platform::mercury::net::codec::Codec;
     let schema = script.entity_from_name("AvatarVehiclesInfo").unwrap().1;
     let children = schema.properties.len() + schema.client_methods.len() + 1;
@@ -2855,7 +2894,8 @@ fn roster(script: &ScriptDispatch, peer: &Peer) -> Vec<(u32, u8)> {
         panic!("expected roster")
     };
     let mut ids = std::collections::BTreeSet::new();
-    rows.into_iter()
+    let seats = rows
+        .into_iter()
         .map(|row| {
             let Value::Dict(row) = row else {
                 panic!("expected vehicle")
@@ -2863,18 +2903,24 @@ fn roster(script: &ScriptDispatch, peer: &Peer) -> Vec<(u32, u8)> {
             let id = row["accountDBID"].as_i64().unwrap();
             assert!(id > 0 && ids.insert(id));
             assert_eq!(row["fakeName"], row["name"]);
-            let Value::String(wot_platform::mercury::script::StringValue::String(value)) =
-                &row["avatarSessionID"]
-            else {
+            let Value::String(StringValue::String(name)) = &row["name"] else {
+                panic!("expected roster name")
+            };
+            let Value::String(StringValue::String(value)) = &row["avatarSessionID"] else {
                 panic!("missing session")
             };
             assert!(!value.is_empty());
-            (
-                u32::try_from(row["vehicleID"].as_i64().unwrap()).unwrap(),
-                u8::try_from(row["team"].as_i64().unwrap()).unwrap(),
-            )
+            RosterSeat {
+                id: u32::try_from(row["vehicleID"].as_i64().unwrap()).unwrap(),
+                team: u8::try_from(row["team"].as_i64().unwrap()).unwrap(),
+                name: name.clone(),
+            }
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let own = peer.cell.as_ref().unwrap().vehicle_id;
+    let seat = seats.iter().find(|seat| seat.id == own).unwrap();
+    assert_eq!(peer.avatar_name.as_ref(), Some(&seat.name));
+    seats
 }
 
 #[test]

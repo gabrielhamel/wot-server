@@ -391,11 +391,11 @@ impl Gateway {
 
     #[tracing::instrument(name = "player_sessions.bot.assign", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.participant.id = seat.identity.id.0,
-        input.remote = seat.remote.is_some(), output.outcome = tracing::field::Empty,
+        input.bot.slot = slot, input.remote = seat.remote.is_some(), output.outcome = tracing::field::Empty,
         output.stage = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ), err)]
-    fn invite(&self, seat: &mut Seat) -> Result<()> {
+    fn invite(&self, seat: &mut Seat, slot: usize) -> Result<()> {
         seat.parent = Span::current();
         let username = format!("seat-{}", secret()?);
         let password = secret()?;
@@ -535,14 +535,15 @@ impl Gateway {
             }
             let mut failed = None;
             for (index, seat) in launch.seats.iter_mut().enumerate() {
+                let slot = index + 1;
                 if seat.failed(now) {
                     if launch.fallback && seat.remote.is_some() {
                         seat.cancel(&mut self.base);
                     } else {
                         failed = Some(if matches!(seat.admission, Admission::Reserved) {
-                            TrainingBattleError::BotConnectorUnavailable(index + 1)
+                            TrainingBattleError::BotConnectorUnavailable(slot)
                         } else {
-                            TrainingBattleError::BotAdmissionFailed(index + 1)
+                            TrainingBattleError::BotAdmissionFailed(slot)
                         });
                         break;
                     }
@@ -551,7 +552,7 @@ impl Gateway {
                     && self.temporary.next_login.is_none_or(|next| now >= next)
                 {
                     let parent = seat.parent.clone();
-                    if let Err(error) = parent.in_scope(|| self.invite(seat)) {
+                    if let Err(error) = parent.in_scope(|| self.invite(seat, slot)) {
                         seat.parent.record("otel.status_code", "ERROR");
                         tracing::error!(parent: &seat.parent, %error, "Could not issue temporary admission");
                         seat.fail();

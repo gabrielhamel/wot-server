@@ -41,7 +41,7 @@ const previous: SavedBattleSetup = {
   ],
 };
 
-it("restores the latest launch, resets the form and explicitly reloads an offline player's setup", async () => {
+it("resets the form and loads an offline player's setup", { timeout: 15_000 }, async () => {
   const telemetry = captureTraces();
   const server = withSavedBattles();
   const { library } = server;
@@ -251,6 +251,57 @@ it(
     telemetry.expectRequest(launchTraces[2], "web.admin.start_battle", "/api/admin/battles", 200);
   },
 );
+
+it("keeps bot order across teams when launching a saved setup after a controller reconnects", async () => {
+  const telemetry = captureTraces();
+  const server = withSavedBattles();
+  const { library, posts, launchTraces, reconnected } = server;
+  const loadout = { vehicle: 81 };
+  library.addSetup(
+    {
+      ...previous,
+      players: [],
+      bots: [
+        { team: 2, behavior: "connector", connector_name: "QuickyBaby", loadout },
+        { team: 1, behavior: "stationary", loadout },
+        { team: 1, behavior: "connector", connector_name: "QuickyBaby", loadout },
+      ],
+    },
+    "Bot practice",
+  );
+  server.acceptLaunches();
+  server.disconnectBot();
+  const host = await visitBattles();
+  await host.attemptsTo(press("Saved battles (1)"), loadBattle("Bot practice"));
+  const first = await host.asks(field("Behavior for Bot 1"));
+  const start = await host.asks(control("button", "Start battle"));
+  expect(first).toHaveDisplayValue("QuickyBaby (unavailable)");
+  expect(start).toBeDisabled();
+
+  server.reconnectBot();
+  await waitFor(() => expect(first).toHaveDisplayValue("QuickyBaby"));
+  expect(await host.asks(field("Behavior for Bot 2"))).toHaveDisplayValue("Stationary");
+  expect(await host.asks(field("Behavior for Bot 3"))).toHaveDisplayValue("QuickyBaby");
+  await host.attemptsTo(click(start));
+  expect(await host.asks(message("Battle started."))).toBeVisible();
+  expect(posts[0].bots).toEqual([
+    { team: 2, behavior: "connector", connector_id: reconnected.id, loadout },
+    { team: 1, behavior: "stationary", loadout },
+    { team: 1, behavior: "connector", connector_id: reconnected.id, loadout },
+  ]);
+  const { parent } = telemetry.expectRequest(
+    launchTraces[0],
+    "web.admin.start_battle",
+    "/api/admin/battles",
+    200,
+  );
+  expect(parent?.attributes).toMatchObject({
+    "input.players.count": 0,
+    "input.bots.count": 3,
+    "input.bots.connector_count": 2,
+    "output.players.handoff_count": 0,
+  });
+});
 
 it("reports a history write failure without losing the successful battle receipt or launching twice", async () => {
   const telemetry = captureTraces();

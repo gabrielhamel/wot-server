@@ -221,8 +221,10 @@ For each [temporary login](../src/player-sessions/src/infrastructure/gateway/tem
 `temporary_admission` means LoginApp issued a ticket. BaseApp checks that
 the ticket comes from the same IP and records `peer_mismatch` on a mismatch.
 After the client enables entities, the gateway reports `awaiting_arena`.
-The assignment records the participant ID and whether an external connector
-handles the seat. The temporary username, password, ticket, keys and assignment
+The assignment records the participant ID, the one-based bot slot across
+both teams and whether an external connector handles the seat. For dashboard
+launches, the slot matches the number in the bot's battle name and in admission
+errors. The temporary username, password, ticket, keys and assignment
 payload stay out of telemetry. An external assignment carries the W3C parent to `bot.connect`,
 which starts a `bot.participant` task. A stationary client runs directly
 under the assignment. In either case `client.session` spans the Mercury

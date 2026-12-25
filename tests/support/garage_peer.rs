@@ -87,6 +87,7 @@ pub struct Peer {
     pub responses: Vec<(i16, i16)>,
     pub player_entity_id: u32,
     pub entered_arena: Option<(u64, i32)>,
+    pub avatar_name: Option<String>,
     pub expected_arena_type: u8,
     pub friendly_fire: Option<bool>,
     pub global_chat_enabled: Option<bool>,
@@ -156,6 +157,7 @@ impl Peer {
             responses: Vec::new(),
             player_entity_id: 0,
             entered_arena: None,
+            avatar_name: None,
             expected_arena_type: 2,
             friendly_fire: None,
             global_chat_enabled: None,
@@ -512,6 +514,11 @@ impl Peer {
                             if creation.entity_type_id
                                 == dispatch.entity_from_name("Avatar").unwrap().0
                             {
+                                let Value::String(StringValue::String(name)) = &properties["name"]
+                                else {
+                                    panic!("expected Avatar name")
+                                };
+                                self.avatar_name = Some(name.clone());
                                 let Value::UInt64(arena) = properties["arenaUniqueID"] else {
                                     panic!("arena ID")
                                 };
@@ -696,6 +703,7 @@ impl Peer {
                             self.created = false;
                             self.shown = false;
                             self.entered_arena = None;
+                            self.avatar_name = None;
                             self.friendly_fire = None;
                             self.global_chat_enabled = None;
                             self.auto_flip = None;

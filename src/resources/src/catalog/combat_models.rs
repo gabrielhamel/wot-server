@@ -367,12 +367,10 @@ impl CombatModels {
         let explosive = matches!(kind, ShellKind::HighExplosive { .. }).then(|| {
             let radius = float(&["explosionRadius"])
                 .filter(|r| *r > 0.0)
-                .unwrap_or_else(|| {
-                    if modern {
-                        0.0
-                    } else {
-                        caliber_mm * caliber_mm / 5555.0
-                    }
+                .unwrap_or(if modern {
+                    0.0
+                } else {
+                    caliber_mm * caliber_mm / 5555.0
                 })
                 .clamp(0.0, 100.0);
             let [splash, absorption, edge, fragments] = self.explosion_factors;

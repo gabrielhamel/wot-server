@@ -28,6 +28,14 @@ their current sessions and queues `showGUI` on each client's channel. The dashbo
 synchronized garages. Accounts projects temporary catalog tanks for connected
 players and bots and applies battle-only edits to owned tanks. Player Sessions
 resolves the selected connector and hands Battles a uniform participant roster.
+
+The [gateway](src/infrastructure/gateway/battles.rs) gives each bot a
+single participant name for the Avatar, roster and visible vehicle. Dashboard
+launches number bots in request order across both teams. Random Battles
+number them separately for each controller. Both use the registered display
+name or `Stationary` for a local seat. The dashboard launch receipt keeps the
+original connector names for restoration after a reconnect.
+
 The [garage response adapter](src/infrastructure/gateway/garage_response.rs) delivers the Accounts write outcome for both native ammunition and progression commands. A committed native write, grant or Store purchase applies its diff only to a garage at the matching base revision. A revision mismatch or failed enqueue disconnects the transport so the next garage sync loads the committed account. Accounts returns the revisions observed in the settings transaction. Repeating a saved preference on a current garage receives a successful acknowledgement without a cache update. Native commands queue their receipt after the diff, and the progression handler then resumes queued crew commands.
 
 For a currency grant, Accounts publishes the currency and its resulting balance.
