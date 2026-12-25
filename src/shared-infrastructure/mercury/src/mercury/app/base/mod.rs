@@ -1361,6 +1361,15 @@ pub struct BaseMethodEvent {
     pub call: MethodCall,
 }
 
+#[derive(Debug)]
+pub struct CellMethodEvent {
+    pub client: ClientKey,
+    pub entity_id: u32,
+    pub name: Arc<str>,
+    pub args: Vec<crate::mercury::script::Value>,
+    pub span: tracing::Span,
+}
+
 // Concurrent idle disconnects can register the trace callsite without the scoped subscriber.
 #[cfg(test)]
 static IDLE_DISCONNECT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1424,13 +1433,4 @@ mod tests {
             vec![second]
         );
     }
-}
-
-#[derive(Debug)]
-pub struct CellMethodEvent {
-    pub client: ClientKey,
-    pub entity_id: u32,
-    pub name: Arc<str>,
-    pub args: Vec<crate::mercury::script::Value>,
-    pub span: tracing::Span,
 }
