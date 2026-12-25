@@ -1,8 +1,11 @@
-use super::{battles::vehicle_loadout, *};
+use super::{battles::BotSeat, *};
 use crate::{
     application::connectors::Reservation,
     contract::BotConnectors,
-    domain::matchmaking::{Teams, TierWindow},
+    domain::{
+        STATIONARY_CONTROLLER, bot_display_name,
+        matchmaking::{Teams, TierWindow},
+    },
 };
 use wot_accounts::contract::{CustomBattleLoadout, MatchmakingVehicle};
 use wot_battles::contract::{
@@ -10,11 +13,6 @@ use wot_battles::contract::{
 };
 
 pub(super) const RANDOM_BATTLE_SEATS: usize = 2 * RANDOM_TEAM_SIZE;
-
-struct BotSeat {
-    identity: temporary::Identity,
-    name: String,
-}
 
 impl Gateway {
     pub(super) fn prepare_random_roster(
@@ -62,11 +60,11 @@ fn bot_controllers(
     (players..RANDOM_BATTLE_SEATS).map(move |_| {
         let (controller, remote) = match connectors.reserve_random() {
             Some((name, reservation)) => (name, Some(reservation)),
-            None => ("Stationary".to_owned(), None),
+            None => (STATIONARY_CONTROLLER.to_owned(), None),
         };
         let count = counts.entry(controller.clone()).or_default();
         *count += 1;
-        (format!("{controller} {count}"), remote)
+        (bot_display_name(&controller, *count), remote)
     })
 }
 
@@ -154,17 +152,7 @@ fn assemble_teams(
             unavailable += 1;
             tracing::Span::current().record("output.bots.unavailable_vehicle_count", unavailable);
         };
-        participants.push(BattleParticipant {
-            id: bot.identity.id,
-            account_id: bot.identity.public_id,
-            name: bot.name,
-            team: team.add(tank),
-            tactical_unit: None,
-            is_host: false,
-            observer: false,
-            customization_display_type: 2,
-            vehicle: vehicle_loadout(vehicle),
-        });
+        participants.push(bot.into_participant(team.add(tank), vehicle));
         battle_level = battle_level.max(tank.tier);
     }
     tracing::Span::current().record("output.bots.unavailable_vehicle_count", unavailable);

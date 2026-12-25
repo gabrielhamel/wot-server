@@ -12,6 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const STATIONARY_CONTROLLER: &str = "Stationary";
+
+pub(crate) fn bot_display_name(controller: &str, number: usize) -> String {
+    format!("{controller} {number}")
+}
+
 #[derive(PartialEq, Eq)]
 enum AdmissionSnapshot {
     AwaitingIdentity,

@@ -3,8 +3,8 @@
 use super::*;
 use wot_accounts::contract::BattleVehicle;
 use wot_battles::contract::{
-    BattleEntityIds, BattleOutput, BattlePreparation, BattleQueueError, BattleStart,
-    ParticipantDeparture, PreparedBattle, VehicleLoadout,
+    BattleEntityIds, BattleOutput, BattleParticipant, BattlePreparation, BattleQueueError,
+    BattleStart, ParticipantDeparture, PreparedBattle, VehicleLoadout,
 };
 
 const DELIVERY_BUDGET: usize = 256;
@@ -29,6 +29,27 @@ pub(super) fn take_preparation<K: Eq + std::hash::Hash + std::fmt::Debug>(
         );
     }
     launch
+}
+
+pub(super) struct BotSeat {
+    pub identity: temporary::Identity,
+    pub name: String,
+}
+
+impl BotSeat {
+    pub fn into_participant(self, team: u8, vehicle: BattleVehicle) -> BattleParticipant {
+        BattleParticipant {
+            id: self.identity.id,
+            account_id: self.identity.public_id,
+            name: self.name,
+            team,
+            tactical_unit: None,
+            is_host: false,
+            observer: false,
+            customization_display_type: 2,
+            vehicle: vehicle_loadout(vehicle),
+        }
+    }
 }
 
 pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
