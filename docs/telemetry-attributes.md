@@ -330,6 +330,22 @@ meanings on different operations; those differences are listed explicitly.
 | [`vehicle.id`, `vehicle.key`](../src/accounts/src/infrastructure/client/vehicle_defs.rs) | Vehicle compact descriptor ID and nation-qualified catalog key on a variant validation rejection diagnostic. |
 | [`input.starter.credits`, `input.starter.gold`](../src/accounts/src/infrastructure/players.rs) | Initial balances in credits and gold offered by `accounts.players.provision`, including attempts that end in conflict. |
 
+## Account battle settlement
+
+Each operation records the affected account in `user.id`. Arena-specific
+operations also record the unique numeric `input.arena.id`. Reports and
+notification bodies stay out of telemetry.
+
+| Operation | Fields and emission |
+| --- | --- |
+| [`accounts.battle.settle`](../src/accounts/src/application/garage/battle.rs) | `input.eligible` indicates an eligible garage vehicle. `output.attempts` counts up to four attempts including retries after stale revisions and transient database failures. `output.outcome` is `committed`, `replayed`, `stale` on a final revision conflict or `failed` on a terminal attempt error. A saved or replayed report records its detail size in `output.bytes`. A garage change or a recovered garage snapshot adds its `output.revision`. |
+| [`accounts.battle.apply`](../src/accounts/src/domain/battle.rs) | On each eligible proposal, `input.vehicle_type` and `input.inventory_id` identify the vehicle type and instance. `input.victory` is the win flag. `input.combat_xp` and `input.credits` are base awards. `input.achievement_xp` counts Courageous Resistance XP included in Combat XP. `input.health_lost` counts hull HP charged for repair. `input.damaged_modules.count`, `input.shell_types.count` and `input.consumables.count` count service entries. |
+| [`accounts.battle.apply` outputs](../src/accounts/src/domain/battle.rs) | Successful plans record booleans `output.first_victory` and `output.premium`, awarded XP in `output.combat_xp` and `output.free_xp`, gross credits in `output.credits`, service charges in credits in `output.expenses` and directive charges in bonds in `output.bonds_spent`. Commit status comes from the write span. |
+| [`accounts.postgres.save_battle`](../src/accounts/src/infrastructure/postgres/battle_reports.rs) | `input.bytes` is the proposed detail size. A progression proposal includes `input.previous_revision`. `output.outcome` distinguishes a new `committed` result, `replayed` receipt, `stale` proposal or `failed` transaction. |
+| [`accounts.battle.report`](../src/accounts/src/infrastructure/postgres/battle_reports.rs) | `output.outcome` is `found` with `output.bytes` for available details, or `missing` if unavailable to the account. |
+| [`accounts.battle.unread`](../src/accounts/src/infrastructure/postgres/battle_reports.rs) | `output.count` counts pending notifications returned for the account, up to 10. |
+| [`accounts.battle.acknowledge`](../src/accounts/src/infrastructure/postgres/battle_reports.rs) | `output.outcome` is `acknowledged` when the pending flag clears and `unchanged` otherwise. |
+
 ## Crew inputs
 
 | Attribute | Meaning and emission |
@@ -344,6 +360,7 @@ meanings on different operations; those differences are listed explicitly.
 | [`accounts.crew.set_accelerated_training`](../src/accounts/src/domain/crew.rs) | Owned vehicle ID in `input.inventory_id`, requested `input.accelerated_training`, and the resolved boolean `input.vehicle.elite`. The roster records `changed`, `unchanged` or `not_elite` in `output.outcome`. |
 | [`input.combat_xp`](../src/accounts/src/domain/crew.rs) | Combat XP awarded by the battle, used for accelerated-training routing. |
 | [`input.crew_xp`](../src/accounts/src/domain/crew.rs) | Crew XP awarded by the battle before per-member routing. |
+| [`input.crew_xp_factor`](../src/accounts/src/domain/crew.rs) | Vehicle multiplier applied to each participating member's Crew XP after accelerated-training routing. |
 | [`input.packs`](../src/accounts/src/domain/crew.rs) | Number of barracks expansion packs requested. |
 | [`input.requested`](../src/accounts/src/domain/crew.rs) | Amount of free XP requested for crew training. |
 | [`input.course`](../src/accounts/src/domain/crew.rs) | Perk-reset course code: `0` free (80% reuse), `1` credits (90%), `2` gold (100%), `4` 100,000 credits (100%); other codes are rejected. |
@@ -849,6 +866,23 @@ HTTP response. It omits browser span contents, origins and collector URLs.
 | `input.chat.channel`, `input.text.bytes`, `output.recipients.count`, `output.outcome` | For a broadcast, the recognized channel and submitted byte count are recorded before the audience and text checks. An invalid channel selector records the byte count alone. After broadcast delivery, the count is the number of successful native enqueues. The outcome records delivery or the rejection reason. Message bodies, history and raw arguments are omitted. [Messenger handler](../src/battles/src/infrastructure/battle_chat.rs) |
 | `input.battle.id`, `input.participant.id`, `input.messenger.action`, `input.request_id`, `input.ping.target_id`, `output.recipients.count`, `output.outcome` | [Tactical commands](../src/battles/src/infrastructure/tactical_pings.rs) record the inbound target, action and correlation, the number of native recipients and the validation or delivery result. The target's meaning depends on the action and can be a vehicle, cell, location marker or base identifier. |
 | `input.battle.id`, `input.participant.id`, `input.team`, `input.marker.remove`, `output.markers.count` | [Prebattle waypoint delivery](../src/battles/src/infrastructure/prebattle_markers.rs) records the destination arena, seat and team, whether the markers were removed, and how many markers were queued before completion or failure. |
+
+## Post-battle reports
+
+The [account settlement fields](../src/accounts/src/application/garage/battle.rs)
+appear with the other Accounts operations above. Delivery uses the same
+positive 64-bit `input.arena.id` across contexts. Its low word is the arena
+creation time in Unix seconds. `input.battle.id` is the server-local space ID.
+
+| Operation and source | Fields and emission conditions |
+| --- | --- |
+| [`battles.publish_results`](../src/battles/src/infrastructure/scores.rs) | `input.battle.id`, `input.arena.id` and `input.players.count` identify the frozen roster. `output.battle.winner_team` is the native team or zero for a draw. `output.battle.finish_reason` is the native reason code. `output.battle.duration_seconds` is rounded combat time, zero before combat. `output.battle.damage_hp` and `output.battle.kills` sum damage to enemies in HP and enemies destroyed. `output.outcome` records `queued` or `delivery_failed`. |
+| [`player_sessions.queue_battle_results`](../src/player-sessions/src/infrastructure/gateway/battle_results.rs) | `input.battle.id`, `input.arena.id`, `input.players.count` and `output.players.count` count roster entries before selection and reports queued. |
+| [`player_sessions.prepare_battle_report`](../src/player-sessions/src/infrastructure/gateway/battle_results.rs) | `input.battle.id`, `input.arena.id`, `input.participant.id` and `user.id` identify the arena, generation and account. `output.outcome` distinguishes `streamed`, `departed`, `failed` during preparation and `delivery_failed` during transport. On a previously committed payout `output.cache_recovery` records `session_refreshed`, `ticket_refreshed`, `reconnect` or `unneeded` after [checking the current garage](../src/player-sessions/src/infrastructure/gateway/account_updates.rs). |
+| [`player_sessions.encode_battle_results`](../src/player-sessions/src/infrastructure/gateway/battle_results/codec.rs) | `input.arena.id`, `input.players.count`, `user.id` and `user.name` identify the roster and recipient. `output.bytes` is the compressed report size on success. |
+| [`player_sessions.avatar_report`](../src/player-sessions/src/infrastructure/gateway/battle_results.rs) | `input.request_id` is stream 100, `output.bytes` counts compressed bytes and `output.delivery` is `sent` on success. [Avatar confirmation](../src/battles/src/infrastructure/mercury.rs) records `output.outcome=battle_results_received` on the command. |
+| [`player_sessions.request_battle_report`](../src/player-sessions/src/infrastructure/gateway/battle_results/notifications.rs) | `input.entity_id`, `user.id` when available and `input.request_id` identify the garage and native Account or chat request. A read or acknowledgement adds `input.arena.id`. `output.outcome` is `streamed`, `missing`, `acknowledged`, `unchanged`, `notified`, `busy`, `stale`, `failed` or `delivery_failed`. The [dispatcher](../src/player-sessions/src/infrastructure/gateway/commands.rs) rejects invalid parameters with `invalid_report_request`. |
+| [`player_sessions.notify_battle_result`](../src/player-sessions/src/infrastructure/gateway/battle_results/notifications.rs) | `input.request_id` is the chat request or −1 on a live push. `input.entity_id`, `input.arena.id` and `input.bytes` identify the destination, arena and stored summary length in bytes. `output.delivery` distinguishes `sent` and `duplicate`. |
 
 ## Random Battle matchmaking
 

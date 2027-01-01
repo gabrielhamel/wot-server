@@ -12,6 +12,10 @@ fn arena(ground: terrain::Terrain, obstacles: obstacles::Scenery) -> Battle {
     let ground = Arc::new(ground);
     let physics = physics::ArenaPhysics::new(&ground, &obstacles, bounds, parameters).unwrap();
     Battle {
+        mode: BattleMode::Training,
+        arena_unique_id: (1 << 32) | 1,
+        arena_create_time: 0,
+        combat_started: None,
         scenery_shot_rules: Default::default(),
         parameters,
         map: ArenaMap {
@@ -75,6 +79,7 @@ pub(super) fn with_scene(
 
 pub(super) fn activate(battle: &mut Battle) {
     battle.round.phase = RoundPhase::Battle;
+    battle.combat_started = Some(battle.started_at);
     let visible = battle
         .players
         .values()
@@ -107,6 +112,10 @@ pub(super) fn participant(seat: u32, team: u8) -> Participant {
         properties: Vec::new(),
     };
     Participant {
+        score: Default::default(),
+        mileage_metres: 0.0,
+        destroyed_at: None,
+        stunned_by: None,
         crew_size: player.vehicle.crew_size,
         visible_vehicles: HashSet::new(),
         minimap_positions: HashMap::new(),

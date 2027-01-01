@@ -4,6 +4,7 @@ use super::avatar::{
 use super::*;
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike, FireOrigin};
+use crate::domain::score;
 
 #[derive(Clone)]
 pub(super) struct ActiveFire {
@@ -125,6 +126,10 @@ impl Participant {
         cause: &tracing::Span,
     ) -> (i16, i16) {
         let (previous, health) = self.tank.hit(damage, now);
+        self.score.damage_received = self
+            .score
+            .damage_received
+            .saturating_add(u32::from(previous.saturating_sub(health).unsigned_abs()));
         if health < previous && self.tank.parameters.regeneration {
             if let Some(pending) = self.regeneration_span.take() {
                 pending.record(
@@ -148,6 +153,7 @@ impl Participant {
             }
         }
         if previous > 0 && health == 0 {
+            self.destroyed_at = Some(now);
             self.cancelled_repairs = self.tank.condition.cancel_repairs();
             self.device_repair_parent = None;
             self.device_hud_repair_parents = Default::default();
@@ -217,6 +223,13 @@ impl Battle {
             },
         };
         player.death = Some(death);
+        let victim_team = player.team;
+        if reason == avatar::DROWNING_ATTACK_REASON {
+            player.score.damage_received = player
+                .score
+                .damage_received
+                .saturating_sub(u32::from(previous.unsigned_abs()));
+        }
         self.pings.vehicle_destroyed(victim, death.victim);
         let health = player.visible_health();
         let row = player.roster_row;
@@ -244,6 +257,7 @@ impl Battle {
                 delivery.disconnect(victim);
             }
         }
+        self.score_death(death.victim, victim_team, attacker, reason);
         self.stop_destroyed_vehicle_hazards(delivery, wire, victim, reason);
         self.pending_spotting_alerts.remove(&death.victim);
         if let Some(target) = self.players.get(&victim).filter(|target| target.departed) {
@@ -682,6 +696,20 @@ impl Battle {
             span.record("output.damage", previous - health);
             span.record("output.fire.ended", ended);
             span.in_scope(|| {
+                if let Some(player) = self.players.get(&victim) {
+                    self.score_hit(
+                        attacker,
+                        victim,
+                        score::Hit {
+                            contact: score::Contact::Fire,
+                            hp: (previous - health) as u16,
+                            crits: 0,
+                            ignited: false,
+                            stun_seconds: 0.0,
+                        },
+                        player.support(now),
+                    );
+                }
                 self.publish_spotting_assist(
                     delivery,
                     attacker,

@@ -155,8 +155,15 @@ async fn exercise_match(server: &mut player_fixture::TestServer) {
             (stream, clients, stop, batches, countdown)
         });
         let peer = garage_driver(driver, &script, login, &login_name, public.clone());
-        let opponent = garage_driver("Matched Opponent", &script, login, &opponent_login, public);
-        let arena = exercise_queue(&script, peer, opponent, starting_tag);
+        let opponent = garage_driver(
+            "Matched Opponent",
+            &script,
+            login,
+            &opponent_login,
+            public.clone(),
+        );
+        let (mut peer, mut opponent) = exercise_queue(&script, peer, opponent, starting_tag);
+        let arena = peer.asks(|p| p.cell.as_ref().unwrap().space_id);
         let (_stream, mut clients, stop, _batches, countdown) = runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(10), seats)
                 .await
@@ -166,7 +173,7 @@ async fn exercise_match(server: &mut player_fixture::TestServer) {
         assert!(
             countdown
                 .iter()
-                .all(|&(battle, vehicle)| u64::from(battle) == arena && vehicle != 0)
+                .all(|&(battle, vehicle)| battle == arena && vehicle != 0)
         );
         stop.send(true).unwrap();
         runtime.block_on(async {
@@ -174,6 +181,17 @@ async fn exercise_match(server: &mut player_fixture::TestServer) {
                 session.unwrap().unwrap();
             }
         });
+        let layout = resources.battle_result_layout().unwrap();
+        let committed = super::battle_results_flow::finish_random(
+            &script,
+            &layout,
+            &mut peer,
+            &mut opponent,
+            account,
+            opponent_account,
+        );
+        let mut reconnected = garage_driver(driver, &script, login, &login_name, public);
+        super::battle_results_flow::check_reconnect(&mut reconnected, &script, &committed);
     })
     .await;
     stop.store(true, Ordering::Relaxed);
@@ -336,7 +354,7 @@ fn exercise_queue(
     mut driver: Actor<Peer>,
     mut opponent: Actor<Peer>,
     starting_tag: [i32; 2],
-) -> u64 {
+) -> (Actor<Peer>, Actor<Peer>) {
     driver.attempts_to(join_queue(script, 9999, 0, "onEnqueueFailure"));
     driver.attempts_to(join_queue(script, 1, 0, "onEnqueued"));
     driver.attempts_to(check_queue_size(script, 1));
@@ -369,7 +387,7 @@ fn exercise_queue(
         let frames = peer.avatar_position_frames;
         peer.until(script, |session| session.avatar_position_frames > frames);
     });
-    driver.asks(|peer| peer.entered_arena.unwrap().0)
+    (driver, opponent)
 }
 
 fn assert_driver_spawn(script: &ScriptDispatch, peer: &mut Peer) {
@@ -624,6 +642,7 @@ fn assert_queue_trace(account: i64, opponent: i64, starting_tag: [i32; 2]) {
                 && has(s, "output.delivery", "sent"))
     );
     assert_ready_trace(&spans, account, opponent, launch);
+    super::battle_results_flow::assert_traces(&spans, account);
 }
 
 fn assert_ready_trace(spans: &[SpanData], account: i64, opponent: i64, launch: &SpanData) {

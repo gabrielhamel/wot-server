@@ -76,5 +76,7 @@ pub enum NativeElement {
     NrlData(NrlData),
     ApplyNrlUpdate,
     ApplyNrlUnlink,
+    ResourceHeader(client::ResourceHeader),
+    ResourceFragment(client::ResourceFragment),
     ResetEntities(ResetEntities),
 }

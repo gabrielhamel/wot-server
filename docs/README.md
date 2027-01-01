@@ -43,6 +43,7 @@ establish compatibility with the current client.
 | Hosted lobbies, invitations, rosters and team readiness | [Training Rooms](../src/training-rooms/README.md) |
 | World of Tanks gameplay rules and current server coverage | [Battle mechanics](battle-mechanics.md) |
 | Vehicle ramming damage, contact armor and loadout modifiers | [Vehicle ramming](ramming.md) |
+| Post-battle scores, private reports and garage retrieval | [Native post-battle reports](battle-results-wire.md) |
 | Inspecting official-client battle recordings and measuring movement | [Battle replay research](battle-replays.md) |
 | Managing crew, perks, training and barracks | [Garage crew](crew.md) |
 | Viewing and selling unmounted stock | [Garage Depot](depot.md) |

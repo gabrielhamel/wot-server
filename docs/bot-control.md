@@ -58,7 +58,10 @@ If the connector runs on another network, provide routes to both listeners.
    trimming and no control characters. `Registered` returns the connector
    session ID used by the dashboard. A reconnect always gets a new ID.
 2. On launch, Player Sessions reserves capacity and generates a participant
-   ID and a public roster identity for each temporary seat. Accounts projects
+   ID and a public roster identity for each temporary seat. Public IDs count
+   down from the largest exactly representable JavaScript safe integer.
+   This keeps adjacent IDs distinct in the native Gameface results table.
+   Accounts projects
    the selected tank and loadout from the catalog. No account, password,
    inventory or garage record is created.
 3. After arena preparation succeeds, each remote seat receives a `Connect`
@@ -98,6 +101,14 @@ Each method carries its actual target, exposed slot, name and complete script
 arguments. Repeated properties and effects stay in order. A seat learns only
 what its own channel receives. Keep each session's stream separate, including
 the early bundles that precede assignment of the vehicle entity ID.
+
+The arena identity for the controller is the space ID from
+`CreateCellPlayer`. The current Avatar also has a distinct 64-bit arena
+cache key. When the round closes, each connected combatant receives its own
+[native report](battle-results-wire.md) as a `ResourceHeader` and
+`ResourceFragment` packets on stream 100. The connector preserves those
+elements, including the final public roster and that seat’s private scores.
+Temporary seats have no garage balance to update.
 
 The controller can send all battle operations handled by the server, including
 battle chat, map pings, settings, simultaneous movement inputs and camera

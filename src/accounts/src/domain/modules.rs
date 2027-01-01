@@ -25,6 +25,8 @@ pub enum ModuleKind {
 pub struct ProgressionState {
     pub cosmetics: super::CosmeticState,
     pub premium_expires_at: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) first_victories: BTreeMap<u32, BTreeSet<i32>>,
     pub unlocks: BTreeSet<i32>,
     pub vehicle_xp: BTreeMap<i32, i64>,
     pub depot: BTreeMap<i32, u32>,

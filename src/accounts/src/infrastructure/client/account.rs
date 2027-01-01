@@ -254,7 +254,7 @@ impl AccountData {
             "berths": (self.balances.berths),
             "unlocks": (set(unlocks.collect())),
             "eliteVehicles": (set(self.elite_vehicles.iter().copied().map(Value::from).collect())),
-            "multipliedXPVehs": (set(BTreeSet::new())),
+            "multipliedXPVehs": (set(self.progression.multiplied_vehicles().map(Value::from).collect())),
             "multipliedRankedBattlesVehs": (set(BTreeSet::new())),
             "vehTypeXP": (Value::Dict(self.progression.vehicle_xp.iter().map(|(&id,&xp)|(Value::from(id),Value::from(xp))).collect())),
             "vehTypeLocks": {},

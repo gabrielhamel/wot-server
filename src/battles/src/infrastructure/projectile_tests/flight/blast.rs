@@ -80,6 +80,12 @@ fn ground_blast_can_critical_a_track_without_removing_hull_hp() {
         ));
         let tank = &battle.players[&VICTIM].tank;
         assert_eq!(tank.health, 100);
+        let score = &battle.players[&SHOOTER].score;
+        assert_eq!(
+            (score.damaged, score.damaged_hp, score.explosion_hits),
+            (1, 0, 1)
+        );
+        assert_eq!(score.details[&22].crits, 0x10);
         assert!(matches!(
             tank.condition.damage_state(Device::TrackLeft),
             Some(DeviceDamage::Critical)

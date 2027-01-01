@@ -160,6 +160,7 @@ entity_schema! {
             fn messenger_onActionByClient_chat2(action: i16, request: u16, args: MessengerArgs);
             fn setClientReady();
             fn leaveArena();
+            fn confirmBattleResultsReceiving();
         }
     }
 }

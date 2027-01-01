@@ -107,6 +107,69 @@ Player Sessions delivers the committed
 projection and receipt. Server composition creates these services through
 the [PostgreSQL entry point](src/postgres.rs).
 
+## Battle settlement
+
+At admission, Player Sessions takes a [participation snapshot](src/application/garage/battle.rs)
+for each owned Random Battle vehicle. It includes the account, vehicle, crew,
+training mode, Premium Account expiry, directive and equipped repair rates.
+When the battle ends, Player Sessions supplies the contributions and base
+awards from Battles. Accounts decides the [payout](src/domain/battle.rs)
+against the latest garage revision. Training reports carry zero awards and
+expenses and preserve that revision.
+
+* The account's Premium entitlement at arena creation adds 50% to credits
+  and XP. Free XP starts at 5% of base Combat XP, rounded to the closest
+  integer before the account bonus. The Courageous Resistance component
+  rounds separately. [Replay 1544](../../docs/replay-samples/wotlytics-1544.wotreplay)
+  records 690 ordinary XP and 413 achievement XP, giving 35 plus 21 Free XP
+  before Premium. A vehicle's first eligible victory
+  doubles the XP subtotals. The vehicle's `premiumVehicleXPFactor` adds a
+  separate Combat XP bonus based on the subtotal before doubling. The roster
+  applies [Crew XP and accelerated training](../../docs/crew.md#battle-xp-routing).
+* The server uses the arena's UTC creation day for daily victories. The
+  progression record keeps two days of winning vehicle types for rounds
+  straddling midnight. Both full garage caches and progression diffs publish
+  today's `multipliedXPVehs` set.
+* [Vehicle service](src/domain/battle/service.rs) charges repairs against
+  available credits, then resupplies ammunition and used kits from depot
+  stock before buying replacements with credits. Unaffordable supplies
+  leave the vehicle partially loaded. A used kit counts once per battle.
+  Consumables and directives honor the vehicle's auto-resupply flags.
+  Directive purchases use the catalog's credits or bonds price.
+* Players can return to the garage before their battle ends. If they
+  unload an item or sell the vehicle, service still consumes the supplies
+  used in battle from the Depot. For missing stock it charges the normal
+  replacement cost when affordable. This preserves the new loadout and
+  never reinstalls an item on a sold vehicle.
+* [Catalog projection](src/infrastructure/client/module_defs.rs) reads
+  `repairCost` from the hull's vehicle definition and the mounted modules.
+  The server rounds the total up to whole credits and caps module HP loss at
+  the difference between full and regenerated HP. The reference client's
+  [maximum repair calculation](../../docs/references/wot-src/sources/res/scripts/common/items/vehicles.py)
+  and [device cap](../../docs/references/wot-src/sources/res/scripts/common/items/components/shared_components.py)
+  support these components. Rounding and the treatment of repaired modules
+  are inferred. For [replay 1344](../../docs/replay-samples/wotlytics-1344.wotreplay),
+  908 HP at 9 credits plus two 50 HP track repairs at 7.5 would match
+  8,922 credits. The total alone cannot identify the damaged modules.
+
+The [transaction](src/infrastructure/postgres/battle_reports.rs) saves the
+per-account report and garage changes under a unique account and arena pair.
+A concurrent revision change rolls back the report and triggers a new plan.
+Stale revisions and transient PostgreSQL failures share a limit of four
+attempts. Connection errors, pool timeouts, serialization failures
+and deadlocks use a short increasing delay before retrying. Other failures
+stop immediately. If a commit succeeded but the connection failed before
+confirmation, a retry returns the saved report and the latest garage snapshot
+so Player Sessions can refresh a stale session without a second award.
+
+The latest 50 reports retain their details and notifications.
+Older rows retain the key for duplicate
+detection. Each read and acknowledgement requires both the account and arena
+IDs. The garage can retrieve up to 10 unread notifications at a time.
+Acknowledgement leaves the details available.
+
+## Persistence
+
 Accounts owns the `accounts` PostgreSQL schema and its
 [embedded migrations](src/infrastructure/migrations/). It owns identity and Garage
 in this deployment and keeps initial garage provisioning atomic with account
@@ -135,6 +198,9 @@ client formats.
 | Equipment components | Balance used for paid demounting of level 2 and 3 Experimental equipment. The client calls it `equipCoin`. |
 | Ammunition proposal | Validated next snapshot and purchase receipt, committed against its source revision. |
 | Garage projection | Compressed Python cache derived from a snapshot and client definitions. |
+| Battle participation | Captured garage facts identifying the vehicle and crew eligible for a Random Battle payout. |
+| Battle payout | Gross awards, per-member XP and actual service expenses for one participant. |
+| Battle report | An account's encoded detail and notification payloads for a completed arena. |
 | Battle vehicle | An owned or custom loadout projected for battle with the encoded descriptor, seasonal outfits, health, crew size, loaded ammunition, and performance from the equipped modules and supported mobility modifiers. Performance includes mounted wheel centres, widths and radii, shell ballistics, explosive and stun definitions, armor meshes, equipped turret bounds, engine compartment anchors, device health, and ramming modifiers from Spall Liner, Controlled Impact and battle-only loadout overrides. Controlled Impact supplies independent hull and suspension damage factors. |
 | Admin battle readiness | An owned catalog vehicle must be eligible for battle and have an active crew member in every seat. |
 | Custom battle loadout | An in-memory catalog tank for one player or bot in a single battle with stock modules by default, compatible module changes, optional equipment and consumables, per-seat perks and perk efficiency, an HP override, and configurable ammunition. |

@@ -86,6 +86,12 @@ impl<'a> MercuryArena<'a> {
                 )))
             }
             Ok((_, AvatarBase::LeaveArena {})) => Some(AvatarCommand::Leave),
+            Ok((_, AvatarBase::ConfirmBattleResultsReceiving {})) => {
+                event
+                    .span
+                    .record("output.outcome", "battle_results_received");
+                None
+            }
             Err(error) => {
                 let outcome = if matches!(error, MethodDecodeError::Unimplemented) {
                     "unimplemented"

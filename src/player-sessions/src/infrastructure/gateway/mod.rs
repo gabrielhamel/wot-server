@@ -18,6 +18,7 @@ mod account_updates;
 mod admin_battles;
 mod admission;
 mod ammunition;
+mod battle_results;
 mod battles;
 mod commands;
 mod cosmetics;
@@ -115,6 +116,8 @@ struct Session {
     crew_running: bool,
     crew_queue: VecDeque<crew::QueuedCrewCommand>,
     training_chat_budget: RequestBudget,
+    result_requests: RequestBudget,
+    notified_results: VecDeque<u64>,
     training_chat_next: Instant,
 }
 
@@ -142,6 +145,7 @@ enum Completion {
         attempt: LoginAttempt,
         result: Result<Box<PreparedAccount>>,
     },
+    BattleResults(battle_results::Completion),
     Ammunition(ammunition::Completion),
     Progression(progression::Completion),
     Settings(settings::Completion),
@@ -164,6 +168,7 @@ pub struct Gateway {
     connectors: crate::contract::BotConnectors,
     temporary: temporary::TemporarySessions,
     battle_worker: BattleWorker,
+    results: battle_results::Results,
     pending_battles: HashMap<BattlePreparationId, PendingBattle>,
     admin_battle_requests:
         tokio::sync::mpsc::Receiver<crate::application::admin_battles::BattleRequest>,
@@ -261,6 +266,7 @@ impl Gateway {
             connectors,
             temporary: Default::default(),
             battle_worker,
+            results: battle_results::Results::new(resources)?,
             pending_battles: HashMap::new(),
             admin_battles,
             admin_battle_requests,
@@ -334,6 +340,7 @@ impl Gateway {
                 let TracedCompletion { parent, value } = completion;
                 parent.in_scope(|| self.complete(value));
             }
+            self.start_results();
             self.resume_logins();
             if let Ok(request) = self.grants.try_recv() {
                 self.start_grant(request);
@@ -396,11 +403,12 @@ impl Gateway {
         if let Some(metrics) = &self.metrics {
             metrics.record_counts(0, 0, 0);
         }
+        let settlements = self.finish_settlements();
         if let Err(error) = self.battle_worker.shutdown(&self.runtime) {
             error!(%error, "Battle worker failed");
         }
         info!("Garage gateway stopped");
-        Ok(())
+        settlements
     }
 
     fn authenticate(&mut self, event: login::LoginEvent) {
@@ -529,6 +537,7 @@ impl Gateway {
             }
             Completion::Login { attempt, result } => self.complete_login(attempt, result),
             Completion::Progression(completion) => self.complete_progression(completion),
+            Completion::BattleResults(completion) => self.complete_result(completion),
             Completion::Ammunition(completion) => self.complete_ammunition(completion),
             Completion::Grant(completion) => self.complete_grant(completion),
             Completion::Store(completion) => self.complete_store(completion),
@@ -567,6 +576,8 @@ impl Gateway {
                     crew_running: false,
                     crew_queue: VecDeque::new(),
                     training_chat_budget: RequestBudget::default(),
+                    result_requests: RequestBudget::default(),
+                    notified_results: VecDeque::new(),
                     training_chat_next: Instant::now(),
                 },
             );

@@ -85,7 +85,7 @@ impl Battle {
                         request: 0,
                         args: MessengerArgs {
                             int32Arg1: entry.id,
-                            int64Arg1: i64::from(battle_id),
+                            int64Arg1: i64::try_from(self.arena_unique_id)?,
                             strArg1: Bytes(name.as_bytes().to_vec()),
                             strArg2: Bytes(position),
                             ..Default::default()

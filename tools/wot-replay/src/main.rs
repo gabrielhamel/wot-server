@@ -23,6 +23,8 @@ struct Args {
 enum Command {
     /// Print capture metadata and counts by record type and payload size.
     Summary { file: PathBuf },
+    /// Print final vehicle scores and recorder earnings without reading playback data.
+    Scores { file: PathBuf },
     /// Print the type, clock and raw payload at selected inflated record offsets.
     Records {
         file: PathBuf,
@@ -53,6 +55,12 @@ struct RecordCount {
 fn main() -> Result<()> {
     let mut output = BufWriter::new(io::stdout().lock());
     match Args::parse().command {
+        Command::Scores { file } => {
+            let scores = replay::scores::open(&file)
+                .with_context(|| format!("reading scores from {}", file.display()))?;
+            serde_json::to_writer(&mut output, &scores)?;
+            writeln!(output)?;
+        }
         Command::Summary { file } => {
             let replay =
                 Replay::open(&file).with_context(|| format!("reading {}", file.display()))?;

@@ -2,7 +2,7 @@ use super::*;
 
 impl Battle {
     pub(in crate::infrastructure) fn publish_spotting_assist(
-        &self,
+        &mut self,
         delivery: &mut impl ArenaDelivery,
         attacker: u32,
         target: u32,
@@ -18,6 +18,23 @@ impl Battle {
         }
         sources.sort_unstable();
         let count = sources.len();
+        let share = |index: usize| {
+            usize::from(damage) / count + usize::from(index < usize::from(damage) % count)
+        };
+        for player in self.players.values_mut() {
+            if player.vehicle.entity_id == attacker {
+                player.score.ally_spotted_damage = player
+                    .score
+                    .ally_spotted_damage
+                    .saturating_add(u32::from(damage));
+            } else if let Ok(index) = sources.binary_search(&player.vehicle.entity_id) {
+                player.score.assist(
+                    target,
+                    share(index) as u32,
+                    crate::domain::score::Assist::Radio,
+                );
+            }
+        }
         let span = tracing::info_span!(
             "battles.spotting_assist",
             ddd.bounded_context.name = "battles",
@@ -40,8 +57,7 @@ impl Battle {
                 let Ok(index) = sources.binary_search(&viewer.feedback_vehicle()) else {
                     continue;
                 };
-                let amount =
-                    usize::from(damage) / count + usize::from(index < usize::from(damage) % count);
+                let amount = share(index);
                 if amount == 0 {
                     continue;
                 }

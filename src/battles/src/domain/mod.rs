@@ -11,8 +11,10 @@ pub(super) mod movement;
 pub(super) mod parameters;
 pub(super) mod ramming;
 pub(super) mod recovery;
+pub(crate) mod score;
 mod shot_dispersion;
 
+mod rewards;
 pub(super) mod round;
 pub(super) mod vehicle;
 

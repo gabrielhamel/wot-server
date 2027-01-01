@@ -9,6 +9,7 @@ pub use super::application::{
     ProgressionCommand,
     inspection::{GarageInspection, PlayerGarage},
 };
+pub use super::domain::BattlePayout;
 pub use super::domain::{
     AmmoError, ConsumableSelection, CosmeticChange, CrewCommand, CrewRecruitment, EquipmentChange,
     EquipmentUpgradeSource, GrantCurrency, GrantError, GrantOperationId, MAX_CONSUMABLE_SLOTS,
@@ -29,6 +30,7 @@ pub use super::offer_fulfillment::{
 
 /// Garage reads and atomic, revision-checked writes.
 pub mod garage {
+    pub use crate::application::garage::battle::{BattleReport, SettledBattle};
     pub use crate::application::{
         garage::{
             CommittedGarageChange, DepotStockItem, GarageCommands, GarageCommit, GarageDelta,
@@ -36,6 +38,7 @@ pub mod garage {
         },
         queries::GarageQueries,
     };
+    pub use crate::domain::{BattleParticipation, BattleSettlement};
 }
 
 use super::AccountSnapshot;

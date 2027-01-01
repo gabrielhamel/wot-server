@@ -163,6 +163,12 @@ confirm to replace the current form. Reset only clears unsaved edits.
 If a battle starts and the server cannot confirm the history write, the
 dashboard shows a warning. Starting again would create another battle.
 
+**Battle scores** controls the distance thresholds for close combat and
+sniper damage. **Random Battle rewards** lists the coefficients used to
+calculate base XP and credits. Dashboard launches are Training battles.
+Adjusting a reward value for a Training launch never pays out credits or
+changes a garage. See [server scoring](battle-mechanics.md#server-scoring-and-settlement).
+
 All battles use Rapier. Under **Hull physics**, adjust suspension, lateral grip, the maximum obstacle height relative to track or wheel height, and the fallback track height for missing geometry. A maximum obstacle height of zero disables assisted climbing. See [battle physics and tuning](battle-mechanics.md#rapier-hull-physics).
 
 Under **Fall damage**, set the minimum time airborne, safe downward landing

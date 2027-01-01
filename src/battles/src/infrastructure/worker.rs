@@ -13,7 +13,7 @@ use std::{
     net::SocketAddrV4,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -78,6 +78,10 @@ pub enum BattleOutput {
         departure: ParticipantDeparture,
         parent: Span,
     },
+    Results {
+        results: Box<crate::domain::score::BattleResults>,
+        parent: Span,
+    },
     RoundReturn {
         participants: Vec<(ParticipantId, ParticipantDeparture)>,
         parent: Span,
@@ -99,6 +103,7 @@ pub struct BattleWorker {
     preparation: PreparationWorker,
     active: Arc<AtomicUsize>,
     maps: BTreeMap<i32, Option<AvailableMap>>,
+    stopping: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -138,6 +143,8 @@ impl BattleWorker {
         let (outbox, outputs) = mpsc::channel(DELIVERY_CAPACITY);
         let active = Arc::new(AtomicUsize::new(0));
         let worker_active = Arc::clone(&active);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
         let simulation = BattleSimulation {
             active: Default::default(),
             engagements: Default::default(),
@@ -149,6 +156,7 @@ impl BattleWorker {
                 inbox,
                 QueuedDelivery::new(address, outbox),
                 &worker_active,
+                &stop,
                 &handle,
             );
         });
@@ -158,6 +166,7 @@ impl BattleWorker {
             preparation,
             active,
             maps,
+            stopping,
             task,
         }
     }
@@ -258,6 +267,20 @@ impl BattleWorker {
         self.active.load(Ordering::Relaxed)
     }
 
+    /// Stop at the next simulation boundary. Keep consuming the outbox so a
+    /// worker publishing a finished arena can complete even under backpressure.
+    pub fn drain_results(
+        &mut self,
+        mut receive: impl FnMut(Box<crate::contract::BattleResults>, Span),
+    ) {
+        self.stopping.store(true, Ordering::Relaxed);
+        while let Some(output) = self.outputs.blocking_recv() {
+            if let BattleOutput::Results { results, parent } = output {
+                receive(results, parent);
+            }
+        }
+    }
+
     pub fn shutdown(self, runtime: &Handle) -> Result<(), tokio::task::JoinError> {
         drop(self.commands);
         drop(self.outputs);
@@ -275,11 +298,12 @@ impl BattleSimulation {
         mut commands: mpsc::Receiver<TracedCommand>,
         mut delivery: QueuedDelivery,
         active: &AtomicUsize,
+        stopping: &AtomicBool,
         runtime: &Handle,
     ) {
         let mut deadline = Instant::now() + TICK;
         let mut entries = EntryJobs::new(ENTRY_CAPACITY, ENTRY_CONCURRENCY);
-        while !delivery.outbox.is_closed() {
+        while !delivery.outbox.is_closed() && !stopping.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now >= deadline {
                 if !self.active.is_empty() {
@@ -440,6 +464,7 @@ mod tests {
             }),
             active: Arc::new(AtomicUsize::new(0)),
             maps: BTreeMap::new(),
+            stopping: Arc::new(AtomicBool::new(false)),
             task: tokio::spawn(async {}),
         });
         let participant = ParticipantId(3);
@@ -463,6 +488,50 @@ mod tests {
             host.attempts_to(|worker| worker.disconnect(participant)),
             Err(BattleQueueError::Closed)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_drains_an_already_published_round() {
+        let handle = Handle::current();
+        let worker = BattleWorker::spawn(
+            &handle,
+            SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+            None,
+            BTreeMap::new(),
+            PreparationWorker::spawn(&handle, |_, _| {
+                Ok(BattlePreparation::Rejected(
+                    BattleLaunchRejection::ArenaUnavailable,
+                ))
+            }),
+        );
+        let mut host = wot_screenplay::Actor::named("Arena host").who_can(worker);
+        let (id, mut battle) = super::super::test_arena::active(&[1, 2]);
+        battle.round.load_timeout = Duration::ZERO;
+        host.attempts_to(|worker| worker.reserve_start())
+            .unwrap()
+            .start(PreparedBattle { id, battle });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while host.asks(|worker| worker.outputs.len()) < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::task::spawn_blocking(move || {
+            let mut worker = host.into_ability();
+            let mut received = Vec::new();
+            worker.drain_results(|results, _| {
+                received.push((
+                    results.battle_id,
+                    results.winner_team,
+                    results.finish_reason,
+                ))
+            });
+            worker.shutdown(&handle).unwrap();
+            assert_eq!(received, [(id, 0, 3)]);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

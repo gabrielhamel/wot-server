@@ -174,13 +174,14 @@ impl ArenaWire {
         schema.sixth_sense_message(controls::OWN_ENTITY_NODE)?;
         schema.sixth_sense_message(controls::OBSERVED_ENTITY_NODE)?;
         schema.validate_scenery()?;
-        schema.entry(1, 1, BattleMode::Training, &sample, &[&sample])?;
+        schema.entry(1, 1, 1, BattleMode::Training, &sample, &[&sample])?;
         Ok(schema)
     }
 
     pub(super) fn entry(
         &self,
         space_id: u32,
+        arena_unique_id: u64,
         arena_type: i32,
         mode: BattleMode,
         player: &Entrant,
@@ -238,7 +239,7 @@ impl ArenaWire {
                         ],
                     )?,
                 ),
-                ("arenaUniqueID", WireValue::UInt64(u64::from(space_id))),
+                ("arenaUniqueID", WireValue::UInt64(arena_unique_id)),
                 ("arenaTypeID", WireValue::Int32(arena_type)),
                 ("arenaBonusType", WireValue::UInt8(bonus_type)),
                 ("arenaGuiType", WireValue::UInt8(gui_type)),
@@ -456,13 +457,7 @@ impl ArenaWire {
                         ("team", WireValue::Int8(i8::try_from(player.team)?)),
                         (
                             "prebattleID",
-                            id(
-                                &rows.ty,
-                                "prebattleID",
-                                player.tactical_unit.map_or(0, |unit| {
-                                    u32::from(u16::from_be_bytes([player.team, unit.get()]))
-                                }),
-                            )?,
+                            id(&rows.ty, "prebattleID", player.prebattle_id())?,
                         ),
                         (
                             "accountDBID",

@@ -22,6 +22,16 @@ empty. Layout, stock, balances, and any shell
 changes commit under one PostgreSQL revision check. A rejected part of a
 combined layout leaves the whole account unchanged.
 
+After a Random Battle, [vehicle service](../src/accounts/src/domain/battle/service.rs)
+consumes one copy of each activated repair kit, first aid kit or extinguisher.
+Using the same kit after a cooldown still costs one copy. Food and fuel
+(`stimulator` and `fuel` in the item catalog) apply passively and count
+once per battle. With auto-resupply enabled, the server uses Depot stock
+then available credits. A used slot stays empty when replacements are
+unavailable or auto-resupply is off. A kit removed before settlement
+comes from the Depot or available credits, preserving any new equipment.
+Training preserves the garage layout.
+
 ## Client contract
 
 The following layout arguments are passed to `CMD_SET_AND_FILL_LAYOUTS` (108)
@@ -70,5 +80,5 @@ The [PostgreSQL garage test](testing.md#postgresql-garage-integration) verifies
 encrypted requests and responses with the installed catalog. It applies the
 Small First Aid Kit, Automatic Fire Extinguisher and Large Repair Kit to an
 ISU-130 for 43,000 credits and verifies the cache after reconnect. The running
-game UI has not been checked. In-battle activation, effects, cooldowns,
-consumption, and automatic restocking after battle require a battle lifecycle.
+game UI has not been checked. [Settlement tests](../src/accounts/src/domain/battle/tests.rs)
+cover used kits, passive supplies, disabled auto-resupply and Depot stock.

@@ -2,7 +2,6 @@ use super::*;
 use crate::application::GarageMutation;
 use crate::infrastructure::postgres::PostgresAccounts;
 use crate::{AccountRepository, AccountSnapshot, GrantCurrency};
-use sqlx::migrate::Migrate;
 use wot_screenplay::Actor;
 
 fn grant_bonds(amount: i64) -> PlayerGrant {
@@ -51,27 +50,7 @@ fn receipt_for(
 #[tokio::test]
 #[ignore = "Requires WOT_TEST_DATABASE_URL; uses temporary accounts in that database"]
 async fn grant_receipts_serialize_retries_and_roll_back_stale_operations() {
-    let pool = PgPool::connect(&std::env::var("WOT_TEST_DATABASE_URL").unwrap())
-        .await
-        .unwrap();
-    let mut migration = pool.acquire().await.unwrap();
-    migration.close_on_drop();
-    migration.lock().await.unwrap();
-    sqlx::query("CREATE SCHEMA IF NOT EXISTS accounts")
-        .execute(&mut *migration)
-        .await
-        .unwrap();
-    sqlx::query("SET search_path TO accounts")
-        .execute(&mut *migration)
-        .await
-        .unwrap();
-    crate::postgres::migrations()
-        .run_direct(&mut *migration)
-        .await
-        .unwrap();
-    migration.unlock().await.unwrap();
-    drop(migration);
-
+    let pool = super::super::test_pool().await;
     let name = format!(
         "grant-receipt-{}",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()

@@ -588,16 +588,16 @@ impl CrewRecruitment {
 
 impl AccountSnapshot {
     /// Applies an award using the crew in seat order and the training flag captured for the battle.
-    #[cfg(test)]
-    #[tracing::instrument(name = "accounts.crew.award_battle_experience", skip_all, fields(ddd.bounded_context.name = "accounts", input.vehicle_type = vehicle_type, input.accelerated_training = accelerated_training, input.combat_xp = combat_xp, input.crew_xp = crew_xp), err)]
-    fn award_battle_experience(
+    #[tracing::instrument(name = "accounts.crew.award_battle_experience", skip_all, fields(ddd.bounded_context.name = "accounts", input.vehicle_type = vehicle_type, input.accelerated_training = accelerated_training, input.combat_xp = combat_xp, input.crew_xp = crew_xp, input.crew_xp_factor = crew_xp_factor), err)]
+    pub(super) fn award_battle_experience(
         &mut self,
         vehicle_type: i32,
         battle_crew: &[Option<i64>],
         accelerated_training: bool,
         combat_xp: u32,
         crew_xp: u32,
-    ) -> Result<(), ProgressionError> {
+        crew_xp_factor: f32,
+    ) -> Result<Vec<(i64, u32)>, ProgressionError> {
         let roster = &mut self.crew;
         let mut seen = BTreeSet::new();
         for id in battle_crew.iter().flatten().copied() {
@@ -634,6 +634,7 @@ impl AccountSnapshot {
                 .ok_or(ProgressionError::InvalidRequest)?;
             self.progression.vehicle_xp.insert(vehicle_type, xp);
         }
+        let mut awards = Vec::new();
         for id in seen {
             if let Some(member) = roster.members.get_mut(&id) {
                 let bonus = if bonus_recipient == Some(id) {
@@ -641,10 +642,13 @@ impl AccountSnapshot {
                 } else {
                     0
                 };
-                member.training.add_xp(crew_xp.saturating_add(bonus));
+                let scaled = f64::from(crew_xp.saturating_add(bonus)) * f64::from(crew_xp_factor);
+                let awarded = (scaled as u32).min(member.training.xp_capacity());
+                member.training.add_xp(awarded);
+                awards.push((id, awarded));
             }
         }
-        Ok(())
+        Ok(awards)
     }
 
     #[tracing::instrument(name = "accounts.crew.buy_berths", skip_all, fields(ddd.bounded_context.name = "accounts", input.packs = packs), err)]
@@ -931,7 +935,9 @@ mod tests {
         crew_xp: u32,
     ) -> impl FnOnce(&mut AccountSnapshot) -> Result<(), ProgressionError> {
         move |account| {
-            account.award_battle_experience(vehicle, seats, accelerated, combat_xp, crew_xp)
+            account
+                .award_battle_experience(vehicle, seats, accelerated, combat_xp, crew_xp, 1.0)
+                .map(drop)
         }
     }
 

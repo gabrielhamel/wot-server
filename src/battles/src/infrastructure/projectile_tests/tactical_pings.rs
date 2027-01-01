@@ -278,7 +278,7 @@ fn countdown_waypoints_have_team_scoped_ids_and_expire_on_early_finish() {
     for (peer, action, request, args) in chat.asks(messages) {
         assert_eq!((*action, *request), (79, 0));
         assert_eq!(args.int32Arg1, if *peer == SHOOTER { 0 } else { 1 });
-        assert_eq!(args.int64Arg1, i64::from(id));
+        assert_eq!(args.int64Arg1, battle.arena_unique_id as i64);
         assert_eq!(args.strArg1.0, sample.name.as_bytes());
         assert_eq!(
             args.strArg2.0,

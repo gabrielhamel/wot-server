@@ -8,6 +8,8 @@ use blowfish::cipher::{Block, BlockDecrypt, KeyInit};
 use flate2::{Decompress, FlushDecompress, Status};
 use serde::{Deserialize, Serialize};
 
+pub mod scores;
+
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
 const MAGIC: u32 = 0x1134_3212;
@@ -191,7 +193,7 @@ fn read_u8(input: &mut Cursor<&[u8]>) -> Result<u8> {
     Ok(u8::from_le_bytes(byte))
 }
 
-fn read_u32(input: &mut Cursor<&[u8]>) -> Result<u32> {
+fn read_u32(input: &mut impl Read) -> Result<u32> {
     let mut bytes = [0; 4];
     input.read_exact(&mut bytes)?;
     Ok(u32::from_le_bytes(bytes))

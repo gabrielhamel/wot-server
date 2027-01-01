@@ -28,8 +28,11 @@ The version 1 bundle contains `manifest.json` and a `res/` tree of selected
 definitions. The manifest requires a nonempty `game_version` from the installed
 client's `version.xml`. It also records which component client classes exist so
 Player Sessions can reconstruct network replication component IDs. The extractor
-checks the original package indexes for class presence and copies no Python
-bytecode.
+checks the original package indexes for class presence. It reads the client’s
+post-battle declarations to generate `res/scripts/battle_results.json`.
+The bundle carries only metadata for these declarations. Extraction never
+executes or copies Python bytecode. If an existing bundle lacks this file,
+regenerate it before starting the server.
 
 The extractor checks [required files](../tools/wot-extract/src/application/selection.rs)
 before creating the output directory. The server validates startup catalogs
@@ -41,6 +44,9 @@ an invalid record format fails the operation that reads it.
 
 - **Player Sessions** uses Packed XML aliases, entity and component lists and
   definitions, interfaces and extension descriptors for the protocol ABI.
+  Its [post-battle report encoder](battle-results-wire.md) uses the generated
+  field order, checksums and economic replay operands. The resource reader
+  validates the required fields when Player Sessions starts.
 - **Battles** requires the arena list, default settings and playable layouts in
   `scripts/arena_defs/`. It reads the starting background and engraving for
   vehicle dog tags from `scripts/item_defs/dog_tags/dog_tags.xml`.

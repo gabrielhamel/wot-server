@@ -108,6 +108,8 @@ fn targets(selection: Suite) -> Vec<Vec<&'static str>> {
                 "bot-quickybaby",
                 "-p",
                 "wot-battles",
+                "-p",
+                "wot-player-sessions",
                 "--features",
                 "wot-resources/catalog",
             ]);

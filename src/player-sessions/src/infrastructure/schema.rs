@@ -13,6 +13,7 @@ entity_schema! {
     pub Account {
         client {
             fn messenger_onActionByServer_chat2(action: i16, request: u16, args: MessengerArgs);
+            fn onChatAction(action: ChatAction);
             fn showGUI(ctx: Pickle);
             fn onKickedFromServer(reason: String, kind: u8, expires_at: u32);
             fn onArenaCreated();
@@ -34,6 +35,7 @@ entity_schema! {
         }
         base {
             fn messenger_onActionByClient_chat2(action: i16, request: u16, args: MessengerArgs);
+            fn chatCommandFromClient(request: i64, action: u8, channel: EntityId, int_arg: i64, short_arg: i16, first: Bytes, second: Bytes);
             fn doCmdStr(request_id: i16, cmd: i16, arg: String);
             fn doCmdInt(request_id: i16, cmd: i16, arg: i64);
             fn doCmdInt2(request_id: i16, cmd: i16, arg0: i64, arg1: i64);
@@ -45,6 +47,22 @@ entity_schema! {
             fn doCmdIntArrStrArr(request_id: i16, cmd: i16, ints: Vec<i64>, strings: Vec<Bytes>);
             fn requestToken(request_id: u16, token_type: u8);
         }
+    }
+}
+
+script_dict! {
+    pub struct ChatAction {
+        pub requestID: i64,
+        pub action: u8,
+        pub actionResponse: u8,
+        pub time: f64,
+        pub sentTime: f64,
+        pub channel: EntityId,
+        pub originator: i64,
+        pub originatorNickName: String,
+        pub group: u8,
+        pub data: Pickle,
+        pub flags: u8,
     }
 }
 

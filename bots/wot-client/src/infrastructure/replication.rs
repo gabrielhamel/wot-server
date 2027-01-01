@@ -210,7 +210,6 @@ impl<'a> World<'a> {
                         "Expected battle Avatar"
                     );
                     self.avatar = base.entity_id;
-                    self.seat.battle_id = number(base.entity_data.as_ref(), "arenaUniqueID")?;
                     self.map = number(base.entity_data.as_ref(), "arenaTypeID")?;
                     NativeElement::CreateBasePlayer(base)
                 }
@@ -274,6 +273,12 @@ impl<'a> World<'a> {
                         properties,
                     }
                 }
+                client::id::RESOURCE_HEADER => NativeElement::ResourceHeader(
+                    element.read_simple::<client::ResourceHeader>()?.element,
+                ),
+                client::id::RESOURCE_FRAGMENT => NativeElement::ResourceFragment(
+                    element.read_simple::<client::ResourceFragment>()?.element,
+                ),
                 ResetEntities::ID => {
                     let reset = element.read_simple::<ResetEntities>()?.element;
                     self.nrl.reset();

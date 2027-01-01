@@ -56,6 +56,15 @@ fn scouts_receive_first_spot_and_shared_damage_only_for_an_allys_radio_contact()
         official.attempts_to(launch_from_control);
         official.attempts_to(advance_shells_to(now + Duration::from_secs(1)));
         assert_eq!(official.asks(health_of(VICTIM)), 90);
+        assert_eq!(battle.players[&SHOOTER].score.ally_spotted_damage, 10);
+        assert_eq!(battle.players[&NEARBY_VICTIM].score.spotted, 1);
+        assert_eq!(battle.players[&SECOND_SCOUT].score.spotted, 0);
+        for scout in [NEARBY_VICTIM, SECOND_SCOUT] {
+            assert_eq!(
+                battle.players[&scout].score.details[&22].damage_assisted_radio,
+                5
+            );
+        }
         let five_hp = 0x0007_f800_0a00_fe10;
         assert_eq!(
             events_for_victim(&delivery, 1),

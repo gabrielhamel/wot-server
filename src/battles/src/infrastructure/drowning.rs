@@ -33,7 +33,7 @@ impl Participant {
             })
     }
 
-    fn active_track_attacker(&self, now: Instant) -> Option<u32> {
+    pub(super) fn active_track_attacker(&self, now: Instant) -> Option<u32> {
         crate::domain::devices::TRACKS
             .into_iter()
             .zip(self.tracked_by)

@@ -163,6 +163,14 @@ impl CatalogVehicle {
 }
 
 impl GarageCatalog {
+    pub(crate) fn service_prices(&self) -> crate::ServicePrices<'_> {
+        crate::ServicePrices {
+            shells: &self.shell_prices,
+            consumables: &self.consumables,
+            directives: &self.directives,
+        }
+    }
+
     #[tracing::instrument(name = "accounts.training_observer_descriptor", skip_all, fields(ddd.bounded_context.name = "accounts", output.bytes = self.observer_descriptor.as_ref().map(Vec::len)))]
     pub fn training_observer_descriptor(&self) -> Option<&[u8]> {
         self.observer_descriptor.as_deref()
@@ -286,6 +294,13 @@ impl GarageCatalog {
         span.record("output.outcome", "prepared");
         Ok(Some(crate::contract::BattleVehicle {
             vehicle_type_id: projected.descr.int_descr().to_int(),
+            tier: self
+                .offers
+                .get(&catalog.modules.rules.vehicle)
+                .and_then(|offer| offer.level)
+                .and_then(|level| u8::try_from(level).ok())
+                .context("Missing battle vehicle tier")?,
+            economics: catalog.modules.economics(&loadout),
             descriptor,
             fittings: wot_shared_kernel::BattleFittings {
                 chassis: loadout.get(&crate::ModuleKind::Chassis).copied(),

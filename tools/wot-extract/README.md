@@ -11,13 +11,14 @@ manifest writer and Packed XML reader.
 | --- | --- |
 | `presentation/` | Parse input and output paths and report the extraction result. |
 | `application/` | Select definitions, derive component class metadata and write a new bundle. |
-| `infrastructure/` | Index client packages and loose files, copy selected bytes, and publish vehicle armor meshes, hull descriptors with exhaust hardpoints, scenery collision meshes, structure dependencies numbered SpeedTree placements and team-specific prebattle waypoints. |
+| `infrastructure/` | Index client packages and loose files, derive [battle result layouts](src/infrastructure/results/) from script declarations, copy selected bytes, and publish vehicle armor meshes, hull descriptors with exhaust hardpoints, scenery collision meshes, structure dependencies numbered SpeedTree placements and team-specific prebattle waypoints. |
 
 | Term | Meaning |
 | --- | --- |
 | Resource key | Slash-separated path relative to the game's resource root. |
 | Extension | Named resource root with an `extension.xml` descriptor. |
 | Component client class | Presence of a compiled client script used to identify a networked component. |
+| Battle result layout | Ordered report fields, native checksums and the client’s economy operand index. |
 | Resource bundle | Selected definitions and the manifest describing their runtime metadata. |
 
 See the [extraction guide](../../docs/resources.md) for commands and deployment.

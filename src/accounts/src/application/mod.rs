@@ -20,7 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct AccountNotFound(pub i64);
 
 #[async_trait::async_trait]
-pub trait AccountRepository: Send + Sync + 'static {
+pub trait AccountRepository: garage::battle::BattleRepository + Send + Sync + 'static {
     async fn credentials(&self, username: &str) -> anyhow::Result<Option<(i64, String)>>;
     async fn snapshot(&self, id: i64) -> anyhow::Result<AccountSnapshot>;
     async fn save_progression(&self, change: &ProgressionChange) -> anyhow::Result<bool>;

@@ -145,9 +145,10 @@ dictionary, with `PREMIUM_TYPE.PLUS` (2) as the active mask and expiry key.
 The gateway sends an inactive update on expiry while the garage is connected.
 The browser derives the active display from the returned timestamp.
 
-This covers the garage entitlement lifecycle. Battle rewards, additional
-XP, premium missions and the credit reserve depend on battle settlement
-and remain unimplemented.
+[Random Battle settlement](../src/accounts/README.md#battle-settlement)
+uses the entitlement at arena creation to apply the credit and XP bonuses.
+The selectable additional XP bonus, premium missions and credit reserve
+remain unimplemented.
 
 ## Player dashboard
 

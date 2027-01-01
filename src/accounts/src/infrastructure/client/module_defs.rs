@@ -44,6 +44,8 @@ impl super::GarageCatalog {
 
 pub(super) struct VehicleModules {
     pub rules: ModuleRules,
+    economics: crate::BattleEconomics,
+    module_repair: BTreeMap<(i32, Device), f32>,
     pub ammunition: BTreeMap<(i32, i32), AmmunitionRules>,
     pub(super) module_name_keys: BTreeMap<i32, String>,
     pub(super) shell_name_keys: BTreeMap<i32, String>,
@@ -89,6 +91,16 @@ struct ChassisExterior {
 }
 
 impl VehicleModules {
+    pub(super) fn economics(&self, modules: &ModuleLoadout) -> crate::BattleEconomics {
+        let mut economics = self.economics.clone();
+        for (&(item, device), &price) in &self.module_repair {
+            if modules.values().any(|&id| id == item) {
+                economics.module_repair_per_hp.insert(device, price);
+            }
+        }
+        economics
+    }
+
     pub(super) fn battle_performance(&self, modules: &ModuleLoadout) -> Option<VehiclePerformance> {
         let [forward_speed, reverse_speed] = self.speed_limits?;
         let chassis = modules.get(&ModuleKind::Chassis)?;
@@ -317,6 +329,7 @@ impl VehicleModules {
         let mut chassis_mobility = BTreeMap::new();
         let mut engine_power_hp = BTreeMap::new();
         let mut devices = BTreeMap::new();
+        let mut module_repair = BTreeMap::new();
         let mut hull_positions = BTreeMap::new();
         let mut chassis_armor = BTreeMap::new();
         let mut turret_armor = BTreeMap::new();
@@ -410,6 +423,33 @@ impl VehicleModules {
                     && let Some(health) = read_device_health(local, base)
                 {
                     devices.insert(id, health);
+                    if let Some(price) = number("repairCost").filter(valid_cost) {
+                        let kinds: &[Device] = match module_kind(kind)? {
+                            ModuleKind::Chassis => {
+                                &[Device::TrackLeft, Device::TrackRight, Device::Wheel]
+                            }
+                            ModuleKind::Engine => &[Device::Engine],
+                            ModuleKind::FuelTank => &[Device::Fuel],
+                            ModuleKind::Radio => &[Device::Radio],
+                            _ => &[],
+                        };
+                        for &device in kinds {
+                            module_repair.insert((id, device), price);
+                        }
+                    }
+                }
+                if kind == 3 {
+                    for (name, device) in [
+                        ("turretRotatorHealth", Device::Turret),
+                        ("surveyingDeviceHealth", Device::Optics),
+                    ] {
+                        if let Some(price) = local
+                            .and_then(|element| component_cost(element, name))
+                            .or_else(|| component_cost(base, name))
+                        {
+                            module_repair.insert((id, device), price);
+                        }
+                    }
                 }
                 let price = prices
                     .prices
@@ -640,6 +680,9 @@ impl VehicleModules {
                         }
                         if let Some(health) = read_device_health(gun_local, gun_base) {
                             devices.insert(gun, health);
+                            if let Some(price) = gun_number("repairCost").filter(valid_cost) {
+                                module_repair.insert((gun, Device::Gun), price);
+                            }
                         }
                         let max_ammo = gun_local
                             .and_then(|l| l.get_child_integer("maxAmmo"))
@@ -784,7 +827,25 @@ impl VehicleModules {
                 .copied()
                 .collect();
         }
+        let factor = |name, default| {
+            vehicle
+                .get_child_float(name)
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .unwrap_or(default)
+        };
         Ok(Self {
+            economics: crate::BattleEconomics {
+                repair_per_hp: factor("repairCost", 0.0),
+                module_repair_per_hp: vehicle
+                    .get_child_element("hull")
+                    .and_then(|hull| component_cost(hull, "ammoBayHealth"))
+                    .map(|cost| (Device::AmmoRack, cost))
+                    .into_iter()
+                    .collect(),
+                crew_xp_factor: factor("crewXpFactor", 1.0),
+                premium_xp_percent: (factor("premiumVehicleXPFactor", 0.0) * 100.0).round() as u32,
+            },
+            module_repair,
             rules,
             ammunition,
             module_name_keys,
@@ -989,6 +1050,16 @@ pub(super) fn loadout(descr: &VehicleDescr) -> ModuleLoadout {
         .into_iter()
         .filter_map(|cd| Some((module_kind(cd.item_type).ok()?, cd.to_int() as i32)))
         .collect()
+}
+
+fn valid_cost(value: &f32) -> bool {
+    value.is_finite() && *value >= 0.0
+}
+
+fn component_cost(part: &Element, name: &str) -> Option<f32> {
+    part.get_child_element(name)?
+        .get_child_float("repairCost")
+        .filter(valid_cost)
 }
 
 fn module_kind(kind: u8) -> Result<ModuleKind> {

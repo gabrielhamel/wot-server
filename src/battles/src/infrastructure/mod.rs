@@ -66,6 +66,7 @@ mod ramming;
 #[cfg(test)]
 mod rapier_scenarios;
 mod scenery;
+mod scores;
 mod siege;
 mod spotting;
 mod tactical_pings;
@@ -103,6 +104,12 @@ struct Entrant {
 }
 
 impl Entrant {
+    fn prebattle_id(&self) -> u32 {
+        self.tactical_unit.map_or(0, |unit| {
+            u32::from(u16::from_be_bytes([self.team, unit.get()]))
+        })
+    }
+
     fn avatar_session_id(&self) -> String {
         self.avatar_id.to_string()
     }
@@ -156,6 +163,7 @@ impl Entrant {
             observer: false,
             customization_display_type: 2,
             vehicle: VehicleLoadout {
+                tier: 1,
                 fittings: Default::default(),
                 vehicle_type_id: None,
                 descriptor: vec![1],
@@ -175,6 +183,10 @@ impl Entrant {
 }
 
 struct Battle {
+    arena_unique_id: u64,
+    arena_create_time: u32,
+    mode: BattleMode,
+    combat_started: Option<Instant>,
     parameters: BattleParameters,
     map: ArenaMap,
     ground: Arc<terrain::Terrain>,
@@ -200,6 +212,10 @@ struct Battle {
 }
 
 struct Participant {
+    score: crate::domain::score::PlayerScore,
+    mileage_metres: f64,
+    destroyed_at: Option<Instant>,
+    stunned_by: Option<u32>,
     crew_size: usize,
     vehicle: CreateArenaEntity,
     visible_vehicles: HashSet<u32>,
@@ -393,6 +409,12 @@ impl Battle {
             self.pings.clear_prebattle_commitments();
         }
         span.record("output.delivered.count", delivered);
+        if self.round.phase == RoundPhase::Battle {
+            self.combat_started = Some(now);
+        }
+        if let Some(outcome) = self.round.outcome() {
+            self.publish_results(delivery, battle_id, now, outcome);
+        }
     }
 }
 
@@ -530,11 +552,16 @@ impl BattleRuntime {
         let [background, engraving] = wire.starting_dog_tag;
         span.record("input.dog_tag.background_id", background);
         span.record("input.dog_tag.engraving_id", engraving);
-        // A messenger sender equal to arenaUniqueID denotes a map-authored waypoint.
-        let battle_id = (self.next_id..u32::MAX)
-            .map(|previous| previous + 1)
-            .find(|id| entity_ids.iter().all(|entities| entities.vehicle != *id))
+        let battle_id = self
+            .next_id
+            .checked_add(1)
             .context("Battle IDs exhausted")?;
+        let arena_create_time = u32::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+        )?;
+        let arena_unique_id = scores::arena_unique_id(battle_id, arena_create_time);
         self.next_id = battle_id;
         span.record("output.battle.id", battle_id);
         self.terrain.retain(|_, ground| ground.strong_count() > 0);
@@ -634,6 +661,15 @@ impl BattleRuntime {
                 Ok((
                     *client,
                     Participant {
+                        score: crate::domain::score::PlayerScore {
+                            tier: player.vehicle.tier,
+                            vehicle_type_id: player.vehicle.vehicle_type_id.unwrap_or_default(),
+                            prebattle_id: player.prebattle_id(),
+                            ..Default::default()
+                        },
+                        mileage_metres: 0.0,
+                        destroyed_at: None,
+                        stunned_by: None,
                         crew_size: player.vehicle.crew_size,
                         vehicle: wire.vehicle(player)?,
                         visible_vehicles: HashSet::new(),
@@ -649,6 +685,7 @@ impl BattleRuntime {
                         team: player.team,
                         entry: Arc::new(wire.entry(
                             battle_id,
+                            arena_unique_id,
                             arena_type,
                             launch.mode,
                             player,
@@ -736,6 +773,10 @@ impl BattleRuntime {
         Ok(BattlePreparation::Ready(Box::new(PreparedBattle {
             id: battle_id,
             battle: Battle {
+                mode: launch.mode,
+                arena_unique_id,
+                arena_create_time,
+                combat_started: None,
                 scenery_shot_rules: self.scenery_shot_rules.clone(),
                 parameters: launch.parameters,
                 map: map.clone(),
@@ -1274,6 +1315,9 @@ impl BattleSimulation {
         player.observer_fpv = false;
         battle.ramming_feedback.clear(client);
         battle.pings.leave(client);
+        player.score.has_entered = entered;
+        player.score.left_early =
+            player.tank.health > 0 && !observer && battle.round.phase != RoundPhase::Finished;
         player.departed = true;
         player.chat = Default::default();
         player.entered = false;

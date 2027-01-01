@@ -2,9 +2,8 @@
 
 Accounts owns loaded shells, their order, shared depot stock, shell purchases,
 balances and revisions. Player Sessions translates the garage RPC and publishes committed
-updates. Stock defaults and initial crew descriptors come from the catalog; module loadouts
-and vehicle purchase options are persisted (see [tank progression](vehicles.md)); this milestone
-does not implement battle consumption or postbattle automatic resupply.
+updates. Stock defaults and initial crew descriptors come from the catalog.
+See [tank progression](vehicles.md) for module loadouts and purchase options.
 
 ## Behavior and persistence
 
@@ -25,6 +24,14 @@ A transaction updates credits, gold, depot stock, vehicle ammunition and revisio
 The previous revision is checked before writing, so competing proposals cannot
 spend the same balance or stock twice. Missing ownership rolls back the account
 update. Repeating an identical target neither charges nor advances the revision.
+
+At [Random Battle settlement](../src/accounts/README.md#battle-settlement),
+fired shells deplete the mounted ammunition. Auto-load restores each type
+from the Depot first, then buys as many replacements as the available credits
+allow. Gold-priced shells use their alternate credit price. A shortfall
+reduces the saved count for that shell type. Shells unloaded before the
+battle ends still count toward consumption from the Depot or available
+credits. Training preserves garage stock.
 
 ## Client contract
 
@@ -113,7 +120,6 @@ from one revision and verify rollback when ownership disappears.
 
 These are PostgreSQL and real Mercury transport tests with synthetic peers and
 installed client resources. The ammunition panel has not yet been visually tested
-in the running game. Multiple saved ammunition setups, automatic
-resupply settings, battles and ammunition consumption remain outside this
-milestone. See [Garage Depot](depot.md) for shell sales and
+in the running game. Multiple saved ammunition setups and changing
+the auto-load setting remain open. See [Garage Depot](depot.md) for shell sales and
 [garage equipment](equipment.md) for optional devices.

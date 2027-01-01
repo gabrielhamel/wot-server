@@ -1,3 +1,6 @@
+mod results;
+pub use results::{AvatarRows, BattleResultLayout, ResultRow};
+
 use std::{collections::HashSet, io};
 
 use crate::{ResourceBundle, pxml::Element};

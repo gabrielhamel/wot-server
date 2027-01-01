@@ -201,6 +201,16 @@ fn ap_replays_break_cover_and_strike_the_hull_behind_it() {
         let end = official.asks(battle_start) + Duration::from_secs(1);
         official.attempts_to(advance_shells_to(end));
 
+        let shooter = &battle.players[&SHOOTER].score;
+        let victim = &battle.players[&VICTIM].score;
+        assert_eq!((shooter.shots, shooter.direct_hits), (1, 1));
+        assert_eq!(shooter.piercings, u32::from(shot.damage > 0));
+        assert_eq!(shooter.details[&22].damage_dealt, u32::from(shot.damage));
+        assert_eq!(victim.damage_received, u32::from(shot.damage));
+        assert_eq!(
+            victim.damage_blocked_by_armor,
+            if shot.damage == 0 { 128 } else { 0 }
+        );
         assert_eq!(battle.obstacles.remaining_health(fragment), 0);
         assert_eq!(
             battle.players[&VICTIM].tank.health,

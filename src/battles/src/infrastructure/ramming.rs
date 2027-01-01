@@ -7,6 +7,7 @@ use super::*;
 use crate::application::feedback::{DamageFeedback, DamageSource};
 use crate::domain::devices::{Criticals, DeviceEvent, DeviceStrike};
 use crate::domain::ramming::{self, RammingDamage, RammingVehicle};
+use crate::domain::score;
 use tracing::Span;
 
 mod feedback;
@@ -21,6 +22,7 @@ struct RammedVehicle {
     visible_health: i16,
     lost: u16,
     criticals: Criticals,
+    support: scores::Support,
 }
 
 impl Participant {
@@ -34,6 +36,7 @@ impl Participant {
         cause: &Span,
     ) -> RammedVehicle {
         let (attacker, reason) = attribution;
+        let support = self.support(now);
         let previous = self.tank.health;
         let health = if damage > 0 && previous > 0 {
             let (_, health) = self.apply_damage(damage, now, cause);
@@ -60,6 +63,7 @@ impl Participant {
             cause,
         );
         RammedVehicle {
+            support,
             participant,
             entity: self.vehicle.entity_id,
             attacker,
@@ -238,7 +242,21 @@ impl Battle {
             ),
         );
         for victim in &hits {
-            if victim.reason == RAMMING_ATTACK_REASON {
+            if victim.reason == RAMMING_ATTACK_REASON
+                && (victim.lost > 0 || victim.criticals.damaged > 0)
+            {
+                self.score_hit(
+                    victim.attacker,
+                    victim.participant,
+                    score::Hit {
+                        contact: score::Contact::Ramming,
+                        hp: victim.lost,
+                        crits: projectiles::hit_direction_criticals(&victim.criticals, wire),
+                        ignited: false,
+                        stun_seconds: 0.0,
+                    },
+                    victim.support,
+                );
                 self.publish_spotting_assist(
                     delivery,
                     victim.attacker,

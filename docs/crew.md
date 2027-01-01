@@ -122,14 +122,31 @@ Successful hires include the new member's ID and descriptor in the response.
 
 ## Battle XP routing
 
-The Accounts domain can apply a trusted battle award to the crew and training
-setting recorded for that battle. Each participating member receives the base
-Crew XP. With acceleration enabled, Combat XP goes to the eligible member
-with the largest efficiency deficit, then the least skill XP, then the earliest
-seat. Combat XP accrues on the vehicle when acceleration is off or every member
-has reached the current training cap. Crew awards use the existing cap. The
-server still needs a battle settlement path to call this rule and commit the
-result. Veteran XP conversion to Crew Books also remains pending.
+For Random Battles, Player Sessions captures the members in seat order and the
+accelerated training flag at launch. [Accounts](../src/accounts/src/domain/battle.rs)
+awards Crew XP to the captured members who remain on the account, including
+members who moved after returning early. The vehicle's `crewXpFactor` scales
+each member's award including any accelerated training bonus. The server
+truncates the scaled amount to whole XP, then applies the training cap.
+The report's `xpByTmen` lists the amounts applied.
+
+The base for Crew XP excludes Courageous Resistance. In
+[replay 1806](replay-samples/wotlytics-1806.wotreplay) the 1,478 Combat XP
+includes 523 achievement XP, so Crew XP starts at 955. Premium gives 2,217
+Combat XP and 1,433 Crew XP. The accelerated trainee receives their sum,
+3,650. [Replay 1344](replay-samples/wotlytics-1344.wotreplay) shows the
+vehicle's 1.5 multiplier applied to both components. The 3,644 Crew XP and
+3,644 Combat XP yield 5,466 for each regular member and 10,932 for the
+accelerated trainee. [Replay 1780](replay-samples/wotlytics-1780.wotreplay)
+shows 3,915 Crew XP becoming 5,872 per member, consistent with truncation.
+
+With acceleration enabled, [the roster](../src/accounts/src/domain/crew.rs)
+routes Combat XP to the eligible member with the largest efficiency deficit,
+then the least skill XP, then the earliest seat. Combat XP accrues on the vehicle
+when acceleration is off or every participating member has reached the training
+cap. [Battle settlement](../src/accounts/README.md#battle-settlement) saves the
+roster, progression and private report together. Training grants no XP.
+Veteran XP conversion to Crew Books remains pending.
 
 Quick Training looks up the post-progression reward book if any crew member
 on the account has reached the skill XP cap. The server supplies `rewardBookId`
@@ -188,5 +205,5 @@ editing remains available through the standard-crew command. The [admin guide](a
 the picker and the [Store guide](store.md#event-cosmetics-and-recruits) gives
 examples from the EU client.
 
-Battle settlement, crew dossiers, reward-token recruitment with preset or
+Crew dossiers, reward-token recruitment with preset or
 zero perks, mentoring licenses and recertification forms remain pending.

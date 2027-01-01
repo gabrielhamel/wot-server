@@ -5,6 +5,13 @@ use wot_platform::mercury::app::entity::MethodDecodeError;
 const REQUEST_PREBATTLES: i16 = 520;
 const PREBATTLES_STREAM: i16 = 200;
 
+pub(super) fn resource_description(data: &[u8]) -> Vec<u8> {
+    pickle::to_bytes(&wot_platform::pickle!((
+        (data.len() as i64),
+        (crc32fast::hash(data) as i32)
+    )))
+}
+
 impl Gateway {
     pub(super) fn handle_base_method(&mut self, event: base::BaseMethodEvent) {
         let session = self.sessions.get(&event.client);
@@ -76,7 +83,7 @@ impl Gateway {
     }
 
     #[tracing::instrument(name = "mercury.response.resource", skip_all, fields(ddd.bounded_context.name = "player_sessions", input.request_id = request_id, output.bytes = data.len(), output.delivery = tracing::field::Empty), err)]
-    fn stream(
+    pub(super) fn stream(
         &mut self,
         client: ClientKey,
         entity: EntityKey<Account>,
@@ -87,10 +94,7 @@ impl Gateway {
         self.base
             .entity(entity)?
             .onCmdResponse(request_id, STREAM, String::new())?;
-        let description = pickle::to_bytes(&wot_platform::pickle!((
-            (data.len() as i64),
-            (crc32fast::hash(data) as i32)
-        )));
+        let description = resource_description(data);
         self.base
             .push_resource(client, request_id as u16, description, data)?;
         tracing::Span::current().record("output.delivery", "sent");
@@ -158,6 +162,61 @@ impl Gateway {
             return Ok(());
         }
         match request {
+            AccountBase::DoCmdInt3 {
+                request_id,
+                cmd: command @ (battle_results::GET | battle_results::ACK),
+                arg0,
+                arg1,
+                arg2,
+            } => {
+                let arena = u64::try_from(arg0)
+                    .ok()
+                    .filter(|id| *id != 0 && arg1 == 0 && arg2 == 0);
+                if let Some(arena) = arena
+                    && (command == battle_results::ACK || (220..=30000).contains(&request_id))
+                {
+                    self.request_result(
+                        client,
+                        entity,
+                        request_id,
+                        if command == battle_results::GET {
+                            battle_results::Request::Read(arena)
+                        } else {
+                            battle_results::Request::Acknowledge(arena)
+                        },
+                    )?;
+                } else {
+                    span.record("output.outcome", "invalid_report_request");
+                    if request_id != REQUEST_NO_RESPONSE {
+                        self.base.entity(entity)?.onCmdResponse(
+                            request_id,
+                            FAILURE,
+                            String::new(),
+                        )?;
+                    }
+                }
+            }
+            AccountBase::ChatCommandFromClient {
+                action: battle_results::REQUEST_LAST,
+                request,
+                ..
+            } => {
+                span.record("input.request_id", request);
+                self.request_result(
+                    client,
+                    entity,
+                    REQUEST_NO_RESPONSE,
+                    battle_results::Request::Notifications(request),
+                )?;
+            }
+            AccountBase::ChatCommandFromClient {
+                action, request, ..
+            } => {
+                span.record("input.request_id", request);
+                span.record("output.outcome", "unimplemented");
+                span.record("otel.status_code", "ERROR");
+                error!(action, request, "Account chat command is not implemented");
+            }
             AccountBase::DoCmdIntArr {
                 cmd: random_queue::ENQUEUE,
                 args,

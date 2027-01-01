@@ -57,6 +57,7 @@ impl ObserverHuds {
 }
 
 pub(super) trait ArenaDelivery {
+    fn results(&mut self, results: crate::domain::score::BattleResults) -> io::Result<()>;
     fn observer_huds(&mut self) -> &mut ObserverHuds;
     fn send_damage_feedback(
         &mut self,
@@ -233,6 +234,15 @@ impl QueuedDelivery {
 }
 
 impl ArenaDelivery for QueuedDelivery {
+    fn results(&mut self, results: crate::domain::score::BattleResults) -> io::Result<()> {
+        self.outbox
+            .blocking_send(BattleOutput::Results {
+                results: Box::new(results),
+                parent: Span::current(),
+            })
+            .map_err(|_| io::Error::other("Arena output queue closed"))
+    }
+
     fn observer_huds(&mut self) -> &mut ObserverHuds {
         &mut self.observer_huds
     }

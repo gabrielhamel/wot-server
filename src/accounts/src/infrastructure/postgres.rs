@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use sqlx::{PgPool, Row};
 use std::collections::BTreeMap;
 
+mod battle_reports;
 mod grant_receipts;
 
 #[derive(Clone)]
@@ -489,4 +490,31 @@ pub(super) async fn read_snapshot(
             .collect::<Result<_>>()?,
     };
     Ok(snapshot)
+}
+
+#[cfg(test)]
+async fn test_pool() -> PgPool {
+    use sqlx::migrate::Migrate;
+    let pool = PgPool::connect(&std::env::var("WOT_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut migration = pool.acquire().await.unwrap();
+    migration.close_on_drop();
+    migration.lock().await.unwrap();
+    sqlx::query("CREATE SCHEMA IF NOT EXISTS accounts")
+        .execute(&mut *migration)
+        .await
+        .unwrap();
+    sqlx::query("SET search_path TO accounts")
+        .execute(&mut *migration)
+        .await
+        .unwrap();
+    crate::postgres::migrations()
+        .run_direct(&mut *migration)
+        .await
+        .unwrap();
+    migration.unlock().await.unwrap();
+    drop(migration);
+
+    pool
 }

@@ -5,17 +5,9 @@ pub(crate) mod feedback;
 
 pub use commands::{AvatarCommand, RemoteCamera, VehicleCommand, VehicleControl};
 
-/// Identifies a live admission generation in the battle worker.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ParticipantId(pub u64);
+pub use crate::domain::score::{BattleMode, ParticipantId};
 
 pub const RANDOM_TEAM_SIZE: usize = 15;
-
-#[derive(Clone, Copy)]
-pub enum BattleMode {
-    Random { battle_level: u8 },
-    Training,
-}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct BattlePreparationId(pub(crate) u64);
@@ -48,6 +40,7 @@ pub struct BattleParticipant {
 }
 
 pub struct VehicleLoadout {
+    pub tier: u8,
     pub vehicle_type_id: Option<i64>,
     pub descriptor: Vec<u8>,
     pub fittings: wot_shared_kernel::BattleFittings,

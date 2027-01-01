@@ -4204,6 +4204,7 @@ dependencies = [
  "anyhow",
  "byteorder",
  "clap",
+ "crc32fast",
  "glam 0.29.3",
  "roxmltree",
  "tempfile",

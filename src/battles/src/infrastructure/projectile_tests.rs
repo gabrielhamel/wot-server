@@ -16,6 +16,7 @@ mod radio_visibility;
 mod ramming;
 mod ramming_feedback;
 mod referee;
+mod scores;
 mod simultaneous_ramming;
 mod spectator_hud;
 mod tactical_pings;
@@ -225,6 +226,16 @@ async fn preparation_rejects_an_oversized_arena_clock_and_accepts_the_next_launc
             panic!("expected Avatar session ID");
         };
         assert_eq!(session_id, &player.avatar_id.to_string());
+        assert_eq!(
+            properties["arenaUniqueID"],
+            ScriptValue::UInt64(battle.battle.arena_unique_id)
+        );
+        assert_eq!(
+            battle.battle.arena_unique_id as u32,
+            battle.battle.arena_create_time
+        );
+        assert!(i64::try_from(battle.battle.arena_unique_id).is_ok());
+        assert_ne!(battle.battle.arena_unique_id, u64::from(battle.id()));
     }
     tokio::task::spawn_blocking(move || host.into_ability().shutdown(&handle))
         .await
@@ -307,6 +318,7 @@ fn finished_round_returns_the_roster_in_one_output_and_rejects_late_entry() {
 
 #[derive(Default)]
 struct ImpactDelivery {
+    results: Vec<crate::contract::BattleResults>,
     observer_huds: delivery::ObserverHuds,
     avatar_properties: Vec<(ParticipantId, u8, Vec<u8>)>,
     reject_avatar_property: Option<(ParticipantId, u8)>,
@@ -352,6 +364,11 @@ struct ImpactDelivery {
 }
 
 impl ArenaDelivery for ImpactDelivery {
+    fn results(&mut self, results: crate::contract::BattleResults) -> std::io::Result<()> {
+        self.results.push(results);
+        Ok(())
+    }
+
     fn observer_huds(&mut self) -> &mut delivery::ObserverHuds {
         &mut self.observer_huds
     }
