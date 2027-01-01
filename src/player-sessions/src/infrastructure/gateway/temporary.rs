@@ -14,6 +14,8 @@ use wot_battles::contract::{BattlePreparation, PreparedBattle};
 
 const RESET_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const INVITATION_TIMEOUT: Duration = Duration::from_secs(12);
+// Gameface player models carry account IDs as JavaScript numbers.
+const MAX_ROSTER_ID: i64 = (1 << 53) - 1;
 const LOGIN_SPACING: Duration = Duration::from_millis(160);
 
 #[derive(Clone, Copy)]
@@ -368,7 +370,7 @@ impl Gateway {
                 .allocate()
                 .context("Admission IDs exhausted")?,
         );
-        let public_id = i64::MAX
+        let public_id = MAX_ROSTER_ID
             .checked_sub(i64::try_from(id.0)?)
             .filter(|v| *v > 0)
             .context("Temporary identity range exhausted")?;
@@ -619,7 +621,7 @@ mod tests {
         Seat {
             identity: Identity {
                 id: ParticipantId(1),
-                public_id: i64::MAX - 1,
+                public_id: MAX_ROSTER_ID - 1,
             },
             remote: None,
             local: None,

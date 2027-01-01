@@ -74,6 +74,20 @@ fn verify(
         if random { 1 } else { 2 }
     );
     if random {
+        let view_ids: BTreeSet<_> = players
+            .keys()
+            .map(|id| {
+                let Pickle::I64(id) = id else {
+                    panic!("expected numeric player ID")
+                };
+                (*id as f64).to_bits()
+            })
+            .collect();
+        assert_eq!(
+            view_ids.len(),
+            count,
+            "roster IDs must stay distinct in Gameface"
+        );
         let names: BTreeSet<_> = players
             .values()
             .map(|p| field(p, &layout.player, "name").clone())

@@ -20,6 +20,7 @@ pub(super) struct Results {
     active: HashMap<ParticipantId, u32>,
     accounts: HashMap<(u32, ParticipantId), Option<BattleParticipation>>,
     waiting: VecDeque<Job>,
+    settling: usize,
     streams: HashMap<ParticipantId, Stream>,
     returning: VecDeque<Returning>,
     queries: VecDeque<notifications::Query>,
@@ -76,6 +77,7 @@ impl Results {
             active: HashMap::new(),
             accounts: HashMap::new(),
             waiting: VecDeque::new(),
+            settling: 0,
             streams: HashMap::new(),
             returning: VecDeque::new(),
             queries: VecDeque::new(),
@@ -247,6 +249,36 @@ impl Gateway {
         }
     }
 
+    pub(super) fn finish_settlements(&mut self) -> Result<()> {
+        self.results.active.clear();
+        self.results.returning.clear();
+        self.results.queries.clear();
+        self.results
+            .waiting
+            .retain(|job| matches!(job.seat, Seat::Account(_)));
+        self.battle_worker.drain_results(|results, parent| {
+            parent.in_scope(|| self.results.enqueue(Arc::from(results)));
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while !self.results.waiting.is_empty() || self.results.settling != 0 {
+            self.start_results();
+            let remaining = until.saturating_duration_since(Instant::now());
+            anyhow::ensure!(
+                !remaining.is_zero(),
+                "Battle settlement shutdown timed out with {} queued and {} in progress",
+                self.results.waiting.len(),
+                self.results.settling
+            );
+            if let Ok(TracedCompletion { parent, value }) = self
+                .completions
+                .recv_timeout(remaining.min(MAINTENANCE_INTERVAL))
+            {
+                parent.in_scope(|| self.complete(value));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn start_results(&mut self) {
         self.release_reports();
         for _ in 0..self.results.waiting.len() {
@@ -271,6 +303,9 @@ impl Gateway {
                 account_id,
                 seat,
             } = job;
+            if matches!(seat, Seat::Account(_)) {
+                self.results.settling += 1;
+            }
             let battle = results.battle_id;
             let arena_id = results.arena_unique_id;
             let layout = self.results.layout.clone();
@@ -279,7 +314,8 @@ impl Gateway {
             let span = tracing::info_span!(parent: &parent, "player_sessions.prepare_battle_report",
                 ddd.bounded_context.name = "player_sessions", input.battle.id = battle,
                 input.arena.id = arena_id, input.participant.id = participant.0, user.id = account_id,
-                output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty);
+                output.outcome = tracing::field::Empty, output.cache_recovery = tracing::field::Empty,
+                otel.status_code = tracing::field::Empty);
             self.runtime.spawn(
                 async move {
                     let _queue = parent;
@@ -346,8 +382,15 @@ impl Gateway {
                 account_id,
                 result,
             } => {
+                self.results.settling = self.results.settling.saturating_sub(1);
                 self.finish_account_write(account_id);
                 let report = result.map(|settled| {
+                    if let Some(prepared) = settled.recovery {
+                        span.record(
+                            "output.cache_recovery",
+                            self.recover_replayed_garage(*prepared),
+                        );
+                    }
                     if let Some(change) = settled.change {
                         self.publish_account_change(*change);
                     }

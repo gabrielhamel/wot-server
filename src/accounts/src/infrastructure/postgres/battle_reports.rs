@@ -83,6 +83,27 @@ async fn apply(
 
 #[async_trait::async_trait]
 impl BattleRepository for PostgresAccounts {
+    fn transient_battle_failure(&self, error: &anyhow::Error) -> bool {
+        match error.downcast_ref::<sqlx::Error>() {
+            Some(sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut) => true,
+            Some(sqlx::Error::Database(database)) => matches!(
+                database.code().as_deref(),
+                Some(
+                    "40001"
+                        | "40P01"
+                        | "08000"
+                        | "08003"
+                        | "08006"
+                        | "08007"
+                        | "57P01"
+                        | "57P02"
+                        | "57P03"
+                )
+            ),
+            _ => false,
+        }
+    }
+
     #[tracing::instrument(name = "accounts.postgres.save_battle", skip_all, fields(
         ddd.bounded_context.name = "accounts", user.id = account_id, input.arena.id = arena_id,
         input.previous_revision = change.map(|change| change.previous_revision), input.bytes = report.details.len(),

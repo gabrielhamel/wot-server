@@ -63,6 +63,15 @@ async fn battle_reports_are_private_and_committed_once() {
     ));
     let reader = Actor::named("Returning player").who_can(PostgresAccounts::new(pool.clone()));
     let repo = reader.ability();
+    assert!(repo.transient_battle_failure(&sqlx::Error::PoolTimedOut.into()));
+    let interrupted = sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into());
+    assert!(repo.transient_battle_failure(&anyhow::Error::new(interrupted).context("COMMIT")));
+    assert!(!repo.transient_battle_failure(&sqlx::Error::RowNotFound.into()));
+    for (state, retry) in [("40001", true), ("40P01", true), ("23505", false)] {
+        let statement = format!("DO $$ BEGIN RAISE SQLSTATE '{state}'; END $$");
+        let error = sqlx::query(&statement).execute(&pool).await.unwrap_err();
+        assert_eq!(repo.transient_battle_failure(&error.into()), retry);
+    }
     let reconnected = repo.snapshot(account).await.unwrap();
     assert_eq!(
         (reconnected.revision, reconnected.balances.credits),

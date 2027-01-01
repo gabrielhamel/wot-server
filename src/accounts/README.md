@@ -155,8 +155,15 @@ expenses and preserve that revision.
 The [transaction](src/infrastructure/postgres/battle_reports.rs) saves the
 per-account report and garage changes under a unique account and arena pair.
 A concurrent revision change rolls back the report and triggers a new plan.
-A repeated settlement cannot grant another award. The latest 50 reports retain
-their details and notifications. Older rows retain the key for duplicate
+Stale revisions and transient PostgreSQL failures share a limit of four
+attempts. Connection errors, pool timeouts, serialization failures
+and deadlocks use a short increasing delay before retrying. Other failures
+stop immediately. If a commit succeeded but the connection failed before
+confirmation, a retry returns the saved report and the latest garage snapshot
+so Player Sessions can refresh a stale session without a second award.
+
+The latest 50 reports retain their details and notifications.
+Older rows retain the key for duplicate
 detection. Each read and acknowledgement requires both the account and arena
 IDs. The garage can retrieve up to 10 unread notifications at a time.
 Acknowledgement leaves the details available.

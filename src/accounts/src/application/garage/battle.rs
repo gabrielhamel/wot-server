@@ -1,12 +1,12 @@
 use super::{CommittedGarageChange, GarageCommands, GarageDelta};
 use crate::{
     AccountSnapshot, BattleParticipation, BattlePayout, BattleSettlement, GarageCatalog,
-    ProgressionChange,
+    PreparedAccount, ProgressionChange,
     application::{GarageMutation, OwnedVehicleChange},
     contract::{AccountView, BattleVehicle},
 };
 use anyhow::{Context, Result, ensure};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use wot_platform::observability::in_current_span;
 
 const MAX_ATTEMPTS: u8 = 4;
@@ -21,6 +21,8 @@ pub struct BattleReport {
 
 pub struct SettledBattle {
     pub change: Option<Box<CommittedGarageChange>>,
+    /// Refresh an older session when the original commit never reached the gateway.
+    pub recovery: Option<Box<PreparedAccount>>,
     pub replayed: bool,
     pub report: BattleReport,
 }
@@ -33,6 +35,7 @@ pub enum BattleWrite {
 
 #[async_trait::async_trait]
 pub trait BattleRepository: Send + Sync {
+    fn transient_battle_failure(&self, error: &anyhow::Error) -> bool;
     async fn save_battle(
         &self,
         account_id: i64,
@@ -111,6 +114,33 @@ fn prepare(
     Ok((Plan { change, committed }, payout))
 }
 
+async fn retry_settlement<T, F: Future<Output = Result<Option<T>>>>(
+    mut operation: impl FnMut() -> F,
+    transient: impl Fn(&anyhow::Error) -> bool,
+) -> Result<T> {
+    let span = tracing::Span::current();
+    for attempt in 1..=MAX_ATTEMPTS {
+        span.record("output.attempts", attempt);
+        match operation().await {
+            Ok(Some(settled)) => return Ok(settled),
+            Ok(None) => continue,
+            Err(error) if attempt < MAX_ATTEMPTS && transient(&error) => {
+                tracing::warn!(
+                    attempt,
+                    "Retrying battle settlement after transient storage failure"
+                );
+                tokio::time::sleep(Duration::from_millis(100 * u64::from(attempt))).await;
+            }
+            Err(error) => {
+                span.record("output.outcome", "failed");
+                return Err(error);
+            }
+        }
+    }
+    span.record("output.outcome", "stale");
+    anyhow::bail!("Garage revision kept changing during battle settlement")
+}
+
 impl GarageCommands {
     /// The encoder must be deterministic and side-effect free. A racing garage revision
     /// can change the first victory or supply costs and require a new projection.
@@ -126,70 +156,91 @@ impl GarageCommands {
         battle: BattleSettlement,
         encode: impl Fn(BattlePayout) -> Result<BattleReport> + Send + Sync + 'static,
     ) -> Result<SettledBattle> {
-        let span = tracing::Span::current();
         let arena_id = i64::try_from(battle.arena_id)?;
         ensure!(arena_id > 0, "Invalid arena ID");
-        let repository = &self.accounts.repository;
         let encode = Arc::new(encode);
         let battle = Arc::new(battle);
-        for attempt in 1..=MAX_ATTEMPTS {
-            span.record("output.attempts", attempt);
-            let previous = if battle.participation.is_some() {
-                Some(self.accounts.snapshot(account_id).await?)
-            } else {
-                None
+        retry_settlement(
+            || self.settle_once(account_id, arena_id, battle.clone(), encode.clone()),
+            |error| self.accounts.repository.transient_battle_failure(error),
+        )
+        .await
+    }
+
+    async fn settle_once(
+        &self,
+        account_id: i64,
+        arena_id: i64,
+        battle: Arc<BattleSettlement>,
+        encode: Arc<impl Fn(BattlePayout) -> Result<BattleReport> + Send + Sync + 'static>,
+    ) -> Result<Option<SettledBattle>> {
+        let span = tracing::Span::current();
+        let repository = &self.accounts.repository;
+        let previous = if battle.participation.is_some() {
+            Some(self.accounts.snapshot(account_id).await?)
+        } else {
+            None
+        };
+        let catalog = self.catalog.clone();
+        let (plan, report) = tokio::task::spawn_blocking(in_current_span(move || {
+            let (plan, payout) = match (previous, battle.participation.as_ref()) {
+                (Some(previous), Some(seat)) => {
+                    let (plan, payout) = prepare(&catalog, previous, &battle, seat)?;
+                    (Some(plan), payout)
+                }
+                _ => (None, BattlePayout::default()),
             };
-            let battle = battle.clone();
-            let catalog = self.catalog.clone();
-            let encode = encode.clone();
-            let (plan, report) = tokio::task::spawn_blocking(in_current_span(move || {
-                let (plan, payout) = match (previous, battle.participation.as_ref()) {
-                    (Some(previous), Some(seat)) => {
-                        let (plan, payout) = prepare(&catalog, previous, &battle, seat)?;
-                        (Some(plan), payout)
-                    }
-                    _ => (None, BattlePayout::default()),
+            let report = encode(payout)?;
+            ensure!(
+                (1..=MAX_DETAILS_BYTES).contains(&report.details.len())
+                    && (1..=MAX_NOTIFICATION_BYTES).contains(&report.notification.len()),
+                "Invalid battle report size"
+            );
+            Ok::<_, anyhow::Error>((plan, report))
+        }))
+        .await??;
+        let proposed = plan.as_ref().map(|plan| &plan.change);
+        let result = repository
+            .save_battle(account_id, arena_id, proposed, &report)
+            .await?;
+        match result {
+            BattleWrite::Stale => Ok(None),
+            BattleWrite::Committed => {
+                if let Some(change) = proposed {
+                    span.record("output.revision", change.snapshot.revision);
+                }
+                span.record("output.outcome", "committed");
+                span.record("output.bytes", report.details.len());
+                Ok(Some(SettledBattle {
+                    change: plan.map(|plan| plan.committed),
+                    recovery: None,
+                    replayed: false,
+                    report,
+                }))
+            }
+            BattleWrite::Replayed(report) => {
+                let recovery = if proposed.is_some() {
+                    let current = self.accounts.snapshot(account_id).await?;
+                    let catalog = self.catalog.clone();
+                    let prepared = tokio::task::spawn_blocking(in_current_span(move || {
+                        catalog.prepare(current)
+                    }))
+                    .await??;
+                    span.record("output.revision", prepared.snapshot.revision());
+                    Some(Box::new(prepared))
+                } else {
+                    None
                 };
-                let report = encode(payout)?;
-                ensure!(
-                    (1..=MAX_DETAILS_BYTES).contains(&report.details.len())
-                        && (1..=MAX_NOTIFICATION_BYTES).contains(&report.notification.len()),
-                    "Invalid battle report size"
-                );
-                Ok::<_, anyhow::Error>((plan, report))
-            }))
-            .await??;
-            let proposed = plan.as_ref().map(|plan| &plan.change);
-            let result = repository
-                .save_battle(account_id, arena_id, proposed, &report)
-                .await?;
-            match result {
-                BattleWrite::Stale => continue,
-                BattleWrite::Committed => {
-                    if let Some(change) = proposed {
-                        span.record("output.revision", change.snapshot.revision);
-                    }
-                    span.record("output.outcome", "committed");
-                    span.record("output.bytes", report.details.len());
-                    return Ok(SettledBattle {
-                        change: plan.map(|plan| plan.committed),
-                        replayed: false,
-                        report,
-                    });
-                }
-                BattleWrite::Replayed(report) => {
-                    span.record("output.outcome", "replayed");
-                    span.record("output.bytes", report.details.len());
-                    return Ok(SettledBattle {
-                        change: None,
-                        replayed: true,
-                        report,
-                    });
-                }
+                span.record("output.outcome", "replayed");
+                span.record("output.bytes", report.details.len());
+                Ok(Some(SettledBattle {
+                    change: None,
+                    recovery,
+                    replayed: true,
+                    report,
+                }))
             }
         }
-        span.record("output.outcome", "stale");
-        anyhow::bail!("Garage revision kept changing during battle settlement")
     }
 
     pub async fn battle_report(
@@ -228,5 +279,57 @@ impl GarageCommands {
             .repository
             .acknowledge_battle_notification(account_id, arena_id)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transient_storage_failures_and_stale_revisions_share_one_attempt_budget() {
+        let transient = |error: &anyhow::Error| error.is::<std::io::Error>();
+        let mut attempts = 0;
+        let result = retry_settlement(
+            || {
+                attempts += 1;
+                std::future::ready(match attempts {
+                    1 => Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into()),
+                    2 => Ok(None),
+                    _ => Ok(Some(42)),
+                })
+            },
+            transient,
+        )
+        .await;
+        assert_eq!((attempts, result.unwrap()), (3, 42));
+
+        attempts = 0;
+        let failed = retry_settlement::<(), _>(
+            || {
+                attempts += 1;
+                std::future::ready(if attempts < MAX_ATTEMPTS {
+                    Ok(None)
+                } else {
+                    Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+                })
+            },
+            transient,
+        )
+        .await;
+        assert!(failed.unwrap_err().is::<std::io::Error>());
+        assert_eq!(attempts, MAX_ATTEMPTS);
+
+        attempts = 0;
+        let permanent = retry_settlement::<(), _>(
+            || {
+                attempts += 1;
+                std::future::ready(Err(anyhow::anyhow!("Invalid battle report")))
+            },
+            transient,
+        )
+        .await;
+        assert!(permanent.is_err());
+        assert_eq!(attempts, 1);
     }
 }

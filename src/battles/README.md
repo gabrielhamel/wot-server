@@ -140,7 +140,9 @@ use the final snapshot and launch parameters. Player Sessions coordinates report
 delivery and asks Accounts to settle eligible players. The snapshot stays inside
 the server. During the results period Battles continues pose and chassis
 replication while vehicles coast to a stop. At expiry it queues one return for
-the remaining roster.
+the remaining roster. On graceful shutdown, `BattleWorker::drain_results`
+stops the simulation at a work boundary and passes outstanding score snapshots
+to Player Sessions while consuming the rest of the pending network output.
 
 [Rapier hull physics](../../docs/battle-mechanics.md#rapier-hull-physics)
 owns one rigid-body world per arena. The domain supplies drive demands from

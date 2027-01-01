@@ -374,7 +374,12 @@ impl GarageCatalog {
         let mut stats = self
             .progression_stats(next, remaining_crew_capacity, unlocks)
             .encode_with_elite_vehicles(elite_key, elite);
-        if let Value::Dict(values) = &mut stats {
+        if previous
+            .progression
+            .multiplied_vehicles()
+            .ne(next.progression.multiplied_vehicles())
+            && let Value::Dict(values) = &mut stats
+        {
             values.insert(
                 Value::Tuple(vec![Value::from("multipliedXPVehs"), Value::from("_r")]),
                 Value::Set(
@@ -615,5 +620,13 @@ mod tests {
             &expected
         );
         assert_eq!(field(field(&full, Value::from("stats")), key), &expected);
+        let same = catalog.progression_diff(&change.snapshot, &change).unwrap();
+        let Value::Dict(stats) = field(&same, Value::from("stats")) else {
+            panic!("Expected stats dictionary")
+        };
+        assert!(!stats.contains_key(&Value::Tuple(vec![
+            Value::from("multipliedXPVehs"),
+            Value::from("_r")
+        ])));
     }
 }

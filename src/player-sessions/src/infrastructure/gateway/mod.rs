@@ -403,11 +403,12 @@ impl Gateway {
         if let Some(metrics) = &self.metrics {
             metrics.record_counts(0, 0, 0);
         }
+        let settlements = self.finish_settlements();
         if let Err(error) = self.battle_worker.shutdown(&self.runtime) {
             error!(%error, "Battle worker failed");
         }
         info!("Garage gateway stopped");
-        Ok(())
+        settlements
     }
 
     fn authenticate(&mut self, event: login::LoginEvent) {

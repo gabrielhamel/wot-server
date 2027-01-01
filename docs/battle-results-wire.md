@@ -27,7 +27,50 @@ On a cache miss, [BattleResultsCache](references/wot-src/sources/res/scripts/cli
 calls [Account command 1500](references/wot-src/sources/res/scripts/common/AccountCommands.py)
 with the arena ID. The server looks up that account’s stored report and
 returns `RES_STREAM` followed by the same bytes under the request ID.
-Command 1501 acknowledges reception. Neither path recalculates rewards.
+Command 1501 acknowledges a download and leaves the stored report available.
+A local cache hit skips both commands. Avatar confirmation is separate so it
+cannot suppress the initial garage message. The server offers the ten most
+recent unacknowledged messages once per login, including cached results on
+a later login. Neither path recalculates rewards.
+
+## Results screen
+
+On return to the garage, [BattleResultsService](references/wot-src/sources/res/scripts/client/gui/battle_results/service.py)
+reads the last arena ID and bonus type when the lobby subview loads. It
+requests the result, builds the presentation data and retains the
+controller by arena ID for subsequent opens.
+The [client registry](references/wot-src/sources/res/scripts/client/gui/battle_results/composer.py)
+selects [RandomBattleResultStatsCtrl](references/wot-src/sources/res/scripts/client/gui/battle_results/random_stats_ctrl.py)
+for both Random Battles and Training. The controller stores the expanded
+report and [reusable information](references/wot-src/sources/res/scripts/client/gui/battle_results/reusable/__init__.py),
+then asks the lobby to open the [Gameface results window](references/wot-src/sources/res/scripts/client/gui/impl/lobby/battle_results/random_battle_results_view.py)
+for that arena ID and bonus type.
+
+* The [battle header](references/wot-src/sources/res/scripts/client/gui/impl/lobby/battle_results/submodel_presenters/battle_info.py)
+  compares the personal avatar’s team with the common winning team.
+  A winning team of zero means a draw in these modes.
+* The [team table](references/wot-src/sources/res/scripts/client/gui/impl/lobby/battle_results/random_packers.py)
+  joins vehicle results to players and avatars by account ID, then places
+  the viewer’s team on the allied side. [VehicleDetailedInfo](references/wot-src/sources/res/scripts/client/gui/battle_results/reusable/shared.py)
+  uses `xp - achievementXP` for the public team column and `originalXP`
+  for the personal vehicle summary. In the Ruinberg example below the
+  public row carries 1,478 XP and 523 achievement XP, so the column shows
+  955. The [economic totals](references/wot-src/sources/res/scripts/client/gui/battle_results/pbs_helpers/economics.py)
+  use the personal reward calculations.
+* The [personal efficiency panel](references/wot-src/sources/res/scripts/client/gui/impl/lobby/battle_results/submodel_presenters/battle_efficiency.py)
+  shows one entry per opponent with qualifying interactions. It resolves
+  each target’s vehicle entity ID to the player’s account ID and name.
+
+The [player model](references/wot-src/sources/res/scripts/client/gui/impl/gen/view_models/views/lobby/battle_results/player_model.py)
+and [interaction model](references/wot-src/sources/res/scripts/client/gui/impl/gen/view_models/views/lobby/battle_results/detailed_personal_efficiency_model.py)
+use numeric account IDs. [Temporary seats](../src/player-sessions/src/infrastructure/gateway/temporary.rs)
+use public IDs below 2⁵³ so adjacent IDs remain distinct as JavaScript numbers.
+
+The server sends one occurrence per earned medal in the pop-up and log
+records. The Murovanka recording below pairs Fire for Effect (521) with
+16,665 and High Caliber (228) with 1,379 in `dossierPopUps`. Those larger
+values appear to be cumulative. Lifetime dossier counters are outside the
+current report.
 
 ## Compact form
 
@@ -119,9 +162,24 @@ first victory replayed 1,943 base XP to 2,915 after premium, then 5,830
 after the daily bonus and 6,122 after the vehicle bonus. It also produced
 292 Free XP and 88,569 credits. Training reproduced zero earnings.
 The installed service-channel formatter selected victory, draw and defeat
-with empty and populated award lists under stubbed UI services. These
-checks cover decoding and formatting logic. Graphical rendering and the
-production server’s exact economic operations remain unverified.
+with empty and populated award lists under stubbed UI services.
+
+An offline screen check ran the installed controller, reusable information
+builders, battle header, team and personal efficiency presenters, statistics
+packers and generated Python view models. Rust encoded 192 reports for
+every seat in 2- and 30-player rosters across both modes, with either team
+winning or a draw. A separate premium fixture exercised the reward totals.
+Four stored E2E reports from two 15v15 Random Battles also passed. These
+reports predated the change to temporary public IDs. Each
+pair had byte-identical shared sections, opposite victory and defeat
+headers, 15 allies, 15 opponents and exactly one personal row. Checks
+covered account and vehicle identity, kills, damage, hits, penetrations,
+armor blocks, distance, interaction rows and XP, Free XP and credit totals.
+
+The offline checks used stand-ins for engine services, item lookup, award
+definitions, localization, window dispatch and native view-model storage.
+They did not run the graphical client or check rendering, UI interaction,
+or the production server’s exact economic operations.
 
 Run the resource-backed regression with a freshly extracted bundle.
 

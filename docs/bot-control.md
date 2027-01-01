@@ -58,7 +58,10 @@ If the connector runs on another network, provide routes to both listeners.
    trimming and no control characters. `Registered` returns the connector
    session ID used by the dashboard. A reconnect always gets a new ID.
 2. On launch, Player Sessions reserves capacity and generates a participant
-   ID and a public roster identity for each temporary seat. Accounts projects
+   ID and a public roster identity for each temporary seat. Public IDs count
+   down from the largest exactly representable JavaScript safe integer.
+   This keeps adjacent IDs distinct in the native Gameface results table.
+   Accounts projects
    the selected tank and loadout from the catalog. No account, password,
    inventory or garage record is created.
 3. After arena preparation succeeds, each remote seat receives a `Connect`
