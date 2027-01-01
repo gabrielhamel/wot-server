@@ -44,6 +44,7 @@ impl World<'_> {
         );
         let static_components = Value::read(&mut input, &avatar.cell_components_data_ty)?;
         ensure!(input.is_empty(), "Trailing Avatar cell data");
+        self.seat.battle_id = player.space_id;
         self.seat.bot_id = player.vehicle_id;
         Ok(NativeElement::CreateCellPlayer {
             player,

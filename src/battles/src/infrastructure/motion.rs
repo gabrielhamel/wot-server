@@ -146,6 +146,14 @@ impl Battle {
             ) else {
                 continue;
             };
+            if self.round.phase == RoundPhase::Battle && player.tank.health > 0 {
+                player.mileage_metres += f64::from(
+                    previous
+                        .position
+                        .xz()
+                        .distance(player.vehicle.position.xz()),
+                );
+            }
             let changed = previous.position != player.vehicle.position
                 || previous.direction != player.vehicle.direction;
             let mut parent = self

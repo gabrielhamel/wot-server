@@ -1409,6 +1409,99 @@ The client’s
 [`computeShotMaxDistance`](references/wot-src/sources/res/scripts/common/helpers_common.py)
 is the reference for the range calculation.
 
+## Post-battle player scores and rewards
+
+These four public EU Random Battles report XML label `v.2.4.2.1 #1011`,
+executable label `2.4.2.0` and `battleType` 1. The installed EU client used to
+check the result layout reports `v.2.4.2.2 #1018`. Its `win64/WorldOfTanks.exe`
+has SHA-256 `b7a9768513180087ef7b72efa6eb1202d98bde164359b66f776f0d8e9fc18fd5`.
+
+The downloads were saved as `.local/replays/<id>.wotreplay`.
+`cargo wot-replay summary` counted the playback records below, including
+45-byte position payloads of type `0x0A`. JSON offsets are byte positions in
+the original file. Each file begins with little-endian magic `0x11343212`,
+block count 2 and two JSON blocks, each prefixed by its little-endian
+`u32` byte length. The first JSON payload starts at offset 12. The second
+contains the final scores.
+
+Run the [scores reader](../tools/wot-replay/src/replay/scores.rs) against
+a completed recording to compare the recorder's earnings with the team
+scoreboard. The command reads the second JSON block directly and leaves
+the playback stream untouched.
+
+```sh
+cargo wot-replay scores docs/replay-samples/wotlytics-1806.wotreplay
+cargo wot-replay scores docs/replay-samples/wotlytics-1809.wotreplay
+cargo wot-replay scores docs/replay-samples/wotlytics-1995.wotreplay
+```
+
+Each command prints one JSON object. `common` gives the winning team,
+finish reason and duration in seconds. `recorder` gives the recorder's
+contributions, original and final awards, and service costs. `vehicles`
+groups the public rows by vehicle entity ID. The output omits account
+IDs and names. The reader expects one vehicle per participant, two JSON
+blocks and a final block of at most 2 MiB. A recording that ends before
+the results arrive may only have its first block.
+
+| Replay and map | SHA-256 | Second JSON offset / bytes | Playback records / positions |
+| --- | --- | ---: | ---: |
+| [1806 Ruinberg](https://wotlytics.com/api/v1/replays/1806/download/) · [sample](replay-samples/wotlytics-1806.wotreplay) | `a68562e3cdf457db3a69d50a86f9dd880c56140eafb0511c0bbba9e27473101f` | 71723 / 108418 | 109,422 / 56,895 |
+| [1809 Lakeville](https://wotlytics.com/api/v1/replays/1809/download/) · [sample](replay-samples/wotlytics-1809.wotreplay) | `f210beda9b2bb4d88b1b60c4122b23450a8d9d65f68232c7dfe60979ba973819` | 78321 / 106183 | 192,139 / 101,130 |
+| [1995 Nordskar](https://wotlytics.com/api/v1/replays/1995/download/) · [sample](replay-samples/wotlytics-1995.wotreplay) | `c0d44de13b60ff83caf94d75d309a30116ffdf717b28e7c034a1431f9f2aafa9` | 78480 / 110197 | 184,958 / 80,124 |
+| [1997 Outpost](https://wotlytics.com/api/v1/replays/1997/download/) | `86ae4dd3f6c80cd8eee1ac5efd825ec4e1ad6932be4cb04beebd1ac31b99d011` | 78677 / 108380 | 167,602 / 82,731 |
+
+Element zero of the second JSON array contains `arenaUniqueID`, `common`,
+`players`, `avatars`, `vehicles` and `personal`. In all four files the low
+32 bits of `arenaUniqueID` equal `common.arenaCreateTime`. The match has
+30 player rows, 30 vehicle rows and `finishReason` 1 (elimination). Match
+the recorder's `personal.avatar.accountDBID` against the vehicle rows to find
+their public score. The other key in `personal` is the vehicle type compact
+descriptor. Its `details` entries use keys of the form `(vehicleID, 0)`.
+Summing those entries reproduces the vehicle's direct hits, penetrations,
+damage dealt, radio and track assistance, damage blocked and spots in all
+four cases. All four record zero stun assistance.
+
+| Replay and recorder | Result / duration | Shots / hits / penetrations | Damage / blocked (HP) | Spots / radio HP / track HP | Kills / final HP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1806 T29 | Defeat, 366 s | 21 / 18 / 17 | 3,891 / 2,295 | 1 / 252 / 42 | 3 / 0 |
+| 1809 Ho-Ri 3 | Victory, 769 s | 12 / 11 / 9 | 6,038 / 1,600 | 0 / 404 / 0 | 2 / 106 |
+| 1995 Panhard EBR 105 | Victory, 731 s | 16 / 12 / 12 | 3,513 / 0 | 15 / 6,547 / 86 | 4 / 568 |
+| 1997 AMX 50 B | Victory, 599 s | 23 / 21 / 19 | 5,718 / 730 | 0 / 0 / 0 | 9 / 266 |
+
+Public `xp` and `credits` equal `originalXP` and `originalCredits` in the
+recorder's personal vehicle row. The arrows below follow the personal
+vehicle's original and final fields. Credits are gross. The last column
+shows the credit component of `autoRepairCost`, `autoLoadCost` and
+`autoEquipCost`.
+
+| Replay | Combat XP | Free XP | Credits | Repair / shells / supplies |
+| --- | ---: | ---: | ---: | ---: |
+| 1806 | 1,478 → 2,217 | 74 → 111 | 41,454 → 68,399 | 8,501 / 92,400 / 6,000 |
+| 1809 | 1,170 → 10,793 | 59 → 356 | 46,314 → 118,101 | 22,594 / 76,800 / 20,000 |
+| 1995 | 1,476 → 2,546 | 74 → 350 | 54,711 → 135,411 | 12,582 / 22,550 / 23,000 |
+| 1997 | 1,418 → 3,191 | 71 → 107 | 51,490 → 115,853 | 26,397 / 110,400 / 0 |
+
+* The defeated T29 earned High Caliber (record 228). Its `achievementXP`
+  is 523, `achievementCredits` is 3,511 and `originalTMenXP` is 955, the
+  difference between 1,478 and 523. The crew list awards 1,433 XP to five
+  crew members and 3,650 XP to the sixth.
+* Lakeville adds 7,020 `eventXP` to 3,773 `factualXP`. Nordskar adds
+  41,034 event credits to 94,377 and 222 event free XP to 128. Its
+  `autoEquipCost` is `[23000, 0, 8]`, including the eight bonds also shown
+  under `autoEquipBoostersCost`. Outpost adds 1,064 event XP to 2,127 and
+  38,618 event credits to 77,235.
+* The Outpost recorder survived 58 direct hits and earned Steel Wall (38),
+  Top Gun (34) and Radley-Walters' Medal (73). Nordskar includes both
+  Scout (40) and Patrol Duty (72).
+
+The samples establish the distinction between public scores, personal
+awards and expenses. The production coefficients and complete set of event
+modifiers cannot be recovered from these totals. The recorded JSON is the
+expanded form. For the compact stream layout see the client
+[Avatar receiver](references/wot-src/sources/res/scripts/client/Avatar.py)
+and [battle result cache](references/wot-src/sources/res/scripts/client_common/shared_utils/account_helpers/BattleResultsCache.py).
+The recordings alone cannot confirm transport timing or acknowledgements.
+
 ## Round end and movement
 
 Both recorded Avatars receive `onRoundFinished` (index 10, arguments
@@ -1433,8 +1526,10 @@ the 60-second period on the wire and uses six seconds before returning
 remaining participants to the garage. Vehicles coast on the server with
 neutral drive input while position and chassis updates continue. The native
 [game messages controller](references/wot-src/sources/res/scripts/client/gui/battle_control/controllers/game_messages_ctrl.py)
-handles the in-arena outcome banner. Detailed post-battle reports and
-Random Battle progression are outside the implemented Training end sequence.
+handles the in-arena outcome banner. Both Training and Random Battles freeze
+[player scores](#post-battle-player-scores-and-rewards) at the outcome and
+produce detailed reports. Eligible Random Battle participants also receive
+garage rewards and pay service costs. Training leaves the garage unchanged.
 The replay alone cannot establish the complete live transport teardown.
 
 ## Turret and reticle replication

@@ -359,6 +359,21 @@ fn direct_artillery_stun_follows_a_protected_teammate_through_a_swept_hit() {
             assert!(enemy.tank.health < 100);
             assert_eq!(enemy.pending_stun.is_some(), stuns);
             assert_eq!(ally.pending_stun.is_some(), stuns);
+            let score = &battle.players[&SHOOTER].score;
+            assert_eq!(
+                (
+                    score.direct_hits,
+                    score.direct_team_hits,
+                    score.explosion_hits
+                ),
+                (1, 1, 1)
+            );
+            assert_eq!(
+                (score.stun_num, score.stunned),
+                (u32::from(stuns), u32::from(stuns))
+            );
+            assert_eq!(score.damage_dealt, (100 - enemy.tank.health) as u32);
+            assert_eq!(score.stun_duration > 0.0, stuns);
             assert!(!delivery.health_changes.contains(&ally_id));
             assert!(matches!(delivery.indicators.as_slice(),
                 [(NEARBY_VICTIM, AvatarUpdate::HitDirection { damage, explosive: true, blocked: false, attacker: 12, victim: 32, yaw, .. })]

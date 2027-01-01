@@ -198,7 +198,11 @@ impl ConsumableRules {
         Ok(())
     }
 
-    fn price(&self, item: i32, alternate: bool) -> Result<VehicleCost, ProgressionError> {
+    pub(super) fn price(
+        &self,
+        item: i32,
+        alternate: bool,
+    ) -> Result<VehicleCost, ProgressionError> {
         let price = self
             .items
             .get(&item)

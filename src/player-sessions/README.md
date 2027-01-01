@@ -58,6 +58,15 @@ or arena handoff. Player Sessions groups waiting humans, balances the teams,
 selects the map and fills empty seats with temporary sessions. Accounts supplies vehicle
 tiers, classes and equipped or stock battle loadouts.
 
+[Battle results](src/infrastructure/gateway/battle_results.rs) ties the final
+roster to the admission and, for Random Battles, to the vehicle and crew
+captured at handoff. Bounded workers settle each account and assemble its
+[native report](../../docs/battle-results-wire.md). The stream waits for the
+end of the results period. A late worker can hold the reset for up to two
+seconds. An early departure still has a garage report. Temporary clients
+receive their own stream without a durable account. Garage queries and
+acknowledgements check the session and account again before delivery.
+
 Each admission has one session location. Garage creation moves through awaiting entities,
 encoding, loading and synchronization. All three launch paths recheck the admission
 generation, garage entity and account revision captured at preparation. They
@@ -150,6 +159,7 @@ with Accounts.
 | Store session token | Random credential issued in the Store URL fragment, kept for the game session and accepted while the garage is synchronized. |
 | Account entity | Client protocol representation created after the client enables entities. |
 | Resource stream | CRC-described, fragmented transfer correlated with an account command request ID. |
+| Arena unique ID | Native battle cache key shared by arena entry, result delivery and garage history. |
 | Arena handoff | Transfer of a prepared garage player to a battle using the admission generation, garage entity and account revision selected at preparation. |
 | Connector | A registered controller process that accepts invitations to launch native clients. |
 | Temporary session | One in-memory admission for a single battle seat. It has no persistent account or garage. |

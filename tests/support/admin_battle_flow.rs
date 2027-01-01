@@ -161,7 +161,8 @@ fn exercise_bot_only_battle(
     let id = receipt["battle_id"].as_u64().unwrap();
     let (mut driver, _, _stream) = runtime.block_on(assigned).unwrap();
     driver.until(script, |p| p.vehicles_info.is_some() && p.cell.is_some());
-    assert_eq!(driver.entered_arena, Some((id, arena)));
+    assert_eq!(driver.entered_arena.unwrap().1, arena);
+    assert_eq!(u64::from(driver.cell.as_ref().unwrap().space_id), id);
     assert!(!driver.created && !driver.shown);
     let vehicles = roster(script, &driver);
     assert_names(&vehicles, &[("Solo driver 1", 1), ("Stationary 2", 2)]);
@@ -1068,7 +1069,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(peer.methods.iter().any(|(name, _)| name == "onArenaCreated"));
         peer.enable_entities();
         peer.until(&script, |p| p.arena_roster.is_some());
-        assert_eq!(peer.entered_arena, Some((battle_id, arena)));
+        assert_eq!(peer.entered_arena.unwrap().1, arena);
+        assert_eq!(u64::from(peer.cell.as_ref().unwrap().space_id), battle_id);
         assert_eq!(peer.friendly_fire, Some(true));
         assert_eq!(peer.global_chat_enabled, Some(false));
         assert_eq!(peer.auto_flip, Some(false));
@@ -1335,7 +1337,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         let (mut ally, _, management) = runtime.block_on(remote).unwrap();
         ally.until(&script, |p| p.vehicles_info.is_some());
         assert_eq!(ally.entered_arena,peer.entered_arena);
-        assert_eq!(ally.entered_arena.unwrap().0,owned_battle["battle_id"].as_u64().unwrap());
+        assert_eq!(u64::from(ally.cell.as_ref().unwrap().space_id),owned_battle["battle_id"].as_u64().unwrap());
         ally.command(&script,"setClientReady",vec![]);
         peer.command(&script,"setClientReady",vec![]);
         ally.cell_command(&script,"setServerMarker",vec![Value::UInt8(1)]);
@@ -1474,6 +1476,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         }
         let host_avatar = peer.player_entity_id;
         let teammate_avatar = teammate.player_entity_id;
+        let results_arena = peer.entered_arena.unwrap().0;
+        peer.clear_resource(100);
+        teammate.clear_resource(100);
         super::battle_chat_flow::allied_and_unit(
             &mut peer, &mut teammate, &mut guest, &script, teammate_account, chat_starts,
         );
@@ -1481,6 +1486,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         guest.until(&script, |p| p.resets == 4);
         peer.until(&script, |p| p.resets == 6);
         teammate.until(&script, |p| p.resets == 2);
+        super::battle_results_flow::admin_training_reports(&peer, &teammate, results_arena, account, teammate_account);
 
         let (encoding, resume) = telemetry_capture::pause_next_transition("player_sessions.encode_garage", Some(account));
         peer.enable_entities();
@@ -1618,7 +1624,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         recovered.enable_entities();
         recovered.until(&script, |p| p.arena_roster.is_some());
         let observer_id = observer_battle["battle_id"].as_u64().unwrap();
-        assert_eq!(recovered.entered_arena, Some((observer_id, arena)));
+        assert_eq!(recovered.entered_arena.unwrap().1, arena);
+        assert_eq!(u64::from(recovered.cell.as_ref().unwrap().space_id), observer_id);
         let seats = roster(&script, &recovered);
         assert_names(&seats, &[
             ("Interrupted Driver", 1), ("Stationary 1", 1),

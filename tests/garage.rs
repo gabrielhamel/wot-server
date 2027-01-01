@@ -4,6 +4,8 @@ mod admin_battle_flow;
 mod ammunition_flow;
 #[path = "support/battle_chat_flow.rs"]
 mod battle_chat_flow;
+#[path = "support/battle_results_flow.rs"]
+mod battle_results_flow;
 #[path = "support/camouflage_flow.rs"]
 mod camouflage_flow;
 #[path = "support/consumables_flow.rs"]

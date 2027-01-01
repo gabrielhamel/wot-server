@@ -371,9 +371,20 @@ impl GarageCatalog {
         } else {
             (Value::from("eliteVehicles"), BTreeSet::new())
         };
-        let stats = self
+        let mut stats = self
             .progression_stats(next, remaining_crew_capacity, unlocks)
             .encode_with_elite_vehicles(elite_key, elite);
+        if let Value::Dict(values) = &mut stats {
+            values.insert(
+                Value::Tuple(vec![Value::from("multipliedXPVehs"), Value::from("_r")]),
+                Value::Set(
+                    next.progression
+                        .multiplied_vehicles()
+                        .map(Value::from)
+                        .collect(),
+                ),
+            );
+        }
         let mut diff = wot_platform::pickle!({
             "prevRev": (change.previous_revision), "rev": (next.revision),
             "inventory": (Value::Dict(inventory)), "recycleBin": (recycle_bin), "stats": stats
@@ -520,4 +531,89 @@ pub(super) fn changed_rows(
                 .map(|id| (id.clone(), Value::None)),
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BattleSettlement,
+        application::{GarageMutation, OwnedVehicleChange},
+        contract::AccountView,
+        domain::fixtures::gunner,
+    };
+    use wot_shared_kernel::Device;
+
+    fn field(value: &Value, key: Value) -> &Value {
+        let Value::Dict(fields) = value else {
+            panic!("Expected dictionary")
+        };
+        &fields[&key]
+    }
+
+    #[test]
+    #[ignore = "Requires WOT_RESOURCE_DIR with an extracted client bundle"]
+    fn results_use_mounted_repair_costs_and_refresh_daily_victory_in_both_garage_projections() {
+        let mechanic = super::super::mechanic();
+        let catalog = mechanic.ability();
+        let mut driver = gunner();
+        driver.attempts_to(|account| {
+            account.vehicles.clear();
+            catalog
+                .add_stock_vehicle(account, 1, "ussr:R158_LT_432")
+                .unwrap();
+            account.progression.premium_expires_at = u32::MAX;
+        });
+        let previous = driver.asks(Clone::clone);
+        let vehicle = mechanic
+            .asks(|catalog| catalog.battle_vehicle(&previous, 1))
+            .unwrap()
+            .unwrap();
+        let seat = AccountView(previous.clone()).battle_participation(1, &vehicle);
+        assert_eq!(vehicle.tier, 8);
+        let battle = BattleSettlement {
+            arena_id: 1,
+            started_at: u32::try_from(crate::unix_now()).unwrap(),
+            base_xp: 1943,
+            achievement_xp: 0,
+            base_credits: 111687,
+            victory: true,
+            health_lost: 908,
+            module_hp_lost: vec![(Device::TrackLeft, 50), (Device::TrackRight, 50)],
+            shells_fired: Vec::new(),
+            consumables_used: Vec::new(),
+            participation: Some(seat.clone()),
+        };
+        let payout = driver
+            .attempts_to(|account| account.apply_battle(&battle, &seat, catalog.service_prices()))
+            .unwrap();
+        assert_eq!(payout.repair_cost, 8922);
+        assert_eq!(payout.premium_vehicle_xp, 292);
+        assert_eq!(payout.xp_by_tmen.len(), vehicle.crew_size);
+        assert!(payout.xp_by_tmen.iter().all(|(_, xp)| *xp == 9183));
+
+        let mut snapshot = driver.asks(Clone::clone);
+        snapshot.revision += 1;
+        let change = ProgressionChange {
+            previous_revision: previous.revision,
+            snapshot,
+            mutation: GarageMutation::Progression(OwnedVehicleChange::None),
+            consumable_purchases: Vec::new(),
+            shell_purchases: Vec::new(),
+            hired_crew_member: None,
+        };
+        let diff = catalog.progression_diff(&previous, &change).unwrap();
+        let full = catalog
+            .project_account(&change.snapshot)
+            .unwrap()
+            .data(change.snapshot.revision, Value::None);
+        let expected = Value::Set(BTreeSet::from([Value::from(vehicle.vehicle_type_id)]));
+        let key = Value::from("multipliedXPVehs");
+        let replacement = Value::Tuple(vec![key.clone(), Value::from("_r")]);
+        assert_eq!(
+            field(field(&diff, Value::from("stats")), replacement),
+            &expected
+        );
+        assert_eq!(field(field(&full, Value::from("stats")), key), &expected);
+    }
 }

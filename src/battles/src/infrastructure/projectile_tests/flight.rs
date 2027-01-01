@@ -1054,6 +1054,14 @@ fn lethal_burn_stops_a_track_repair_due_on_the_same_tick() {
         delivery.track_updates.clear();
         let mut official = referee(id, &wire, &mut battle, &mut delivery);
         official.attempts_to(resolve_damage_at(now + Duration::from_secs_f32(interval)));
+        let [results] = official.asks(feedback).results.as_slice() else {
+            panic!("expected one burn result")
+        };
+        assert_eq!(results.players[0].damage_dealt, 1);
+        assert_eq!(
+            results.players[0].details[&22].death_reason,
+            Some(avatar::FIRE_ATTACK_REASON)
+        );
         assert_eq!(official.asks(health_of(VICTIM)), 0);
         assert!(
             battle.players[&VICTIM]

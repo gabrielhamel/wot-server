@@ -99,6 +99,14 @@ arguments. Repeated properties and effects stay in order. A seat learns only
 what its own channel receives. Keep each session's stream separate, including
 the early bundles that precede assignment of the vehicle entity ID.
 
+The arena identity for the controller is the space ID from
+`CreateCellPlayer`. The current Avatar also has a distinct 64-bit arena
+cache key. When the round closes, each connected combatant receives its own
+[native report](battle-results-wire.md) as a `ResourceHeader` and
+`ResourceFragment` packets on stream 100. The connector preserves those
+elements, including the final public roster and that seat’s private scores.
+Temporary seats have no garage balance to update.
+
 The controller can send all battle operations handled by the server, including
 battle chat, map pings, settings, simultaneous movement inputs and camera
 controls. Controllers can also supply the 11 additional [engine elements](../bots/wot-client/src/infrastructure/controls/engine.rs)

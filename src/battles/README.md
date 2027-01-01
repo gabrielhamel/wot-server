@@ -3,7 +3,7 @@
 The `wot-battles` library publishes its runtime and roster types through `wot_battles::contract`.
 
 Battles owns the live arena from preparation through the departure of the last
-participant. It allocates battle IDs, loads arena geometry, spawns vehicles,
+participant, including the final score and base reward for each seat. It allocates battle IDs, loads arena geometry, spawns vehicles,
 advances rounds, resolves vehicle controls and hits, and replicates battle state
 to connected players. Active battles and simulation state live in memory.
 
@@ -111,14 +111,36 @@ the simulation destroys its remaining vehicles. Every connected combatant
 counts, including one admitted for a single battle. Only the simulation
 decides the result and the deadline for the return.
 
-At the end of a round, Battles publishes the
-outcome through the [round wire adapter](src/infrastructure/wire/round.rs),
-which converts it into the native result and period messages. Battles
-continues pose and chassis replication while vehicles coast to a
-stop. When the results timer expires, the simulation closes the arena and
-queues one return for the remaining roster. Each Avatar receives
-its player’s customization display preference at entry. Battles selects each
-vehicle’s encoded garage outfit using the arena definition’s camouflage season.
+Each Avatar receives its player’s customization display preference at entry.
+Battles selects each vehicle’s encoded garage outfit using the arena definition’s
+camouflage season. The local Battle ID identifies the simulation and its space.
+The client uses a separate 64-bit arena unique ID for results and map-authored
+waypoints. Its low word is the arena creation time in Unix seconds. A randomized
+offset and the local sequence supply the high word.
+
+### Battle results
+
+The [score model](src/domain/score.rs) tracks each combatant and its interactions
+with other vehicles. Accepted shots record expenditure. Impacts, fires, collisions
+and hazards contribute the HP actually lost and the credited kill, even when the
+shooter received no live hit feedback. A drowned tank retains its hull HP.
+First detections and radio assistance use the same source selection and split
+as the native HUD. Track and stun assistance use the active disable before
+the hit. Range thresholds for close combat and sniper damage are per-battle
+parameters. Used consumables are counted once per descriptor. Module damage
+for service excludes crew and caps losses at the automatic repair threshold.
+
+At the end of a round the [round wire adapter](src/infrastructure/wire/round.rs)
+sends the outcome and period messages. The [simulation](src/infrastructure/scores.rs)
+then publishes one `BattleOutput::Results` in roster order. The snapshot
+includes departed seats and distinguishes leaving a living tank from returning
+after destruction. Combat duration excludes loading, countdown and the results
+period. Pre-combat cancellations are flagged. The [base reward rules](src/domain/rewards.rs)
+use the final snapshot and launch parameters. Player Sessions coordinates report
+delivery and asks Accounts to settle eligible players. The snapshot stays inside
+the server. During the results period Battles continues pose and chassis
+replication while vehicles coast to a stop. At expiry it queues one return for
+the remaining roster.
 
 [Rapier hull physics](../../docs/battle-mechanics.md#rapier-hull-physics)
 owns one rigid-body world per arena. The domain supplies drive demands from
@@ -179,6 +201,9 @@ events outside the recipient’s current view.
 | Tactical unit | A group of players assigned within one team at arena launch. Members share the native squad chat channel. |
 | Participant ID | Gateway-local admission generation used to route battle inputs and deliveries to one specific session. A new login gets a new ID. |
 | Round | The progression through loading, countdown, active battle and results. |
+| Battle results | The round outcome, duration and frozen scores for the original roster. |
+| Player score | A seat’s combat contributions, survival and expenditure, with interaction details keyed by vehicle entity ID. |
+| Base reward | Combat XP and credits earned before account modifiers and expenses. |
 | Battle parameters | The validated round timing and simulation settings carried at launch and used for one arena. |
 | Loadout | The equipped vehicle descriptor, health, crew size, ammunition, locked outfit and base performance at launch. |
 | Armor plate | A projectile collision surface with a material that specifies thickness, damage factor and applicable angle rules. |

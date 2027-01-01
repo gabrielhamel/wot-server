@@ -20,8 +20,8 @@ and prices seen during research. Update this page as server support changes.
   has no subscription lifecycle, entitlement, or benefit implementation.
   The [observed WoT Plus offers](store-eu-catalog.md#best) use EUR prices.
 - **WoT Premium Account** supports purchase, extension, expiration, and
-  garage status. Battle credit and XP bonuses, additional XP, premium
-  missions, and the credit reserve still depend on battle settlement.
+  garage status, and Random Battle credit and XP bonuses. The selectable
+  additional XP bonus, premium missions and credit reserve remain open.
   See [Premium Account](store.md#wot-premium-account).
 - **EUR checkout and paid gold packs** are out of scope. Admins can grant
   in-game gold through [Resources & Garage](admin.md#grants).

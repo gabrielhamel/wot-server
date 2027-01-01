@@ -317,6 +317,7 @@ impl Gateway {
 
     pub(super) fn remove_session(&mut self, client: ClientKey) {
         if let Some(participant) = self.temporary.remove(client) {
+            self.results.depart(participant);
             if self.battle_clients.remove(&participant).is_some() {
                 self.battle_departures
                     .push_back((participant, tracing::Span::current()));
@@ -330,6 +331,7 @@ impl Gateway {
                 player.wait.record("output.outcome", "disconnected");
             }
             self.remove_training_member(client);
+            self.results.depart(participant);
             if self.battle_clients.remove(&participant).is_some() {
                 self.battle_departures
                     .push_back((participant, tracing::Span::current()));

@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use crate::application::feedback::{DamageFeedback, DamageSource};
+use crate::domain::score;
 use crate::domain::{
     armor::BlastDevices,
     devices::{Criticals, DeviceEvent},
@@ -29,6 +30,7 @@ pub(super) struct DirectBlastHit {
 
 struct BlastHit {
     criticals: Criticals,
+    support: scores::Support,
     victim: ParticipantId,
     entity: u32,
     previous: i16,
@@ -229,6 +231,7 @@ impl Battle {
             let Some(target) = self.players.get_mut(&victim) else {
                 continue;
             };
+            let support = target.support(now);
             let criticals =
                 target.apply_projectile_criticals(&strikes, true, blast.attacker, now, span);
             let damage = if criticals.detonated {
@@ -266,12 +269,14 @@ impl Battle {
             });
             if let Some(end) = stunned {
                 target.pending_stun = Some((end, span.clone()));
+                target.stunned_by = Some(blast.attacker);
                 target.track_targeting_change(Some(span), |tank| {
                     tank.set_stun_traverse(profile.stun.map(|stun| stun.turret_traverse));
                 });
             }
             if health != previous || stunned.is_some() || criticals.damaged > 0 {
                 applied.push(BlastHit {
+                    support,
                     criticals,
                     victim,
                     entity: target.vehicle.entity_id,
@@ -352,6 +357,28 @@ impl Battle {
             self.publish_breakages(delivery, wire, &breakages);
         }
         for hit in &applied {
+            let direct = blast
+                .direct_hit
+                .as_ref()
+                .is_some_and(|direct| direct.entity == hit.entity);
+            self.score_hit(
+                blast.attacker,
+                hit.victim,
+                score::Hit {
+                    contact: if direct {
+                        score::Contact::Stun
+                    } else {
+                        score::Contact::Splash
+                    },
+                    hp: (hit.previous - hit.health) as u16,
+                    crits: hit_direction_criticals(&hit.criticals, wire),
+                    ignited: hit.health > 0 && hit.criticals.fire_started.is_some(),
+                    stun_seconds: hit
+                        .stunned
+                        .map_or(0.0, |end| end.saturating_duration_since(now).as_secs_f32()),
+                },
+                hit.support,
+            );
             self.publish_spotting_assist(
                 delivery,
                 blast.attacker,

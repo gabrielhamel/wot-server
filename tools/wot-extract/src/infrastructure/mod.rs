@@ -1,5 +1,6 @@
 pub(crate) mod obstacles;
 mod package;
+pub(crate) mod results;
 
 use anyhow::{Context, Result, ensure};
 use package::PackageReader;
@@ -284,6 +285,9 @@ pub(crate) fn is_hull_visual(path: &str) -> bool {
 }
 
 fn is_candidate(path: &str) -> bool {
+    if results::is_definition(path) {
+        return true;
+    }
     if is_terrain(path)
         || obstacles::is_placement(path)
         || obstacles::is_vehicle_collision_model(path)

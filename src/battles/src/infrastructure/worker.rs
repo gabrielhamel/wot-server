@@ -78,6 +78,10 @@ pub enum BattleOutput {
         departure: ParticipantDeparture,
         parent: Span,
     },
+    Results {
+        results: Box<crate::domain::score::BattleResults>,
+        parent: Span,
+    },
     RoundReturn {
         participants: Vec<(ParticipantId, ParticipantDeparture)>,
         parent: Span,

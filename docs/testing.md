@@ -325,7 +325,7 @@ advances time across the deadline for a solo player and checks 29 stationary
 assignments. The native match puts two humans on opposite teams and assigns
 28 seats to one registered
 connector. All 28 clients enter over Mercury and report their own vehicle ID
-and 30-second countdown before the fixture stops the gateway. Each garage peer checks that
+and 30-second countdown before the fixture stops the connector clients. Each garage peer checks that
 a native snapshot acknowledges its `setClientReady` command. The match checks the
 15-a-side roster, disabled global chat, the request-to-handoff trace and
 the 30-second prebattle countdown with
@@ -333,6 +333,18 @@ Training Rooms disabled. The test traces all 30 deliveries back to the final
 native ready command and checks the parent of each temporary login. It decodes the starting
 dog tag on the driver's tank and each allied Vehicle, and checks that the
 Avatar rides the tank at its spawn during the countdown.
+
+The [post-battle checks](../tests/support/battle_results_flow.rs) take both
+human seats through combat and a departure. They decode the winner's
+Avatar report, compare it to the garage download, verify the personal
+notification, check balances and the stable revision after a repeat read,
+and request a missing report before a successful one. They reconnect from
+a new encrypted session and compare revision, stats and inventory. Both
+drivers must see identical public rows, including all 28 controller names.
+The admin Training launch also checks both allies' reports when the
+configured results period is zero. The encrypted Training workflow checks the two distinct private reports, including
+the early return, and zero rewards. Both use the current extracted result
+schemas. Regenerate older bundles with the updated extractor.
 
 The admin battle E2E stages QuickyBaby beside the server's full resource bundle.
 It launches the executable from an empty working directory with only

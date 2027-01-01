@@ -284,10 +284,35 @@ battle_parameters! {
         injured_gunner_efficiency: f32 = 0.57, f32::from_bits(1), f32::MAX, false, "Injured gunner efficiency";
         disable_module_damage: bool = 0, 0, 1, true, "Disable module damage", ParameterControl::Switch;
     }
+    "Random Battle rewards" {
+        reward_participation_xp: f32 = 100, 0, f32::MAX, false, "Participation XP";
+        reward_team_damage_xp: f32 = 0.004, 0, f32::MAX, false, "XP per HP dealt by the team";
+        reward_victory_xp: f32 = 80, 0, f32::MAX, false, "Additional XP before victory multiplier";
+        reward_win_xp_factor: f32 = 1.5, 0, f32::MAX, false, "Victory XP multiplier";
+        reward_survival_xp: f32 = 20, 0, f32::MAX, false, "Survival XP";
+        reward_damage_xp: f32 = 0.075, 0, f32::MAX, false, "XP per HP dealt";
+        reward_close_xp: f32 = 0.005, 0, f32::MAX, false, "Extra XP per HP dealt at close range";
+        reward_tier_bonus: f32 = 0.1, 0, f32::MAX, false, "Extra damage XP fraction per higher target tier";
+        reward_assist_xp: f32 = 0.032, 0, f32::MAX, false, "XP per assisted HP";
+        reward_kill_xp: f32 = 40, 0, f32::MAX, false, "XP per enemy destroyed";
+        reward_critical_xp: f32 = 2, 0, f32::MAX, false, "XP per critical hit";
+        reward_spot_xp: f32 = 10, 0, f32::MAX, false, "XP per first detection";
+        reward_artillery_spot_factor: f32 = 2, 0, f32::MAX, false, "First detection multiplier for artillery";
+        reward_shared_fraction: f32 = 0.5, 0, 1, false, "Damage reward fraction retained on allied spotting";
+        reward_participation_credits: f32 = 600, 0, f32::MAX, false, "Participation credits per vehicle tier";
+        reward_victory_credits: f32 = 500, 0, f32::MAX, false, "Victory credits per vehicle tier";
+        reward_damage_credits: f32 = 7.5, 0, f32::MAX, false, "Credits per HP dealt";
+        reward_assist_credits: f32 = 3.5, 0, f32::MAX, false, "Credits per assisted HP";
+        reward_spot_credits: f32 = 400, 0, f32::MAX, false, "Credits per first detection";
+    }
     "Round timing" {
         load_timeout_seconds: u64 = 60, 0, MAX_ARENA_SECONDS, true, "Loading timeout (seconds)";
         countdown_seconds: u64 = 10, 0, MAX_ARENA_SECONDS, true, "Countdown (seconds)";
         results_seconds: u64 = 6, 0, MAX_ARENA_SECONDS, true, "Results before garage return (seconds)";
+    }
+    "Battle scores" {
+        score_close_range_metres: f32 = 200.0, 0.0, f32::MAX, false, "Maximum close combat distance (metres)";
+        score_sniper_range_metres: f32 = 300.0, 0.0, f32::MAX, false, "Minimum sniper damage distance (metres)";
     }
     "Spotting" {
         spotting_proximity_metres: f32 = 50.0, 0.0, MAX_SQUARED_DISTANCE_METRES, false, "Proximity spotting range (metres)";

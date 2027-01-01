@@ -1821,10 +1821,9 @@ pub fn exercise_battle(
     assert_eq!(host.global_chat_enabled, Some(true));
     assert_eq!(guest.global_chat_enabled, Some(true));
     assert_ne!(i64::from(host_cell.space_id), room_id);
-    assert_eq!(
-        host.entered_arena,
-        Some((u64::from(host_cell.space_id), BATTLE_ARENA_TYPE))
-    );
+    let (unique_id, map) = host.entered_arena.unwrap();
+    assert_eq!(map, BATTLE_ARENA_TYPE);
+    assert_ne!(unique_id, u64::from(host_cell.space_id));
     assert!(
         host_cell.position.y > 1.0 && guest_cell.position.y > 1.0,
         "Lakeville spawns must be elevated above world zero: {:?} and {:?}",
@@ -2325,6 +2324,7 @@ pub fn exercise_battle(
     let stationary = host.positions[&first];
     host.until(script, |p| p.positions[&first].distance(stationary) > 0.5);
     let outcome_start = host.methods.len();
+    host.clear_resource(100);
     guest.command(script, "leaveArena", vec![]);
     guest.until(script, |p| p.resets == 2);
     guest.enable_entities();
@@ -2384,12 +2384,24 @@ pub fn exercise_battle(
         host.resets, 1,
         "Vehicle must coast after the outcome is sent"
     );
+    host.until(script, |p| p.has_resource(100));
+    assert_eq!(host.resets, 1);
+    let native = host.resource(100);
+    host.command(script, "confirmBattleResultsReceiving", vec![]);
     host.until(script, |p| p.resets == 2);
     host.enable_entities();
     host.until(script, |p| p.created && p.shown);
     let (total, rooms) = training_list(host, script, 0, 50);
     assert_eq!(total, 1);
     assert!(matches!(&rooms[..], [Pickle::Tuple(room)] if room[1] == Pickle::I64(room_id)));
+    super::battle_results_flow::training_reports(
+        script,
+        host,
+        guest,
+        unique_id,
+        native,
+        visitor_account,
+    );
     room_id
 }
 

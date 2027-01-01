@@ -15,7 +15,7 @@ terrain and scenery to select maps for Random Battle matchmaking.
 | Manifest | Source game version, format validation and the manifest writer used by the offline extractor. |
 | `maps` | Arena variants, bounds and spawns, terrain, water and static collision geometry including referenced meshes, trees and foliage. QuickyBaby uses height, path and shot queries. Battles uses the same geometry to build its simulation. |
 | `catalog` | Vehicle and module definitions, collision bounds and armor faces, items, crew roles and perk parameters, customization, prices and translations. Accounts maps client definitions to its garage, eligibility and purchase rules. |
-| `script` | Ordered alias, interface, entity and component definitions, manifest component-class presence and extension-aware entity-parent lookup. Mercury uses these to build wire IDs and dispatch tables. |
+| `script` | Ordered alias, interface, entity and component definitions, manifest component-class presence, extension-aware entity-parent lookup and post-battle report layouts. Mercury uses these to build wire IDs and dispatch tables. |
 
 The three reader families are Cargo features. Opening a bundle reads the manifest.
 Callers load map geometry and vehicle templates on demand. QuickyBaby's map
@@ -32,6 +32,13 @@ Battles requires matching surface tiles and the foliage catalog for the
 simulation. It loads water, numbered trees and countdown markers on maps
 that have them. Packed XML and gettext
 codecs are also available to offline tools that work on the original game data.
+
+## Battle result layouts
+
+The [script reader](src/script/results.rs) validates the generated rows for
+the native personal and team reports, including the sorted field index used
+for the economy breakdown. Player Sessions populates these rows from the
+final score and the account’s settlement. See the [wire format](../../docs/battle-results-wire.md).
 
 ## Catalog lookup
 
@@ -69,6 +76,7 @@ The map reader resolves prebattle waypoint positions and localized name keys for
 
 ## Glossary
 
+- **Result row** is one ordered list of native fields and its client checksum.
 - **Bundle** is the extractor's manifest and `res/` tree, distributed together.
 - **Map variant** is an arena geometry paired with a gameplay mode. Its collision visibility and spawn definitions can differ from other variants on the same terrain.
 - **Extension** is a named group of client definitions. Each reader follows its resource family's lookup and declaration order.

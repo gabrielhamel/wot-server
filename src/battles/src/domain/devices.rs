@@ -307,6 +307,17 @@ impl Condition {
         self.devices.get(&device)?.repair
     }
 
+    pub fn module_hp_lost(&self) -> Vec<(Device, u16)> {
+        self.devices
+            .iter()
+            .filter_map(|(&device, state)| {
+                let remaining = state.health.max(state.profile.repaired);
+                let lost = state.profile.maximum.saturating_sub(remaining);
+                (lost > 0 && !matches!(device, Device::Crew(_))).then_some((device, lost))
+            })
+            .collect()
+    }
+
     pub fn cancel_repairs(&mut self) -> [bool; 4] {
         let cancelled = [TRACKS[0], TRACKS[1], ENGINE_AND_FUEL[0], ENGINE_AND_FUEL[1]]
             .map(|device| self.repair(device).is_some());

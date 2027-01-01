@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use crate::application::feedback::{DamageFeedback, DamageSource};
+use crate::domain::score;
 use crate::domain::{
     armor::{ArmorHit, ArmorMaterial, ArmorOutcome, ImpactSegment},
     devices::{Criticals, DeviceDamage, DeviceEvent},
@@ -143,6 +144,18 @@ pub(super) fn hit_direction_criticals(critical: &Criticals, wire: &ArenaWire) ->
         }
     }
     flags
+}
+
+fn blocks_damage(kind: ShellKind, damage: i16, criticals: u8, outcome: ArmorOutcome) -> bool {
+    matches!(
+        kind,
+        ShellKind::ArmorPiercing | ShellKind::HollowCharge { .. }
+    ) && damage == 0
+        && criticals == 0
+        && matches!(
+            outcome,
+            ArmorOutcome::Blocked | ArmorOutcome::Ricochet | ArmorOutcome::ScreenBlocked
+        )
 }
 
 fn material_contact_flags(hit: &ArmorHit) -> u32 {
@@ -324,6 +337,7 @@ impl Battle {
                 return Ok(reason);
             }
         };
+        shooter.score.fire(shell, self.parameters.unlimited_ammo);
         span.record("input.shell.damage", shot.damage);
         span.record("input.shell.kind", shot.effects.kind);
         span.record("input.shell.caliber_mm", shot.effects.caliber_mm);
@@ -443,6 +457,9 @@ impl Battle {
                 if hit.wreck {
                     "wreck_impact"
                 } else {
+                    if let Some(shooter) = self.players.get_mut(&shooter) {
+                        shooter.score.friendly_contact();
+                    }
                     "friendly_fire_disabled"
                 }
             }
@@ -515,6 +532,7 @@ impl Battle {
                         screens_pierced += 1;
                         span.record("output.projectile.screens_pierced", screens_pierced);
                     }
+                    let support = victim.support(now);
                     let critical = if protected {
                         Default::default()
                     } else {
@@ -635,6 +653,30 @@ impl Battle {
                         fire_started: ignition.is_some(),
                         detonated: critical.detonated,
                     });
+                    let blocked = !protected
+                        && blocks_damage(
+                            shot.ballistics.kind,
+                            damage,
+                            critical.damaged,
+                            hit.outcome,
+                        );
+                    self.score_hit(
+                        attacker,
+                        participant,
+                        score::Hit {
+                            contact: score::Contact::Direct {
+                                pierced: !protected && hit.outcome == ArmorOutcome::Penetrated,
+                                nominal_damage: shot.damage,
+                                blocked,
+                                ricochet: hit.outcome == ArmorOutcome::Ricochet,
+                            },
+                            hp: damage as u16,
+                            crits: critical_flags,
+                            ignited: ignition.is_some(),
+                            stun_seconds: 0.0,
+                        },
+                        support,
+                    );
                     if protected {
                         "friendly_fire_disabled"
                     } else {
@@ -855,17 +897,7 @@ impl Battle {
                 {
                     wire.publish_damage_stickers(delivery, peer, id, &target.damage_stickers)?;
                 }
-                let blocked = matches!(
-                    shot.ballistics.kind,
-                    ShellKind::ArmorPiercing | ShellKind::HollowCharge { .. }
-                ) && damage == 0
-                    && criticals == 0
-                    && matches!(
-                        outcome,
-                        ArmorOutcome::Blocked
-                            | ArmorOutcome::Ricochet
-                            | ArmorOutcome::ScreenBlocked
-                    );
+                let blocked = blocks_damage(shot.ballistics.kind, damage, criticals, outcome);
                 if received && (damage != 0 || criticals != 0 || blocked) {
                     let indicator_damage = if blocked { shot.damage } else { damage as u16 };
                     delivery.send_avatar(

@@ -93,6 +93,7 @@ impl Runner<'_> {
             for (target, filters) in [
                 ("wot_resources", &[][..]),
                 ("wot_client", &[]),
+                ("wot_player_sessions", &["battle_results::codec::"]),
                 ("bot_quickybaby", &[]),
                 ("wot_accounts", &["infrastructure::client::"]),
                 ("catalog", &[]),
@@ -107,7 +108,10 @@ impl Runner<'_> {
             self.run(
                 Suite::Database,
                 "wot_accounts",
-                &["grant_receipts_serialize_retries_and_roll_back_stale_operations"],
+                &[
+                    "grant_receipts_serialize_retries_and_roll_back_stale_operations",
+                    "battle_reports_are_private_and_committed_once",
+                ],
             )
             .await?;
             self.run(

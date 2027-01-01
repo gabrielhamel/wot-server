@@ -10,6 +10,8 @@ use wot_platform::client_formats::pickle::Value;
 #[derive(Clone)]
 pub struct BattleVehicle {
     pub vehicle_type_id: i64,
+    pub tier: u8,
+    pub(crate) economics: crate::BattleEconomics,
     pub descriptor: Vec<u8>,
     pub fittings: wot_shared_kernel::BattleFittings,
     /// Encoded garage appearance for each arena season.

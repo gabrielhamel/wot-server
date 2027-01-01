@@ -179,6 +179,15 @@ impl Battle {
             Err(ConsumableRejection::NotReady) => return Ok("consumable_not_ready"),
             Err(ConsumableRejection::NoEffect) => return Ok("consumable_no_effect"),
         };
+        if let Some(item) = player
+            .tank
+            .consumables
+            .iter()
+            .find(|item| item.definition.id == id)
+            && !player.score.used_consumables.contains(&item.descriptor)
+        {
+            player.score.used_consumables.push(item.descriptor);
+        }
         if activation.cooldown_started && player.entered {
             player
                 .consumable_activations

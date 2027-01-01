@@ -67,6 +67,8 @@ pub fn extract(game_dir: &Path, output: &Path) -> Result<Summary> {
         ensure!(client.contains(&path), "Missing client resource {path}");
     }
 
+    let result_layout = crate::infrastructure::results::extract(&mut client)?;
+
     fs::create_dir(output)
         .with_context(|| format!("Create new output directory {}", output.display()))?;
     let result = (|| {
@@ -76,6 +78,8 @@ pub fn extract(game_dir: &Path, output: &Path) -> Result<Summary> {
         }
         let mut count = files.len();
         let root = output.join("res");
+        bytes += result_layout.write(&root)?;
+        count += 1;
         for path in &terrain {
             if let Some((files, size)) = client
                 .copy_terrain(path, &root)

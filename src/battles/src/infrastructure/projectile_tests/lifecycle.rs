@@ -69,6 +69,19 @@ fn leaving_holds_the_tank_until_the_last_driver_leaves_its_team() {
             assert!((1..100).contains(&active.players[&VICTIM].tank.health));
 
             simulation.remove_participant_with_delivery(&mut delivery, NEARBY_VICTIM);
+            let [results] = delivery.results.as_slice() else {
+                panic!("expected a result after the last driver left")
+            };
+            assert_eq!(results.players.len(), 3);
+            assert!(results.players.iter().all(|p| p.has_entered));
+            assert!(
+                results
+                    .players
+                    .iter()
+                    .all(|p| p.left_early == (p.team == 2) && p.watched_to_end == (p.team == 1))
+            );
+            assert_eq!(results.players[0].kills, 0);
+            assert!(results.players[0].damage_dealt > 0);
             let active = &simulation.active[&id];
             assert_eq!(
                 active.round.outcome(),
@@ -604,6 +617,10 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
     };
     player.apply_impact_criticals(&[Some(strike)], 1.0, now, &tracing::Span::none());
     assert!(player.tank.condition.disabled(Device::TrackLeft));
+    assert_eq!(
+        player.tank.condition.module_hp_lost(),
+        [(Device::TrackLeft, 5)]
+    );
 
     let mut delivery = ImpactDelivery::default();
     let analyst = telemetry_analyst("consumable");
@@ -667,6 +684,17 @@ fn consumable_activation_repairs_installed_tank_and_recharges_under_its_command(
                 now + Duration::from_secs(u64::from(repair.cooldown)),
             );
             assert!(battle.players[&SHOOTER].tank.consumables[0].ready());
+            assert!(
+                battle.players[&SHOOTER]
+                    .tank
+                    .condition
+                    .module_hp_lost()
+                    .is_empty()
+            );
+            assert_eq!(
+                battle.players[&SHOOTER].score.used_consumables,
+                [(i32::from(repair.id) << 8) | 11]
+            );
         });
     }
     let spans = analyst.asks(finished_spans);

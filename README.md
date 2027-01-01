@@ -188,6 +188,10 @@ See the [server guide](docs/server.md) for more configuration options or the
   chat. Hosts choose the map, time limit, and teams. After a round, players
   return to the room if it’s still open.
   [Training Rooms](docs/wg-toolkit/session-flows.md#training-room-visibility)
+- Compare both teams’ scores after the round and reopen your personal
+  report from the garage. Random Battles award credits, Combat XP, Crew XP
+  and Free XP and apply service costs. Training leaves the garage unchanged.
+  [Battle results and estimated rewards](docs/battle-mechanics.md#server-scoring-and-settlement)
 - Coordinate with team chat, tactical unit chat, radial commands, and minimap
   pings. [Battle communication](docs/battle-mechanics.md#in-arena-communication)
 
@@ -250,14 +254,6 @@ _Dashboard preview with sample player data._
 
 </details>
 </details>
-
-### Up next — Battle results
-
-The server already determines the winner or declares a draw. The next step
-is to apply rewards, Combat XP, Crew XP, ammunition use, and resupply costs
-exactly once per eligible battle. Players should see the same balances and
-loadouts after reconnecting or restarting the server.
-[Battle economy](docs/battle-mechanics.md#battle-economy)
 
 Follow the [project roadmap](https://github.com/users/gabrielhamel/projects/9/views/1)
 for milestone and issue updates.

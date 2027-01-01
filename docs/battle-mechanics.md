@@ -7,7 +7,7 @@ player measurements and rules from earlier releases. The historical models
 below preserve the useful relationships and identify what still needs
 verification on the latest EU production client.
 
-The server coverage below describes the current Training implementation.
+Coverage describes Training and, where specified, Random Battles.
 **Partial** means the server implements part of the mechanic or uses an
 approximation. **Open** means the arena lacks the gameplay rule. A garage
 feature, resource field or client effect can exist independently of the
@@ -39,7 +39,7 @@ and finish reason are final.
 | Battle communication | Players can send contextual requests and ping vehicles or map locations. See [Wargaming's communication guide][eu-communication]. | The Avatar messenger delivers team, tactical-unit and optional global text, contextual commands, minimap pings and marker replies. See [in-arena communication](#in-arena-communication). |
 | Matchmaking | Random Battles assemble teams using tier, vehicle role, class limits, and queue and map policies. Wargaming has revised those policies since the snapshot. See the [2.0 matchmaker notes][eu-matchmaker] and [update history][eu-history]. | Player Sessions matches the native queue into 15-a-side teams and fills open seats with bots. See [Random Battles](#random-battles). |
 | Tank stats | Equipped modules define base characteristics. Crew, equipment, consumables and directives can modify applicable stats. The archive's crew formulas and examples need separate verification against the current crew system. See the [EU crew rework][eu-crew]. | **Partial.** The launch profile includes base mobility, gun and ammunition data derived from the equipped modules. Supported passive modifiers apply during projection, including `miscAttrs/healthFactor` from equipment and matching slots. Full battle modifier calculation and application remain open. See [profile extraction](../src/accounts/src/infrastructure/client/battle_performance.rs), [crew](crew.md), [equipment](equipment.md), [consumables](consumables.md) and [directives](directives.md). |
-| Experience and credits | Eligible battle modes award credits and progression based on the result and contributions such as damage and assistance. Combat XP, Free XP and Crew XP have distinct destinations and rules. | **Partial.** Accounts has a rule to route trusted Combat and Crew XP awards. Training publishes a round outcome and returns players to the garage. Battle award calculation, persistent settlement, repair charges and resupply deductions are open. See [Battle XP routing](crew.md#battle-xp-routing). |
+| Experience and credits | Eligible battle modes award credits and progression based on the result and contributions such as damage and assistance. Combat XP, Free XP and Crew XP have distinct destinations and rules. | **Partial.** Both modes issue individual reports. Random Battles settle XP, gross credits and vehicle expenses in the garage. Training has no economic effect. See [Battle economy](#battle-economy). |
 
 ### Random Battles
 
@@ -111,6 +111,60 @@ The article gives a historical base award of 5% of earned XP and describes
 gold conversion from eligible Elite vehicle XP. Crew XP goes to the
 participating crew, subject to training and award modifiers. Current reward
 rates, exceptions and mode-specific settlement need independent evidence.
+
+### Server scoring and settlement
+
+Battles freezes the [score for each vehicle](../src/battles/src/domain/score.rs)
+at the round decision. The public rows include the team, hits, damage, kills,
+assistance and base earnings. Each driver also gets their own interactions,
+service bill and XP breakdown in a [native report](battle-results-wire.md).
+The first enemy kill sets `isFirstBlood`. Each direct hit adds nominal shell
+damage to `potentialDamageReceived`, independently of actual HP lost or
+armor blocks. Both are interpretations of the recorded fields.
+A player who leaves after destruction can retrieve the report from the garage
+when the round ends. Leaving with a live vehicle before the decision, including
+a disconnect, forfeits earnings. A technical result or a battle that ends
+before combat has no payout or service charges.
+
+The [reward calculation](../src/battles/src/domain/rewards.rs) uses estimates.
+The [EU economy guide](https://worldoftanks.eu/en/content/guide/newcomers-guide/game_economy/)
+and the historical table describe contributing actions. The
+[replay results](battle-replays.md#post-battle-player-scores-and-rewards) give totals, with limited evidence for
+how much each individual action is worth. For scale, an exploratory least
+squares fit used the 26 complete 30-vehicle Random Battle results in the
+sample directory and Wotlytics 1997. Across 810 vehicle rows, dividing
+winning XP by 1.5 and fitting outcome, team damage, damage, sniper damage,
+assistance, kills, detections, survival, penetrations and shots gave about
+0.076 XP per HP dealt, 0.029 XP per assisted HP, 42 XP per kill and 10 XP per
+detection. The sample mixes vehicles, rewards and client revisions. These
+correlations cannot identify the production formula.
+
+At the [default settings](../src/battles/src/domain/parameters.rs) the server
+calculates base earnings as follows.
+
+| Contribution | Combat XP | Credits |
+| --- | --- | --- |
+| Participation | 100 plus 0.004 per HP dealt by the team | 600 per vehicle tier |
+| Enemy damage | 0.075 per HP | 7.5 per HP |
+| Damage modifiers | 10% extra per higher target tier and 0.005 extra per HP at close range | None |
+| Spotting, tracking and stun assistance | 0.032 per assisted HP | 3.5 per assisted HP |
+| First detection | 10, doubled for an SPG | 400, doubled for an SPG |
+| Enemy destroyed, critical hit, survival | 40, 2 and 20 respectively | None |
+| Victory | Add 80, then multiply by 1.5 | Add 500 per vehicle tier |
+
+Ally-spotted damage retains half the direct damage rate for the shooter.
+Radio assistance is divided among eligible spotters. Tracking and stun
+are credited independently. The [implemented medals](../src/battles/src/domain/rewards/achievements.rs)
+use the client's record identifiers. Qualifying heroic and epic awards on a
+loss or draw earn the winning rates under Courageous Resistance. The report
+separates that increment. Conditions and tie breaks approximate the client
+descriptions. Objective rewards, missions, event bonuses, mastery thresholds
+and career dossier updates remain open.
+
+[Accounts](../src/accounts/README.md#battle-settlement) applies the account,
+vehicle and first-victory bonuses, awards Free XP and [Crew XP](crew.md#battle-xp-routing),
+and charges for repairs and supplies. A repeated report request returns the
+stored copy and cannot apply the payout again.
 
 ## In-arena communication
 

@@ -1,3 +1,5 @@
+pub(crate) mod battle;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

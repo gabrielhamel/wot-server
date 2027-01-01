@@ -1,3 +1,5 @@
+mod battle;
+pub use battle::*;
 mod cosmetics;
 #[cfg(test)]
 pub(crate) mod fixtures;

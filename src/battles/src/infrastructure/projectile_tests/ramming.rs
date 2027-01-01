@@ -81,6 +81,20 @@ fn drive_contact_publishes_both_deaths_and_a_draw_in_one_trace() {
             assert_eq!(player.tank.health, 0);
             assert_eq!(player.visible_health(), -2);
         }
+        let [results] = delivery.results.as_slice() else {
+            panic!("expected one draw result");
+        };
+        for (player, target, damage) in [
+            (&results.players[0], 22, 100),
+            (&results.players[1], 12, 42),
+        ] {
+            assert_eq!(
+                (player.health, player.kills, player.death_reason),
+                (-2, 1, 2)
+            );
+            assert_eq!(player.details[&target].damage_ramming, damage);
+            assert_eq!(player.damage_dealt, damage);
+        }
         assert_eq!(delivery.ramming_health.len(), 4);
         for (_, entity, args) in &delivery.ramming_health {
             let (old_hp, attacker) = if *entity == 12 { (42, 22) } else { (100, 12) };

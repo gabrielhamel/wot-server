@@ -9,6 +9,7 @@ pub use crate::chat::application::BattleChatRequest;
 pub use crate::domain::parameters::{
     BattleParameterDefinition, BattleParameters, InvalidBattleParameters,
 };
+pub use crate::domain::score::{BattleResults, PlayerScore, TargetScore};
 pub use crate::infrastructure::{
     BattleDelivery, BattleOutput, BattlePreparation, BattlePrepared, BattleQueueError,
     BattleRuntime, BattleStart, BattleWorker, ParticipantDeparture, PreparedBattle, TICK,

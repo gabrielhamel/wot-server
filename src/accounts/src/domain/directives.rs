@@ -15,7 +15,11 @@ pub enum DirectivePrice {
 }
 
 impl DirectivePrice {
-    fn charge(self, balances: &mut Balances, count: u32) -> Result<(), ProgressionError> {
+    pub(super) fn charge(
+        self,
+        balances: &mut Balances,
+        count: u32,
+    ) -> Result<(), ProgressionError> {
         let (balance, price) = match self {
             Self::Credits(price) => (&mut balances.credits, price),
             Self::Bonds(price) => (&mut balances.bonds, price),

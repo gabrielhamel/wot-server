@@ -1087,6 +1087,29 @@ time whenever a driver or follower receives a transition. Entry synchronization
 uses the same operation under the entry trace. `battles.vehicle_death` carries
 the credited attacker and reason at expiry.
 
+## Post-battle scores and payout
+
+At the round decision, `battles.publish_results` records aggregate enemy
+damage, kills, winner, reason and combat duration. Its queued parent reaches
+`player_sessions.queue_battle_results` and one
+`player_sessions.prepare_battle_report` for each recipient. For a permanent
+seat, `accounts.battle.settle` holds the account snapshot, eligible
+`accounts.battle.apply`, `player_sessions.encode_battle_results` and
+`accounts.postgres.save_battle` with its transaction. A stale revision
+can produce a second plan within the same settlement. The delivery span
+stays open for the results period until `player_sessions.avatar_report`
+sends the bytes or the seat departs. A delivery failure leaves a committed
+report available in the garage.
+
+A subsequent `game.command` enters `player_sessions.commands.command` and
+`player_sessions.request_battle_report` for a read, acknowledgement or
+service channel refresh. The same trace covers the queue, the account
+lookup and the Mercury reply. The service channel can also receive a live
+notification under the settlement trace if a driver is back in the garage.
+Only identifiers, counts, outcomes and byte lengths describe the payloads.
+See the [wire contract](battle-results-wire.md) and
+[trace assertions](../tests/support/battle_results_flow.rs).
+
 ## Random Battle matchmaking
 
 A native `game.command` for command 700 starts

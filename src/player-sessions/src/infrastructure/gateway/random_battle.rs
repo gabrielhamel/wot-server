@@ -10,6 +10,10 @@ use wot_battles::contract::{BattleParticipant, BattlePreparation, BattleQueueErr
 pub(super) struct PendingRandomBattle {
     pub(super) players: Vec<QueuedPlayer>,
     handoffs: Vec<GarageHandoff>,
+    loadouts: Vec<(
+        ParticipantId,
+        wot_accounts::contract::garage::BattleParticipation,
+    )>,
     span: tracing::Span,
 }
 
@@ -33,6 +37,7 @@ impl Gateway {
         let span = tracing::Span::current();
         let mut tickets = Vec::new();
         let mut handoffs = Vec::new();
+        let mut loadouts = Vec::new();
         let mut participants = Vec::new();
         for player in players {
             let one = std::slice::from_ref(player);
@@ -65,6 +70,10 @@ impl Gateway {
                     }
                 }
             };
+            loadouts.push((
+                player.handoff.participant,
+                account.battle_participation(player.inventory, &vehicle),
+            ));
             handoffs.push(GarageHandoff {
                 revision: account.revision(),
                 ..player.handoff
@@ -122,6 +131,7 @@ impl Gateway {
             PendingBattle::Random(PendingRandomBattle {
                 players: tickets,
                 handoffs,
+                loadouts,
                 span,
             }),
         );
@@ -193,7 +203,11 @@ impl Gateway {
                 span.record("output.outcome", "handoff_failed");
                 return;
             }
+            let battle_id = battle.id();
             let handed_off = self.activate_battle(*battle, start, Some(request), handoff);
+            for (participant, loadout) in pending.loadouts {
+                self.results.bind_loadout(battle_id, participant, loadout);
+            }
             self.finish_random_queue(players, true);
             span.record(
                 "output.outcome",

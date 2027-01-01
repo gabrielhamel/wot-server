@@ -50,9 +50,13 @@ guard. The server validates ownership, slot availability, request shape,
 catalog IDs, shop revision, stock and funds before sending any updated state.
 The client can show that an installed equipment directive has no effect with the
 currently mounted devices; its `BattleBooster.mayInstall` does not require an
-affected device. This milestone covers the garage's active setup and stored
-preference. Battle effects, per-battle consumption and automatic restocking
-need the battle lifecycle.
+affected device. At [Random Battle settlement](../src/accounts/README.md#battle-settlement),
+the server consumes the directive fitted at launch. A directive removed
+before the battle ends comes from Depot stock or the available balance
+without changing a newly fitted directive.
+Auto-resupply uses a Depot copy or charges the catalog price. An unavailable
+or unaffordable replacement leaves the slot empty. Training preserves the
+installed directive.
 
 See [testing](testing.md#postgresql-garage-integration) for the encrypted
 garage peer test. That test checks the server protocol and persistence; the

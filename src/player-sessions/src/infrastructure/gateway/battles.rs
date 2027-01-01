@@ -54,6 +54,7 @@ impl BotSeat {
 
 pub(super) fn vehicle_loadout(vehicle: BattleVehicle) -> VehicleLoadout {
     VehicleLoadout {
+        tier: vehicle.tier,
         vehicle_type_id: Some(vehicle.vehicle_type_id),
         descriptor: vehicle.descriptor,
         fittings: vehicle.fittings,
@@ -69,6 +70,7 @@ pub(super) fn observer_battle_loadout(catalog: &GarageQueries) -> Option<Vehicle
     catalog
         .training_observer_descriptor()
         .map(|descriptor| VehicleLoadout {
+            tier: 0,
             vehicle_type_id: None,
             descriptor: descriptor.to_vec(),
             fittings: Default::default(),
@@ -90,6 +92,7 @@ pub(super) struct GarageHandoff {
 
 pub(super) struct RosterHandoff {
     pub handed_off: usize,
+    players: Vec<ParticipantId>,
     failed: Vec<ParticipantId>,
 }
 
@@ -116,6 +119,9 @@ fn queue_arena_handoff(
 
 impl Gateway {
     pub(super) fn reserved_battle_seats(&self) -> usize {
+        if self.results.backlogged(self.config.max_clients) {
+            return self.config.max_clients;
+        }
         self.battle_clients.len() + self.battle_departures.len()
     }
 
@@ -124,21 +130,26 @@ impl Gateway {
         players: impl Iterator<Item = GarageHandoff>,
         room_id: Option<u32>,
     ) -> RosterHandoff {
-        let mut handed_off = 0;
+        let mut admitted = Vec::new();
         let mut failed = Vec::new();
         for player in players {
             if self.handoff_to_arena(player, room_id) {
-                handed_off += 1;
+                admitted.push(player.participant);
             } else {
                 failed.push(player.participant);
             }
         }
         let span = tracing::Span::current();
+        let handed_off = admitted.len();
         span.record("output.players.handoff_count", handed_off);
         if !failed.is_empty() {
             span.record("otel.status_code", "ERROR");
         }
-        RosterHandoff { handed_off, failed }
+        RosterHandoff {
+            handed_off,
+            players: admitted,
+            failed,
+        }
     }
 
     pub(super) fn activate_battle(
@@ -152,6 +163,13 @@ impl Gateway {
         let clients = request
             .map(|id| self.activate_temporary(id))
             .unwrap_or_default();
+        let id = battle.id();
+        for participant in handoff.players {
+            self.results.register(id, participant);
+        }
+        for &(participant, _) in &clients {
+            self.results.enter(id, participant);
+        }
         start.start(battle);
         for (participant, client) in clients {
             let result = self.battle_worker.enter(participant);
@@ -259,13 +277,16 @@ impl Gateway {
                 } => {
                     parent.in_scope(|| self.return_from_battle(participant, departure));
                 }
+                BattleOutput::Results { results, parent } => {
+                    parent.in_scope(|| self.results.enqueue(Arc::from(results)));
+                }
                 BattleOutput::RoundReturn {
                     participants,
                     parent,
                 } => {
                     parent.in_scope(|| {
                         for (participant, departure) in participants {
-                            self.return_from_battle(participant, departure);
+                            self.finish_round(participant, departure);
                         }
                     });
                 }
@@ -346,8 +367,13 @@ impl Gateway {
         ddd.bounded_context.name = "player_sessions", input.participant.id = participant.0,
         input.client.address = tracing::field::Empty, output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
     ))]
-    fn return_from_battle(&mut self, participant: ParticipantId, departure: ParticipantDeparture) {
+    pub(super) fn return_from_battle(
+        &mut self,
+        participant: ParticipantId,
+        departure: ParticipantDeparture,
+    ) {
         let span = tracing::Span::current();
+        self.results.depart(participant);
         let Some(client) = self.battle_clients.remove(&participant) else {
             span.record("output.outcome", "stale");
             return;

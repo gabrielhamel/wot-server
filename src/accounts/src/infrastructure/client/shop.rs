@@ -120,7 +120,7 @@ fn shop(prices: &ItemPrices, equipment: &EquipmentRules) -> Value {
             6: {"credits": 10000}, 7: {"credits": 25000}, 8: {"credits": 50000},
             9: {"credits": 100000}, 10: {"credits": 150000}, 11: {"credits": 200000},
         },
-        "dailyXPFactor": 2,
+        "dailyXPFactor": (crate::DAILY_XP_FACTOR),
         "defaults": {"exchangeRate": GOLD_EXCHANGE_RATE, "goodies": {"prices": {}}, "items": {"operationPrices": (operation_prices.clone())}, "premiumCost": (premium_prices.clone())},
         "dropSkillsCost": {
             0: {"credits": 0, "gold": 0, "recertificationForm": 0, "xpReuseFraction": 0.8},

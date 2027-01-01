@@ -422,6 +422,7 @@ impl Battle {
                     }
                 },
             );
+            self.score_detections(&changes.first_detections);
             span.record("output.first_detections.count", changes.first_detections.len());
             span.record("output.detections.count", changes.detections.len());
             span.record("output.pairs.count", changes.checked_pairs);
