@@ -317,16 +317,17 @@ fn assert_battle_history_traces(spans: &[SpanData], account: i64, observer_battl
     assert_eq!(failures, [observer_battle.to_string()]);
 }
 
+fn parent_span<'a>(spans: &'a [SpanData], child: &SpanData) -> &'a SpanData {
+    spans
+        .iter()
+        .find(|span| {
+            span.span_context.span_id() == child.parent_span_id
+                && span.span_context.trace_id() == child.span_context.trace_id()
+        })
+        .unwrap_or_else(|| panic!("Missing parent of {}", child.name))
+}
+
 fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
-    let parent = |child: &SpanData| {
-        spans
-            .iter()
-            .find(|span| {
-                span.span_context.span_id() == child.parent_span_id
-                    && span.span_context.trace_id() == child.span_context.trace_id()
-            })
-            .unwrap()
-    };
     let launch = |bots: &str, outcome: &str, status: &str| {
         let gateway = spans
             .iter()
@@ -337,12 +338,12 @@ fn assert_bot_only_launch_traces(spans: &[SpanData], battle_id: u64) {
                     && get(span, "output.outcome").as_deref() == Some(outcome)
             })
             .expect("bot-only launch");
-        let handler = parent(gateway);
+        let handler = parent_span(spans, gateway);
         assert_eq!(handler.name, "admin.start_battle");
         assert_eq!(get(handler, "input.players.count").as_deref(), Some("0"));
         assert_eq!(get(handler, "input.bots.count").as_deref(), Some(bots));
         assert_eq!(get(handler, "output.outcome").as_deref(), Some(outcome));
-        let http = parent(handler);
+        let http = parent_span(spans, handler);
         assert_eq!(http.name, "admin.http.request");
         assert_eq!(
             http.parent_span_id,
@@ -1229,7 +1230,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         assert!(super::messenger_flow::action(&driver, result_start, 23, 0).is_none());
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
-        peer.clear_resource(617);
         equipment_flow::full_cache(&mut peer, &script);
         let (status, back_in_garage) = admin.asks(battle_options);
         assert_eq!(status, 200);
@@ -1438,7 +1438,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         }
         peer.enable_entities();
         peer.until(&script, |p| p.created && p.shown);
-        peer.clear_resource(617);
         equipment_flow::full_cache(&mut peer, &script);
         let (status, unchanged) = admin.asks(loadout_for(&owned_path));
         assert_eq!(status, 200, "{unchanged}");
@@ -1562,7 +1561,6 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             let launch = scope.spawn(|| admin.attempts_to(launch_battle(pair_settings())));
             projecting.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             // The unrelated garage must finish a fresh request while projection is still paused.
-            peer.clear_resource(617);
             equipment_flow::full_cache(&mut peer, &script);
             interrupted.command(&script, "doCmdIntArr", vec![
                 Value::Int16(684), Value::Int16(1600),
@@ -1575,6 +1573,8 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             assert_eq!(rejected["message"], "A selected player or vehicle is no longer available. Refresh the player list and try again.");
             assert_eq!(interrupted.resets, 0);
         });
+        let updated = equipment_flow::full_cache(&mut interrupted, &script);
+        assert_eq!(super::dict(&updated, "intUserSettings"), wot_platform::pickle!({12: 22}));
         let (preparing, resume) = telemetry_capture::pause_admin_preparation();
         std::thread::scope(|scope| {
             let launch = scope.spawn(|| admin.attempts_to(launch_battle(pair_settings())));
@@ -1646,7 +1646,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             "players": [{"account_id": interrupted_account, "team": 1, "inventory_id": 1}],
             "bots": [{"team": 2, "loadout": {"vehicle": bot}}],
         })));
-        assert_eq!(status, 500);
+        assert_eq!(status, 500, "{failure}");
         assert_eq!(failure["message"], "The arena could not be prepared.");
 
         let reconnect = |username: &str| connect_driver("Returning player", username);
@@ -1792,9 +1792,18 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
         zero.status,
         opentelemetry::trace::Status::Error { .. }
     ));
-    assert!(spans.iter().any(|span| span.name == "admin.start_battle"
-        && span.span_context.span_id() == zero.parent_span_id
-        && get(span, "output.outcome").as_deref() == Some("preparation_failed")));
+    let failed_launch = parent_span(&spans, zero);
+    assert_eq!(failed_launch.name, "admin.start_battle");
+    assert_eq!(
+        get(failed_launch, "output.outcome").as_deref(),
+        Some("preparation_failed")
+    );
+    let failed_http = parent_span(&spans, failed_launch);
+    assert_eq!(failed_http.name, "admin.http.request");
+    assert_eq!(
+        get(failed_http, "http.response.status_code").as_deref(),
+        Some("500")
+    );
     assert!(
         spans
             .iter()

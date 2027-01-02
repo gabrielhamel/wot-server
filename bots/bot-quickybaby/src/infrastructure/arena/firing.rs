@@ -317,7 +317,7 @@ fn aligned_poses(bot_id: u32) -> api::Poses {
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with Lakeville geometry"]
 async fn teammates_focus_the_lower_hp_enemy_and_wait_for_reload() {
-    let (_provider, exporter, _guard) = trace_capture();
+    let capture = trace_capture();
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
     let arena = Arena::load(full_bundle(), settings(), &metrics)
         .await
@@ -350,7 +350,7 @@ async fn teammates_focus_the_lower_hp_enemy_and_wait_for_reload() {
     .expect("both clients must fire after observing reload");
 
     let target = &range_vehicle(10).stock;
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = capture.finished_spans();
     let models: Vec<_> = spans
         .iter()
         .filter(|span| span.name == "bot.load_visible_model")

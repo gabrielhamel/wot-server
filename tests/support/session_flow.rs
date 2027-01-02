@@ -436,7 +436,6 @@ async fn replayed_grants_recover_stale_garages_and_tickets() {
             );
         };
         let check_cache = |peer: &mut Peer, revision, bonds| {
-            peer.clear_resource(617);
             let cache = equipment_flow::full_cache(peer, &script);
             assert_eq!(dict(&cache, "rev"), Pickle::I64(revision));
             assert_eq!(dict(&dict(&cache, "stats"), "crystal"), Pickle::I64(bonds));

@@ -168,7 +168,7 @@ async fn wait_for_shot(driver: &mut RangeSeat, arena: &mut Arena<'_>) {
 
 #[tokio::test]
 async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
-    let (_provider, exporter, _guard) = trace_capture();
+    let capture = trace_capture();
     let metrics = Metrics::new(&opentelemetry::global::meter("test"));
     let directory = tempfile::tempdir().unwrap();
     ResourceBundle::write_manifest(directory.path(), Default::default(), "fixture".into()).unwrap();
@@ -230,7 +230,7 @@ async fn clears_a_gate_and_resumes_fire_only_on_a_lane_without_solid_cover() {
         })
         .await;
 
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = capture.finished_spans();
     assert!(spans.iter().any(|span| span.name == "bot.observe_scenery"
         && attribute(span, "input.scenery.fragments.count").as_deref() == Some("1")
         && attribute(span, "output.scenery.fragments.count").as_deref() == Some("1")));

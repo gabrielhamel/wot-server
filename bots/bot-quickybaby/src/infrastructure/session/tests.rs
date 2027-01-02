@@ -82,7 +82,7 @@ fn connect(assignment: &str, address: SocketAddr) -> Message {
 #[tokio::test]
 #[ignore = "Requires WOT_RESOURCE_DIR with the full client resource bundle"]
 async fn one_registration_starts_independent_udp_logins_only_on_assignment() {
-    let (_provider, exporter, _guard) = trace_capture();
+    let capture = trace_capture();
     let resources =
         ResourceBundle::open(Path::new(&std::env::var_os("WOT_RESOURCE_DIR").unwrap())).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -160,7 +160,7 @@ async fn one_registration_starts_independent_udp_logins_only_on_assignment() {
     .unwrap();
     server.abort();
 
-    let spans = exporter.get_finished_spans().unwrap();
+    let spans = capture.finished_spans();
     let assignment = spans
         .iter()
         .find(|span| {

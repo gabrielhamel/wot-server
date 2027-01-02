@@ -103,6 +103,11 @@ to make a grant during handoff can perform the two tasks separately. Give
 concurrent players their own actors and keep trace and persistence checks
 at the point where the result becomes observable.
 
+The [QuickyBaby trace fixture](../bots/bot-quickybaby/src/infrastructure/telemetry/capture.rs)
+keeps a no-op dispatcher registered alongside its thread-local subscriber.
+This keeps a shared trace point such as `bot.decide` active even if a parallel
+test without tracing reaches it first. Only the observing test exports spans.
+
 In Battles, the [telemetry analyst](../src/battles/src/infrastructure/test_telemetry.rs)
 keeps the test subscriber active. Drain queued deliveries and release pending
 commands before asking for `finished_spans`. A parent span can stay open
@@ -316,6 +321,12 @@ reliable Mercury packets every 300 ms for up to 10 seconds while waiting for
 the server. A loopback test discards the first encrypted `EnableEntities`
 packet, verifies the retry has the same sequence and payload, and checks that
 the server's acknowledgment stops retransmission.
+
+The [garage sync helper](../tests/support/equipment_flow.rs) clears old fragments
+and the completed response for each request ID before reusing it. After a
+battle, this makes the test wait for Player Sessions to synchronize the
+returning garage before the next dashboard launch. The admin battle E2E also
+reuses the ID after a settings change and checks for the saved value.
 
 The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
 Battle button commands from an encrypted garage. It checks refusal of an
