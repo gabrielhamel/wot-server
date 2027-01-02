@@ -116,6 +116,7 @@ pub struct Peer {
     pub damage_stickers: BTreeMap<u32, Value>,
     pub hull_aim: Option<u64>,
     pub engine_gear: Option<u8>,
+    pub kill_cam_preferences: Vec<u8>,
     pub engine_modes: BTreeMap<u32, [u8; 2]>,
     pub vehicle_directions: BTreeMap<u32, glam::Vec3>,
     selected_entity: Option<u32>,
@@ -186,6 +187,7 @@ impl Peer {
             damage_stickers: BTreeMap::new(),
             hull_aim: None,
             engine_gear: None,
+            kill_cam_preferences: Vec::new(),
             engine_modes: BTreeMap::new(),
             vehicle_directions: BTreeMap::new(),
             selected_entity: None,
@@ -723,6 +725,7 @@ impl Peer {
                             self.vehicles_info = None;
                             self.resets += 1;
                             self.engine_gear = None;
+                            self.kill_cam_preferences.clear();
                         }
                         client::arena::CreateCellPlayer::ID => {
                             self.cell = Some(
@@ -988,6 +991,13 @@ impl Peer {
                                         .unwrap()
                                         .element;
                                     self.engine_gear = Some(update.bytes[0]);
+                                }
+                                "shouldSendKillcamSimulationData" => {
+                                    let update = element
+                                        .read::<client::FixedEntityProperty<1>, _>(&())
+                                        .unwrap()
+                                        .element;
+                                    self.kill_cam_preferences.push(update.bytes[0]);
                                 }
                                 name => panic!("unexpected arena property {name}"),
                             }

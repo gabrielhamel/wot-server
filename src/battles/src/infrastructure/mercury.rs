@@ -74,6 +74,21 @@ impl<'a> MercuryArena<'a> {
             Ok((_, AvatarBase::SetClientReady {})) => Some(AvatarCommand::Ready),
             Ok((
                 _,
+                AvatarBase::DoCmdInt2 {
+                    request_id,
+                    command_id,
+                    arg0,
+                    arg1,
+                },
+            )) => {
+                event.span.record("input.request_id", request_id);
+                event.span.record("input.command_id", command_id);
+                Some(AvatarCommand::Request(super::avatar_requests::decode(
+                    request_id, command_id, arg0, arg1,
+                )))
+            }
+            Ok((
+                _,
                 AvatarBase::MessengerOnActionByClientChat2 {
                     action,
                     request,

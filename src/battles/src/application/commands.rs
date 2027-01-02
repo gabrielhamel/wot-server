@@ -8,6 +8,20 @@ pub enum AvatarCommand {
     Ready,
     Leave,
     Messenger(BattleChatRequest),
+    Request(AvatarRequest),
+}
+
+#[derive(Clone)]
+pub struct AvatarRequest {
+    pub(crate) request_id: i16,
+    pub(crate) command_id: i16,
+    pub(crate) operation: AvatarOperation,
+}
+
+#[derive(Clone)]
+pub(crate) enum AvatarOperation {
+    ConfirmVehicleSeason { vehicle_type_id: i64, season: i64 },
+    Unsupported,
 }
 
 pub struct VehicleControl {
@@ -28,6 +42,8 @@ pub struct RemoteCamera {
 
 pub enum VehicleCommand {
     SetServerMarker(bool),
+    SetKillCamSimulationData(bool),
+    InvalidSettingValue,
     Drive(u8),
     AimRelative(Vec3),
     AimWorld(Vec3),

@@ -32,6 +32,13 @@ Player Sessions manages connector assignments and temporary logins. Battles
 receives an ordinary roster. Every seat enters over Mercury, reports readiness
 and receives the native updates addressed to its session.
 
+For the [active vehicle season](../../docs/battle-mechanics.md#active-vehicle-season),
+Mercury decodes the Avatar base method into a typed `AvatarRequest`. The
+[worker's request handler](src/infrastructure/avatar_requests.rs) checks the
+seat's vehicle type and the map season already applied at launch. Only the
+sender receives the command result. A request cannot change camouflage or
+write to the garage.
+
 The [Battle mechanics guide](../../docs/battle-mechanics.md) maps the official
 game's rules to the current Training implementation and identifies open work.
 
@@ -52,6 +59,12 @@ camera request enters the same dispatch path as vehicle controls. Battles owns
 target eligibility, Avatar attachment and the selected tank's HUD and
 visibility. Dedicated observer seats can also receive the driver's camera
 sample for first-person viewing. A strategic aim command reports the driver's aim decision. If an observer's camera update fails, Battles disconnects that observer and records the delivery failure on the control span.
+
+The [kill camera preference](../../docs/battle-mechanics.md#native-battle-feedback-and-postmortem-view)
+belongs to the current Avatar. The [cell adapter](src/infrastructure/mercury/cell.rs)
+decodes the request even before the player reports readiness. [Battle controls](src/infrastructure/controls.rs)
+publish changes to that Avatar’s owner alone. Following a vehicle preserves
+each participant’s own preference.
 
 Mercury decodes Avatar messenger arguments into a typed request before the
 battle worker receives it. An invalid channel selector or oversized argument

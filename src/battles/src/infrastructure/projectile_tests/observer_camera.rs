@@ -3,6 +3,79 @@ use crate::application::{RemoteCamera, VehicleCommand, VehicleControl};
 
 #[test]
 #[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
+fn kill_cam_preference_stays_with_its_avatar_and_retries_failed_publication() {
+    let (id, mut battle, wire) = projectile_battle(&[1, 2]);
+    battle.players.get_mut(&SHOOTER).unwrap().ready = false;
+    let mut delivery = ImpactDelivery::default();
+    let analyst = telemetry_analyst("kill_cam.preference");
+    let change = |battle: &mut Battle, delivery: &mut ImpactDelivery, entity_id, enabled| {
+        let request = tracing::info_span!(
+            "game.cell_command",
+            otel.status_code = tracing::field::Empty
+        );
+        request.in_scope(|| {
+            battle.control(
+                delivery,
+                &wire,
+                id,
+                VehicleControl {
+                    participant: SHOOTER,
+                    entity_id,
+                    method: "setSendKillCamSimulationData".into(),
+                    argument_count: 1,
+                    command: VehicleCommand::SetKillCamSimulationData(enabled),
+                },
+                battle.started_at,
+                &request,
+            )
+        })
+    };
+    assert_eq!(
+        change(&mut battle, &mut delivery, 21, true),
+        "entity_unavailable"
+    );
+    assert_eq!(change(&mut battle, &mut delivery, 11, false), "unchanged");
+    assert_eq!(change(&mut battle, &mut delivery, 11, true), "accepted");
+    let element = delivery.avatar_properties[0].1;
+    delivery.reject_avatar_property = Some((SHOOTER, element));
+    assert_eq!(
+        change(&mut battle, &mut delivery, 11, false),
+        "delivery_failed"
+    );
+    assert!(battle.players[&SHOOTER].send_kill_cam_simulation_data);
+    assert!(!battle.players[&VICTIM].send_kill_cam_simulation_data);
+    delivery.reject_avatar_property = None;
+    assert_eq!(change(&mut battle, &mut delivery, 11, false), "accepted");
+    assert_eq!(
+        delivery.avatar_properties,
+        [(SHOOTER, element, vec![1]), (SHOOTER, element, vec![0])]
+    );
+    let spans = analyst.asks(finished_spans);
+    let failed = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.replication"
+                && matches!(span.status, opentelemetry::trace::Status::Error { .. })
+        })
+        .unwrap();
+    assert!(!failed.events.is_empty());
+    let parent = spans
+        .iter()
+        .find(|span| {
+            span.name == "battles.control" && span.span_context.span_id() == failed.parent_span_id
+        })
+        .unwrap();
+    assert!(matches!(
+        parent.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert!(spans.iter().any(|span| span.name == "game.cell_command"
+        && span.span_context.span_id() == parent.parent_span_id
+        && matches!(span.status, opentelemetry::trace::Status::Error { .. })));
+}
+
+#[test]
+#[ignore = "Requires WOT_RESOURCE_DIR with current EU entity definitions"]
 fn driver_camera_reaches_only_followers_and_observer_can_toggle_first_person() {
     let (id, mut battle, wire) = projectile_battle(&[1, 1, 2]);
     let viewer = battle.players.get_mut(&SHOOTER).unwrap();

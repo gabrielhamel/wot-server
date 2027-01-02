@@ -1057,6 +1057,19 @@ of the originating `battles.control` request for setting 3. The recipient
 count measures successful public Vehicle property updates. Delivery failures
 mark the state span as an error.
 
+`game.cell_command` for `setSendKillCamSimulationData` parents
+`battles.control`. An accepted change queues the owner's Avatar property
+under `battles.replication` with `input.replication.kind=kill_cam_preference`.
+Follow `mercury.arena_delivery` for the socket outcome. An unchanged preference
+or an invalid byte ends at the control decision.
+
+An Avatar `doCmdInt2` starts a `game.command` with both request and command IDs.
+Follow `battles.avatar_command` on the simulation worker to see whether the
+vehicle type and map season matched. A requested reply continues through
+`mercury.response` for `onCmdResponse`. An unsupported command records an
+error even when no response was requested. The [native seat test](../tests/support/admin_battle_flow.rs)
+checks a rejected season followed by a successful confirmation.
+
 `battles.spectator_focus` traces a manual selection under `battles.control`,
 initial observer focus under Avatar readiness, and replacement under the death
 or removal that displaced the target. It records the target, trigger and
@@ -1104,7 +1117,12 @@ report available in the garage.
 A subsequent `game.command` enters `player_sessions.commands.command` and
 `player_sessions.request_battle_report` for a read, acknowledgement or
 service channel refresh. The same trace covers the queue, the account
-lookup and the Mercury reply. The service channel can also receive a live
+lookup and the Mercury reply. For `chatCommandFromClient`, identify the
+history request by action 22 and its signed 64-bit request ID. Invalid
+arguments end before the read. An empty inbox or an already delivered result
+queues no response. A new notification continues through
+`player_sessions.notify_battle_result` to `mercury.response` for `onChatAction`.
+The service channel can also receive a live
 notification under the settlement trace if a driver is back in the garage.
 Only identifiers, counts, outcomes and byte lengths describe the payloads.
 See the [wire contract](battle-results-wire.md) and

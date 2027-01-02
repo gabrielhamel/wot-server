@@ -57,6 +57,11 @@ consumables or camera bindings should read the corresponding native changes.
 Both paths use the same commands and readiness checks. Drain the bounded
 receiver continuously. If a send stalls for two seconds the session fails.
 
+Use `Action::ConfirmVehicleSeason` with the compact vehicle type from the
+roster and the map's `ArenaSeason`. Read the matching `onCmdResponse`
+from the native stream. `Action::KillCamSimulationData` toggles the Avatar's
+own preference and returns a property update only when it changes.
+
 Use `Action::chat`, `Action::ping` or `Action::messenger` with a request ID
 to correlate responses in the native stream. `Action::RemoteCameraAt` takes
 a camera timestamp in server seconds. `Action::ChangeSetting` and the

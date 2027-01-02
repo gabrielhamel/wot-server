@@ -21,7 +21,7 @@ ContextMap Server {
     implementationTechnology = "The catalog reader decodes mounted armor meshes and stock shell definitions into shared domain types."
   }
   SharedKernel [U] -> [D] BotController {
-    implementationTechnology = "QuickyBaby and Battles share game ballistic trajectories, ray intersections, shell distance curves and plate geometry."
+    implementationTechnology = "QuickyBaby and Battles share game ballistic trajectories, ray intersections, shell distance curves and plate geometry. The native client and Battles share ArenaSeason for camouflage selection."
   }
   Platform [U] -> [D] Accounts {
     implementationTechnology = "Common client-format codecs and PostgreSQL span adapter"
@@ -30,7 +30,7 @@ ContextMap Server {
     implementationTechnology = "Shared wot-mercury UDP transport and script dispatch, client-format codecs and blocking-work span propagation"
   }
   Platform [U] -> [D] Battles {
-    implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including postmortem target selection, observer camera samples and auto-aim. The Battles Mercury adapter decodes native messenger actions into typed chat and ping commands. Mercury delivers Avatar vehicle attachments and relative poses."
+    implementationTechnology = "Mercury provides bounded dispatch and delivery. Battles registers supported Avatar and Vehicle cell methods against the loaded bundle, including the owner's kill cam preference, postmortem target selection, observer camera samples and auto-aim. The Battles Mercury adapter decodes Avatar base requests for active vehicle season confirmation, chat and pings. Mercury delivers owner replies, Avatar vehicle attachments and relative poses."
   }
   Platform [U] -> [D] PlayerAdministration {
     implementationTechnology = "Bounded HTTP serving for the admin API, shared PostgreSQL tracing for battle setups and history, and TypeScript HTTP tracing and theme for the dashboard"
@@ -39,7 +39,7 @@ ContextMap Server {
     implementationTechnology = "Common PostgreSQL span adapter"
   }
   Platform [U] -> [D] BotController {
-    implementationTechnology = "The wot-mercury library supplies the same Mercury packet codecs, channel and script dispatch as the server. The standalone wot-telemetry library supplies OTLP providers and W3C trace context."
+    implementationTechnology = "The wot-mercury library supplies the same Mercury packet codecs, channel and script dispatch as the server. The native client encodes Avatar season confirmations and kill cam preferences and preserves the requesting seat's replies. The standalone wot-telemetry library supplies OTLP providers and W3C trace context."
   }
   GameClient [U] -> [D,ACL] BinaryMapping {
     implementationTechnology = "Read-only AMD64 PE; evidence-bearing offline investigation models"

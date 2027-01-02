@@ -3,7 +3,8 @@ use std::{collections::HashSet, time::Duration};
 mod commands;
 pub(crate) mod feedback;
 
-pub use commands::{AvatarCommand, RemoteCamera, VehicleCommand, VehicleControl};
+pub(crate) use commands::AvatarOperation;
+pub use commands::{AvatarCommand, AvatarRequest, RemoteCamera, VehicleCommand, VehicleControl};
 
 pub use crate::domain::score::{BattleMode, ParticipantId};
 

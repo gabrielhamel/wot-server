@@ -1,6 +1,7 @@
 use glam::Vec3;
 pub use wot_mercury::mercury::app::{entity::Bytes as MessengerBytes, messenger::MessengerArgs};
 pub use wot_resources::catalog::VehicleAppearance;
+pub use wot_shared_kernel::ArenaSeason;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Seat {
@@ -71,6 +72,12 @@ pub enum Action {
         value: i32,
     },
     ServerMarker(bool),
+    KillCamSimulationData(bool),
+    ConfirmVehicleSeason {
+        request: i16,
+        vehicle_type_id: i64,
+        season: ArenaSeason,
+    },
     Fire,
     AutoAim {
         target: u32,

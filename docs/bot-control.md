@@ -110,6 +110,16 @@ cache key. When the round closes, each connected combatant receives its own
 elements, including the final public roster and that seat’s private scores.
 Temporary seats have no garage balance to update.
 
+Two optional Avatar actions use that seat's own Mercury channel. A controller
+can send `Action::KillCamSimulationData` and observe changes to
+`shouldSendKillcamSimulationData` as an Avatar `EntityProperty`. This sets the
+preference only. It does not expose a replay or another driver's view.
+`Action::ConfirmVehicleSeason` uses the vehicle type from the received roster
+and the camouflage season from the public map definition. Match the request
+ID to the Avatar's `onCmdResponse` in the native stream. Neither action runs
+automatically. The garage service channel (`Account.chatCommandFromClient`)
+belongs to permanent accounts and is absent on temporary battle seats.
+
 The controller can send all battle operations handled by the server, including
 battle chat, map pings, settings, simultaneous movement inputs and camera
 controls. Controllers can also supply the 11 additional [engine elements](../bots/wot-client/src/infrastructure/controls/engine.rs)

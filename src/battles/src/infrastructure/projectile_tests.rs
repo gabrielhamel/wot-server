@@ -3,6 +3,7 @@ use wot_screenplay::Actor;
 
 mod accuracy_hud;
 mod auto_aim;
+mod avatar_commands;
 mod chat;
 mod engine_audio;
 mod falling;
@@ -346,6 +347,7 @@ struct ImpactDelivery {
     reject_ramming_effect: Option<ParticipantId>,
     reject_hud: Option<ParticipantId>,
     disconnected: Vec<ParticipantId>,
+    command_responses: Vec<(ParticipantId, i16, i16)>,
     messenger: Vec<(ParticipantId, i16, u16, avatar::MessengerArgs)>,
     fire_logs: Vec<(ParticipantId, avatar::BattleEvent)>,
     damage_logs: usize,
@@ -407,6 +409,15 @@ impl ArenaDelivery for ImpactDelivery {
         update: AvatarUpdate,
     ) -> std::io::Result<()> {
         match update {
+            AvatarUpdate::CommandResponse {
+                request_id,
+                result_id,
+                error,
+            } => {
+                assert_eq!(error.is_empty(), result_id == 0);
+                self.command_responses
+                    .push((recipient, request_id, result_id));
+            }
             AvatarUpdate::RoundFinished { winner, reason } => {
                 self.round_results
                     .push((recipient, winner, reason, self.track_updates.len()));

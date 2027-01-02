@@ -12,6 +12,7 @@ use wot_platform::mercury::{
 #[derive(Clone, Copy)]
 enum Control {
     ServerMarker,
+    KillCamSimulationData,
     Drive,
     AimRelative,
     AimWorld,
@@ -28,6 +29,10 @@ enum Control {
 
 const AVATAR: &[(&str, Control)] = &[
     ("setServerMarker", Control::ServerMarker),
+    (
+        "setSendKillCamSimulationData",
+        Control::KillCamSimulationData,
+    ),
     ("vehicle_moveWith", Control::Drive),
     ("vehicle_trackRelativePointWithGun", Control::AimRelative),
     ("vehicle_trackWorldPointWithGun", Control::AimWorld),
@@ -51,6 +56,7 @@ impl Control {
     fn arguments(self) -> &'static [TypeDecl] {
         match self {
             Self::ServerMarker | Self::Drive => <(u8,)>::TYPES,
+            Self::KillCamSimulationData => <(bool,)>::TYPES,
             Self::AimRelative | Self::AimWorld | Self::MoveCamera => <(Vec3,)>::TYPES,
             Self::AimAngles => <(f32, f32)>::TYPES,
             Self::AutoAim => <(EntityId, bool)>::TYPES,
@@ -89,6 +95,10 @@ pub(super) fn decode(name: &str, args: &[Value]) -> VehicleCommand {
         (Control::ServerMarker, [Value::UInt8(enabled @ (0 | 1))]) => {
             VehicleCommand::SetServerMarker(*enabled != 0)
         }
+        (Control::KillCamSimulationData, [Value::UInt8(enabled)]) => match enabled {
+            0 | 1 => VehicleCommand::SetKillCamSimulationData(*enabled != 0),
+            _ => VehicleCommand::InvalidSettingValue,
+        },
         (Control::Drive, [Value::UInt8(flags)]) => VehicleCommand::Drive(*flags),
         (Control::AimRelative, [Value::Vector3(offset)]) => VehicleCommand::AimRelative(*offset),
         (Control::AimWorld, [Value::Vector3(point)]) => VehicleCommand::AimWorld(*point),
@@ -170,6 +180,22 @@ mod tests {
         args: &'a [Value],
     ) -> impl FnOnce(&Decoder) -> VehicleCommand + 'a {
         move |decode| decode(name, args)
+    }
+
+    #[test]
+    fn kill_cam_preference_only_accepts_native_boolean_values() {
+        let client = arena_client();
+        let method = "setSendKillCamSimulationData";
+        for (byte, expected) in [(0, false), (1, true)] {
+            assert!(matches!(
+                client.asks(command(method, &[Value::UInt8(byte)])),
+                VehicleCommand::SetKillCamSimulationData(enabled) if enabled == expected
+            ));
+        }
+        assert!(matches!(
+            client.asks(command(method, &[Value::UInt8(2)])),
+            VehicleCommand::InvalidSettingValue
+        ));
     }
 
     #[test]

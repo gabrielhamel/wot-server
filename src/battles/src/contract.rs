@@ -1,7 +1,7 @@
 //! Rosters, decoded commands and lifecycle operations for live battles.
 
 pub use crate::application::{
-    AvatarCommand, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
+    AvatarCommand, AvatarRequest, BattleEntityIds, BattleLaunch, BattleLaunchRejection, BattleMode,
     BattleParticipant, BattlePreparationId, ParticipantId, RANDOM_TEAM_SIZE, RemoteCamera,
     VehicleCommand, VehicleControl, VehicleLoadout,
 };

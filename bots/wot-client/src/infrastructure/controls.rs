@@ -1,5 +1,7 @@
 use super::connection::Connection;
-use crate::{Action, CommandBundle, Drive, DriveSpeed, MessengerArgs, Seat, Steering, Throttle};
+use crate::{
+    Action, ArenaSeason, CommandBundle, Drive, DriveSpeed, MessengerArgs, Seat, Steering, Throttle,
+};
 use anyhow::{Context, Result};
 use tracing::{Span, field::Empty};
 use wot_mercury::mercury::{
@@ -15,6 +17,8 @@ mod engine;
 mod messenger;
 #[cfg(test)]
 mod tests;
+
+const SET_ACTIVE_VEHICLE_SEASON: i16 = 121;
 
 impl Action {
     /// Share a Mercury bundle and delivery mode. Reserve one element for authentication.
@@ -76,6 +80,8 @@ impl Input {
         input.entity_id = self.seat.bot_id, input.avatar.id = self.avatar, input.arena.tick = self.tick,
         input.method = Empty, input.vehicle.setting = Empty, input.command.count = Empty, input.reliable = Empty,
         input.messenger.action = Empty, input.request_id = Empty,
+        input.kill_cam.enabled = Empty, input.command_id = Empty,
+        input.vehicle_type_id = Empty, input.season = Empty,
         output.outcome = Empty, otel.status_code = Empty,
     ))]
     pub(crate) async fn send(
@@ -130,6 +136,8 @@ impl Input {
                 ddd.bounded_context.name = "bot_controller", input.command.index = index,
                 input.method = Empty, input.vehicle.setting = Empty,
                 input.messenger.action = Empty, input.request_id = Empty,
+                input.kill_cam.enabled = Empty, input.command_id = Empty,
+                input.vehicle_type_id = Empty, input.season = Empty,
                 output.outcome = Empty, otel.status_code = Empty);
             match self.encode_one(action, dispatch, bundle, &command) {
                 Ok(Encoding::Ready) if bundle.len() <= limits::MAX_BUNDLE_PACKETS => {
@@ -192,6 +200,29 @@ impl Input {
             Action::Reload => change_setting(17, 0),
             Action::ChangeSetting { setting, value } => change_setting(setting, value),
             Action::ServerMarker(value) => avatar.call("setServerMarker", (u8::from(value),)),
+            Action::KillCamSimulationData(enabled) => {
+                span.record("input.kill_cam.enabled", enabled);
+                avatar.call("setSendKillCamSimulationData", (enabled,))
+            }
+            Action::ConfirmVehicleSeason {
+                request,
+                vehicle_type_id,
+                season,
+            } => {
+                let season: i64 = match season {
+                    ArenaSeason::Winter => 1,
+                    ArenaSeason::Summer => 2,
+                    ArenaSeason::Desert => 4,
+                };
+                span.record("input.request_id", request);
+                span.record("input.command_id", SET_ACTIVE_VEHICLE_SEASON);
+                span.record("input.vehicle_type_id", vehicle_type_id);
+                span.record("input.season", season);
+                Proxy::new(dispatch, "Avatar", None)?.call(
+                    "doCmdInt2",
+                    (request, SET_ACTIVE_VEHICLE_SEASON, vehicle_type_id, season),
+                )
+            }
             Action::Fire => avatar.call("vehicle_shoot", ()),
             Action::AutoAim { target, magnetic } => {
                 avatar.call("autoAim", (EntityId(target), magnetic))
@@ -329,6 +360,12 @@ pub(crate) fn validate(dispatch: &ScriptDispatch) -> Result<()> {
         Action::Fire,
         Action::SelectShell(0),
         Action::ServerMarker(true),
+        Action::KillCamSimulationData(false),
+        Action::ConfirmVehicleSeason {
+            request: 220,
+            vehicle_type_id: 1,
+            season: ArenaSeason::Summer,
+        },
         Action::Leave,
     ] {
         let encoding = Input {
