@@ -103,6 +103,11 @@ to make a grant during handoff can perform the two tasks separately. Give
 concurrent players their own actors and keep trace and persistence checks
 at the point where the result becomes observable.
 
+The [QuickyBaby trace fixture](../bots/bot-quickybaby/src/infrastructure/telemetry/capture.rs)
+keeps a no-op dispatcher registered alongside its thread-local subscriber.
+This keeps a shared trace point such as `bot.decide` active even if a parallel
+test without tracing reaches it first. Only the observing test exports spans.
+
 In Battles, the [telemetry analyst](../src/battles/src/infrastructure/test_telemetry.rs)
 keeps the test subscriber active. Drain queued deliveries and release pending
 commands before asking for `finished_spans`. A parent span can stay open
