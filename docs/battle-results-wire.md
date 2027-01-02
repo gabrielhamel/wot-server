@@ -16,9 +16,17 @@ The arena’s 64-bit unique ID stays the same through entry, report delivery
 and garage lookup. Its low 32 bits hold the creation time in Unix seconds,
 which the client uses to group cache files by day.
 
-In the garage the [service channel](references/wot-src/sources/res/scripts/client/messenger/proto/bw/ServiceChannelManager.py)
-requests recent messages. A personal system message (chat action 22, type 2)
-carries the result summary. The [formatter](references/wot-src/sources/res/scripts/client/messenger/formatters/service_channel.py)
+When the [service channel](references/wot-src/sources/res/scripts/client/messenger/proto/bw/ServiceChannelManager.py)
+enters the lobby, [ClientChat.requestLastSysMessages](references/wot-src/sources/res/scripts/client_common/ClientChat.py)
+sends `Account.chatCommandFromClient`. The [wire arguments](references/wot-src/sources/res/scripts/entity_defs/interfaces/Chat.def)
+are a signed 64-bit request ID, [command 22](references/wot-src/sources/res/scripts/common/chat_shared.py),
+channel zero, two zero integers and two empty strings. The gateway rejects
+other arguments for this command before reading the account’s history.
+
+Each new result arrives in `Account.onChatAction` with the original request ID,
+personal system action 22 and message type 2. A live push uses request ID −1.
+An empty history or a repeat request with no new messages sends no callback.
+The [formatter](references/wot-src/sources/res/scripts/client/messenger/formatters/service_channel.py)
 uses `isWinner` (−1 loss, 0 draw, 1 win), the arena and vehicle descriptors,
 award records and gross earnings. It keeps `arenaUniqueID` behind the link
 to the report.
@@ -137,6 +145,14 @@ Its `win64/WorldOfTanks.exe` SHA-256 was
 `b7a9768513180087ef7b72efa6eb1202d98bde164359b66f776f0d8e9fc18fd5`.
 The root launcher identified by `cargo game-client status --json` had
 SHA-256 `0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`.
+
+The installed `scripts.pkg` bytecode for `ServiceChannelManager.switch` and
+`ClientChat.requestLastSysMessages` confirms the lobby trigger and the call
+with only a command argument. The extracted `interfaces/Chat.def` matches
+the seven fields above. The [Random Battle E2E](../tests/support/battle_results_flow.rs)
+checks the empty lobby, a malformed channel, a private result after battle
+and a repeat history request before acknowledgement. These checks do not identify the command numbers of
+historical calls whose traces recorded only the method name.
 
 The [Murovanka recording](replay-samples/wotlytics-1819.wotreplay)
 ([download](https://wotlytics.com/api/v1/replays/1819/download/), `v.2.4.2.1 #1011`, SHA-256

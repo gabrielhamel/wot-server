@@ -16,6 +16,20 @@ pub(in crate::infrastructure::gateway) enum Request {
     Notifications(i64),
 }
 
+impl Request {
+    pub(in crate::infrastructure::gateway) fn notifications(
+        request: i64,
+        channel: EntityId,
+        int_arg: i64,
+        short_arg: i16,
+        first: &[u8],
+        second: &[u8],
+    ) -> Option<Self> {
+        (channel.0 == 0 && int_arg == 0 && short_arg == 0 && first.is_empty() && second.is_empty())
+            .then_some(Self::Notifications(request))
+    }
+}
+
 pub(super) struct Query {
     parent: Span,
     client: ClientKey,
@@ -43,7 +57,8 @@ impl Gateway {
     #[tracing::instrument(name = "player_sessions.request_battle_report", skip_all, fields(
         ddd.bounded_context.name = "player_sessions", input.request_id = request_id,
         input.entity_id = entity.id().0, user.id = tracing::field::Empty, input.arena.id = tracing::field::Empty,
-        output.outcome = tracing::field::Empty, otel.status_code = tracing::field::Empty,
+        output.notifications.count = tracing::field::Empty, output.outcome = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
     ), err)]
     pub(in crate::infrastructure::gateway) fn request_result(
         &mut self,
@@ -172,10 +187,20 @@ impl Gateway {
                     SUCCESS,
                 ),
                 Ok(Reply::Notifications(request, messages)) => {
+                    let empty = messages.is_empty();
+                    let mut sent = 0_usize;
                     for (arena, data) in messages {
-                        self.notify_result(client, entity, request, arena, &data)?;
+                        sent +=
+                            usize::from(self.notify_result(client, entity, request, arena, &data)?);
                     }
-                    return Ok("notified");
+                    span.record("output.notifications.count", sent);
+                    return Ok(if empty {
+                        "empty"
+                    } else if sent == 0 {
+                        "unchanged"
+                    } else {
+                        "notified"
+                    });
                 }
                 Err(error) => {
                     span.record("otel.status_code", "ERROR");
@@ -226,14 +251,14 @@ impl Gateway {
         request: i64,
         arena: u64,
         data: &[u8],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let session = self
             .sessions
             .get_mut(&client)
             .context("Garage disconnected")?;
         if session.notified_results.contains(&arena) {
             Span::current().record("output.delivery", "duplicate");
-            return Ok(());
+            return Ok(false);
         }
         let details = pickle::from_bytes(data).context("Invalid stored battle summary")?;
         let now = std::time::UNIX_EPOCH.elapsed()?.as_secs_f64();
@@ -258,6 +283,38 @@ impl Gateway {
         }
         session.notified_results.push_back(arena);
         Span::current().record("output.delivery", "sent");
-        Ok(())
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_history_accepts_only_the_personal_channel_and_no_arguments() {
+        assert!(matches!(
+            Request::notifications(i64::MAX, EntityId(0), 0, 0, b"", b""),
+            Some(Request::Notifications(i64::MAX))
+        ));
+        for (channel, int, short, first, second) in [
+            (1, 0, 0, "", ""),
+            (0, 1, 0, "", ""),
+            (0, 0, -1, "", ""),
+            (0, 0, 0, "name", ""),
+            (0, 0, 0, "", "message"),
+        ] {
+            assert!(
+                Request::notifications(
+                    1,
+                    EntityId(channel),
+                    int,
+                    short,
+                    first.as_bytes(),
+                    second.as_bytes(),
+                )
+                .is_none()
+            );
+        }
     }
 }

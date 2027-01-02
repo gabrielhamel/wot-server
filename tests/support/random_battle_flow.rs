@@ -154,7 +154,8 @@ async fn exercise_match(server: &mut player_fixture::TestServer) {
             }
             (stream, clients, stop, batches, countdown)
         });
-        let peer = garage_driver(driver, &script, login, &login_name, public.clone());
+        let mut peer = garage_driver(driver, &script, login, &login_name, public.clone());
+        peer.attempts_to(|p| super::battle_results_flow::request_notifications(p, &script, 40, 0));
         let opponent = garage_driver(
             "Matched Opponent",
             &script,

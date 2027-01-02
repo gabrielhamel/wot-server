@@ -74,6 +74,7 @@ impl Battle {
         input.spectator.first_person = tracing::field::Empty, input.camera.mode = tracing::field::Empty,
         input.camera.zoom = tracing::field::Empty, output.recipients.count = tracing::field::Empty,
         input.aim.server_marker = tracing::field::Empty, output.outcome = tracing::field::Empty,
+        input.kill_cam.enabled = tracing::field::Empty,
         input.target.entity_id = tracing::field::Empty, input.aim.magnetic = tracing::field::Empty,
         otel.status_code = tracing::field::Empty
     ))]
@@ -147,6 +148,27 @@ impl Battle {
             } else {
                 "vehicle_unavailable"
             }
+        } else if let VehicleCommand::SetKillCamSimulationData(enabled) = event.command {
+            operation.record("input.kill_cam.enabled", enabled);
+            if !avatar_target || !player.entered {
+                "entity_unavailable"
+            } else if player.send_kill_cam_simulation_data == enabled {
+                "unchanged"
+            } else if deliver_state(
+                Some(operation.clone()),
+                "kill_cam_preference",
+                player.avatar_id,
+                &[event.participant],
+                |client| wire.publish_kill_cam_preference(delivery, client, enabled),
+            ) == 1
+            {
+                player.send_kill_cam_simulation_data = enabled;
+                "accepted"
+            } else {
+                "delivery_failed"
+            }
+        } else if matches!(event.command, VehicleCommand::InvalidSettingValue) {
+            "invalid_setting_value"
         } else if let VehicleCommand::SetServerMarker(enabled) = event.command
             && avatar_target
         {

@@ -157,6 +157,7 @@ pub(super) fn participant(seat: u32, team: u8) -> Participant {
         last_gun_locked: false,
         last_gun_marker: None,
         server_marker: false,
+        send_kill_cam_simulation_data: false,
         auto_aim: None,
         pending_marker: None,
         pending_drive: None,

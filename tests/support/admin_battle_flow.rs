@@ -194,6 +194,43 @@ fn get(span: &SpanData, field: &str) -> Option<String> {
         .map(|attr| attr.value.to_string())
 }
 
+fn assert_season_confirmation(spans: &[SpanData], battle: u64) {
+    let child_of = |child: &SpanData, parent: &SpanData| {
+        child.parent_span_id == parent.span_context.span_id()
+            && child.span_context.trace_id() == parent.span_context.trace_id()
+    };
+    for (request, season, outcome, code) in [
+        ("7268", "1", "wrong_season", "-2"),
+        ("7269", "2", "confirmed", "0"),
+    ] {
+        let command = spans
+            .iter()
+            .find(|s| {
+                s.name == "game.command"
+                    && get(s, "rpc.method").as_deref() == Some("doCmdInt2")
+                    && get(s, "input.command_id").as_deref() == Some("121")
+                    && get(s, "input.request_id").as_deref() == Some(request)
+            })
+            .expect("season command reached the Avatar");
+        assert_eq!(get(command, "output.outcome").as_deref(), Some(outcome));
+        let decision = spans
+            .iter()
+            .find(|s| s.name == "battles.avatar_command" && child_of(s, command))
+            .expect("arena verified the active vehicle and season");
+        assert_eq!(get(decision, "input.battle.id"), Some(battle.to_string()));
+        assert_eq!(get(decision, "input.season").as_deref(), Some(season));
+        assert_eq!(get(decision, "output.outcome").as_deref(), Some(outcome));
+        assert_eq!(get(decision, "output.response_code").as_deref(), Some(code));
+        assert_eq!(get(decision, "output.delivery").as_deref(), Some("queued"));
+        assert!(spans.iter().any(|s| {
+            s.name == "mercury.response"
+                && child_of(s, decision)
+                && get(s, "rpc.method").as_deref() == Some("onCmdResponse")
+                && get(s, "output.delivery").as_deref() == Some("sent")
+        }));
+    }
+}
+
 async fn finished_launch_traces(
     exporter: &InMemorySpanExporter,
     account: i64,
@@ -1920,6 +1957,7 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     );
     verify_connector_traces(&connector_spans, &spans);
     let (battle, driver_avatar, player_avatar, opponent) = controlled_seat;
+    assert_season_confirmation(&spans, battle);
     let native_session = spans
         .iter()
         .find(|span| {
@@ -1955,6 +1993,9 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
     for (method, outcome, request) in [
         ("ackPhysicsCorrection", "sent", None),
         ("vehicle_changeSetting", "sent", None),
+        ("setSendKillCamSimulationData", "sent", None),
+        ("doCmdInt2", "sent", Some("7268")),
+        ("doCmdInt2", "sent", Some("7269")),
         ("bundle", "sent", None),
         ("bundle", "payload_too_large", None),
         (
@@ -1978,7 +2019,21 @@ async fn dashboard_launches_player_and_bots_with_health_settings() {
             })
             .unwrap_or_else(|| panic!("missing native command {method}"));
         assert_eq!(get(command, "output.outcome").as_deref(), Some(outcome));
-        if request.is_some() {
+        if method == "doCmdInt2" {
+            assert_eq!(get(command, "input.command_id").as_deref(), Some("121"));
+            assert_eq!(
+                get(command, "input.season").as_deref(),
+                Some(if request == Some("7268") { "1" } else { "2" })
+            );
+            assert!(get(command, "input.vehicle_type_id").is_some());
+        }
+        if method == "setSendKillCamSimulationData" {
+            assert_eq!(
+                get(command, "input.kill_cam.enabled").as_deref(),
+                Some("true")
+            );
+        }
+        if method == "messenger_onActionByClient_chat2" {
             assert_eq!(
                 get(command, "input.messenger.action").as_deref(),
                 Some("22")
@@ -2681,7 +2736,8 @@ async fn native_opponent(
     mut after_exit: tokio::sync::oneshot::Receiver<()>,
 ) -> wot_client::Seat {
     use wot_client::{
-        Action, ChatChannel, EngineElement, Message, MethodCall, NativeElement, NrlChange,
+        Action, ArenaSeason, ChatChannel, EngineElement, Message, MethodCall, NativeElement,
+        NrlChange,
     };
     let Some(GrpcEvent::Connect(invite)) = stream.message().await.unwrap().unwrap().message else {
         panic!("expected login invitation")
@@ -2705,6 +2761,9 @@ async fn native_opponent(
                 .unwrap()
         };
         let mut started = None;
+        let mut avatar = None;
+        let mut preference_received = false;
+        let mut season_replies = Vec::new();
         let mut avatar_cell = None;
         let mut info_received = false;
         let mut sent = false;
@@ -2714,8 +2773,9 @@ async fn native_opponent(
         let mut leaving = false;
         loop {
             let bundle = tokio::select! {
-                result = &mut after_exit, if started.is_some() && !sent => {
+                result = &mut after_exit, if preference_received && season_replies.len() == 2 && !sent => {
                     result.unwrap();
+                    assert_eq!(season_replies, [(7268, -2), (7269, 0)]);
                     assert!(info_received);
                     assert_eq!(avatar_cell, started.map(|seat: wot_client::Seat| seat.bot_id));
                     send(Action::Engine(EngineElement::AckPhysicsCorrection));
@@ -2739,13 +2799,23 @@ async fn native_opponent(
             for message in &bundle.observations {
                 if let Message::BattleStarted(battle) = message {
                     let state = battle.state.as_ref().unwrap();
-                    assert!(
-                        state
-                            .roster
-                            .iter()
-                            .any(|row| row.vehicle == bundle.seat.bot_id && row.team == 2)
-                    );
+                    let vehicle_type_id = state
+                        .roster
+                        .iter()
+                        .find(|row| row.vehicle == bundle.seat.bot_id && row.team == 2)
+                        .and_then(|row| row.vehicle_type_id)
+                        .expect("driver's native roster entry");
                     assert!(started.replace(bundle.seat).is_none());
+                    send(Action::KillCamSimulationData(true));
+                    for (request, season) in
+                        [(7268, ArenaSeason::Winter), (7269, ArenaSeason::Summer)]
+                    {
+                        send(Action::ConfirmVehicleSeason {
+                            request,
+                            vehicle_type_id,
+                            season,
+                        });
+                    }
                 }
             }
             for event in &bundle.nrl {
@@ -2773,6 +2843,30 @@ async fn native_opponent(
             }
             for element in &bundle.elements {
                 match element {
+                    NativeElement::CreateBasePlayer(base) => avatar = Some(base.entity_id),
+                    NativeElement::EntityProperty {
+                        entity_id,
+                        property,
+                    } if property.name.as_ref() == "shouldSendKillcamSimulationData" => {
+                        assert_eq!(Some(*entity_id), avatar);
+                        assert_eq!(property.value, Value::UInt8(1));
+                        preference_received = true;
+                    }
+                    NativeElement::EntityMethod {
+                        entity_id,
+                        call: MethodCall::Known { name, args, .. },
+                    } if name.as_ref() == "onCmdResponse" => {
+                        assert_eq!(Some(*entity_id), avatar);
+                        let [
+                            Value::Int16(request),
+                            Value::Int16(result),
+                            Value::String(_),
+                        ] = args.as_slice()
+                        else {
+                            panic!("unexpected Avatar.onCmdResponse arguments");
+                        };
+                        season_replies.push((*request, *result));
+                    }
                     NativeElement::CreateCellPlayer {
                         player,
                         properties: Value::Dict(fields),

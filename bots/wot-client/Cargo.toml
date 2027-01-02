@@ -15,6 +15,7 @@ tokio.workspace = true
 tracing.workspace = true
 wot-resources = { workspace = true, features = ["script", "catalog"] }
 wot-mercury.workspace = true
+wot-shared-kernel.workspace = true
 
 [dev-dependencies]
 wot-screenplay.workspace = true

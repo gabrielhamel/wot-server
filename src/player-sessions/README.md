@@ -66,6 +66,9 @@ end of the results period. A late worker can hold the reset for up to two
 seconds. An early departure still has a garage report. Temporary clients
 receive their own stream without a durable account. Garage queries and
 acknowledgements check the session and account again before delivery.
+The [service channel](src/infrastructure/gateway/battle_results/notifications.rs)
+handles `chatCommandFromClient` command 22 on lobby entry. It requests unread
+results from Accounts and suppresses repeat notifications within the session.
 Graceful shutdown stops the simulation at a work boundary, collects published
 results and allows ten seconds for queued and in-flight account settlements.
 The gateway reports a timeout if the database cannot finish within that window.

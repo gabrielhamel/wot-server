@@ -61,10 +61,8 @@ impl Gateway {
                     return;
                 }
             };
-            if let Some((request_id, cmd)) = command_ids(&request) {
-                span.record("input.request_id", request_id);
-                span.record("input.command_id", cmd);
-            } else if let AccountBase::RequestToken { request_id, .. }
+            record_command_ids(&span, &request);
+            if let AccountBase::RequestToken { request_id, .. }
             | AccountBase::MessengerOnActionByClientChat2 {
                 request: request_id,
                 ..
@@ -112,10 +110,7 @@ impl Gateway {
             return Ok(());
         };
         let span = tracing::Span::current();
-        if let Some((request_id, cmd)) = command_ids(&request) {
-            span.record("input.request_id", request_id);
-            span.record("input.command_id", cmd);
-        }
+        record_command_ids(&span, &request);
         match &request {
             AccountBase::DoCmdInt3 {
                 arg0, arg1, arg2, ..
@@ -197,25 +192,25 @@ impl Gateway {
                 }
             }
             AccountBase::ChatCommandFromClient {
-                action: battle_results::REQUEST_LAST,
                 request,
-                ..
+                action,
+                channel,
+                int_arg,
+                short_arg,
+                first,
+                second,
             } => {
-                span.record("input.request_id", request);
-                self.request_result(
-                    client,
-                    entity,
-                    REQUEST_NO_RESPONSE,
-                    battle_results::Request::Notifications(request),
-                )?;
-            }
-            AccountBase::ChatCommandFromClient {
-                action, request, ..
-            } => {
-                span.record("input.request_id", request);
-                span.record("output.outcome", "unimplemented");
-                span.record("otel.status_code", "ERROR");
-                error!(action, request, "Account chat command is not implemented");
+                if action != battle_results::REQUEST_LAST {
+                    span.record("output.outcome", "unimplemented");
+                    span.record("otel.status_code", "ERROR");
+                    error!(action, request, "Account chat command is not implemented");
+                } else if let Some(query) = battle_results::Request::notifications(
+                    request, channel, int_arg, short_arg, &first.0, &second.0,
+                ) {
+                    self.request_result(client, entity, REQUEST_NO_RESPONSE, query)?;
+                } else {
+                    span.record("output.outcome", "invalid_report_request");
+                }
             }
             AccountBase::DoCmdIntArr {
                 cmd: random_queue::ENQUEUE,
@@ -857,6 +852,19 @@ impl Gateway {
             .entity(entity)?
             .onTokenReceived(request_id, token_type, data)?;
         Ok(())
+    }
+}
+
+fn record_command_ids(span: &tracing::Span, request: &AccountBase) {
+    if let Some((request_id, cmd)) = command_ids(request) {
+        span.record("input.request_id", request_id);
+        span.record("input.command_id", cmd);
+    } else if let AccountBase::ChatCommandFromClient {
+        request, action, ..
+    } = request
+    {
+        span.record("input.request_id", request);
+        span.record("input.command_id", action);
     }
 }
 

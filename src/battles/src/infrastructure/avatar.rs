@@ -142,6 +142,7 @@ impl From<DamageFeedback> for BattleEvent {
 entity_schema! {
     pub Avatar {
         client {
+            fn onCmdResponse(request_id: i16, result_id: i16, error: String);
             fn messenger_onActionByServer_chat2(action: i16, request: u16, args: MessengerArgs);
             fn updateArena(update_type: u8, data: Bytes);
             fn onSwitchViewpoint(vehicle: EntityId, position: glam::Vec3);
@@ -157,6 +158,7 @@ entity_schema! {
             fn onVehicleHealthChanged(vehicle: EntityId, health: i16, attacker: EntityId, reason: u8, death_reason: i8);
         }
         base {
+            fn doCmdInt2(request_id: i16, command_id: i16, arg0: i64, arg1: i64);
             fn messenger_onActionByClient_chat2(action: i16, request: u16, args: MessengerArgs);
             fn setClientReady();
             fn leaveArena();
@@ -166,6 +168,11 @@ entity_schema! {
 }
 
 pub(crate) enum AvatarUpdate {
+    CommandResponse {
+        request_id: i16,
+        result_id: i16,
+        error: &'static str,
+    },
     Messenger {
         action: i16,
         request: u16,
@@ -230,6 +237,11 @@ pub(crate) enum AvatarUpdate {
 impl AvatarUpdate {
     pub(super) fn send(self, mut avatar: AvatarView<'_>) -> std::io::Result<()> {
         match self {
+            Self::CommandResponse {
+                request_id,
+                result_id,
+                error,
+            } => avatar.onCmdResponse(request_id, result_id, error.into()),
             Self::Messenger {
                 action,
                 request,

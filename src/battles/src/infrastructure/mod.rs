@@ -43,6 +43,7 @@ use wire::{ArenaEntry, ArenaWire, DamageStickers, ShotImpact};
 
 mod auto_aim;
 mod avatar;
+mod avatar_requests;
 mod battle_chat;
 mod consumables;
 mod controls;
@@ -258,6 +259,7 @@ struct Participant {
     last_targeting: [f32; 4],
     targeting_parent: Option<tracing::Span>,
     server_marker: bool,
+    send_kill_cam_simulation_data: bool,
     auto_aim: Option<AutoAimLock>,
     pending_marker: Option<tracing::Span>,
     pending_drive: Option<tracing::Span>,
@@ -719,6 +721,7 @@ impl BattleRuntime {
                         last_gun_locked: false,
                         last_gun_marker: None,
                         server_marker: false,
+                        send_kill_cam_simulation_data: false,
                         auto_aim: None,
                         pending_marker: None,
                         pending_drive: None,
@@ -1187,6 +1190,10 @@ impl BattleSimulation {
                 }
                 AvatarAction::Stay
             }
+            AvatarCommand::Request(request) => {
+                player.avatar_request(delivery, battle_id, participant, request, &span);
+                AvatarAction::Stay
+            }
             AvatarCommand::Messenger(message) => {
                 if let Err(error) = battle.messenger(delivery, battle_id, participant, message) {
                     span.record("output.outcome", "delivery_failed");
@@ -1332,6 +1339,7 @@ impl BattleSimulation {
         player.pending_reload = None;
         player.consumable_activations.clear();
         player.server_marker = false;
+        player.send_kill_cam_simulation_data = false;
         player.visible_vehicles.clear();
         player.minimap_positions.clear();
         player.fire_roots.clear();

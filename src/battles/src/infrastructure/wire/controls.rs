@@ -442,6 +442,24 @@ impl ArenaWire {
         Ok(result?)
     }
 
+    pub(in super::super) fn publish_kill_cam_preference(
+        &self,
+        delivery: &mut impl ArenaDelivery,
+        client: ParticipantId,
+        enabled: bool,
+    ) -> Result<()> {
+        delivery.send_arena_property(
+            client,
+            None,
+            self.kill_cam_preference_element,
+            FixedEntityProperty {
+                element_id: self.kill_cam_preference_element,
+                bytes: [u8::from(enabled)],
+            },
+        )?;
+        Ok(())
+    }
+
     pub(in super::super) fn publish_engine_gear(
         &self,
         delivery: &mut impl ArenaDelivery,

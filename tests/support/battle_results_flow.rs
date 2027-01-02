@@ -8,6 +8,25 @@ use wot_platform::mercury::script::StringValue;
 use wot_resources::script::{BattleResultLayout, ResultRow};
 use wot_screenplay::Actor;
 
+const HISTORY_REQUEST: i64 = (1 << 40) + 42;
+const REPEAT_HISTORY: i64 = HISTORY_REQUEST + 1;
+
+pub fn request_notifications(peer: &mut Peer, script: &ScriptDispatch, request: i64, channel: i32) {
+    peer.command(
+        script,
+        "chatCommandFromClient",
+        vec![
+            Value::Int64(request),
+            Value::UInt8(22),
+            Value::Int32(channel),
+            Value::Int64(0),
+            Value::Int16(0),
+            Value::String(StringValue::String(String::new())),
+            Value::String(StringValue::String(String::new())),
+        ],
+    );
+}
+
 fn inflate(value: &Pickle) -> Pickle {
     let Pickle::Bytes(bytes) = value else {
         panic!("expected compressed result")
@@ -251,19 +270,8 @@ pub fn finish_random(
     assert_eq!(dict(&stats, "credits"), Pickle::I64(100_000_000 + credits));
     assert!(matches!(dict(&stats, "freeXP"), Pickle::I64(amount) if amount > 0));
     winner.attempts_to(|p| {
-        p.command(
-            script,
-            "chatCommandFromClient",
-            vec![
-                Value::Int64(42),
-                Value::UInt8(22),
-                Value::Int32(0),
-                Value::Int64(0),
-                Value::Int16(0),
-                Value::String(StringValue::String(String::new())),
-                Value::String(StringValue::String(String::new())),
-            ],
-        );
+        request_notifications(p, script, 41, 1);
+        request_notifications(p, script, HISTORY_REQUEST, 0);
         p.until(script, |s| {
             s.methods.iter().any(|(name, _)| name == "onChatAction")
         });
@@ -275,13 +283,27 @@ pub fn finish_random(
         let Value::Dict(action) = &args[0] else {
             panic!("missing battle notification")
         };
+        assert_eq!(action["requestID"], Value::Int64(HISTORY_REQUEST));
+        assert_eq!(action["action"], Value::UInt8(22));
+        assert_eq!(action["actionResponse"], Value::UInt8(0));
+        assert_eq!(action["channel"], Value::Int32(0));
         let notification = pickle_value(&action["data"]);
+        assert_eq!(dict(&notification, "user_id"), Pickle::I64(account));
         assert_eq!(dict(&notification, "type"), Pickle::I64(2));
         let result = dict(&notification, "data");
         assert_eq!(dict(&result, "arenaUniqueID"), Pickle::I64(arena as i64));
         assert_eq!(dict(&result, "xp"), Pickle::I64(xp));
+        request_notifications(p, script, REPEAT_HISTORY, 0);
+        wait_for_history_before_acknowledgement(REPEAT_HISTORY);
         command(p, script, 6302, 1500, 1);
         p.until(script, |s| s.responses.contains(&(6302, -1)));
+        assert_eq!(
+            p.methods
+                .iter()
+                .filter(|(name, _)| name == "onChatAction")
+                .count(),
+            1
+        );
         assert_eq!(fetch(p, script, arena), delivered);
     });
     let left = opponent.attempts_to(|p| fetch(p, script, arena));
@@ -304,12 +326,34 @@ pub fn check_reconnect(driver: &mut Actor<Peer>, script: &ScriptDispatch, previo
     }
 }
 
+fn has(span: &SpanData, key: &str, value: &str) -> bool {
+    span.attributes
+        .iter()
+        .any(|f| f.key.as_str() == key && f.value.to_string() == value)
+}
+
+fn wait_for_history_before_acknowledgement(request: i64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let id = request.to_string();
+    loop {
+        let spans = super::telemetry_capture::exporter()
+            .get_finished_spans()
+            .unwrap();
+        if spans.iter().any(|span| {
+            span.name == "player_sessions.request_battle_report"
+                && has(span, "input.request_id", &id)
+        }) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "service history request {id} did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn assert_traces(spans: &[SpanData], account: i64) {
-    let has = |s: &SpanData, key: &str, value: &str| {
-        s.attributes
-            .iter()
-            .any(|f| f.key.as_str() == key && f.value.to_string() == value)
-    };
     let child = |parent: &SpanData, name: &str| {
         spans
             .iter()
@@ -344,6 +388,58 @@ pub fn assert_traces(spans: &[SpanData], account: i64) {
     child(settle, "accounts.postgres.save_battle");
     child(settle, "player_sessions.encode_battle_results");
     child(prepare, "player_sessions.avatar_report");
+    for (request, outcome) in [
+        (40, "empty"),
+        (41, "invalid_report_request"),
+        (HISTORY_REQUEST, "notified"),
+        (REPEAT_HISTORY, "unchanged"),
+    ] {
+        let id = request.to_string();
+        let root = spans
+            .iter()
+            .find(|s| {
+                s.name == "game.command"
+                    && has(s, "user.id", &account.to_string())
+                    && has(s, "rpc.method", "chatCommandFromClient")
+                    && has(s, "input.command_id", "22")
+                    && has(s, "input.request_id", &id)
+            })
+            .expect("missing service-channel command");
+        let command = child(root, "player_sessions.commands.command");
+        assert!(has(command, "input.command_id", "22") && has(command, "input.request_id", &id));
+        if outcome == "invalid_report_request" {
+            assert!(has(command, "output.outcome", outcome));
+            assert!(
+                !spans
+                    .iter()
+                    .any(|s| s.parent_span_id == command.span_context.span_id())
+            );
+            continue;
+        }
+        let read = child(command, "player_sessions.request_battle_report");
+        let count = if outcome == "empty" { "0" } else { "1" };
+        assert!(has(read, "input.request_id", &id) && has(read, "output.outcome", outcome));
+        let sent = if outcome == "notified" { "1" } else { "0" };
+        assert!(has(read, "output.notifications.count", sent));
+        let unread = child(read, "accounts.battle.unread");
+        assert!(has(unread, "user.id", &account.to_string()) && has(unread, "output.count", count));
+        child(unread, "postgresql.query");
+        if outcome == "unchanged" {
+            let duplicate = child(read, "player_sessions.notify_battle_result");
+            assert!(has(duplicate, "output.delivery", "duplicate"));
+        }
+        if sent == "0" {
+            assert!(!spans.iter().any(|s| s.name == "mercury.response"
+                && s.span_context.trace_id() == root.span_context.trace_id()));
+            continue;
+        }
+        let notify = child(read, "player_sessions.notify_battle_result");
+        assert!(has(notify, "input.request_id", &id) && has(notify, "output.delivery", "sent"));
+        let response = child(notify, "mercury.response");
+        assert!(has(response, "rpc.method", "onChatAction"));
+        assert!(has(response, "input.request_id", &id) && has(response, "input.action", "22"));
+        assert!(has(response, "output.delivery", "sent"));
+    }
     for (request, outcome) in [("6301", "streamed"), ("6302", "missing")] {
         let root = spans
             .iter()

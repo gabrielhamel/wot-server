@@ -73,6 +73,34 @@ while attaching vehicle visuals and camera matrices. A missing component can
 interrupt that work and leave the round waiting for its loading deadline.
 See the [Random Battle entry recording](battle-replays.md#random-battle-entry-on-9-december-2026).
 
+### Active vehicle season
+
+When the [battle session](references/wot-src/sources/res/scripts/client/gui/battle_control/battle_session.py#L104)
+sets the player's vehicle, it chooses the map's camouflage season. If the
+[cached season](references/wot-src/sources/res/scripts/client/gui/active_vehicle.py#L22)
+changes, the client sends `Avatar.doCmdInt2(requestID, 121, vehicleTypeCD, season)`.
+The vehicle argument identifies the type by its compact descriptor. The
+[season codes](references/wot-src/sources/res/scripts/common/items/components/c11n_constants.py#L230)
+are winter `1`, summer `2` and desert `4`.
+
+Battles already selected the [outfit and concealment](camouflage.md) at launch.
+The [Avatar request handler](../src/battles/src/infrastructure/avatar_requests.rs)
+checks the entered seat's vehicle type and season and replies only to the
+requesting Avatar. Matching requests, including repeats, receive
+`onCmdResponse(requestID, 0, "")`. A mismatch returns `RES_WRONG_ARGS` (`-2`).
+The command leaves the arena loadout and garage unchanged. Request ID `202`
+suppresses the callback. Other command IDs in this [shared method](references/wot-src/sources/res/scripts/entity_defs/interfaces/ClientCommandsPort.def#L21)
+remain unimplemented and return `RES_FAILURE` (`-1`) when a reply is requested.
+
+The EU `v.2.4.2.2 #1018` client (`WorldOfTanks.exe` SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
+confirms the command and result codes in `scripts/common/AccountCommands.pyc`
+and the season values in `scripts/common/items/components/c11n_constants.pyc`.
+The same `scripts.pkg` contains the season lookup in `setPlayerVehicle`
+and the command references in `ActiveVehicleSeasonType.__updateServer`.
+The original error trace recorded the method and argument count only.
+Command `121` is inferred from this battle-entry path.
+
 ### Effective vehicle stats
 
 The archive distinguishes displayed stats from effective stats in battle.
@@ -343,6 +371,25 @@ Arcade creates a wreck at its current position with destroyed health whenever
 it enters the viewer’s draw radius, including wrecks the viewer never spotted
 while alive. The wreck leaves the view outside that radius and reappears when
 it comes back within range. It does not report contacts or trigger Sixth Sense.
+
+On entering an arena the [client’s postmortem component](references/wot-src/sources/res/scripts/client/avatar_components/avatar_postmortem_component.py)
+sends `Avatar.setSendKillCamSimulationData(BOOL)` once its settings have
+synced. It requests simulation data for the simple and analysis views. The
+[Avatar definition](references/wot-src/sources/res/scripts/entity_defs/Avatar.def)
+declares `shouldSendKillcamSimulationData` as an owner-only property. Battles
+starts each Avatar with this preference off and accepts changes before
+`setClientReady`. Only the sender receives the changed property. Duplicate
+values and bytes outside `0` and `1` leave the preference unchanged.
+
+The [Training and Random arena settings](../src/battles/src/infrastructure/wire.rs)
+omit `postmortemSettings`, so the [client default](references/wot-src/sources/res/scripts/common/constants.py)
+keeps `killcam` off. These modes do not send a killing shot reconstruction
+through [KillCamDataComponent](references/wot-src/sources/res/scripts/client/KillCamDataComponent.py).
+The EU `v.2.4.2.2 #1018` client (`WorldOfTanks.exe` SHA-256
+`0d7d61866dfe8f884a76f31a6c91308662b27e0ff09f14f08647234048c939f6`)
+has the setter in its compiled postmortem component. The [cell binding](../src/battles/src/infrastructure/mercury/cell.rs)
+and [property encoder](../src/battles/src/infrastructure/wire/controls.rs)
+use the one-byte fields validated against its bundled definitions.
 
 A destroyed player can cycle through living teammates or return to their wreck.
 On a switch the server creates the visible tanks, moves the Avatar to the

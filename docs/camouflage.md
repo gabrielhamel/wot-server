@@ -286,6 +286,7 @@ and [the client’s outfit builder and historical filter](references/wot-src/sou
 | --- | --- |
 | `118` (`CMD_BUY_C11N_ITEMS`) | `doCmdIntArr` with shop revision, vehicle inventory ID, then item descriptor/count pairs. Inventory ID zero buys unbound stock without vehicle context. |
 | `119` (`CMD_VEH_APPLY_OUTFIT`) | `doCmdIntArrStrArr` with shop revision, vehicle inventory ID and a season per binary outfit argument. Each entry replaces the named season. An empty descriptor clears that season. |
+| `121` (`CMD_SET_ACTIVE_VEH_SEASON`) | `doCmdInt2` with a vehicle type compact descriptor and season. The garage acknowledges the selection without a write. In battle the Avatar [confirms the active vehicle season](battle-mechanics.md#active-vehicle-season) against the launch loadout. |
 
 Outfit descriptors use unsigned base-128 varints for the component type (4),
 field mask, camouflage array length and component fields. The camouflage field

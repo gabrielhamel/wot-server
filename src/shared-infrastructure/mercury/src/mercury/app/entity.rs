@@ -717,6 +717,14 @@ impl RawEntity<'_> {
                     "messenger_onActionByServer_chat2",
                     [Value::Int16(action), Value::UInt16(id), ..],
                 ) => (Some(i64::from(*id)), None, Some(*action)),
+                ("onChatAction", [Value::Dict(fields)]) => {
+                    match (fields.get("requestID"), fields.get("action")) {
+                        (Some(Value::Int64(id)), Some(Value::UInt8(action))) => {
+                            (Some(*id), None, Some(i16::from(*action)))
+                        }
+                        _ => (None, None, None),
+                    }
+                }
                 _ => (None, None, None),
             };
             tracing::info_span!(

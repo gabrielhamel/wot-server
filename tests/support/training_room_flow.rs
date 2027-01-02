@@ -1849,6 +1849,10 @@ pub fn exercise_battle(
         };
         assert_eq!(properties["team"].as_i64(), Some(team));
         assert_eq!(
+            properties["shouldSendKillcamSimulationData"],
+            Value::UInt8(0)
+        );
+        assert_eq!(
             properties["customizationDisplayType"],
             Value::UInt8(display_type)
         );
@@ -1883,6 +1887,11 @@ pub fn exercise_battle(
             .iter()
             .any(|(name, args)| name == "updateArena" && args[0].as_i64() == Some(3))
     };
+    let preference = "setSendKillCamSimulationData";
+    for value in [1, 1, 2, 0] {
+        host.cell_command(script, preference, vec![Value::UInt8(value)]);
+    }
+    host.until(script, |p| p.kill_cam_preferences.len() >= 2);
     host.command(script, "setClientReady", vec![]);
     let host_ready_ack = host.last_sent_reliable + 1;
     host.until(script, |p| {
@@ -1899,6 +1908,8 @@ pub fn exercise_battle(
         vec![Value::UInt8(2), Value::Int32(1)],
     );
     guest.until(script, |p| p.avatar_position_frames >= 2);
+    assert_eq!(host.kill_cam_preferences, [1, 0]);
+    assert!(guest.kill_cam_preferences.is_empty());
     for peer in [&*host, &*guest] {
         assert_roster_ready(script, &peer.nrl_updates, None);
     }
@@ -1909,8 +1920,8 @@ pub fn exercise_battle(
     guest.cell_command(script, "vehicle_shoot", vec![]);
     host.cell_command(
         script,
-        "setSendKillCamSimulationData",
-        vec![Value::UInt8(0)],
+        "submitPlayerSatisfactionRating",
+        vec![Value::Int8(1)],
     );
     host.until(script, |peer| super::battle_chat_flow::active(peer, 0));
     guest.until(script, |peer| super::battle_chat_flow::active(peer, 0));
@@ -2992,11 +3003,51 @@ pub fn assert_battle_traces(traces: &[SpanData], host: i64, guest: i64, fixture:
                     })
             })
     }));
+    for (enabled, outcome) in [
+        (Some("true"), "accepted"),
+        (Some("true"), "unchanged"),
+        (None, "invalid_setting_value"),
+        (Some("false"), "accepted"),
+    ] {
+        let control = traces
+            .iter()
+            .find(|span| {
+                span.name == "battles.control"
+                    && has(span, "rpc.method", "setSendKillCamSimulationData")
+                    && has(span, "output.outcome", outcome)
+                    && attribute(span, "input.kill_cam.enabled").as_deref() == enabled
+            })
+            .expect("kill camera preference handled before readiness");
+        assert!(traces.iter().any(|request| {
+            request.name == "game.cell_command"
+                && child_of(control, request)
+                && has(request, "rpc.method", "setSendKillCamSimulationData")
+                && has(request, "output.outcome", outcome)
+                && !matches!(request.status, opentelemetry::trace::Status::Error { .. })
+        }));
+        let replication = traces.iter().find(|span| {
+            child_of(span, control)
+                && span.name == "battles.replication"
+                && has(span, "input.replication.kind", "kill_cam_preference")
+        });
+        if outcome == "accepted" {
+            let replication = replication.expect("changed owner preference");
+            assert!(has(replication, "output.recipients.count", "1"));
+            assert!(has(replication, "output.delivered.count", "1"));
+            assert!(traces.iter().any(|delivery| {
+                delivery.name == "mercury.arena_delivery"
+                    && child_of(delivery, replication)
+                    && has(delivery, "output.delivery", "sent")
+            }));
+        } else {
+            assert!(replication.is_none());
+        }
+    }
     let unimplemented = traces
         .iter()
         .find(|s| {
             s.name == "game.cell_command"
-                && has(s, "rpc.method", "setSendKillCamSimulationData")
+                && has(s, "rpc.method", "submitPlayerSatisfactionRating")
                 && has(s, "output.outcome", "unimplemented")
         })
         .expect("unsupported arena cell operation");

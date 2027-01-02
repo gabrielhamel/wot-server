@@ -55,6 +55,28 @@ fn avatar_base_messages_round_trip_native_text_coordinates_and_request_ids() {
         ("setClientReady".into(), vec![])
     );
     assert_eq!(driver.reads(Action::Leave), ("leaveArena".into(), vec![]));
+    for (season, code) in [
+        (ArenaSeason::Winter, 1),
+        (ArenaSeason::Summer, 2),
+        (ArenaSeason::Desert, 4),
+    ] {
+        assert_eq!(
+            driver.reads(Action::ConfirmVehicleSeason {
+                request: 222,
+                vehicle_type_id: 0x21111,
+                season,
+            }),
+            (
+                "doCmdInt2".into(),
+                vec![
+                    Value::Int16(222),
+                    Value::Int16(121),
+                    Value::Int64(0x21111),
+                    Value::Int64(code),
+                ],
+            )
+        );
+    }
 
     let message = |input, expected: i16, request: u16| {
         let (name, args) = driver.reads(input);
@@ -163,6 +185,14 @@ fn all_avatar_and_vehicle_cell_methods_preserve_targets_and_payloads() {
     );
     check(Action::Fire, 0, "vehicle_shoot", &[]);
     check(Action::ServerMarker(true), 0, "setServerMarker", &[1]);
+    for enabled in [false, true] {
+        check(
+            Action::KillCamSimulationData(enabled),
+            0,
+            "setSendKillCamSimulationData",
+            &[u8::from(enabled)],
+        );
+    }
     check(
         Action::AutoAim {
             target: 512,
