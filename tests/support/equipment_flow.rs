@@ -593,6 +593,7 @@ pub fn exercise_experimental_upgrade(
 }
 
 pub(super) fn sync(peer: &mut Peer, dispatch: &ScriptDispatch, id: u16) -> Pickle {
+    peer.clear_resource(id);
     peer.command(
         dispatch,
         "doCmdInt3",

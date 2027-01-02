@@ -317,6 +317,12 @@ the server. A loopback test discards the first encrypted `EnableEntities`
 packet, verifies the retry has the same sequence and payload, and checks that
 the server's acknowledgment stops retransmission.
 
+The [garage sync helper](../tests/support/equipment_flow.rs) clears old fragments
+and the completed response for each request ID before reusing it. After a
+battle, this makes the test wait for Player Sessions to synchronize the
+returning garage before the next dashboard launch. The admin battle E2E also
+reuses the ID after a settings change and checks for the saved value.
+
 The [Random Battle E2E](../tests/support/random_battle_flow.rs) sends the native
 Battle button commands from an encrypted garage. It checks refusal of an
 unowned tank, cancellation, queue statistics and the oldest player's 30-second
